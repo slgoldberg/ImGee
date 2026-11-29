@@ -1,5 +1,5 @@
 # ImGee: Modern Ergonomic UI Toolkit for Dear ImGui
-## Comprehensive Developer & User Manual (v1.5.1)
+## Comprehensive Developer & User Manual (v1.5.4)
 
 ---
 

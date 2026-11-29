@@ -104,7 +104,11 @@ Like standard `ImGui::Text()`, `StyledText` uses `printf`-style variadic format 
 void ImGui::StyledText(const char* fmt, ...);
 void ImGui::StyledTextWrapped(const char* fmt, ...);
 void ImGui::StyledTextUnformatted(const char* text, const char* text_end = nullptr);
+void ImGui::StyledTextWrappedUnformatted(const char* text, const char* text_end = nullptr);
 ```
+
+> [!NOTE]
+> **Pure XML-Tag Mode (Zero Markdown Parsing):** Both `StyledText` and `StyledTextWrapped` (and their `*Unformatted` forms) stay strictly in pure XML-tag mode with native word- and capsule-aware wrapping -- they never parse Markdown syntax (`_`, `*`, `#`, `>`, backticks), so underscored identifiers and simulation datarefs (such as `sim/cockpit2/gauges_0`) always print literally.
 
 ### Basic Usage
 
