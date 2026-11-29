@@ -4359,16 +4359,6 @@ namespace ImGui {
 namespace TimedTooltip {
 
     inline bool TextMDProxyV(ImGuiID id, bool is_hovered, const TooltipConfig* config_override, const char* fmt, va_list args, bool is_clicked = false, bool toggle_on_click = false) {
-        ImGuiMouseCursor previous_cursor = ImGui::GetMouseCursor();
-        
-        // BRUTE FORCE CURSOR: If the widget is hovered but the cursor is still Arrow, it means the widget's 
-        // internal IsItemHovered() check failed or ran out of order. Since this is an interactive tooltippable 
-        // widget, we violently force the Hand cursor!
-        if (is_hovered && previous_cursor == ImGuiMouseCursor_Arrow) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            previous_cursor = ImGuiMouseCursor_Hand;
-        }
-        
         if (id == 0) {
             // When id == 0 (e.g. after EndGroup() or custom layout), derive a unique ID
             // so multiple rows in loops calling DelayedTooltip("%s", text) do not collide!
@@ -4390,6 +4380,21 @@ namespace TimedTooltip {
             }
         }
 
+        TooltipState& state = GetTooltipStateMap()[id];
+        if (!Detail::PreCheckTooltipEntry(state, ImGui::GetCurrentContext(), ImGui::GetFrameCount(), Detail::IsDefaultTooltipScopeActive())) {
+            return false;
+        }
+
+        ImGuiMouseCursor previous_cursor = ImGui::GetMouseCursor();
+        
+        // BRUTE FORCE CURSOR: If the widget is hovered but the cursor is still Arrow, it means the widget's 
+        // internal IsItemHovered() check failed or ran out of order. Since this is an interactive tooltippable 
+        // widget, we violently force the Hand cursor!
+        if (is_hovered && previous_cursor == ImGuiMouseCursor_Arrow) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            previous_cursor = ImGuiMouseCursor_Hand;
+        }
+
         HandleTooltipClick(id, is_clicked, toggle_on_click);
         
         char buffer[4096];
@@ -4398,8 +4403,6 @@ namespace TimedTooltip {
         const TooltipConfig* config = config_override ? config_override : GetDefaultTooltipConfig();
         static const TooltipConfig fallback_config;
         if (!config) config = &fallback_config;
-        
-        TooltipState& state = GetTooltipStateMap()[id];
         
         float scale = TimedTooltip::GetActiveFontScale(config);
         if (scale <= 0.0f) scale = 1.0f;
@@ -4499,7 +4502,7 @@ namespace TimedTooltip {
         }
 
         bool displayed = false;
-        if (BeginStationaryTooltipProxy(id, is_hovered, config_override)) {
+        if (Detail::BeginStationaryTooltipProxyImpl(id, is_hovered, config_override, true)) {
             displayed = true;
 
             ImGui::ImGeeCompat::SetWindowFontScale(scale);

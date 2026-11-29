@@ -282,6 +282,24 @@ namespace TimedTooltip {
             static std::map<ImGuiContext*, std::vector<ImGuiID>> s_ActiveIdStacks;
             return s_ActiveIdStacks;
         }
+
+        // Internal default-priority scope so built-in widget tooltips (e.g. CopyButton,
+        // ResetButton) yield automatically whenever a caller attaches a trailing TimedTooltip
+        // to the same item ID -- zero public signature changes required.
+        inline bool& IsDefaultTooltipScopeActive() {
+            static bool s_Active = false;
+            return s_Active;
+        }
+
+        struct ScopedDefaultTooltip {
+            bool prev;
+            explicit ScopedDefaultTooltip(bool enable = true) : prev(IsDefaultTooltipScopeActive()) {
+                if (enable) IsDefaultTooltipScopeActive() = true;
+            }
+            ~ScopedDefaultTooltip() {
+                IsDefaultTooltipScopeActive() = prev;
+            }
+        };
     } // namespace Detail
 
     // Resolves the active font scale using the v2.4 Open-Sky Damped Curve & Two-Channel Override system:
@@ -332,6 +350,10 @@ namespace TimedTooltip {
         bool font_pushed = false;
         int last_frame_updated = 0;
         ImGuiContext* last_context_updated = nullptr;
+        int last_ticked_frame = -1;
+        int last_rendered_frame = -1;
+        int caller_override_frame = -1;
+        bool last_call_was_default = false;
     };
 
     inline ImGuiID& GetActiveTooltipID() {
@@ -372,162 +394,218 @@ namespace TimedTooltip {
     }
 
 
-    inline bool BeginStationaryTooltipProxy(ImGuiID hash_id, bool is_hovered, const TooltipConfig* config_override = nullptr) {
-        ImGuiContext* cur_ctx = ImGui::GetCurrentContext();
-        int cur_frame = ImGui::GetFrameCount();
+    namespace Detail {
+        // Early gate shared by TextProxyV, TextMDProxyV, and BeginStationaryTooltipProxy.
+        // Returns false when a built-in default tooltip should yield to a caller override,
+        // when a same-frame regular duplicate arrives for the same hash_id, or when a
+        // frame-1 handoff arrives after the default already opened ImGui::Begin() this frame.
+        inline bool PreCheckTooltipEntry(TooltipState& state, ImGuiContext* cur_ctx, int cur_frame, bool is_default) {
+            const bool same_ctx = (state.last_context_updated == cur_ctx);
+            if (is_default) {
+                if (same_ctx && state.caller_override_frame >= cur_frame - 1) {
+                    return false;
+                }
+                if (same_ctx && state.last_ticked_frame == cur_frame) {
+                    return false;
+                }
+                return true;
+            }
+            if (same_ctx && state.last_ticked_frame == cur_frame) {
+                if (state.last_call_was_default) {
+                    // Frame-1 handoff: claim override so built-in default yields next frame onward.
+                    state.caller_override_frame = cur_frame;
+                    state.last_call_was_default = false;
+                    // Never open ImGui::Begin("##TT_...") a second time in the same frame.
+                    if (state.last_rendered_frame == cur_frame) {
+                        return false;
+                    }
+                    return true;
+                }
+                // Duplicate regular tooltip call for the same hash_id in the same frame.
+                return false;
+            }
+            return true;
+        }
 
-        // Foreground-Widget Hover Priority:
-        // In Dear ImGui, ImGui::IsItemHovered() only tests bounding-box overlap (HoveredRect),
-        // so a later full-width background Selectable(SpanAllColumns) on the same line will also
-        // report IsItemHovered() == true even when the mouse is over an earlier Button on that line!
-        // The first widget in a given (ImGuiContext*, frame_count) that passes is_hovered == true
-        // claims tooltip hover for the frame; any later overlapping widget yields automatically.
-        static ImGuiContext* s_ClaimedHoverCtx   = nullptr;
-        static int           s_ClaimedHoverFrame = -1;
-        static ImGuiID       s_ClaimedHoverID    = 0;
-        bool preempted_by_other_widget = false;
-        if (is_hovered) {
-            if (s_ClaimedHoverCtx != cur_ctx || s_ClaimedHoverFrame != cur_frame) {
-                s_ClaimedHoverCtx   = cur_ctx;
-                s_ClaimedHoverFrame = cur_frame;
-                s_ClaimedHoverID    = hash_id;
-            } else if (s_ClaimedHoverID != hash_id) {
-                is_hovered = false;
+        inline bool BeginStationaryTooltipProxyImpl(ImGuiID hash_id, bool is_hovered, const TooltipConfig* config_override, bool prechecked) {
+            ImGuiContext* cur_ctx = ImGui::GetCurrentContext();
+            int cur_frame = ImGui::GetFrameCount();
+            const bool is_default = IsDefaultTooltipScopeActive();
+
+            TooltipState& state = GetTooltipStateMap()[hash_id];
+            if (!prechecked && !PreCheckTooltipEntry(state, cur_ctx, cur_frame, is_default)) {
+                return false;
+            }
+
+            // Foreground-Widget Hover Priority:
+            // In Dear ImGui, ImGui::IsItemHovered() only tests bounding-box overlap (HoveredRect),
+            // so a later full-width background Selectable(SpanAllColumns) on the same line will also
+            // report IsItemHovered() == true even when the mouse is over an earlier Button on that line!
+            // The first widget in a given (ImGuiContext*, frame_count) that passes is_hovered == true
+            // claims tooltip hover for the frame; any later overlapping widget yields automatically.
+            static ImGuiContext* s_ClaimedHoverCtx   = nullptr;
+            static int           s_ClaimedHoverFrame = -1;
+            static ImGuiID       s_ClaimedHoverID    = 0;
+            bool preempted_by_other_widget = false;
+            if (is_hovered) {
+                if (s_ClaimedHoverCtx != cur_ctx || s_ClaimedHoverFrame != cur_frame) {
+                    s_ClaimedHoverCtx   = cur_ctx;
+                    s_ClaimedHoverFrame = cur_frame;
+                    s_ClaimedHoverID    = hash_id;
+                } else if (s_ClaimedHoverID != hash_id) {
+                    is_hovered = false;
+                    preempted_by_other_widget = true;
+                }
+            } else if (s_ClaimedHoverCtx == cur_ctx && s_ClaimedHoverFrame == cur_frame && s_ClaimedHoverID != hash_id) {
                 preempted_by_other_widget = true;
             }
-        } else if (s_ClaimedHoverCtx == cur_ctx && s_ClaimedHoverFrame == cur_frame && s_ClaimedHoverID != hash_id) {
-            preempted_by_other_widget = true;
-        }
 
-        TooltipState& state = GetTooltipStateMap()[hash_id];
-        const int prev_frame_updated = state.last_frame_updated;
-        const ImGuiContext* prev_ctx_updated = state.last_context_updated;
-        if (prev_frame_updated > 0 && (prev_ctx_updated != cur_ctx || (cur_frame - prev_frame_updated) > 1)) {
-            if (GetActiveTooltipID() == hash_id) {
-                GetActiveTooltipID() = 0;
-            }
-            state.is_displayed = false;
-            state.hover_cycles = 0;
-            state.unhover_grace_cycles = 0;
-            state.is_cooldown = false;
-        }
-        state.last_frame_updated = cur_frame; // Mark as alive this frame!
-        state.last_context_updated = cur_ctx;
-        
-        // Garbage Collection & Immediate Preemption:
-        // If another widget is now the foreground hovered widget, or if the active tooltip was
-        // abandoned (e.g. its ImGuiID changed due to a label toggle), release the active tooltip immediately.
-        ImGuiID active_id = GetActiveTooltipID();
-        if (active_id != 0 && active_id != hash_id) {
-            TooltipState& active_state = GetTooltipStateMap()[active_id];
-            bool abandoned_in_same_ctx = (active_state.last_context_updated == cur_ctx &&
-                                          active_state.last_frame_updated < cur_frame - 1);
-            if (is_hovered || abandoned_in_same_ctx || !active_state.is_displayed) {
-                active_state.is_displayed = false;
-                active_state.hover_cycles = 0;
-                active_state.unhover_grace_cycles = 0;
-                active_state.is_cooldown = false;
-                GetActiveTooltipID() = 0;
-            }
-        }
-        
-        const TooltipConfig* config = config_override ? config_override : GetDefaultTooltipConfig();
-        static const TooltipConfig fallback_config;
-        if (!config) config = &fallback_config;
-
-        ImGuiIO& io = GetIO();
-        const bool is_mouse_wheel_active = (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f);
-        const bool is_mouse_dragging = ImGui::IsMouseDragging(0) || ImGui::IsMouseDragging(1) || ImGui::IsMouseDragging(2);
-
-        // 1. Hover Latch (Low Watermark & Grace Period)
-        if (is_mouse_wheel_active || is_mouse_dragging) {
-            // User input active (spinning wheel or dragging) -> slam low-water timer back to 0!
-            state.hover_cycles = 0;
-            state.unhover_grace_cycles = 0;
-            state.manual_trigger = false;
-            if (state.is_displayed) {
+            const int prev_frame_updated = state.last_frame_updated;
+            const ImGuiContext* prev_ctx_updated = state.last_context_updated;
+            if (prev_frame_updated > 0 && (prev_ctx_updated != cur_ctx || (cur_frame - prev_frame_updated) > 1)) {
+                if (GetActiveTooltipID() == hash_id) {
+                    GetActiveTooltipID() = 0;
+                }
                 state.is_displayed = false;
-                if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
-                state.is_cooldown = false;
-            }
-        } else if (is_hovered) {
-            state.unhover_grace_cycles = 0;
-            if (!state.is_cooldown) {
-                if (config->hover_delay_cycles >= 0) {
-                    state.hover_cycles++;
-                }
-            } else if (config->hover_delay_cycles >= 0) {
-                // If in cooldown, wiggling the mouse wakes it back up instantly (skip in click-only mode)
-                ImVec2 current_mouse = ImGui::GetMousePos();
-                if (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f) {
-                    state.is_cooldown = false;
-                    state.hover_cycles = config->hover_delay_cycles; // Instant pop!
-                }
-            }
-        } else {
-            if (state.is_displayed) {
-                state.unhover_grace_cycles++;
-                if (preempted_by_other_widget || state.unhover_grace_cycles > config->grace_period_cycles || io.MousePos.x <= -FLT_MAX * 0.5f) {
-                    state.is_displayed = false;
-                    if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
-                    state.hover_cycles = 0;
-                    state.is_cooldown = false;
-                    state.manual_trigger = false;
-                }
-            } else {
                 state.hover_cycles = 0;
+                state.unhover_grace_cycles = 0;
                 state.is_cooldown = false;
-                state.manual_trigger = false;
+                state.last_ticked_frame = -1;
+                state.last_rendered_frame = -1;
+                state.caller_override_frame = -1;
+                state.last_call_was_default = false;
             }
-        }
-
-        float scale = GetActiveFontScale(config);
-        if (scale <= 0.0f) scale = 1.0f;
-
-        // Invalidate cached dimensions if ambient font scale changed across hovers:
-        if (std::abs(scale - state.last_scale) > 0.001f) {
-            state.last_scale = scale;
-            // Only invalidate if this was cached from an earlier frame, NEVER if perfect_size was calculated this frame!
-            if (prev_frame_updated < cur_frame) {
-                state.perfect_size = ImVec2(0.0f, 0.0f);
-                state.last_size = ImVec2(0.0f, 0.0f);
+            const bool already_ticked_this_frame   = (prev_ctx_updated == cur_ctx && state.last_ticked_frame == cur_frame);
+            const bool already_rendered_this_frame = (prev_ctx_updated == cur_ctx && state.last_rendered_frame == cur_frame);
+            state.last_frame_updated = cur_frame; // Mark as alive this frame!
+            state.last_context_updated = cur_ctx;
+            state.last_ticked_frame = cur_frame;
+            state.last_call_was_default = is_default;
+            if (!is_default) {
+                state.caller_override_frame = cur_frame;
             }
-        }
-
-        // Trigger Display (With Global Mutex; hover_delay_cycles < 0 disables hover auto-trigger for click-only tooltips)
-        const bool hover_ready = (config->hover_delay_cycles >= 0) && (state.hover_cycles >= config->hover_delay_cycles);
-        if (!state.is_displayed && (state.manual_trigger || hover_ready)) {
-            if (GetActiveTooltipID() == 0 || GetActiveTooltipID() == hash_id) {
-                GetActiveTooltipID() = hash_id; // CLAIM THE MUTEX!
-                state.is_displayed = true;
-                state.manual_trigger = false;
-                state.display_cycles = 0;
-            // Lock anchor position (Offset slightly so the cursor doesn't cover the text)
-            state.locked_pos = ImVec2(ImGui::GetMousePos().x + 15.0f * scale, ImGui::GetMousePos().y + 15.0f * scale);
-            state.locked_mouse_pos = ImGui::GetMousePos();
-            state.last_mouse_pos = ImGui::GetMousePos();
-            }
-        }
-
-        // 2. Display Latch & Wiggle Safety
-        if (state.is_displayed) {
-            ImVec2 current_mouse = ImGui::GetMousePos();
-            
-            if (config->enable_wiggle_latch) {
-                // If they move the mouse more than a micro-pixel, reset the auto-hide timer!
-                if (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || 
-                    std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f) {
-                    state.display_cycles = 0; 
-                    state.last_mouse_pos = current_mouse;
+        
+            // Garbage Collection & Immediate Preemption:
+            // If another widget is now the foreground hovered widget, or if the active tooltip was
+            // abandoned (e.g. its ImGuiID changed due to a label toggle), release the active tooltip immediately.
+            ImGuiID active_id = GetActiveTooltipID();
+            if (active_id != 0 && active_id != hash_id) {
+                TooltipState& active_state = GetTooltipStateMap()[active_id];
+                bool abandoned_in_same_ctx = (active_state.last_context_updated == cur_ctx &&
+                                              active_state.last_frame_updated < cur_frame - 1);
+                if (is_hovered || abandoned_in_same_ctx || !active_state.is_displayed) {
+                    active_state.is_displayed = false;
+                    active_state.hover_cycles = 0;
+                    active_state.unhover_grace_cycles = 0;
+                    active_state.is_cooldown = false;
+                    GetActiveTooltipID() = 0;
                 }
             }
+        
+            const TooltipConfig* config = config_override ? config_override : GetDefaultTooltipConfig();
+            static const TooltipConfig fallback_config;
+            if (!config) config = &fallback_config;
+
+            ImGuiIO& io = GetIO();
+            const bool is_mouse_wheel_active = (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f);
+            const bool is_mouse_dragging = ImGui::IsMouseDragging(0) || ImGui::IsMouseDragging(1) || ImGui::IsMouseDragging(2);
+
+            // 1. Hover Latch (Low Watermark & Grace Period; tick at most once per frame per hash_id)
+            if (!already_ticked_this_frame) {
+                if (is_mouse_wheel_active || is_mouse_dragging) {
+                    // User input active (spinning wheel or dragging) -> slam low-water timer back to 0!
+                    state.hover_cycles = 0;
+                    state.unhover_grace_cycles = 0;
+                    state.manual_trigger = false;
+                    if (state.is_displayed) {
+                        state.is_displayed = false;
+                        if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
+                        state.is_cooldown = false;
+                    }
+                } else if (is_hovered) {
+                    state.unhover_grace_cycles = 0;
+                    if (!state.is_cooldown) {
+                        if (config->hover_delay_cycles >= 0) {
+                            state.hover_cycles++;
+                        }
+                    } else if (config->hover_delay_cycles >= 0) {
+                        // If in cooldown, wiggling the mouse wakes it back up instantly (skip in click-only mode)
+                        ImVec2 current_mouse = ImGui::GetMousePos();
+                        if (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f) {
+                            state.is_cooldown = false;
+                            state.hover_cycles = config->hover_delay_cycles; // Instant pop!
+                        }
+                    }
+                } else {
+                    if (state.is_displayed) {
+                        state.unhover_grace_cycles++;
+                        if (preempted_by_other_widget || state.unhover_grace_cycles > config->grace_period_cycles || io.MousePos.x <= -FLT_MAX * 0.5f) {
+                            state.is_displayed = false;
+                            if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
+                            state.hover_cycles = 0;
+                            state.is_cooldown = false;
+                            state.manual_trigger = false;
+                        }
+                    } else {
+                        state.hover_cycles = 0;
+                        state.is_cooldown = false;
+                        state.manual_trigger = false;
+                    }
+                }
+            }
+
+            float scale = GetActiveFontScale(config);
+            if (scale <= 0.0f) scale = 1.0f;
+
+            // Invalidate cached dimensions if ambient font scale changed across hovers:
+            if (std::abs(scale - state.last_scale) > 0.001f) {
+                state.last_scale = scale;
+                // Only invalidate if this was cached from an earlier frame, NEVER if perfect_size was calculated this frame!
+                if (prev_frame_updated < cur_frame) {
+                    state.perfect_size = ImVec2(0.0f, 0.0f);
+                    state.last_size = ImVec2(0.0f, 0.0f);
+                }
+            }
+
+            // Trigger Display (With Global Mutex; hover_delay_cycles < 0 disables hover auto-trigger for click-only tooltips)
+            const bool hover_ready = (config->hover_delay_cycles >= 0) && (state.hover_cycles >= config->hover_delay_cycles);
+            if (!state.is_displayed && (state.manual_trigger || hover_ready)) {
+                if (GetActiveTooltipID() == 0 || GetActiveTooltipID() == hash_id) {
+                    GetActiveTooltipID() = hash_id; // CLAIM THE MUTEX!
+                    state.is_displayed = true;
+                    state.manual_trigger = false;
+                    state.display_cycles = 0;
+                    // Lock anchor position (Offset slightly so the cursor doesn't cover the text)
+                    state.locked_pos = ImVec2(ImGui::GetMousePos().x + 15.0f * scale, ImGui::GetMousePos().y + 15.0f * scale);
+                    state.locked_mouse_pos = ImGui::GetMousePos();
+                    state.last_mouse_pos = ImGui::GetMousePos();
+                }
+            }
+
+            // 2. Display Latch & Wiggle Safety
+            if (state.is_displayed) {
+                if (already_rendered_this_frame) {
+                    return false;
+                }
+                ImVec2 current_mouse = ImGui::GetMousePos();
             
-            state.display_cycles++;
+                if (config->enable_wiggle_latch) {
+                    // If they move the mouse more than a micro-pixel, reset the auto-hide timer!
+                    if (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || 
+                        std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f) {
+                        state.display_cycles = 0; 
+                        state.last_mouse_pos = current_mouse;
+                    }
+                }
             
-            // Calculate size-skewed High Watermark (skip if set to infinite/negative)
-            if (config->max_display_cycles >= 0) {
-                int max_timeout = config->max_display_cycles;
-                if (state.last_size.y > 0) {
+                if (!already_ticked_this_frame) {
+                    state.display_cycles++;
+                }
+            
+                // Calculate size-skewed High Watermark (skip if set to infinite/negative)
+                if (config->max_display_cycles >= 0) {
+                    int max_timeout = config->max_display_cycles;
+                    if (state.last_size.y > 0) {
 /* [Roger: This is experimental: -Steve] */
 /* [The goal being to force very short timeouts for just one line or two.] */
 const float ssMult = (std::min)((std::max)(0.125f, config->size_skew_multiplier), 0.875f);
@@ -537,87 +615,93 @@ if (state.last_size.y <= ssFactor)
 else if (state.last_size.y <= 2.f * ssFactor)
     max_timeout = (int)(ssMult * (0.67f * (max_timeout) + state.last_size.x / ssFactor));
 else // only *add* to max timeout if it's not very short per above:
-                    max_timeout += (int)(state.last_size.y * ssMult/*config->size_skew_multiplier*/);
-                }
+                        max_timeout += (int)(state.last_size.y * ssMult/*config->size_skew_multiplier*/);
+                    }
                 
-                // High Watermark: Auto-hide triggered
-                if (state.display_cycles > max_timeout) {
-                    state.is_displayed = false;
-                    if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0; // RELEASE MUTEX
-                    state.is_cooldown = true; // Prevent it from instantly popping back up!
-                    state.hover_cycles = 0;
-                    return false;
+                    // High Watermark: Auto-hide triggered
+                    if (state.display_cycles > max_timeout) {
+                        state.is_displayed = false;
+                        if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0; // RELEASE MUTEX
+                        state.is_cooldown = true; // Prevent it from instantly popping back up!
+                        state.hover_cycles = 0;
+                        return false;
+                    }
                 }
-            }
 
-            // 3. Render Stationary Window with automatic screen-edge clamping (flips above/left of cursor if clipping!)
-            ImVec2 render_pos = state.locked_pos;
-            ImVec2 display_size = ImGui::GetIO().DisplaySize;
-            ImVec2 scaled_padding = ImVec2(config->padding.x * scale, config->padding.y * scale);
-            float expected_h = (state.perfect_size.y > 0.0f) ? (state.perfect_size.y + scaled_padding.y * 2.0f) : ((state.last_size.y >= 20.0f) ? state.last_size.y : 0.0f);
-            float expected_w = (state.perfect_size.x > 0.0f) ? (state.perfect_size.x + scaled_padding.x * 2.0f) : ((state.last_size.x >= 35.0f) ? state.last_size.x : 0.0f);
+                // 3. Render Stationary Window with automatic screen-edge clamping (flips above/left of cursor if clipping!)
+                ImVec2 render_pos = state.locked_pos;
+                ImVec2 display_size = ImGui::GetIO().DisplaySize;
+                ImVec2 scaled_padding = ImVec2(config->padding.x * scale, config->padding.y * scale);
+                float expected_h = (state.perfect_size.y > 0.0f) ? (state.perfect_size.y + scaled_padding.y * 2.0f) : ((state.last_size.y >= 20.0f) ? state.last_size.y : 0.0f);
+                float expected_w = (state.perfect_size.x > 0.0f) ? (state.perfect_size.x + scaled_padding.x * 2.0f) : ((state.last_size.x >= 35.0f) ? state.last_size.x : 0.0f);
 
-            // Ensure expected dimensions don't exceed the active display boundaries
-            if (expected_w > display_size.x - 25.0f) expected_w = display_size.x - 25.0f;
-            if (expected_h > display_size.y - 25.0f) expected_h = display_size.y - 25.0f;
+                // Ensure expected dimensions don't exceed the active display boundaries
+                if (expected_w > display_size.x - 25.0f) expected_w = display_size.x - 25.0f;
+                if (expected_h > display_size.y - 25.0f) expected_h = display_size.y - 25.0f;
 
-            ImVec2 pivot(0.0f, 0.0f);
+                ImVec2 pivot(0.0f, 0.0f);
 
-            // Flip UPWARDS above cursor if tooltip would clip off the bottom of the screen!
-            if (expected_h > 0.0f && render_pos.y + expected_h + 10.0f > display_size.y) {
-                render_pos.y = state.locked_mouse_pos.y - 6.0f * scale;
-                pivot.y = 1.0f;
-                if (render_pos.y - expected_h < 10.0f) {
-                    render_pos.y = 10.0f;
-                    pivot.y = 0.0f;
+                // Flip UPWARDS above cursor if tooltip would clip off the bottom of the screen!
+                if (expected_h > 0.0f && render_pos.y + expected_h + 10.0f > display_size.y) {
+                    render_pos.y = state.locked_mouse_pos.y - 6.0f * scale;
+                    pivot.y = 1.0f;
+                    if (render_pos.y - expected_h < 10.0f) {
+                        render_pos.y = 10.0f;
+                        pivot.y = 0.0f;
+                    }
                 }
-            }
 
-            // Shift LEFTWARDS (or flip left of cursor) if tooltip would clip off the right edge of the screen!
-            if (expected_w > 0.0f && render_pos.x + expected_w + 10.0f > display_size.x) {
-                render_pos.x = state.locked_mouse_pos.x - 6.0f * scale;
-                pivot.x = 1.0f;
-                if (render_pos.x - expected_w < 10.0f) {
-                    render_pos.x = 10.0f;
-                    pivot.x = 0.0f;
+                // Shift LEFTWARDS (or flip left of cursor) if tooltip would clip off the right edge of the screen!
+                if (expected_w > 0.0f && render_pos.x + expected_w + 10.0f > display_size.x) {
+                    render_pos.x = state.locked_mouse_pos.x - 6.0f * scale;
+                    pivot.x = 1.0f;
+                    if (render_pos.x - expected_w < 10.0f) {
+                        render_pos.x = 10.0f;
+                        pivot.x = 0.0f;
+                    }
                 }
-            }
 
-            ImGui::SetNextWindowPos(render_pos, ImGuiCond_Always, pivot);
-            char window_name[32];
-            snprintf(window_name, sizeof(window_name), "##TT_%08X", hash_id);
-            if (ImGuiWindow* cached_win = ImGui::FindWindowByName(window_name)) {
-                cached_win->FontWindowScale = scale;
+                ImGui::SetNextWindowPos(render_pos, ImGuiCond_Always, pivot);
+                char window_name[32];
+                snprintf(window_name, sizeof(window_name), "##TT_%08X", hash_id);
+                if (ImGuiWindow* cached_win = ImGui::FindWindowByName(window_name)) {
+                    cached_win->FontWindowScale = scale;
+                }
+                if (expected_w >= 35.0f && expected_h >= 20.0f) {
+                    ImGui::SetNextWindowSize(ImVec2(expected_w, expected_h), ImGuiCond_Appearing);
+                }
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, config->bg_color);
+                ImGui::PushStyleColor(ImGuiCol_PopupBg, config->bg_color);
+                ImGui::PushStyleColor(ImGuiCol_Border, config->border_color);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, scaled_padding);
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(config->item_spacing.x * scale, config->item_spacing.y * scale));
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(config->frame_padding.x * scale, config->frame_padding.y * scale));
+                ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, config->indent_spacing * scale);
+                bool open = ImGui::Begin(window_name, nullptr, ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                (void)open;
+                state.last_rendered_frame = cur_frame;
+                ImGui::ImGeeCompat::SetWindowFontScale(scale);
+                ImGui::PushStyleColor(ImGuiCol_Text, config->text_color); // Pushed AFTER Begin to affect window contents!
+                ImGui::PushStyleColor(ImGuiCol_Separator, config->text_color); // Ensures markdown horizontal lines match the text color!
+                ImFont* target_font = Detail::ResolveBaseTooltipFont(config);
+                if (target_font) {
+                    ImGui::ImGeeCompat::PushFont(target_font);
+                    state.font_pushed = true;
+                } else {
+                    state.font_pushed = false;
+                }
+                // Once Begin() is called, always return true so caller invokes EndStationaryTooltip()
+                // to properly close the window and pop styles, avoiding 1-frame titlebar blips on appearance.
+                Detail::GetActiveTooltipIdStackMap()[ImGui::GetCurrentContext()].push_back(hash_id);
+                return true;
             }
-            if (expected_w >= 35.0f && expected_h >= 20.0f) {
-                ImGui::SetNextWindowSize(ImVec2(expected_w, expected_h), ImGuiCond_Appearing);
-            }
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, config->bg_color);
-            ImGui::PushStyleColor(ImGuiCol_PopupBg, config->bg_color);
-            ImGui::PushStyleColor(ImGuiCol_Border, config->border_color);
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, scaled_padding);
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(config->item_spacing.x * scale, config->item_spacing.y * scale));
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(config->frame_padding.x * scale, config->frame_padding.y * scale));
-            ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, config->indent_spacing * scale);
-            bool open = ImGui::Begin(window_name, nullptr, ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-            (void)open;
-            ImGui::ImGeeCompat::SetWindowFontScale(scale);
-            ImGui::PushStyleColor(ImGuiCol_Text, config->text_color); // Pushed AFTER Begin to affect window contents!
-            ImGui::PushStyleColor(ImGuiCol_Separator, config->text_color); // Ensures markdown horizontal lines match the text color!
-            ImFont* target_font = Detail::ResolveBaseTooltipFont(config);
-            if (target_font) {
-                ImGui::ImGeeCompat::PushFont(target_font);
-                state.font_pushed = true;
-            } else {
-                state.font_pushed = false;
-            }
-            // Once Begin() is called, always return true so caller invokes EndStationaryTooltip()
-            // to properly close the window and pop styles, avoiding 1-frame titlebar blips on appearance.
-            Detail::GetActiveTooltipIdStackMap()[ImGui::GetCurrentContext()].push_back(hash_id);
-            return true;
-        }
         
-        return false;
+            return false;
+        }
+    } // namespace Detail
+
+    inline bool BeginStationaryTooltipProxy(ImGuiID hash_id, bool is_hovered, const TooltipConfig* config_override = nullptr) {
+        return Detail::BeginStationaryTooltipProxyImpl(hash_id, is_hovered, config_override, false);
     }
 
     inline bool BeginStationaryTooltipProxy(const char* str_id, bool is_hovered, const TooltipConfig* config_override = nullptr) {
@@ -877,13 +961,6 @@ namespace TimedTooltip {
     }
 
     inline bool TextProxyV(ImGuiID id, bool is_hovered, const TooltipConfig* config_override, const char* fmt, va_list args, bool is_clicked = false, bool toggle_on_click = false) {
-        ImGuiMouseCursor previous_cursor = ImGui::GetMouseCursor();
-
-        if (is_hovered && previous_cursor == ImGuiMouseCursor_Arrow) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            previous_cursor = ImGuiMouseCursor_Hand;
-        }
-
         if (id == 0) {
             // When id == 0 (e.g. after EndGroup() or custom layout), derive a unique ID
             // so multiple rows in loops calling DelayedTooltip("%s", text) do not collide!
@@ -905,6 +982,18 @@ namespace TimedTooltip {
             }
         }
 
+        TooltipState& state = GetTooltipStateMap()[id];
+        if (!Detail::PreCheckTooltipEntry(state, ImGui::GetCurrentContext(), ImGui::GetFrameCount(), Detail::IsDefaultTooltipScopeActive())) {
+            return false;
+        }
+
+        ImGuiMouseCursor previous_cursor = ImGui::GetMouseCursor();
+
+        if (is_hovered && previous_cursor == ImGuiMouseCursor_Arrow) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            previous_cursor = ImGuiMouseCursor_Hand;
+        }
+
         if (!toggle_on_click) {
             toggle_on_click = ImGui::Detail::ShouldToggleTooltipOnClick(id, ImGui::IsItemActive());
         }
@@ -918,7 +1007,6 @@ namespace TimedTooltip {
         float scale = GetActiveFontScale(config);
         if (scale <= 0.0f) scale = 1.0f;
 
-        TooltipState& state = GetTooltipStateMap()[id];
         const bool scale_changed = (std::abs(scale - state.last_scale) > 0.001f);
         if (scale_changed) {
             state.perfect_size = ImVec2(0.0f, 0.0f);
@@ -985,7 +1073,7 @@ namespace TimedTooltip {
         }
 
         bool displayed = false;
-        if (BeginStationaryTooltipProxy(id, is_hovered, config_override)) {
+        if (Detail::BeginStationaryTooltipProxyImpl(id, is_hovered, config_override, true)) {
             displayed = true;
 
             // 1. Audit and sanitize wrap constraints against screen boundaries

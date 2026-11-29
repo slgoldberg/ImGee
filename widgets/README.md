@@ -216,6 +216,7 @@ Immediate-mode clipboard buttons with procedural vector clipboard/checkmark icon
 
 * **Standalone Buffer Mode (`CopyButton` / `CopyBufferButton`):** Copies any `const char*` or `std::string` payload directly.
 * **Zero-Redundancy Input Chaser (`CopyLastItemButton` / `CopyTextFieldButton`):** Placed right after an `ImGui::InputText`, inspects Dear ImGui's preceding item buffer automatically.
+* **Optional Custom Tooltip & Override-Friendly Default (`tooltip = nullptr`):** Leaving `tooltip` as `nullptr` emits a default-priority `"Copy to Clipboard"` / `"Copied!"` tooltip that automatically yields if you attach a trailing `ImGui::TimedTooltip::Text` / `TextMD` call; passing `""` suppresses the tooltip completely (including the `"Copied!"` flash); passing a non-empty string sets a custom idle tooltip while preserving the `"Copied!"` flash confirmation.
 
 <br clear="all"/>
 

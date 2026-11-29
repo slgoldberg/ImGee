@@ -187,6 +187,7 @@ Tooltips automatically check the active display dimensions (`ImGui::GetIO().Disp
 Tooltips attached to interactive or proxy-instrumented widgets (like `ButtonLink`, chevron menus, or `TextProxy` / `TextMDProxy` items) automatically intercept clicks via `ImGui::IsItemClicked()`:
 * **Immediate Dismissal:** Clicking an active widget immediately dismisses the active tooltip, preventing tooltips from lingering over open menus or blocking post-click interactions.
 * **Toggle on Idle Click:** Clicking an idle/non-actionable widget (such as a dimmed reset button or standalone info link) cleanly toggles the explanation tooltip on/off.
+* **Default-Priority Yielding & Same-Frame Deduplication:** Built-in widget default tooltips (such as `CopyButton` and `*WithReset` chasers) yield automatically whenever a caller attaches a trailing `TimedTooltip::Text` or `TextMD` to the same item, and duplicate same-frame calls on the same item ID are deduplicated so timers tick once per frame and `ImGui::Begin()` is never opened twice for the same tooltip window.
 
 ---
 

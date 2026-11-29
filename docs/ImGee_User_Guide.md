@@ -778,7 +778,7 @@ Stock Dear ImGui leaves interactive buttons, checkboxes, and clickable labels on
 
 <img src="images/fig_copy_button.png" align="left" width="380" alt="CopyButton and CopyLastItemButton with transient Copied! state"/>
 
-Alongside them, `imgui_copy_button.h` provides anti-twitch clipboard buttons (`CopyButton` for explicit buffers and `CopyLastItemButton` as an automatic chaser behind `InputText`) with procedural vector icons and `1.5s` transient `"Copied!"` confirmation.
+Alongside them, `imgui_copy_button.h` provides anti-twitch clipboard buttons (`CopyButton` for explicit buffers and `CopyLastItemButton` as an automatic chaser behind `InputText`) with procedural vector icons, `1.5s` transient `"Copied!"` confirmation, and an optional `tooltip` parameter (`nullptr` = override-friendly default, `""` = silent, or a custom Markdown tooltip string).
 
 <br clear="all"/>
 

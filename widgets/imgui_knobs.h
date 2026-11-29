@@ -726,9 +726,15 @@ namespace Detail {
         }
 
 #if defined(IMGUI_MARKDOWN_EXT_H) && defined(IMGUI_TOOLTIP_EXT_H)
-        TimedTooltip::TextMD("%s", default_buf);
+        {
+            TimedTooltip::Detail::ScopedDefaultTooltip default_scope(!(is_modified && reset_tooltip && reset_tooltip[0] != '\0'));
+            TimedTooltip::TextMD("%s", default_buf);
+        }
 #elif defined(IMGUI_TOOLTIP_EXT_H)
-        TimedTooltip::Text("%s", default_buf);
+        {
+            TimedTooltip::Detail::ScopedDefaultTooltip default_scope(!(is_modified && reset_tooltip && reset_tooltip[0] != '\0'));
+            TimedTooltip::Text("%s", default_buf);
+        }
 #else
         // Strict silent fallback when TimedTooltip is disabled (UX Manifesto Tenet VI)
         (void)reset_hovered;

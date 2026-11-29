@@ -665,9 +665,11 @@ namespace ImGui {
         {
             if (!text || text[0] == '\0') return;
 #if defined(IMGUI_MARKDOWN_EXT_H) && defined(IMGUI_TOOLTIP_EXT_H)
+            TimedTooltip::Detail::ScopedDefaultTooltip default_scope(true);
             (void)is_hovered;
             TimedTooltip::TextMD("%s", text);
 #elif defined(IMGUI_TOOLTIP_EXT_H)
+            TimedTooltip::Detail::ScopedDefaultTooltip default_scope(true);
             (void)is_hovered;
             TimedTooltip::Text("%s", text);
 #else

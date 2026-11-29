@@ -4410,6 +4410,262 @@ int main(int argc, char** argv) {
 
                     ImGui::MarkdownDetail::GetMarkdownTooltipFn() = prevTipFn;
                 }
+
+                // -------------------------------------------------------------
+                // 7r. v1.5.4 TimedTooltip Default-Priority Yield, Same-Frame Guard,
+                //     and CopyButton Explicit Tooltip Parameter
+                // -------------------------------------------------------------
+                {
+                    ImGui::TimedTooltip::ClearActiveTooltip();
+                    ImGui::TimedTooltip::TooltipConfig tt154Cfg = ImGui::TimedTooltip::GetConfig();
+                    tt154Cfg.hover_delay_cycles  = 6;
+                    tt154Cfg.max_display_cycles  = 200;
+                    tt154Cfg.grace_period_cycles = 4;
+                    ImGui::TimedTooltip::SetDefaultTooltipConfig(&tt154Cfg);
+
+                    bool tt154PrevDown = false;
+                    auto setTt154Mouse = [&](ImVec2 pos, bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                        io.AddMousePosEvent(pos.x, pos.y);
+                        if (down != tt154PrevDown) {
+                            io.AddMouseButtonEvent(0, down);
+                            tt154PrevDown = down;
+                        }
+#else
+                        io.MousePos     = pos;
+                        io.MouseDown[0] = down;
+                        tt154PrevDown   = down;
+#endif
+                    };
+
+                    // 1. CopyButton + trailing TimedTooltip::TextMD("Custom caller tip")
+                    {
+                        ImVec2 cbCenter(0.0f, 0.0f);
+                        ImGuiID cbId = 0;
+                        bool trailingShown = false;
+
+                        auto runOverrideFrame = [&](ImVec2 mPos, bool down) {
+                            setTt154Mouse(mPos, down);
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(320.0f, 140.0f), ImGuiCond_Always);
+                            ImGui::Begin("V154CopyOverrideWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            (void)ImGui::CopyButton("##v154_cb_override", "payload");
+                            cbId = ImGui::GetItemID();
+                            {
+                                ImVec2 rMin = ImGui::GetItemRectMin();
+                                ImVec2 rMax = ImGui::GetItemRectMax();
+                                cbCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            trailingShown = ImGui::TimedTooltip::TextMD("Custom caller tip");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        // Frame 1 unhovered warm-up (registers caller_override_frame before hover)
+                        runOverrideFrame(ImVec2(10.0f, 10.0f), false);
+                        IMGEE_TEST_CHECK(cbId != 0);
+
+                        // Hover frames 1..5 -> must tick ONCE per frame and NOT display early
+                        for (int f = 1; f <= 5; ++f) {
+                            runOverrideFrame(cbCenter, false);
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(cbId);
+                            IMGEE_TEST_CHECK(st.hover_cycles == f);
+                            IMGEE_TEST_CHECK(!trailingShown);
+                            IMGEE_TEST_CHECK(!st.is_displayed);
+                        }
+                        // Frame 6 -> must pop on exact dwell frame with ONLY "Custom caller tip"
+                        runOverrideFrame(cbCenter, false);
+                        {
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(cbId);
+                            IMGEE_TEST_CHECK(trailingShown);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.hover_cycles == 6);
+                            IMGEE_TEST_CHECK(st.display_cycles == 1);
+                            IMGEE_TEST_CHECK(st.last_text_hash == ImHashStr("Custom caller tip"));
+                        }
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                    }
+
+                    // 2. CopyButton with tooltip = "" -> zero tooltip even after 60 hovered frames
+                    {
+                        ImVec2 silentCenter(0.0f, 0.0f);
+                        ImGuiID silentId = 0;
+                        auto runSilentFrame = [&](ImVec2 mPos) {
+                            setTt154Mouse(mPos, false);
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(320.0f, 140.0f), ImGuiCond_Always);
+                            ImGui::Begin("V154CopySilentWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            (void)ImGui::CopyButton("##v154_cb_silent", "payload", 1.5f, ImVec2(0, 0), "");
+                            silentId = ImGui::GetItemID();
+                            {
+                                ImVec2 rMin = ImGui::GetItemRectMin();
+                                ImVec2 rMax = ImGui::GetItemRectMax();
+                                silentCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        runSilentFrame(ImVec2(10.0f, 10.0f));
+                        for (int f = 0; f < 60; ++f) {
+                            runSilentFrame(silentCenter);
+                            IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetActiveTooltipID() == 0);
+                        }
+                        const auto& stMap = ImGui::TimedTooltip::GetTooltipStateMap();
+                        IMGEE_TEST_CHECK(stMap.find(silentId) == stMap.end() || !stMap.at(silentId).is_displayed);
+                    }
+
+                    // 3. CopyButton with explicit custom tooltip = "Copy visible log lines"
+                    //    -> custom idle tip, then "**Copied!**..." flash tip after click
+                    {
+                        ImVec2 customCenter(0.0f, 0.0f);
+                        ImGuiID customId = 0;
+                        bool wasCopied = false;
+                        auto runCustomFrame = [&](ImVec2 mPos, bool down) {
+                            setTt154Mouse(mPos, down);
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(320.0f, 140.0f), ImGuiCond_Always);
+                            ImGui::Begin("V154CopyCustomWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            (void)ImGui::CopyButtonEx("##v154_cb_custom", "log line 1\nlog line 2", 1.5f, ImVec2(0, 0), &wasCopied, "Copy visible log lines");
+                            customId = ImGui::GetItemID();
+                            {
+                                ImVec2 rMin = ImGui::GetItemRectMin();
+                                ImVec2 rMax = ImGui::GetItemRectMax();
+                                customCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        runCustomFrame(ImVec2(10.0f, 10.0f), false);
+                        for (int f = 0; f < 6; ++f) {
+                            runCustomFrame(customCenter, false);
+                        }
+                        {
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(customId);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.last_text_hash == ImHashStr("Copy visible log lines"));
+                        }
+
+                        // Click to copy -> triggers is_recently_copied, dismisses active tip, then dwell shows "Copied!" flash tip
+                        runCustomFrame(customCenter, true);
+                        runCustomFrame(customCenter, false);
+                        IMGEE_TEST_CHECK(wasCopied);
+                        for (int f = 0; f < 6; ++f) {
+                            runCustomFrame(customCenter, false);
+                        }
+                        {
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(customId);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.last_text_hash == ImHashStr("**Copied!**\n\nContents copied to clipboard."));
+                        }
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                    }
+
+                    // 4. Two regular TimedTooltip::TextMD calls on same item ID in same frame:
+                    //    -> timers tick ONCE per frame, Begin never opens twice, text hash never thrashes
+                    {
+                        ImVec2 dupCenter(0.0f, 0.0f);
+                        ImGuiID dupId = 0;
+                        bool shownFirst  = false;
+                        bool shownSecond = false;
+                        auto runDupFrame = [&](ImVec2 mPos) {
+                            setTt154Mouse(mPos, false);
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(320.0f, 140.0f), ImGuiCond_Always);
+                            ImGui::Begin("V154DupTooltipWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            (void)ImGui::Button("DupTarget##v154");
+                            dupId = ImGui::GetItemID();
+                            {
+                                ImVec2 rMin = ImGui::GetItemRectMin();
+                                ImVec2 rMax = ImGui::GetItemRectMax();
+                                dupCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            shownFirst  = ImGui::TimedTooltip::TextMD("Primary caller tip");
+                            shownSecond = ImGui::TimedTooltip::TextMD("Accidental duplicate tip");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        runDupFrame(ImVec2(10.0f, 10.0f));
+                        for (int f = 1; f <= 5; ++f) {
+                            runDupFrame(dupCenter);
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(dupId);
+                            IMGEE_TEST_CHECK(st.hover_cycles == f);
+                            IMGEE_TEST_CHECK(!shownFirst);
+                            IMGEE_TEST_CHECK(!shownSecond);
+                        }
+                        runDupFrame(dupCenter);
+                        {
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(dupId);
+                            IMGEE_TEST_CHECK(shownFirst);
+                            IMGEE_TEST_CHECK(!shownSecond);
+                            IMGEE_TEST_CHECK(st.hover_cycles == 6);
+                            IMGEE_TEST_CHECK(st.display_cycles == 1);
+                            IMGEE_TEST_CHECK(st.last_text_hash == ImHashStr("Primary caller tip"));
+                        }
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                    }
+
+                    // 5. Extreme Frame-1 Handoff (hover_delay_cycles == 1, hovered immediately on first frame):
+                    //    -> default opens on frame 1, trailing caller does NOT double-open on frame 1,
+                    //       and frame 2 renders ONLY caller tip!
+                    {
+                        tt154Cfg.hover_delay_cycles = 1;
+                        ImVec2 f1Center(0.0f, 0.0f);
+                        ImGuiID f1Id = 0;
+                        bool f1CallerShown = false;
+                        auto runF1Frame = [&](ImVec2 mPos, bool withCopy) {
+                            setTt154Mouse(mPos, false);
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(320.0f, 140.0f), ImGuiCond_Always);
+                            ImGui::Begin("V154Frame1HandoffWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            if (withCopy) {
+                                (void)ImGui::CopyButton("##v154_f1_cb", "payload");
+                                f1Id = ImGui::GetItemID();
+                                f1CallerShown = ImGui::TimedTooltip::TextMD("Frame1 caller tip");
+                            } else {
+                                // Discover button center without touching ##v154_f1_cb tooltip state
+                                ImVec2 p = ImGui::GetCursorScreenPos();
+                                f1Center = ImVec2(p.x + 20.0f, p.y + 10.0f);
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        runF1Frame(ImVec2(10.0f, 10.0f), false);
+                        // Frame 1: immediately hovered on brand-new CopyButton + trailing TextMD
+                        runF1Frame(f1Center, true);
+                        IMGEE_TEST_CHECK(!f1CallerShown); // Never opens a second Begin() on frame 1!
+                        // Frame 2: built-in default yields immediately; caller renders exclusively
+                        runF1Frame(f1Center, true);
+                        {
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(f1Id);
+                            IMGEE_TEST_CHECK(f1CallerShown);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.last_text_hash == ImHashStr("Frame1 caller tip"));
+                        }
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                    }
+
+                    setTt154Mouse(ImVec2(10.0f, 10.0f), false);
+                    ImGui::TimedTooltip::SetDefaultTooltipConfig(nullptr);
+                }
             }
         }
     }
