@@ -2278,9 +2278,9 @@ int main(int argc, char** argv) {
             "Tab 8: Markdown"
         };
         static const float kDemoTabHeights[8] = {
-            425.0f, // Tab 1: Overview
+            395.0f, // Tab 1: Overview
             435.0f, // Tab 2: Sliders & Knobs
-            420.0f, // Tab 3: Menus & Links
+            455.0f, // Tab 3: Menus & Links (includes labeled standalone CopyButton Version row)
             425.0f, // Tab 4: Tooltips & Badges
             425.0f, // Tab 5: Icons (8 cols x 4 rows at 1140px -- 28 built-in icons)
             470.0f, // Tab 6: Files & Diag (with live file preview pane)

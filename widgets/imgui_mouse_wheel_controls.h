@@ -523,8 +523,8 @@ namespace ImGui {
         inline float WheelStepModifier(const ImGuiIO& io)
         {
             float speed_mult = 1.0f;
-            if (io.KeyShift) speed_mult = 0.25f;                // Shift    = fine adjustment
-            if (io.KeyCtrl || io.KeySuper) speed_mult = 4.0f;   // Ctrl/Cmd = coarse adjustment
+            if (io.KeyShift || io.KeyAlt) speed_mult = 0.25f;   // Shift / Opt = fine adjustment
+            if (io.KeyCtrl || io.KeySuper) speed_mult = 4.0f;   // Ctrl / Cmd  = coarse adjustment
             return speed_mult;
         }
 

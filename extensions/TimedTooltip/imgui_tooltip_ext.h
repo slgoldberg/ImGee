@@ -329,23 +329,33 @@ namespace TimedTooltip {
 
     // Resolves the active font scale using the v2.4 Open-Sky Damped Curve & Two-Channel Override system:
     inline float GetActiveFontScale(const TooltipConfig* config = nullptr) {
-        float base_font_size = ImGui::GetFontSize();
+        float global_font_scale = 1.0f;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+        if (GImGui) {
+            global_font_scale = GImGui->Style.FontScaleMain * GImGui->Style.FontScaleDpi;
+        }
+#else
+        if (ImGui::GetIO().FontGlobalScale > 0.0f) {
+            global_font_scale = ImGui::GetIO().FontGlobalScale;
+        }
+#endif
+        if (global_font_scale <= 0.0f) global_font_scale = 1.0f;
+
+        // Compute pure local window zoom (dividing out global_font_scale and ambient native pixel size)
+        // so SetWindowFontScale(scale) on the tooltip window never double-counts global DPI/UI scaling
+        // or inflates 16px+ base fonts against a hardcoded 14px denominator.
+        float window_scale = 1.0f;
         if (GImGui && GImGui->Font) {
-            ImFont* isolated_base = Detail::ResolveBaseTooltipFont(nullptr);
-            float isolated_native = Detail::GetFontNativePixelSize(isolated_base);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
             float ambient_native = (GImGui->FontSizeBase > 0.0f) ? GImGui->FontSizeBase : Detail::GetFontNativePixelSize(GImGui->Font);
 #else
             float ambient_native = Detail::GetFontNativePixelSize(GImGui->Font);
 #endif
-            if (isolated_native > 0.0f && ambient_native > 0.0f && base_font_size > 0.0f) {
-                base_font_size = isolated_native * (base_font_size / ambient_native);
+            float cur_font_size = ImGui::GetFontSize();
+            if (ambient_native > 0.0f && cur_font_size > 0.0f) {
+                window_scale = cur_font_size / (ambient_native * global_font_scale);
             }
         }
-        // Note: ImGui::GetFontSize() (via UpdateCurrentFontSize) already incorporates
-        // window->FontWindowScale as well as global DPI/font scale, so we do NOT multiply
-        // by FontWindowScale a second time here (which would erroneously produce zoom^2).
-        float window_scale = (base_font_size > 0.0f) ? (base_font_size / 14.0f) : 1.0f;
         if (window_scale <= 0.0f) window_scale = 1.0f;
 
         TooltipFontScaleConfig cfg;

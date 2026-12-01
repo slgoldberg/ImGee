@@ -4975,6 +4975,134 @@ int main(int argc, char** argv) {
                         CompleteHeadlessRenderTextures();
                     }
                 }
+
+                // 7u. v1.5.5 Round-2 Fixes: TimedTooltip::GetActiveFontScale (16px + global scale + 2x damped curve),
+                //     macOS-safe io.KeyAlt fine modifier (SliderWithReset & Knob), and live Demo Glass HUD opacity:
+                {
+                    // 1. TimedTooltip::GetActiveFontScale() with 16px base font:
+                    //    - 1.0x local zoom -> == 1.0f (no /14.0f inflation)
+                    //    - 1.5x global scale -> == 1.0f (no double-counting global_font_scale)
+                    //    - 2.0x local SetWindowFontScale(2.0f) -> == 1.55f (v2.4 damped curve)
+                    {
+                        ImGui::TimedTooltip::TooltipConfig dampedCfg;
+                        dampedCfg.font_scale_policy = ImGui::TimedTooltip::TooltipFontScale_Damped;
+                        dampedCfg.font_scale_multiplier = 1.0f;
+                        dampedCfg.font_scale = 0.0f;
+
+                        // 1a. 16px font at 1.0x local zoom
+                        ImGui::NewFrame();
+                        ImGui::Begin("V155FontScaleWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        ImGui::ImGeeCompat::PushFont(atlasFonts.regular16);
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                        const float s16_1x = ImGui::TimedTooltip::GetActiveFontScale(&dampedCfg);
+                        IMGEE_TEST_CHECK(std::fabs(s16_1x - 1.0f) < 0.001f);
+
+                        // 1b. 16px font at 2.0x local zoom -> 1.0 + (2.0 - 1.0) * 0.55 = 1.55f
+                        ImGui::ImGeeCompat::SetWindowFontScale(2.0f);
+                        const float s16_2x = ImGui::TimedTooltip::GetActiveFontScale(&dampedCfg);
+                        IMGEE_TEST_CHECK(std::fabs(s16_2x - 1.55f) < 0.001f);
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                        ImGui::PopFont();
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+
+                        // 1c. 16px font at 1.5x global scale -> STILL 1.0f (zero double-counting!)
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        const float savedGlobalScale = ImGui::GetStyle().FontScaleMain;
+                        ImGui::GetStyle().FontScaleMain = 1.5f;
+#else
+                        const float savedGlobalScale = io.FontGlobalScale;
+                        io.FontGlobalScale = 1.5f;
+#endif
+                        ImGui::NewFrame();
+                        ImGui::Begin("V155FontScaleGlobalWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        ImGui::ImGeeCompat::PushFont(atlasFonts.regular16);
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                        const float s16_global15 = ImGui::TimedTooltip::GetActiveFontScale(&dampedCfg);
+                        IMGEE_TEST_CHECK(std::fabs(s16_global15 - 1.0f) < 0.001f);
+                        ImGui::PopFont();
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        ImGui::GetStyle().FontScaleMain = savedGlobalScale;
+#else
+                        io.FontGlobalScale = savedGlobalScale;
+#endif
+                    }
+
+                    // 2. macOS-safe io.KeyAlt fine precision modifier (0.25x) for WheelStepModifier & Knob:
+                    {
+                        ImGuiIO modIo;
+                        modIo.KeyShift = false; modIo.KeyAlt = false; modIo.KeyCtrl = false; modIo.KeySuper = false;
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::WheelSliderDetail::WheelStepModifier(modIo) - 1.0f) < 0.001f);
+                        modIo.KeyAlt = true;
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::WheelSliderDetail::WheelStepModifier(modIo) - 0.25f) < 0.001f);
+                        modIo.KeyAlt = false; modIo.KeySuper = true;
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::WheelSliderDetail::WheelStepModifier(modIo) - 4.0f) < 0.001f);
+
+                        // Live Knob wheel tick with KeyAlt held -> 0.25x wheel_step
+                        float altKnobVal = 0.50f;
+                        ImVec2 altKnobDial(0.0f, 0.0f);
+                        auto runAltKnobFrame = [&](ImVec2 mPos, float wheelDelta, bool altHeld, bool measure) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                            io.AddMousePosEvent(mPos.x, mPos.y);
+                            if (wheelDelta != 0.0f) io.AddMouseWheelEvent(0.0f, wheelDelta);
+                            io.AddKeyEvent(ImGuiMod_Alt, altHeld);
+#else
+                            io.MousePos = mPos;
+                            io.MouseWheel = wheelDelta;
+                            io.KeyAlt = altHeld;
+#endif
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(320.0f, 160.0f), ImGuiCond_Always);
+                            ImGui::Begin("V155AltKnobWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImVec2 kp = ImGui::GetCursorScreenPos();
+                            (void)ImGui::Knob("AltDial##v155_alt", &altKnobVal, 0.0f, 1.0f, "%.3f", 18.0f, 0.04f);
+                            if (measure) altKnobDial = ImVec2(kp.x + 18.0f, kp.y + 18.0f);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        runAltKnobFrame(ImVec2(4.0f, 4.0f), 0.0f, false, true);
+                        runAltKnobFrame(altKnobDial, 0.0f, false, false);
+                        runAltKnobFrame(altKnobDial, 1.0f, true, false); // +0.04 * 0.25 = +0.01
+                        IMGEE_TEST_CHECK(std::fabs(altKnobVal - 0.51f) < 0.0015f);
+                        runAltKnobFrame(ImVec2(4.0f, 4.0f), 0.0f, false, false);
+                    }
+
+                    // 3. Live Demo Glass / Transparent HUD backdrop alpha & RestoreHostStyle:
+                    {
+                        const ImGuiStyle savedStyleV155u = ImGui::GetStyle();
+                        ImGui::StyleColorsDark();
+                        const float origAlpha = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w;
+                        ImGuiID glassDemoId = 0;
+                        {
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(900.0f, 640.0f), ImGuiCond_Always);
+                            ImGui::Begin("V155DemoGlassWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            glassDemoId = ImGui::GetID("##v155_glass_demo");
+                            ImGui::ShowImGeeDemoContent("##v155_glass_demo");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+                        auto& gSt = ImGeeDemoDetail::GetOrCreateDemoState(glassDemoId);
+                        gSt.slider_opacity = 0.45f;
+                        gSt.toggle_hud = true;
+                        gSt.ApplyGlassOpacityToStyle();
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w - 0.45f) < 0.001f);
+                        ImGeeDemoDetail::RestoreHostStyle(gSt);
+                        IMGEE_TEST_CHECK(!gSt.toggle_hud);
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w - origAlpha) < 0.001f);
+                        ImGui::GetStyle() = savedStyleV155u;
+                    }
+                }
             }
         }
     }

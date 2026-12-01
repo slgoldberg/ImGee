@@ -255,7 +255,7 @@ ImGui::Knob("Input Trim", &s_InputTrim, 0.0f, 1.0f, "%.2f", 20.0f, 0.01f,
 ![Rotary Knobs & Dimmer Dials: 270-degree Omega arc, two-step OFF detente, and 1-click Reset](../docs/images/fig_rotary_knobs.png)
 
 * **Two-Step `OFF` Detente Safety:** Rotating counter-clockwise stops cleanly at the minimum active floor (`5%`) so users never cut lighting or output power by accident during rapid adjustments. One deliberate extra downward wheel notch (or drag) snaps across the detente into amber `"OFF"`; rotating clockwise from `"OFF"` restores active power immediately.
-* **Precision Modifiers, Double-Click Reset & Label Tooltips:** Hold `Shift` (`0.25x` fine wheel / `0.1x` fine drag) or `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`, `4.0x` coarse wheel / `2.0x` coarse drag), hover the dial for `ResizeEW` cursor feedback, double-click the dial to restore baseline default, or hover/click the knob's label text (`Hand` cursor) to show or toggle any trailing `TimedTooltip` ON/OFF cleanly.
+* **Precision Modifiers, Double-Click Reset & Label Tooltips:** Hold `Shift` or macOS `Opt` (`io.KeyShift || io.KeyAlt`, `0.25x` fine wheel / `0.1x` fine drag) or `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`, `4.0x` coarse wheel / `2.0x` coarse drag), hover the dial for `ResizeEW` cursor feedback, double-click the dial to restore baseline default, or hover/click the knob's label text (`Hand` cursor) to show or toggle any trailing `TimedTooltip` ON/OFF cleanly.
 
 ---
 

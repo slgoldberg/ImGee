@@ -220,7 +220,7 @@ if (ImGui::Begin("ImGee Interactive Gallery")) {
 ImGui::End();
 ```
 
-**Non-Destructive Theme Testing (`Restore Host Style`):** When the showcase first opens in an `ImGuiContext*`, it captures a snapshot of your host application's current `ImGuiStyle` and auto-detects whether it matches one of the 5 built-in presets or a custom `"Host Style"`. You can freely test-drive `Charcoal`, `Rusty`, or `Paper Light` live and click **`Demo -> Restore Host Style`** (or the **Restore Host Style** button on Tab 1) at any time to put your application's original palette and metrics back untouched.
+**Non-Destructive Theme & Glass Opacity Testing (`Restore Host Style`):** When the showcase first opens in an `ImGuiContext*`, it captures a snapshot of your host application's current `ImGuiStyle` and auto-detects whether it matches one of the 5 built-in presets or a custom `"Host Style"`. Hover and spin the mouse wheel directly over the top-bar `Theme:` `MouseWheelCombo` to preview palettes without opening a menu, toggle **Glass** (synced 1:1 with Tab 2's **Transparent HUD** & **HUD Opacity** slider) to adjust live window backdrop transparency, and click **`Demo -> Restore Host Style`** (or the **Restore Host Style** button on Tab 1) at any time to put your application's original palette, alpha, and metrics back untouched.
 
 **Global Dynamic Cursor Switch (`v1.5.5`):** Call `ImGui::SetDynamicCursorsEnabled(bool enabled)` (default `true`) and `ImGui::GetDynamicCursorsEnabled()` at any time to globally enable or suppress ImGee's `Hand`, `ResizeNS`, and `ResizeEW` hover cursor overrides across every widget and extension (useful when users prefer the native OS pointer or notice software-cursor latency under heavy GPU load).
 
@@ -610,7 +610,7 @@ Horizontal sliders take up wide column footprints when laying out audio mixers, 
 #### Features:
 1. **270-Degree "Omega" Arc:** An open deadband at 6 o'clock immediately communicates an interactive dial.
 2. **Tactile Two-Step Detente Switch:** Counter-clockwise rotation dims smoothly down to minimum operating value (e.g., 5%). A deliberate extra mouse-wheel click or drag snaps across the detente gap into the powered-down `"OFF"` state. Rotating clockwise from `"OFF"` snaps instantly back to minimum active power.
-3. **Scroll-Wheel & Drag Modifiers:** Hover and roll the wheel (`Shift` for `0.25x` fine, `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`) for `4.0x` coarse) or drag (`Shift` for `0.1x` fine, `Ctrl` / `Cmd` for `2.0x` coarse).
+3. **Scroll-Wheel & Drag Modifiers:** Hover and roll the wheel (`Shift` or macOS `Opt` (`io.KeyShift || io.KeyAlt`) for `0.25x` fine, `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`) for `4.0x` coarse) or drag (`Shift` / `Opt` for `0.1x` fine, `Ctrl` / `Cmd` for `2.0x` coarse).
 4. **Label Hover & Click-to-Toggle Tooltips (`v1.5.5`):** Hovering a knob's label text switches to `ImGuiMouseCursor_Hand` (while the dial shows `ResizeEW`), and clicking the label cleanly toggles any trailing `TimedTooltip` ON/OFF without dragging or resetting the dial value.
 
 ```cpp
@@ -635,7 +635,7 @@ ImGui::KnobWithReset("Monitor Gain", &s_PanelLight, s_DefaultGain,
 
 Users often hesitate to experiment with calibrated parameters -- whether tuning display gamma, shader curves, audio trim, or simulation physics -- for fear of losing their working baseline.
 
-ImGee solves this with **Inline 1-Click Restore-to-Default Chasers** (with automatic 1-click Undo/Redo A/B comparison) and matching precision mouse-wheel modifiers (`Shift` for `0.25x` fine steps, `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`) for `4.0x` coarse steps across all mouse-wheel sliders and drags):
+ImGee solves this with **Inline 1-Click Restore-to-Default Chasers** (with automatic 1-click Undo/Redo A/B comparison) and matching precision mouse-wheel modifiers (`Shift` or macOS `Opt` (`io.KeyShift || io.KeyAlt`) for `0.25x` fine steps, `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`) for `4.0x` coarse steps across all mouse-wheel sliders and drags):
 
 ```cpp
 static float s_Gamma = 2.2f;

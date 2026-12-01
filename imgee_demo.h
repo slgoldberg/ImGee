@@ -45,6 +45,14 @@
 #include <string>
 #include <vector>
 
+#if defined(__APPLE__)
+    #define IMGEE_DEMO_KEY_FINE   "Opt"
+    #define IMGEE_DEMO_KEY_COARSE "Cmd"
+#else
+    #define IMGEE_DEMO_KEY_FINE   "Shift"
+    #define IMGEE_DEMO_KEY_COARSE "Ctrl"
+#endif
+
 namespace ImGeeDemoDetail {
 
 struct DemoContextKey {
@@ -198,12 +206,15 @@ struct ImGeeDemoState {
     bool       initialized             = false;
     bool       has_host_style_snapshot = false;
     ImGuiStyle host_style_snapshot;
+    int        host_detected_theme     = -1;
+    float      base_window_alpha       = 1.0f;
+    float      base_child_alpha        = 0.0f;
 
     // Shared theme, tab & UX settings
     int   theme_index                  = -1; // -1=Host Style, 0=Charcoal, 1=Rusty, 2=Dark, 3=Classic, 4=Paper Light
     int   active_tab                   = 0;
     int   wheel_select_tab             = -1;
-    bool  wheel_auto_defeat            = true;
+    int   last_autodefeat_hint_frame   = -10000;
     int   tooltip_delay_frames         = 18;
     int   tooltip_max_display_frames   = 504;
     int   default_tooltip_delay_frames = 18;
@@ -213,11 +224,11 @@ struct ImGeeDemoState {
 
     // Tab 2: Sliders & Knobs
     float slider_gamma      = 2.20f;
-    float slider_opacity    = 0.85f;
+    float slider_opacity    = 0.72f;
     int   slider_steps      = 12;
     int   combo_preset      = 0;
     bool  toggle_live       = true;
-    bool  toggle_hud        = false;
+    bool  toggle_hud        = false; // Live Glass / Transparent HUD backdrop toggle (synced with top bar)
     int   segmented_mode    = 1;
     float knob_gain         = 0.72f;
     float knob_trim         = 0.50f;
@@ -262,11 +273,28 @@ struct ImGeeDemoState {
     std::string file_preview_path;
     std::string file_preview_content;
 
+    void ApplyGlassOpacityToStyle() const {
+        ImGuiStyle& style = ImGui::GetStyle();
+        if (toggle_hud) {
+            const float a = (std::max)(0.10f, (std::min)(1.0f, slider_opacity));
+            style.Colors[ImGuiCol_WindowBg].w = a;
+            if (base_child_alpha > 0.0f) {
+                style.Colors[ImGuiCol_ChildBg].w = (std::min)(base_child_alpha, a);
+            }
+        } else {
+            style.Colors[ImGuiCol_WindowBg].w = base_window_alpha;
+            style.Colors[ImGuiCol_ChildBg].w  = base_child_alpha;
+        }
+    }
+
     void ResetDemoValues(bool preserve_host_snapshot) {
         ImGuiStyle saved_host = host_style_snapshot;
-        bool had_host = has_host_style_snapshot;
-        int cur_frame = last_frame_seen;
-        int cur_tab   = active_tab;
+        bool had_host         = has_host_style_snapshot;
+        int  saved_host_theme = host_detected_theme;
+        float saved_win_a     = base_window_alpha;
+        float saved_child_a   = base_child_alpha;
+        int cur_frame         = last_frame_seen;
+        int cur_tab           = active_tab;
 
         *this = ImGeeDemoState{};
         last_frame_seen = cur_frame;
@@ -274,12 +302,16 @@ struct ImGeeDemoState {
         if (preserve_host_snapshot && had_host) {
             host_style_snapshot     = saved_host;
             has_host_style_snapshot = true;
+            host_detected_theme     = saved_host_theme;
+            base_window_alpha       = saved_win_a;
+            base_child_alpha        = saved_child_a;
+        } else {
+            base_window_alpha = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w;
+            base_child_alpha  = ImGui::GetStyle().Colors[ImGuiCol_ChildBg].w;
         }
         theme_index     = DetectHostThemeIndex(ImGui::GetStyle());
         dynamic_cursors = ImGui::GetDynamicCursorsEnabled();
-#if defined(IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED)
-        wheel_auto_defeat = ImGui::GetMouseWheelAutoDefeat();
-#endif
+        ApplyGlassOpacityToStyle();
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP)
         {
             const ImGui::TimedTooltip::TooltipConfig& defTip = ImGui::TimedTooltip::GetCurrentTooltipConfig();
@@ -314,15 +346,15 @@ inline ImGeeDemoState& GetOrCreateDemoState(ImGuiID demo_id) {
     if (!st.has_host_style_snapshot) {
         st.host_style_snapshot     = ImGui::GetStyle();
         st.has_host_style_snapshot = true;
-        st.theme_index             = DetectHostThemeIndex(st.host_style_snapshot);
+        st.host_detected_theme     = DetectHostThemeIndex(st.host_style_snapshot);
+        st.theme_index             = st.host_detected_theme;
+        st.base_window_alpha       = st.host_style_snapshot.Colors[ImGuiCol_WindowBg].w;
+        st.base_child_alpha        = st.host_style_snapshot.Colors[ImGuiCol_ChildBg].w;
 #if defined(IMGUI_DOC_VIEWER_H) && !defined(IMGEE_DISABLE_DOC_VIEWER) && !defined(CONTRIB_DISABLE_DOC_VIEWER)
         st.doc_state.theme_index = (st.theme_index >= 0) ? st.theme_index : 0;
 #endif
     }
     st.dynamic_cursors = ImGui::GetDynamicCursorsEnabled();
-#if defined(IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED)
-    st.wheel_auto_defeat = ImGui::GetMouseWheelAutoDefeat();
-#endif
     return st;
 }
 
@@ -364,12 +396,18 @@ inline void ApplyDemoTheme(ImGeeDemoState& st, int idx) {
         default:
             break;
     }
+    st.base_window_alpha = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w;
+    st.base_child_alpha  = ImGui::GetStyle().Colors[ImGuiCol_ChildBg].w;
+    st.ApplyGlassOpacityToStyle();
 }
 
 inline void RestoreHostStyle(ImGeeDemoState& st) {
     if (st.has_host_style_snapshot) {
-        ImGui::GetStyle() = st.host_style_snapshot;
-        st.theme_index = DetectHostThemeIndex(st.host_style_snapshot);
+        ImGui::GetStyle()    = st.host_style_snapshot;
+        st.theme_index       = DetectHostThemeIndex(st.host_style_snapshot);
+        st.base_window_alpha = st.host_style_snapshot.Colors[ImGuiCol_WindowBg].w;
+        st.base_child_alpha  = st.host_style_snapshot.Colors[ImGuiCol_ChildBg].w;
+        st.toggle_hud        = false;
 #if defined(IMGUI_DOC_VIEWER_H) && !defined(IMGEE_DISABLE_DOC_VIEWER) && !defined(CONTRIB_DISABLE_DOC_VIEWER)
         if (st.theme_index >= 0) {
             st.doc_state.theme_index = st.theme_index;
@@ -388,10 +426,27 @@ inline void RenderDisabledBanner(const char* feature_name, const char* macro_nam
 // Shared Showcase Helpers (100% ImGee Dogfooding + Opt-Out Fallbacks)
 // ----------------------------------------------------------------------------
 
+inline void MaybeNotifyAutoDefeat(ImGeeDemoState& st) {
+#if defined(IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED)
+    if (!ImGui::IsItemHovered()) return;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.MouseWheel == 0.0f && io.MouseWheelH == 0.0f) return;
+    if (!ImGui::Contrib::IsCurrentWindowScrollableY()) return;
+    const int cur_frame = ImGui::GetFrameCount();
+    if (cur_frame - st.last_autodefeat_hint_frame > 180) {
+        st.last_autodefeat_hint_frame = cur_frame;
+        st.last_action_note =
+            "Auto-Defeat active: viewport is scrollable, so wheel gestures scroll the panel instead of nudging controls (enlarge window or drag to adjust).";
+    }
+#else
+    (void)st;
+#endif
+}
+
 inline void DemoTooltip(const ImGeeDemoState& st, const char* fmt, ...) {
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
     if (!fmt || fmt[0] == '\0') return;
-    char buf[1024];
+    char buf[2048];
     va_list args;
     va_start(args, fmt);
     std::vsnprintf(buf, sizeof(buf), fmt, args);
@@ -414,7 +469,7 @@ inline void DemoTooltip(const ImGeeDemoState& st, const char* fmt, ...) {
 inline void DemoTooltipLink(const ImGeeDemoState& st, const char* fmt, ...) {
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
     if (!fmt || fmt[0] == '\0') return;
-    char buf[1024];
+    char buf[2048];
     va_list args;
     va_start(args, fmt);
     std::vsnprintf(buf, sizeof(buf), fmt, args);
@@ -434,16 +489,40 @@ inline void DemoTooltipLink(const ImGeeDemoState& st, const char* fmt, ...) {
 #endif
 }
 
-inline void DemoSectionHeader(const char* title, const char* hint_markup = nullptr) {
+enum DemoTagKind { DemoTag_Badge = 0, DemoTag_Pill = 1, DemoTag_Kbd = 2 };
+
+struct DemoHeaderTag {
+    DemoTagKind kind;
+    const char* text;
+    int         variant; // Matches ImGuiBadgeVariant (0=Default,1=Primary,2=Success,3=Warning,4=Danger)
+    const char* tooltip_md;
+};
+
+inline void DemoSectionHeader(const ImGeeDemoState& st, const char* title, const DemoHeaderTag* tags = nullptr, size_t tag_count = 0) {
 #if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
-    if (hint_markup && hint_markup[0] != '\0') {
-        ImGui::StyledText("<b>%s</b>  %s", title, hint_markup);
-    } else {
-        ImGui::StyledText("<b>%s</b>", title);
+    ImGui::StyledText("<b>%s</b>", title);
+#else
+    ImGui::TextUnformatted(title);
+#endif
+#if defined(IMGUI_BADGES_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_BADGES)
+    for (size_t i = 0; i < tag_count; ++i) {
+        const DemoHeaderTag& t = tags[i];
+        ImGui::SameLine(0.0f, (i == 0) ? 8.0f : 5.0f);
+        if (t.kind == DemoTag_Badge) {
+            ImGui::Badge(t.text, static_cast<ImGui::ImGuiBadgeVariant>(t.variant));
+        } else if (t.kind == DemoTag_Pill) {
+            ImGui::Pill(t.text, static_cast<ImGui::ImGuiBadgeVariant>(t.variant));
+        } else {
+            ImGui::Kbd(t.text);
+        }
+        if (t.tooltip_md && t.tooltip_md[0] != '\0') {
+            DemoTooltip(st, "%s", t.tooltip_md);
+        }
     }
 #else
-    (void)hint_markup;
-    ImGui::TextUnformatted(title);
+    (void)st;
+    (void)tags;
+    (void)tag_count;
 #endif
     ImGui::Separator();
 }
@@ -544,7 +623,11 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
     ImGui::Spacing();
 
     // 1. Live Curated Theme Palette Swatches
-    DemoSectionHeader("Curated Style Palettes", "<pill=info>5 Presets + Host Snapshot</pill>");
+    static const DemoHeaderTag kPalTags[] = {
+        { DemoTag_Pill, "5 Presets + Host Snapshot", 1,
+          "**Non-Destructive Theme Testing**\nImGee captures your host `ImGuiStyle` on open so you can preview all 5 presets and revert cleanly with **Restore Host Style**." }
+    };
+    DemoSectionHeader(st, "Curated Style Palettes", kPalTags, 1);
     static const char* const kThemeLabels[5] = {
         "Charcoal", "Rusty", "ImGui Dark", "ImGui Classic",
 #if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
@@ -570,7 +653,8 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
             ApplyDemoTheme(st, i);
             st.last_action_note = std::string("Applied theme: ") + kThemeLabels[i];
         }
-        DemoTooltip(st, "**%s Theme**\n%s", kThemeLabels[i], kThemeDescs[i]);
+        DemoTooltip(st, "**%s Theme**\n%s\n\n<small>Synced 1:1 with the top-bar Theme picker and Tab 7 `DocumentViewer`.</small>",
+                    kThemeLabels[i], kThemeDescs[i]);
         if (is_cur) {
             ImGui::PopStyleColor();
         }
@@ -584,7 +668,7 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
         if (DemoButton("Restore Host Style")) {
             RestoreHostStyle(st);
         }
-        DemoTooltip(st, "**Restore Host Style**\nReverts ImGui colors and style metrics back to the snapshot captured when this showcase opened.");
+        DemoTooltip(st, "**Restore Host Style**\nReverts ImGui colors, backdrop opacity, and style metrics back to the exact snapshot captured when this showcase opened.");
         if (is_host) {
             ImGui::PopStyleColor();
         }
@@ -622,7 +706,11 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
     }
 
     ImGui::Spacing();
-    DemoSectionHeader("Inline StyledText & Semantic Typography", "<badge=primary>Pure XML Mode</badge>");
+    static const DemoHeaderTag kTypoTags[] = {
+        { DemoTag_Badge, "Pure XML Mode", 1,
+          "**Pure XML-Tag Mode (`StyledText` / `StyledTextWrapped`)**\nParses explicit XML tags (`<b>`, `<i>`, `<mono>`, `<color>`, `<badge>`, `<pill>`, `<kbd>`, `<icon>`) without ever treating underscores or `#` as Markdown syntax." }
+    };
+    DemoSectionHeader(st, "Inline StyledText & Semantic Typography", kTypoTags, 1);
 #if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
     ImGui::StyledTextWrappedUnformatted(
         "Inline <b>bold</b>, <i>italic</i>, <mono>sim/cockpit2/gauges</mono>, "
@@ -633,32 +721,46 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
 #endif
 
     ImGui::Spacing();
-    DemoSectionHeader("UX Tenets Runtime Controls", "<pill=default>Live Across All 8 Tabs</pill>");
-#if defined(IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED)
-    if (DemoToggle("Mouse-Wheel Auto-Defeat inside Scrollable Viewports", &st.wheel_auto_defeat)) {
-        ImGui::SetMouseWheelAutoDefeat(st.wheel_auto_defeat);
-        st.last_action_note = st.wheel_auto_defeat
-            ? "Mouse-Wheel Auto-Defeat enabled (scrollable panels take priority)."
-            : "Mouse-Wheel Auto-Defeat disabled (widgets always capture wheel).";
-    }
-    DemoTooltip(st, "**Mouse-Wheel Auto-Defeat (%s)**\nWhen ON, widgets inside vertically scrollable panels yield wheel gestures to panel scrolling instead of accidentally mutating values.",
-                st.wheel_auto_defeat ? "ON" : "OFF");
-#endif
+    static const DemoHeaderTag kUxTags[] = {
+        { DemoTag_Pill, "Live Across All 8 Tabs", 0,
+          "**Live Showcase Settings**\nControls below take effect immediately across every tab -- cursor affordances globally via `SetDynamicCursorsEnabled(...)`, and dwell timing locally inside the showcase without mutating your host app's tooltip config." }
+    };
+    DemoSectionHeader(st, "UX Tenets Runtime Controls", kUxTags, 1);
     if (DemoToggle("Dynamic OS Cursor Affordances (Hand / ResizeNS / ResizeEW)", &st.dynamic_cursors)) {
         ImGui::SetDynamicCursorsEnabled(st.dynamic_cursors);
         st.last_action_note = st.dynamic_cursors
             ? "Dynamic OS cursor affordances enabled globally."
             : "Dynamic OS cursor affordances disabled globally (OS Arrow only).";
     }
-    DemoTooltip(st, "**Dynamic OS Cursor Affordances (%s)**\nGlobally toggles `ImGui::SetDynamicCursorsEnabled(...)` across all ImGee widgets and extensions. Disable if software-cursor latency appears under heavy GPU load.",
-                st.dynamic_cursors ? "ON" : "OFF");
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**Dynamic OS Cursor Affordances (%s)**\n\n"
+        "Calls `ImGui::SetDynamicCursorsEnabled(%s)` across all ImGee widgets and extensions:\n\n"
+        "| Control Type | Active Cursor |\n"
+        "| :--- | :--- |\n"
+        "| Buttons, links, tabs | `Hand` |\n"
+        "| Sliders & rotary knobs | `ResizeEW` |\n"
+        "| Open pulldowns & wheel combos | `ResizeNS` |\n\n"
+        "<small>Disable if software-cursor latency appears under heavy GPU load.</small>",
+        st.dynamic_cursors ? "ON" : "OFF",
+        st.dynamic_cursors ? "true" : "false");
 
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
     ImGui::SetNextItemWidth(190.0f);
     if (DemoSliderInt("Demo TimedTooltip Dwell Delay (frames)", &st.tooltip_delay_frames, st.default_tooltip_delay_frames, -1, 90)) {
         st.last_action_note = "Updated Demo TimedTooltip dwell delay across all 8 tabs.";
     }
-    DemoTooltip(st, "**Demo TimedTooltip Dwell Delay**\nControls how many frames tooltips wait before appearing across all 8 showcase tabs (without modifying your host app's global config). Set to `-1` for click-only mode.");
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**Demo TimedTooltip Dwell Delay** <pill=primary>SliderWithReset</pill>\n\n"
+        "Sets how many frames stationary tooltips wait before opening across all 8 tabs (host defaults stay untouched).\n\n"
+        "| Gesture | Action |\n"
+        "| :--- | :--- |\n"
+        "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Adjust dwell (`-1` = click-only) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine step (`0.25x`) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
+        "| <kbd>↺</kbd> Reset button | Revert to host default (`%d`) / Undo |",
+        st.default_tooltip_delay_frames);
 #endif
 }
 
@@ -668,38 +770,97 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
 
 inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
     (void)st;
-    DemoSectionHeader("Mouse-Wheel Sliders & 1-Click Reset-with-Undo", "<kbd>Wheel</kbd> <kbd>Shift=Fine</kbd> <kbd>Ctrl=Coarse</kbd>");
+    static const DemoHeaderTag kSliderTags[] = {
+        { DemoTag_Kbd, "Wheel", 0,
+          "**Mouse-Wheel Stepping**\nHover any slider track or combo and roll the wheel to step smoothly without clicking or stealing keyboard focus." },
+        { DemoTag_Kbd, IMGEE_DEMO_KEY_FINE "=Fine", 0,
+          "**Fine Precision Modifier (`" IMGEE_DEMO_KEY_FINE "`+Wheel)**\nHold `" IMGEE_DEMO_KEY_FINE "` while scrolling (`0.25x` step) for delicate sub-unit tuning." },
+        { DemoTag_Kbd, IMGEE_DEMO_KEY_COARSE "=Coarse", 0,
+          "**Coarse Jump Modifier (`" IMGEE_DEMO_KEY_COARSE "`+Wheel)**\nHold `" IMGEE_DEMO_KEY_COARSE "` while scrolling (`4.0x` step) to traverse wide ranges rapidly." }
+    };
+    DemoSectionHeader(st, "Mouse-Wheel Sliders & 1-Click Reset-with-Undo", kSliderTags, 3);
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS)
     ImGui::SetNextItemWidth(220.0f);
     ImGui::SliderWithReset("Display Gamma", &st.slider_gamma, 2.20f, 1.00f, 3.00f, "%.2f");
-    DemoTooltip(st, "**Display Gamma (`SliderWithReset`)**\nRoll the mouse wheel or drag to adjust (`Shift` = fine, `Ctrl` = coarse). Click the adjacent reset icon to revert to `2.20` -- click again to undo.");
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**Display Gamma** <pill=primary>SliderWithReset</pill>\n\n"
+        "Continuous float slider (`1.00..3.00`) with abutting 1-click default/undo reset.\n\n"
+        "| Gesture | Action |\n"
+        "| :--- | :--- |\n"
+        "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Adjust gamma (`0.01` step) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
+        "| <kbd>↺</kbd> Reset button | Revert to `2.20` (click again to undo) |\n\n"
+        "<small>*Auto-Defeat:* automatically yields wheel input to panel scrolling if the window becomes scrollable.</small>");
 
     ImGui::SetNextItemWidth(220.0f);
-    ImGui::PercentSliderWithReset("HUD Opacity", &st.slider_opacity, 0.85f, 0.10f, 1.00f, "%.0f%%");
-    DemoTooltip(st, "**HUD Opacity (`PercentSliderWithReset`)**\nPercentage slider (`10%%..100%%`) with mouse-wheel stepping and 1-click default/undo reset (`85%%`).");
+    if (ImGui::PercentSliderWithReset("HUD Opacity", &st.slider_opacity, 0.72f, 0.10f, 1.00f, "%.0f%%")) {
+        if (st.toggle_hud) {
+            st.ApplyGlassOpacityToStyle();
+            st.last_action_note = "Adjusted live Glass HUD backdrop opacity.";
+        }
+    }
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**HUD Opacity** <pill=primary>PercentSliderWithReset</pill>\n\n"
+        "Percentage slider (`10%%..100%%`) wired directly to this showcase's **Glass / Transparent HUD** backdrop alpha when enabled.\n\n"
+        "| Gesture | Action |\n"
+        "| :--- | :--- |\n"
+        "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Adjust transparency (`1%%` step) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
+        "| <kbd>↺</kbd> Reset button | Revert to `72%%` / Undo |");
 
     ImGui::SetNextItemWidth(220.0f);
     ImGui::SliderWithReset("Grid Divisions", &st.slider_steps, 12, 2, 32);
-    DemoTooltip(st, "**Grid Divisions (Integer `SliderWithReset`)**\nInteger wheel slider clamped at `2..32` with 1-click undo reset back to `12`.");
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**Grid Divisions** <pill=primary>Integer SliderWithReset</pill>\n\n"
+        "Quantitative integer slider clamped cleanly at `2..32` (never wraps past endpoints).\n\n"
+        "| Gesture | Action |\n"
+        "| :--- | :--- |\n"
+        "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Step `±1` division |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Jump `±4` divisions |\n"
+        "| <kbd>↺</kbd> Reset button | Revert to `12` / Undo |");
 
     static const char* const kPresets[] = { "Balanced", "High Contrast", "Night Vision", "Studio Warm" };
     ImGui::SetNextItemWidth(220.0f);
     ImGui::MouseWheelCombo("Preset (Wrap)", &st.combo_preset, kPresets, 4, -1, true);
-    DemoTooltip(st, "**Preset (`MouseWheelCombo`, `wrap=true`)**\nCategorical preset combo: roll the wheel down to advance forward in Natural List Order and wrap circularly from `Studio Warm` back to `Balanced`.");
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**Preset Selector** <pill=primary>MouseWheelCombo</pill>\n\n"
+        "Categorical preset combo with `wrap = true` and Natural List Order.\n\n"
+        "| Gesture | Action |\n"
+        "| :--- | :--- |\n"
+        "| <kbd>Wheel</kbd> Down | Next item (`+1`, wraps at end) |\n"
+        "| <kbd>Wheel</kbd> Up | Previous item (`-1`, wraps at top) |\n"
+        "| Click | Open full popup list |");
 #else
     RenderDisabledBanner("Mouse-Wheel Controls", "IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS");
 #endif
 
     ImGui::Spacing();
-    DemoSectionHeader("Animated Toggle Switches & Segmented Selectors", "<badge=info>Spring Physics</badge>");
+    static const DemoHeaderTag kToggleTags[] = {
+        { DemoTag_Badge, "Spring Physics", 1,
+          "**Animated Toggle Switches (`ToggleButton`)**\nSmooth frame-rate-independent thumb interpolation with built-in per-state `TimedTooltip`s, `Hand` hover cursor, and optional wheel stepping." }
+    };
+    DemoSectionHeader(st, "Animated Toggle Switches & Segmented Selectors", kToggleTags, 1);
 #if defined(IMGUI_TOGGLE_BUTTONS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_TOGGLE_BUTTONS)
     ImGui::ToggleButton("Live Preview", &st.toggle_live,
-                        "**Live Preview: OFF**\nClick or scroll wheel to enable live preview updates.",
-                        "**Live Preview: ON**\nClick or scroll wheel to pause live preview updates.");
+                        "**Live Preview: OFF**\nClick or roll wheel up to enable live preview updates.",
+                        "**Live Preview: ON**\nClick or roll wheel down to pause live preview updates.");
+    MaybeNotifyAutoDefeat(st);
     ImGui::SameLine(0.0f, 18.0f);
-    ImGui::ToggleButton("Transparent HUD", &st.toggle_hud,
-                        "**Transparent HUD: OFF**\nOpaque cockpit panel backdrop.",
-                        "**Transparent HUD: ON**\nTranslucent cockpit HUD backdrop active.");
+    if (ImGui::ToggleButton("Transparent HUD", &st.toggle_hud,
+                            "**Transparent HUD: OFF**\nSolid theme backdrop active. Toggle ON (or click **Glass** in the top bar) to apply the live **HUD Opacity** slider above.",
+                            "**Transparent HUD: ON**\nLive translucent Glass backdrop active! Adjust **HUD Opacity** above to tune alpha, or toggle OFF to restore solid theme opacity.")) {
+        st.ApplyGlassOpacityToStyle();
+        st.last_action_note = st.toggle_hud
+            ? "Transparent HUD (Glass) enabled -- adjust HUD Opacity above."
+            : "Transparent HUD (Glass) disabled -- restored solid theme backdrop.";
+    }
+    MaybeNotifyAutoDefeat(st);
     ImGui::Spacing();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Layout Density:");
@@ -710,24 +871,62 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
     };
     ImGui::ToggleButtons("##layout_density", &st.segmented_mode, "Compact", "Expanded",
                          ImVec2(0.0f, 0.0f), kDensityTips);
+    MaybeNotifyAutoDefeat(st);
 #else
     RenderDisabledBanner("Toggle Buttons", "IMGEE_DISABLE_TOGGLE_BUTTONS");
 #endif
 
     ImGui::Spacing();
-    DemoSectionHeader("270-Degree Rotary Knobs & Two-Step OFF Dimmer", "<kbd>Drag</kbd> <kbd>Wheel</kbd> <kbd>Dbl-Click</kbd>");
+    static const DemoHeaderTag kKnobTags[] = {
+        { DemoTag_Kbd, "Drag", 0,
+          "**Vertical or Horizontal Scrub**\nClick and drag on any knob dial to sweep smoothly (`" IMGEE_DEMO_KEY_FINE "` = `0.1x` fine, `" IMGEE_DEMO_KEY_COARSE "` = `2.0x` coarse)." },
+        { DemoTag_Kbd, "Wheel", 0,
+          "**Mouse-Wheel Dial Control**\nHover the knob dial and roll the wheel (`" IMGEE_DEMO_KEY_FINE "` = `0.25x` fine, `" IMGEE_DEMO_KEY_COARSE "` = `4.0x` coarse)." },
+        { DemoTag_Kbd, "Dbl-Click", 0,
+          "**Double-Click Calibrated Reset**\nDouble-clicking the dial snaps directly to its calibrated default (or toggles between OFF and default on `DimmerKnob`)." }
+    };
+    DemoSectionHeader(st, "270-Degree Rotary Knobs & Two-Step OFF Dimmer", kKnobTags, 3);
 #if defined(IMGUI_KNOBS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_KNOBS)
     ImGui::KnobWithReset("Monitor Gain", &st.knob_gain, 0.72f, 0.0f, 1.0f, "%.0f%%");
-    DemoTooltip(st, "**Monitor Gain (`KnobWithReset`)**\nDrag or roll the wheel on the dial (`Shift` = fine, `Ctrl` = coarse), double-click to reset to `72%%`, or hover/click **Monitor Gain** to toggle this tooltip.");
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**Monitor Gain** <pill=primary>KnobWithReset</pill>\n\n"
+        "270-degree avionics potentiometer paired with a 1-click Undo reset button.\n\n"
+        "| Gesture | Action |\n"
+        "| :--- | :--- |\n"
+        "| <kbd>Drag</kbd> / <kbd>Wheel</kbd> on dial | Adjust gain (`ResizeEW`) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse sweep (`4.0x`) |\n"
+        "| <kbd>Dbl-Click</kbd> dial or <kbd>↺</kbd> | Reset to `72%%` / Undo |\n"
+        "| Click **Monitor Gain** label | Toggle this tooltip ON/OFF |");
 
     ImGui::SameLine(0.0f, 24.0f);
     ImGui::Knob("Input Trim", &st.knob_trim, 0.0f, 1.0f, "%.2f", 22.0f, 0.01f,
                 ImGuiKnobFlags_ShowTicks | ImGuiKnobFlags_ValueBelow);
-    DemoTooltip(st, "**Input Trim (`Knob` Stacked + Ticks)**\nStandalone 270-degree avionics knob with perimeter ticks and value readout below. Hover or click **Input Trim** to toggle this tooltip.");
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**Input Trim** <pill=primary>Knob (Stacked + Ticks)</pill>\n\n"
+        "Compact standalone potentiometer with perimeter graduation ticks and bottom readout.\n\n"
+        "| Gesture | Action |\n"
+        "| :--- | :--- |\n"
+        "| <kbd>Drag</kbd> / <kbd>Wheel</kbd> on dial | Adjust trim (`0.00..1.00`) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
+        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse sweep (`4.0x`) |\n"
+        "| Click **Input Trim** label | Toggle this tooltip ON/OFF |");
 
     ImGui::SameLine(0.0f, 24.0f);
     ImGui::DimmerKnob("Panel Dimmer", &st.dimmer_panel, 0.05f, 1.0f, 0.80f, "%.0f%%");
-    DemoTooltip(st, "**Panel Dimmer (`DimmerKnob` Two-Step OFF Detente)**\nRoll down to stop firmly at minimum active (`5%%`), then give one deliberate extra downward notch to snap across the detente into **OFF**. Hover or click **Panel Dimmer** to toggle this tooltip.");
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**Panel Dimmer** <pill=warning>Two-Step OFF Detente</pill>\n\n"
+        "Protects flight instrumentation from accidental power-off during rapid dimming.\n\n"
+        "| Gesture | Action |\n"
+        "| :--- | :--- |\n"
+        "| <kbd>Wheel</kbd> Down | Stops firmly at `5%%` minimum active |\n"
+        "| Extra <kbd>Wheel</kbd> Down | Snaps across detente into amber **OFF** |\n"
+        "| <kbd>Wheel</kbd> Up from **OFF** | Snaps back to `5%%` active power |\n"
+        "| <kbd>Dbl-Click</kbd> dial | Toggle between `80%%` default and **OFF** |\n"
+        "| Click **Panel Dimmer** label | Toggle this tooltip ON/OFF |");
 #else
     RenderDisabledBanner("Rotary Knobs", "IMGEE_DISABLE_KNOBS");
 #endif
@@ -739,7 +938,13 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
 
 inline void RenderTabMenusPulldownsLinks(ImGeeDemoState& st) {
     (void)st;
-    DemoSectionHeader("SelectPulldown", "<badge=info>Scroll Pass-Through Closed</badge> <badge=primary>Lens UI Open</badge>");
+    static const DemoHeaderTag kPullTags[] = {
+        { DemoTag_Badge, "Scroll Pass-Through Closed", 1,
+          "**UX Manifesto Tenet V: Container Respect**\nWhen closed, hovering this pulldown and rolling the mouse wheel passes cleanly through to the parent scroll container -- never hijacking page scrolling." },
+        { DemoTag_Badge, "Lens UI Open", 1,
+          "**UX Manifesto Tenet III: Lens UI Focus Latching**\nWhen open, rolling the wheel steps in Natural List Order (`down = +1`) and latches tooltips to the active item with `> 6px` deliberate-motion hysteresis." }
+    };
+    DemoSectionHeader(st, "SelectPulldown", kPullTags, 2);
 #if defined(IMGUI_POPUP_MENUS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_POPUP_MENUS)
     static const char* const kCamModes[4] = { "Cockpit Pilot", "External Circle", "Control Tower", "Wing Spot" };
     static const char* const kCamTips[4]  = {
@@ -750,12 +955,22 @@ inline void RenderTabMenusPulldownsLinks(ImGeeDemoState& st) {
     };
     ImGui::SelectPulldownMD("##demo_pulldown", &st.pulldown_cam, kCamModes, 4, kCamTips, 200.0f,
                             ImGuiPopupAnchor_BelowItem, ImGuiPopupAlign_Left, true);
-    DemoTooltip(st, "**Camera Mode (`SelectPulldownMD`)**\nClosed: mouse-wheel scrolls pass through cleanly to parent containers. Open: roll wheel to cycle items with Lens UI tooltip latching (`> 6px` hysteresis).");
+    DemoTooltip(st,
+        "**Camera Mode** <pill=primary>SelectPulldownMD</pill>\n\n"
+        "| State | Wheel / Pointer Behavior |\n"
+        "| :--- | :--- |\n"
+        "| **Closed** | Wheel passes safely through to parent scroll container |\n"
+        "| **Open** | Wheel steps in Natural List Order (`down = +1`, wraps) |\n"
+        "| **Lens UI** | Tooltips latch to active item until mouse moves `> 6px` |");
     ImGui::SameLine(0.0f, 12.0f);
     ImGui::TextDisabled("Active: %s", kCamModes[st.pulldown_cam]);
 
     ImGui::Spacing();
-    DemoSectionHeader("Hover-Latching Menu Strip", "<pill=info>Click Once, Glide Across Siblings</pill>");
+    static const DemoHeaderTag kStripTags[] = {
+        { DemoTag_Pill, "Click Once, Glide Across Siblings", 1,
+          "**Hover-Latching Menu Strip (`BeginMenuStrip` / `BeginStripMenu`)**\nClick any menu trigger once to open, then glide horizontally across sibling triggers to switch popups instantaneously with zero extra clicks." }
+    };
+    DemoSectionHeader(st, "Hover-Latching Menu Strip", kStripTags, 1);
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Anchor:");
     ImGui::SameLine(0.0f, 6.0f);
@@ -809,7 +1024,11 @@ inline void RenderTabMenusPulldownsLinks(ImGeeDemoState& st) {
 #endif
 
     ImGui::Spacing();
-    DemoSectionHeader("Clickable Links & Clipboard Copy Chasers", "<badge=success>Hand Cursor + Click-Toggle</badge>");
+    static const DemoHeaderTag kLinkTags[] = {
+        { DemoTag_Badge, "Hand Cursor + Click-Toggle", 2,
+          "**Zero-Inert-Arrow `*Link` Wrappers**\nDrop-in replacements for ImGui buttons, text, checkboxes, radios, and menu items. Testing the return value in `if (...)` runs your action and dismisses tooltips; calling standalone lets clicking toggle a trailing `TimedTooltip` ON/OFF." }
+    };
+    DemoSectionHeader(st, "Clickable Links & Clipboard Copy Chasers", kLinkTags, 1);
 #if defined(IMGUI_CLICKABLE_LINKS_READY) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_CLICKABLE_LINKS)
     if (ImGui::ButtonLink("Execute Action")) {
         st.last_action_note = "ButtonLink clicked (dismisses any active tooltip).";
@@ -838,10 +1057,20 @@ inline void RenderTabMenusPulldownsLinks(ImGeeDemoState& st) {
     DemoTooltip(st, "**Flight Plan Route (`InputText`)**\nEdit the route string, then click the adjacent `CopyLastItemButton` to copy it straight to your clipboard.");
     ImGui::SameLine();
     ImGui::CopyLastItemButton("##demo_copy_route", 1.5f, ImVec2(0.0f, 0.0f),
-                              "**Copy Route (`CopyLastItemButton`)**\nCopies the active **Route** text field above to your clipboard.");
-    ImGui::SameLine(0.0f, 12.0f);
+                              "**Copy Route (`CopyLastItemButton`)**\nAutomatically reads and copies the active **Route** `InputText` buffer to your clipboard.");
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Version:");
+    ImGui::SameLine(0.0f, 8.0f);
+#if defined(IMGUI_BADGES_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_BADGES)
+    ImGui::Pill("ImGee v" IMGEE_VERSION, ImGui::ImGuiBadgeVariant_Primary);
+    DemoTooltip(st, "**Explicit Copy Target**\nPaired with standalone `CopyButton` on the right to copy any static or computed string without needing an `InputText`.");
+#else
+    ImGui::TextDisabled("ImGee v" IMGEE_VERSION);
+#endif
+    ImGui::SameLine(0.0f, 8.0f);
     ImGui::CopyButton("##demo_copy_ver", "ImGee v" IMGEE_VERSION, 1.5f, ImVec2(0.0f, 0.0f),
-                      "**Copy Version (`CopyButton`)**\nCopies `ImGee v" IMGEE_VERSION "` directly to your clipboard.");
+                      "**Copy Version (`CopyButton`)**\nCopies `ImGee v" IMGEE_VERSION "` directly to your clipboard with 1.5s visual confirmation.");
 #else
     RenderDisabledBanner("Copy Buttons", "IMGEE_DISABLE_COPY_BUTTON");
 #endif
@@ -852,14 +1081,20 @@ inline void RenderTabMenusPulldownsLinks(ImGeeDemoState& st) {
 // ----------------------------------------------------------------------------
 
 inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
-    DemoSectionHeader("Stationary TimedTooltips", "<pill=info>Anti-Distraction Dwell & Timing</pill>");
+    static const DemoHeaderTag kTipTags[] = {
+        { DemoTag_Pill, "Anti-Distraction Dwell & Timing", 1,
+          "**UX Manifesto Tenet VI: Stationary TimedTooltips**\nDeliberate hover dwell prevents flashing while sweeping the mouse across dense panels; auto-dismiss keeps forgotten tooltips from obstructing instruments." }
+    };
+    DemoSectionHeader(st, "Stationary TimedTooltips", kTipTags, 1);
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP)
     ImGui::SetNextItemWidth(160.0f);
     DemoSliderInt("Dwell (-1=Click Only)##tt_dwell", &st.tooltip_delay_frames, st.default_tooltip_delay_frames, -1, 90);
+    MaybeNotifyAutoDefeat(st);
     DemoTooltip(st, "**Tooltip Dwell Delay**\nFrames to hover before a `TimedTooltip` opens (`-1` = click-only). Applies live across all 8 Demo tabs.");
     ImGui::SameLine(0.0f, 14.0f);
     ImGui::SetNextItemWidth(170.0f);
     DemoSliderInt("Max Display (frames)##tt_max", &st.tooltip_max_display_frames, st.default_tooltip_max_frames, 60, 1800);
+    MaybeNotifyAutoDefeat(st);
     DemoTooltip(st, "**Tooltip Max Display Duration**\nAuto-dismiss timer in frames so forgotten tooltips never linger over flight instruments.");
     ImGui::SameLine(0.0f, 12.0f);
     if (DemoButton("Reset Defaults##tt_reset")) {
@@ -876,10 +1111,15 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 
     DemoPassiveButton("Hover for Rich Markdown TimedTooltip");
     DemoTooltip(st,
-        "**Stationary TimedTooltip**\n\n"
+        "**Stationary TimedTooltip** <badge=info>Markdown</badge>\n\n"
         "Waits for a brief dwell (`%d` frames) before appearing, auto-dismisses after `%d` frames, "
-        "anchors cleanly without cursor-chasing jitter, clamps inside viewport bounds, "
-        "and supports <badge=info>Markdown</badge> formatting.",
+        "anchors cleanly without cursor-chasing jitter, and clamps inside viewport bounds.\n\n"
+        "| Behavior | Active Setting |\n"
+        "| :--- | :--- |\n"
+        "| Dwell delay | `%d` frames |\n"
+        "| Auto-dismiss | `%d` frames |\n"
+        "| Markdown engine | Tables, `<badge>`, `<pill>`, `<kbd>`, `:icon:` |",
+        st.tooltip_delay_frames, st.tooltip_max_display_frames,
         st.tooltip_delay_frames, st.tooltip_max_display_frames);
 
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP)
@@ -895,7 +1135,11 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 #endif
 
     ImGui::Spacing();
-    DemoSectionHeader("Status Badges, Pills & Keycaps", "<badge=primary>Theme-Adaptive</badge>");
+    static const DemoHeaderTag kBadgeTags[] = {
+        { DemoTag_Badge, "Theme-Adaptive", 1,
+          "**ITU-R BT.601 Auto-Contrast**\nBadges, pills, and 3D keycaps compute perceived background luminance automatically so foreground labels remain legible across Charcoal, Rusty, and Paper Light." }
+    };
+    DemoSectionHeader(st, "Status Badges, Pills & Keycaps", kBadgeTags, 1);
 #if defined(IMGUI_BADGES_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_BADGES)
     ImGui::Badge("DEFAULT", ImGui::ImGuiBadgeVariant_Default);
     DemoTooltip(st, "**Default Badge**\nNeutral status tag adapting automatically to dark or light themes.");
@@ -944,7 +1188,11 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 #endif
 
     ImGui::Spacing();
-    DemoSectionHeader("Procedural Spinners & Radial Countdown Dials", "<badge=info>Vector Geometry</badge>");
+    static const DemoHeaderTag kSpinTags[] = {
+        { DemoTag_Badge, "Vector Geometry", 1,
+          "**Zero-Texture Procedural Dials**\nRendered directly via `ImDrawList` paths -- crisp at any zoom or DPI with zero sprite sheets or font glyphs." }
+    };
+    DemoSectionHeader(st, "Procedural Spinners & Radial Countdown Dials", kSpinTags, 1);
 #if defined(IMGUI_SPINNERS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_SPINNERS)
     if (st.timer_running) {
         st.timer_elapsed += ImGui::GetIO().DeltaTime;
@@ -985,7 +1233,11 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 // ----------------------------------------------------------------------------
 
 inline void RenderTabVectorIcons(ImGeeDemoState& st) {
-    DemoSectionHeader("Procedural Vector Icon Browser", "<pill=info>28 Built-In Icons -- Click Any Tile to Copy</pill>");
+    static const DemoHeaderTag kIconTags[] = {
+        { DemoTag_Pill, "28 Built-In Icons -- Click Any Tile to Copy", 1,
+          "**Procedural Vector Icons (`imgui_icons.h`)**\n28 crisp antialiased icons rendered straight to `ImDrawList` -- click any tile to copy its `:shortcode:` for Markdown, `StyledText`, or `ImGui::Icon(...)`." }
+    };
+    DemoSectionHeader(st, "Procedural Vector Icon Browser", kIconTags, 1);
 #if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
     static const char* const kAllIcons[] = {
         "undo", "redo", "external-link",
@@ -1005,9 +1257,11 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
     ImGui::SameLine(0.0f, 10.0f);
     ImGui::SetNextItemWidth(135.0f);
     DemoSliderFloat("Size", &st.icon_size, 18.0f, 12.0f, 36.0f, "%.0f px", 1.0f);
+    MaybeNotifyAutoDefeat(st);
     DemoTooltip(st, "**Preview Icon Size**\nScales all procedural vector icons (`12..36 px`) with crisp vector anti-aliasing at any DPI.");
     ImGui::SameLine(0.0f, 12.0f);
     DemoToggle("Custom Tint", &st.icon_use_tint);
+    MaybeNotifyAutoDefeat(st);
     DemoTooltip(st, "**Custom Icon Tint (%s)**\nOverride the active theme's `ImGuiCol_Text` color with a custom RGBA swatch.",
                 st.icon_use_tint ? "ON" : "OFF");
     if (st.icon_use_tint) {
@@ -1089,6 +1343,7 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
             ? "Markdown side-by-side source pane visible."
             : "Markdown source pane hidden (full-width preview).";
     }
+    MaybeNotifyAutoDefeat(st);
     DemoTooltip(st, "**Show Editable Source (%s)**\nToggles the live side-by-side Markdown source editor pane.",
                 st.md_show_source ? "ON" : "OFF");
     ImGui::SameLine(0.0f, 12.0f);
@@ -1151,9 +1406,12 @@ inline void RenderTabDocumentViewer(ImGeeDemoState& st) {
     doc_cfg.onThemeChanged       = [](int newThemeIdx, void* ud) {
         ImGeeDemoState* dst = static_cast<ImGeeDemoState*>(ud);
         if (dst) {
-            dst->theme_index = newThemeIdx;
-            dst->last_action_note = std::string("Synchronized Demo theme from DocumentViewer (") +
-                                    GetThemeDisplayName(newThemeIdx) + ").";
+            dst->theme_index       = newThemeIdx;
+            dst->base_window_alpha = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w;
+            dst->base_child_alpha  = ImGui::GetStyle().Colors[ImGuiCol_ChildBg].w;
+            dst->ApplyGlassOpacityToStyle();
+            dst->last_action_note  = std::string("Synchronized Demo theme from DocumentViewer (") +
+                                     GetThemeDisplayName(newThemeIdx) + ").";
         }
     };
 
@@ -1208,7 +1466,11 @@ inline bool WriteDemoSampleFile(const std::string& path) {
 
 inline void RenderTabFileDialogAndDiagnostics(ImGeeDemoState& st) {
     (void)st;
-    DemoSectionHeader("Non-Blocking File Picker & In-Viewport Dialogs", "<badge=info>Zero OS Modal Freeze</badge>");
+    static const DemoHeaderTag kFileTags[] = {
+        { DemoTag_Badge, "Zero OS Modal Freeze", 1,
+          "**VR-Safe Non-Blocking File Dialogs (`imgui_file_dialog.h`)**\nRenders completely inside ImGui using POSIX/Win32 directory APIs so the host simulation loop never stalls on a native OS modal." }
+    };
+    DemoSectionHeader(st, "Non-Blocking File Picker & In-Viewport Dialogs", kFileTags, 1);
 #if defined(IMGUI_FILE_DIALOG_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_FILE_DIALOG)
     ImGui::TextDisabled("Browse local files (or the virtual /assets/samples sandbox in the browser playground). Picking or saving updates the live preview below.");
     ImGui::SetNextItemWidth(240.0f);
@@ -1268,7 +1530,11 @@ inline void RenderTabFileDialogAndDiagnostics(ImGeeDemoState& st) {
 #endif
 
     ImGui::Spacing();
-    DemoSectionHeader("Build & Subsystem Diagnostics", "<pill=primary>v" IMGEE_VERSION "</pill>");
+    static const DemoHeaderTag kDiagTags[] = {
+        { DemoTag_Pill, "v" IMGEE_VERSION, 1,
+          "**ImGee Build Version**\nCompiled against header version `IMGEE_VERSION = \"" IMGEE_VERSION "\"`." }
+    };
+    DemoSectionHeader(st, "Build & Subsystem Diagnostics", kDiagTags, 1);
     ImGui::BulletText("ImGee Version: %s (%d)", IMGEE_VERSION, IMGEE_VERSION_NUM);
     ImGui::BulletText("ImGui Version: %s (%d)", IMGUI_VERSION, IMGUI_VERSION_NUM);
     const ImGee::HostBackend& hb = ImGee::GetHostBackend();
@@ -1344,7 +1610,7 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
         ImGeeDemoDetail::ApplyDemoTheme(st, target_theme);
     }
 
-    // 1. Top Strip: Live Hover-Latching Menu Strip + Active Theme Status Pill + Version Pill
+    // 1. Top Strip: Hover-Latching Menu Strip (Demo / UX) + Hover-and-Wheel Theme Combo + Live Glass + Version Pill
 #if defined(IMGUI_POPUP_MENUS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_POPUP_MENUS)
     {
         ImGui::MenuStripConfig topStripCfg;
@@ -1353,7 +1619,7 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
         topStripCfg.dynamicCursors = ImGui::GetDynamicCursorsEnabled();
 
         if (ImGui::BeginMenuStrip("##imgee_demo_top_strip", &topStripCfg)) {
-            if (ImGui::BeginStripMenu("Demo", "**Demo Controls**\nReset sample values or restore your host style.")) {
+            if (ImGui::BeginStripMenu("Demo", "**Demo Controls**\nReset sample values or restore your original host style.")) {
                 if (ImGeeDemoDetail::DemoMenuItem("Reset Demo State")) {
                     st.ResetDemoValues(true);
                     st.last_action_note = "Reset all interactive demo values.";
@@ -1362,33 +1628,10 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
                 if (ImGeeDemoDetail::DemoMenuItem("Restore Host Style", nullptr, st.theme_index < 0, st.has_host_style_snapshot)) {
                     ImGeeDemoDetail::RestoreHostStyle(st);
                 }
-                ImGeeDemoDetail::DemoTooltip(st, "**Restore Host Style**\nReverts ImGui colors and style metrics back to your original host style.");
+                ImGeeDemoDetail::DemoTooltip(st, "**Restore Host Style**\nReverts ImGui colors, backdrop opacity, and style metrics back to your original host style.");
                 ImGui::EndStripMenu();
             }
-            if (ImGui::BeginStripMenu("Theme", "**Style Preset**\nApply curated ImGee or stock ImGui themes.")) {
-                static const char* const kMenuThemes[5] = {
-                    "Charcoal (Default)", "Rusty (Bronze)", "ImGui Dark", "ImGui Classic",
-#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
-                    "Paper Light"
-#else
-                    "ImGui Light"
-#endif
-                };
-                for (int ti = 0; ti < 5; ++ti) {
-                    if (ImGeeDemoDetail::DemoMenuItem(kMenuThemes[ti], nullptr, st.theme_index == ti)) {
-                        ImGeeDemoDetail::ApplyDemoTheme(st, ti);
-                        st.last_action_note = std::string("Applied theme: ") + kMenuThemes[ti];
-                    }
-                    ImGeeDemoDetail::DemoTooltip(st, "**Apply %s**\nSwitches the showcase and embedded `DocumentViewer` to %s.", kMenuThemes[ti], kMenuThemes[ti]);
-                }
-                ImGui::Separator();
-                if (ImGeeDemoDetail::DemoMenuItem("Restore Host Style", nullptr, st.theme_index < 0, st.has_host_style_snapshot)) {
-                    ImGeeDemoDetail::RestoreHostStyle(st);
-                }
-                ImGeeDemoDetail::DemoTooltip(st, "**Restore Host Style**\nReverts to the exact `ImGuiStyle` snapshot captured when this Demo opened.");
-                ImGui::EndStripMenu();
-            }
-            if (ImGui::BeginStripMenu("UX Toggles", "**Human-Factors Toggles**\nTest UX Manifesto behaviors live.")) {
+            if (ImGui::BeginStripMenu("UX", "**Human-Factors Controls**\nToggle ImGee's global dynamic OS cursor affordances.")) {
                 if (ImGeeDemoDetail::DemoMenuItemToggle("Dynamic Cursors", &st.dynamic_cursors)) {
                     ImGui::SetDynamicCursorsEnabled(st.dynamic_cursors);
                     st.last_action_note = st.dynamic_cursors
@@ -1397,16 +1640,6 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
                 }
                 ImGeeDemoDetail::DemoTooltip(st, "**Dynamic Cursors (%s)**\nGlobally enables or disables ImGee's `Hand`, `ResizeNS`, and `ResizeEW` hover cursors.",
                                              st.dynamic_cursors ? "ON" : "OFF");
-#if defined(IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED)
-                if (ImGeeDemoDetail::DemoMenuItemToggle("Mouse-Wheel Auto-Defeat", &st.wheel_auto_defeat)) {
-                    ImGui::SetMouseWheelAutoDefeat(st.wheel_auto_defeat);
-                    st.last_action_note = st.wheel_auto_defeat
-                        ? "Mouse-Wheel Auto-Defeat ON."
-                        : "Mouse-Wheel Auto-Defeat OFF.";
-                }
-                ImGeeDemoDetail::DemoTooltip(st, "**Mouse-Wheel Auto-Defeat (%s)**\nWhen ON, wheel gestures inside scrollable panels scroll the panel instead of nudging widgets.",
-                                             st.wheel_auto_defeat ? "ON" : "OFF");
-#endif
                 ImGui::EndStripMenu();
             }
             ImGui::EndMenuStrip();
@@ -1415,25 +1648,75 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
     }
 #endif
 
-    // Active Theme Status Pill + Version Pill (canonical theme picker is the Theme strip menu & Tab 1 swatches)
+    // Single inline Hover-and-Wheel Theme Chooser (1:1 synced with Tab 1 swatches & Tab 7 DocumentViewer)
     {
-        const char* activeThemeName = ImGeeDemoDetail::GetThemeDisplayName(st.theme_index);
-#if defined(IMGUI_BADGES_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_BADGES)
-        ImGui::Pill(activeThemeName, ImGui::ImGuiBadgeVariant_Default);
-        ImGeeDemoDetail::DemoTooltip(st, "**Active Theme: %s**\nUse the **Theme** menu or the **Overview** palette swatches to switch presets or restore your host style.", activeThemeName);
-        ImGui::SameLine(0.0f, 8.0f);
-        ImGui::Pill("v" IMGEE_VERSION, ImGui::ImGuiBadgeVariant_Primary);
-        ImGeeDemoDetail::DemoTooltip(st, "**ImGee v%s** (`IMGEE_VERSION_NUM = %d`)\nHeader-only ergonomic widget & documentation toolkit for ImGui.", IMGEE_VERSION, IMGEE_VERSION_NUM);
-        ImGui::SameLine(0.0f, 8.0f);
+        static const char* const kComboThemes[6] = {
+            "Charcoal", "Rusty", "ImGui Dark", "ImGui Classic",
+#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
+            "Paper Light",
 #else
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("[%s]", activeThemeName);
-        ImGeeDemoDetail::DemoTooltip(st, "**Active Theme: %s**\nUse the **Theme** menu or the **Overview** palette swatches to switch presets.", activeThemeName);
-        ImGui::SameLine(0.0f, 8.0f);
+            "ImGui Light",
 #endif
+            "Host Style"
+        };
+        const bool show_host_entry = (st.has_host_style_snapshot && st.host_detected_theme < 0);
+        const int  combo_count     = show_host_entry ? 6 : 5;
+        int        combo_idx       = (st.theme_index >= 0) ? st.theme_index : (show_host_entry ? 5 : 0);
+
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("ImGui %s", IMGUI_VERSION);
+        ImGui::TextDisabled("Theme:");
+        ImGui::SameLine(0.0f, 5.0f);
+        ImGui::SetNextItemWidth(116.0f);
+        bool theme_changed = false;
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_COMBO)
+        theme_changed = ImGui::MouseWheelCombo("##demo_theme_combo", &combo_idx, kComboThemes, combo_count, -1, true);
+#else
+        theme_changed = ImGui::Combo("##demo_theme_combo", &combo_idx, kComboThemes, combo_count);
+#endif
+        if (theme_changed) {
+            if (combo_idx >= 5) {
+                ImGeeDemoDetail::RestoreHostStyle(st);
+            } else {
+                ImGeeDemoDetail::ApplyDemoTheme(st, combo_idx);
+                st.last_action_note = std::string("Applied theme: ") + kComboThemes[combo_idx];
+            }
+        }
+        ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
+        ImGeeDemoDetail::DemoTooltip(st,
+            "**Theme Picker** <pill=primary>MouseWheelCombo</pill>\n\n"
+            "Hover and spin the mouse wheel to preview palettes without opening a menu (`wrap = true`).\n\n"
+            "| Gesture | Action |\n"
+            "| :--- | :--- |\n"
+            "| <kbd>Wheel</kbd> Down / Up | Cycle palettes in Natural List Order |\n"
+            "| Click | Open full preset list |\n\n"
+            "<small>Synced 1:1 with Tab 1 swatches and Tab 7 `DocumentViewer`.</small>");
     }
+
+    // Live Glass / Background Opacity Toggle (1:1 synced with Tab 2 Transparent HUD & HUD Opacity slider)
+    ImGui::SameLine(0.0f, 12.0f);
+    if (ImGeeDemoDetail::DemoToggle("Glass", &st.toggle_hud)) {
+        st.ApplyGlassOpacityToStyle();
+        st.last_action_note = st.toggle_hud
+            ? "Glass HUD opacity active (tune alpha on Tab 2 -> HUD Opacity)."
+            : "Glass HUD opacity off (restored solid theme backdrop).";
+    }
+    ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
+    ImGeeDemoDetail::DemoTooltip(st,
+        "**Glass Backdrop (%s -- %.0f%%)**\n\n"
+        "Applies live translucent backdrop alpha (`ImGuiCol_WindowBg`) synced 1:1 with Tab 2's **Transparent HUD** toggle and **HUD Opacity** slider.\n\n"
+        "<small>Restored cleanly by **Demo -> Restore Host Style**.</small>",
+        st.toggle_hud ? "ON" : "OFF",
+        (st.toggle_hud ? st.slider_opacity : st.base_window_alpha) * 100.0f);
+
+    // Version Pill & ImGui Version
+    ImGui::SameLine(0.0f, 12.0f);
+#if defined(IMGUI_BADGES_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_BADGES)
+    ImGui::Pill("v" IMGEE_VERSION, ImGui::ImGuiBadgeVariant_Primary);
+    ImGeeDemoDetail::DemoTooltip(st, "**ImGee v%s** (`IMGEE_VERSION_NUM = %d`)\nHeader-only ergonomic widget & documentation toolkit for ImGui.", IMGEE_VERSION, IMGEE_VERSION_NUM);
+    ImGui::SameLine(0.0f, 8.0f);
+#endif
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("ImGui %s", IMGUI_VERSION);
 
     ImGui::Separator();
 
@@ -1463,6 +1746,7 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
                 if (ImGui::IsItemHovered()) {
                     any_tab_hovered = true;
                     ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
                 }
                 ImGeeDemoDetail::DemoTooltip(st, "%s", tooltip_md);
                 if (open) {
@@ -1472,12 +1756,12 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
             };
 
             if (beginDemoTab("Overview", 0,
-                             "**Overview & Themes**\nSwitch curated palettes, inspect live color swatches, preview inline `StyledText`, and toggle global UX tenets.")) {
+                             "**Overview & Themes**\nSwitch curated palettes, inspect live color swatches, preview inline `StyledText`, and toggle global UX controls.")) {
                 ImGeeDemoDetail::RenderTabOverviewAndThemes(st);
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Sliders & Knobs", 1,
-                             "**Sliders, Toggles & Knobs**\nMouse-wheel sliders with 1-click undo reset, wrapping combos, spring toggles, and 270-degree avionics knobs.")) {
+                             "**Sliders, Toggles & Knobs**\nMouse-wheel sliders with 1-click undo reset, wrapping combos, spring toggles, live Glass HUD opacity, and 270-degree avionics knobs.")) {
                 ImGeeDemoDetail::RenderTabSlidersTogglesKnobs(st);
                 ImGui::EndTabItem();
             }
@@ -1487,7 +1771,7 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Tooltips & Badges", 3,
-                             "**Tooltips, Badges & Spinners**\nLive `TimedTooltip` dwell/duration controls, semantic badges, pills, keycaps, spinners, and countdown dials.")) {
+                             "**Tooltips, Badges & Spinners**\nLive `TimedTooltip` dwell/duration controls, semantic badges, pills, keycaps (including vector arrows), spinners, and countdown dials.")) {
                 ImGeeDemoDetail::RenderTabTooltipsBadgesSpinners(st);
                 ImGui::EndTabItem();
             }
