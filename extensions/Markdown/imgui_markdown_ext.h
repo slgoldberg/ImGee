@@ -1115,7 +1115,10 @@ namespace ImGui {
                             const float tf_native = (clamp_ovr > 0.0f) ? clamp_ovr : MarkdownDetail::GetNativeFontPixelSize(tf);
                             if (tf_native > 0.0f) tf_size = tf_native * zoom_ratio;
                         }
-                        ImVec2 inner_sz = tf->CalcTextSizeA(tf_size, FLT_MAX, 0.0f, style.clean_text.c_str(), style.clean_text.c_str() + style.clean_text.size());
+                        const bool is_compact_capsule = (tag_name == "pill" || tag_name == "badge" || tag_name == "tag" ||
+                                                         tag_name == "kbd" || tag_name == "key" || tag_name == "kdb");
+                        const float measure_font_sz = is_compact_capsule ? (tf_size * 0.82f) : tf_size;
+                        ImVec2 inner_sz = tf->CalcTextSizeA(measure_font_sz, FLT_MAX, 0.0f, style.clean_text.c_str(), style.clean_text.c_str() + style.clean_text.size());
                         float icon_w = 0.0f;
                         float gap_x = 0.0f;
                         if (!style.icon_name.empty()) {
@@ -1123,21 +1126,22 @@ namespace ImGui {
                             if (Detail::GetNamedTextureResolver()) {
                                 Detail::GetNamedTextureResolver()(style.icon_name.c_str(), &isz);
                             }
+                            const float base_icon_h = is_compact_capsule ? (font_size * 0.82f * 0.92f) : font_size;
                             if (isz.y > 0.0f) {
                                 float aspect = (isz.x > 0.0f) ? (isz.x / isz.y) : 1.0f;
-                                icon_w = font_size * aspect;
+                                icon_w = base_icon_h * aspect;
                             } else {
-                                icon_w = font_size;
+                                icon_w = base_icon_h;
                             }
-                            if (!style.clean_text.empty()) gap_x = ImMax(4.0f * scale, 3.0f);
+                            if (!style.clean_text.empty()) gap_x = is_compact_capsule ? ImMax(3.5f * scale, 2.5f) : ImMax(4.0f * scale, 3.0f);
                         }
                         float pad_x = 0.0f;
                         if (tag_name == "pill") {
-                            pad_x = !style.clean_text.empty() ? ImMax(7.0f * scale, 6.0f) : ImMax(5.0f * scale, 4.0f);
+                            pad_x = !style.clean_text.empty() ? ImMax(6.0f * scale, 5.0f) : ImMax(4.5f * scale, 3.5f);
                         } else if (tag_name == "badge" || tag_name == "tag") {
-                            pad_x = !style.clean_text.empty() ? ImMax(5.0f * scale, 4.0f) : ImMax(4.0f * scale, 3.0f);
+                            pad_x = !style.clean_text.empty() ? ImMax(4.5f * scale, 3.5f) : ImMax(3.5f * scale, 3.0f);
                         } else if (tag_name == "kbd" || tag_name == "key" || tag_name == "kdb") {
-                            pad_x = ImMax(5.5f * scale, 5.0f);
+                            pad_x = ImMax(4.5f * scale, 4.0f);
                         } else if (tag_name == "btn") {
                             pad_x = ImMax(ImGui::GetStyle().FramePadding.x, 8.0f * scale);
                         } else if (tag_name == "mono" || tag_name == "code" || tag_name == "backdrop" || tag_name == "bg" || tag_name == "highlight") {
@@ -2081,12 +2085,14 @@ namespace ImGui {
                 }
 
                 const float font_size = ImGui::GetFontSize();
+                const float inner_font_sz = font_size * 0.82f;
                 const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
+                ImFont* cur_font = ImGui::GetFont();
                 const bool has_icon = (icon_tex != (ImTextureID)0 || !vec_icon_name.empty());
                 ImVec2 actual_icon_size = icon_size;
                 if (has_icon) {
                     if (actual_icon_size.y <= 0.0f) {
-                        float target_h = !vec_icon_name.empty() ? (font_size * 0.90f) : font_size;
+                        float target_h = !vec_icon_name.empty() ? (inner_font_sz * 0.92f) : inner_font_sz;
                         float aspect = (actual_icon_size.x > 0.0f && actual_icon_size.y > 0.0f) ? (actual_icon_size.x / actual_icon_size.y) : 1.0f;
                         actual_icon_size = ImVec2(target_h * aspect, target_h);
                     } else if (actual_icon_size.x <= 0.0f) {
@@ -2094,9 +2100,11 @@ namespace ImGui {
                     }
                 }
 
-                ImVec2 text_size = !style.clean_text.empty() ? ImGui::CalcTextSize(style.clean_text.c_str()) : ImVec2(0.0f, 0.0f);
-                float pad_x = !style.clean_text.empty() ? ImMax(5.0f * scale, 4.0f) : ImMax(4.0f * scale, 3.0f);
-                float gap_x = (has_icon && !style.clean_text.empty()) ? ImMax(4.0f * scale, 3.0f) : 0.0f;
+                ImVec2 text_size = !style.clean_text.empty()
+                    ? (cur_font ? cur_font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, style.clean_text.c_str()) : ImGui::CalcTextSize(style.clean_text.c_str()))
+                    : ImVec2(0.0f, 0.0f);
+                float pad_x = !style.clean_text.empty() ? ImMax(4.5f * scale, 3.5f) : ImMax(3.5f * scale, 3.0f);
+                float gap_x = (has_icon && !style.clean_text.empty()) ? ImMax(3.5f * scale, 2.5f) : 0.0f;
                 float required_w = (has_icon ? actual_icon_size.x : 0.0f) + gap_x + text_size.x + pad_x * 2.0f;
                 EnsureTagFitsOnLine(required_w);
 
@@ -2184,12 +2192,14 @@ namespace ImGui {
                 }
 
                 const float font_size = ImGui::GetFontSize();
+                const float inner_font_sz = font_size * 0.82f;
                 const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
+                ImFont* cur_font = ImGui::GetFont();
                 const bool has_icon = (icon_tex != (ImTextureID)0 || !vec_icon_name.empty());
                 ImVec2 actual_icon_size = icon_size;
                 if (has_icon) {
                     if (actual_icon_size.y <= 0.0f) {
-                        float target_h = !vec_icon_name.empty() ? (font_size * 0.90f) : font_size;
+                        float target_h = !vec_icon_name.empty() ? (inner_font_sz * 0.92f) : inner_font_sz;
                         float aspect = (actual_icon_size.x > 0.0f && actual_icon_size.y > 0.0f) ? (actual_icon_size.x / actual_icon_size.y) : 1.0f;
                         actual_icon_size = ImVec2(target_h * aspect, target_h);
                     } else if (actual_icon_size.x <= 0.0f) {
@@ -2197,9 +2207,11 @@ namespace ImGui {
                     }
                 }
 
-                ImVec2 text_size = !style.clean_text.empty() ? ImGui::CalcTextSize(style.clean_text.c_str()) : ImVec2(0.0f, 0.0f);
-                float pad_x = !style.clean_text.empty() ? ImMax(7.0f * scale, 6.0f) : ImMax(5.0f * scale, 4.0f);
-                float gap_x = (has_icon && !style.clean_text.empty()) ? ImMax(4.0f * scale, 3.0f) : 0.0f;
+                ImVec2 text_size = !style.clean_text.empty()
+                    ? (cur_font ? cur_font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, style.clean_text.c_str()) : ImGui::CalcTextSize(style.clean_text.c_str()))
+                    : ImVec2(0.0f, 0.0f);
+                float pad_x = !style.clean_text.empty() ? ImMax(6.0f * scale, 5.0f) : ImMax(4.5f * scale, 3.5f);
+                float gap_x = (has_icon && !style.clean_text.empty()) ? ImMax(3.5f * scale, 2.5f) : 0.0f;
                 float required_w = (has_icon ? actual_icon_size.x : 0.0f) + gap_x + text_size.x + pad_x * 2.0f;
                 EnsureTagFitsOnLine(required_w);
 
@@ -2234,12 +2246,16 @@ namespace ImGui {
                 const std::string& kbd_arg = (!style.clean_text.empty()) ? style.clean_text : style.icon_name;
                 const bool kbd_is_icon_only = style.clean_text.empty() && !style.icon_name.empty();
                 float font_size = ImGui::GetFontSize();
+                float inner_font_sz = font_size * 0.82f;
+                ImFont* cur_font = ImGui::GetFont();
                 float rendered_w = kbd_is_icon_only
-                    ? (font_size * 0.90f)
-                    : ImGui::CalcTextSize(kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size(), false).x;
+                    ? (inner_font_sz * 0.92f)
+                    : (cur_font
+                        ? cur_font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size()).x
+                        : ImGui::CalcTextSize(kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size(), false).x);
                 ImVec2 text_size(rendered_w, font_size);
                 float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
-                float pad_x = ImMax(5.5f * scale, 5.0f);
+                float pad_x = ImMax(4.5f * scale, 4.0f);
                 float required_w = text_size.x + pad_x * 2.0f;
                 EnsureTagFitsOnLine(required_w);
 

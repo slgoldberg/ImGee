@@ -5103,6 +5103,98 @@ int main(int argc, char** argv) {
                         ImGui::GetStyle() = savedStyleV155u;
                     }
                 }
+
+                // 7v. v1.5.5 Hermetic TimedTooltip Table Color Isolation & Line-Contained Badge/Pill/Kbd Bounds:
+                {
+                    // 1. Inside a yellow sticky-note TimedTooltip hosted on Charcoal (dark TableHeaderBg),
+                    //    ImGuiCol_TableHeaderBg must have high luminance contrast against ImGuiCol_Text
+                    //    and StackSnapshot must remain perfectly balanced:
+                    {
+                        const ImGuiStyle savedStyleV155v = ImGui::GetStyle();
+                        ImGui::StyleColorsCharcoal();
+                        ImGui::TimedTooltip::TooltipConfig isoCfg; // default light yellow sticky-note
+                        isoCfg.hover_delay_cycles = 1;
+                        isoCfg.grace_period_cycles = 0;
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+
+                        bool isoOpened = false;
+                        float headerLum = 0.0f;
+                        float textLum   = 0.0f;
+                        for (int f = 0; f < 3 && !isoOpened; ++f) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(420.0f, 180.0f), ImGuiCond_Always);
+                            ImGui::Begin("V155TooltipIsoWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            StackSnapshot isoSnap = StackSnapshot::Capture();
+                            const ImGuiID isoId = ImGui::GetID("##v155_iso_tip");
+                            if (ImGui::TimedTooltip::BeginStationaryTooltipProxy(isoId, true, &isoCfg)) {
+                                isoOpened = true;
+                                const ImVec4 txtC = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+                                textLum = txtC.x * 0.299f + txtC.y * 0.587f + txtC.z * 0.114f;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18000)
+                                const ImVec4 hdrC = ImGui::GetStyleColorVec4(ImGuiCol_TableHeaderBg);
+                                headerLum = hdrC.x * 0.299f + hdrC.y * 0.587f + hdrC.z * 0.114f;
+#else
+                                headerLum = 0.85f;
+#endif
+                                ImGui::TextUnformatted("Table header contrast check");
+                                ImGui::TimedTooltip::EndStationaryTooltip(isoId);
+                            }
+                            isoSnap.VerifyBalanced("V155TooltipIsoWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+                        IMGEE_TEST_CHECK(isoOpened);
+                        IMGEE_TEST_CHECK(headerLum > 0.70f);
+                        IMGEE_TEST_CHECK((headerLum - textLum) > 0.55f);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        ImGui::GetStyle() = savedStyleV155v;
+                    }
+
+                    // 2. Compact, line-contained vertical bounds for Badge, Pill, PillNamed, and Kbd:
+                    //    Every outer capsule height must stay <= GetFontSize() + 0.5f:
+                    {
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                        ImGui::Begin("V155CapsuleBoundsWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot capSnap = StackSnapshot::Capture();
+
+                        ImFont* testFonts[2] = { atlasFonts.regular16, atlasFonts.baseline14 };
+                        for (int fi = 0; fi < 2; ++fi) {
+                            ImGui::ImGeeCompat::PushFont(testFonts[fi]);
+                            const float fs = ImGui::GetFontSize();
+
+                            ImGui::Badge("SUCCESS", ImGui::ImGuiBadgeVariant_Success);
+                            IMGEE_TEST_CHECK((ImGui::GetItemRectMax().y - ImGui::GetItemRectMin().y) <= fs + 0.5f);
+
+                            ImGui::SameLine();
+                            ImGui::Pill("v" IMGEE_VERSION, ImGui::ImGuiBadgeVariant_Primary);
+                            IMGEE_TEST_CHECK((ImGui::GetItemRectMax().y - ImGui::GetItemRectMin().y) <= fs + 0.5f);
+
+                            ImGui::SameLine();
+                            ImGui::PillNamed("check", "SYNCED", ImVec4(0.15f, 0.68f, 0.35f, 1.0f));
+                            IMGEE_TEST_CHECK((ImGui::GetItemRectMax().y - ImGui::GetItemRectMin().y) <= fs + 0.5f);
+
+                            ImGui::SameLine();
+                            ImGui::Kbd("Ctrl+F");
+                            IMGEE_TEST_CHECK((ImGui::GetItemRectMax().y - ImGui::GetItemRectMin().y) <= fs + 0.5f);
+
+                            ImGui::SameLine();
+                            ImGui::Kbd("\xE2\x86\x91");
+                            IMGEE_TEST_CHECK((ImGui::GetItemRectMax().y - ImGui::GetItemRectMin().y) <= fs + 0.5f);
+
+                            ImGui::PopFont();
+                        }
+
+                        capSnap.VerifyBalanced("V155CapsuleBoundsWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    }
+                }
             }
         }
     }

@@ -716,8 +716,29 @@ else // only *add* to max timeout if it's not very short per above:
                 (void)open;
                 state.last_rendered_frame = cur_frame;
                 ImGui::ImGeeCompat::SetWindowFontScale(scale);
-                ImGui::PushStyleColor(ImGuiCol_Text, config->text_color); // Pushed AFTER Begin to affect window contents!
-                ImGui::PushStyleColor(ImGuiCol_Separator, config->text_color); // Ensures markdown horizontal lines match the text color!
+                auto lerpCol = [](const ImVec4& bg, const ImVec4& fg, float t) -> ImVec4 {
+                    auto clamp01 = [](float v) { return (v < 0.0f) ? 0.0f : (v > 1.0f ? 1.0f : v); };
+                    return ImVec4(
+                        clamp01(bg.x + (fg.x - bg.x) * t),
+                        clamp01(bg.y + (fg.y - bg.y) * t),
+                        clamp01(bg.z + (fg.z - bg.z) * t),
+                        1.0f);
+                };
+                const ImVec4& tt_bg = config->bg_color;
+                const ImVec4& tt_fg = config->text_color;
+                ImGui::PushStyleColor(ImGuiCol_Text, tt_fg); // Pushed AFTER Begin to affect window contents!
+                ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(tt_fg.x, tt_fg.y, tt_fg.z, tt_fg.w * 0.62f));
+                ImGui::PushStyleColor(ImGuiCol_Separator, tt_fg); // Ensures markdown horizontal lines match the text color!
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18000)
+                ImGui::PushStyleColor(ImGuiCol_TableHeaderBg,     lerpCol(tt_bg, tt_fg, 0.14f));
+                ImGui::PushStyleColor(ImGuiCol_TableRowBg,        ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt,     ImVec4(tt_fg.x, tt_fg.y, tt_fg.z, 0.05f));
+                ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(tt_fg.x, tt_fg.y, tt_fg.z, 0.38f));
+                ImGui::PushStyleColor(ImGuiCol_TableBorderLight,  ImVec4(tt_fg.x, tt_fg.y, tt_fg.z, 0.20f));
+#else
+                (void)lerpCol;
+                (void)tt_bg;
+#endif
                 ImFont* target_font = Detail::ResolveBaseTooltipFont(config);
                 if (target_font) {
                     ImGui::ImGeeCompat::PushFont(target_font);
@@ -768,7 +789,11 @@ else // only *add* to max timeout if it's not very short per above:
             ImGui::PopFont();
             state.font_pushed = false;
         }
-        ImGui::PopStyleColor(2); // Pop Text and Separator
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18000)
+        ImGui::PopStyleColor(8); // Pop Text, TextDisabled, Separator + 5 Table colors
+#else
+        ImGui::PopStyleColor(3); // Pop Text, TextDisabled, Separator
+#endif
         ImGui::End();
         ImGui::PopStyleVar(4);    // Pop WindowPadding, ItemSpacing, FramePadding, IndentSpacing
         ImGui::PopStyleColor(3); // Pop Window, Popup, Border

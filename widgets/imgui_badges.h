@@ -335,15 +335,19 @@ namespace ImGui {
         }
 
         const float font_size = GetFontSize();
+        const float inner_font_sz = font_size * 0.82f;
         const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
+        ImFont* font = GetFont();
         const char* text_end = has_text ? FindRenderedTextEnd(text) : nullptr;
-        const ImVec2 text_size = has_text ? CalcTextSize(text, text_end, true) : ImVec2(0.0f, 0.0f);
+        const ImVec2 text_size = has_text
+            ? (font ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, text, text_end) : CalcTextSize(text, text_end, true))
+            : ImVec2(0.0f, 0.0f);
 
-        // Calculate icon dimensions
+        // Calculate icon dimensions (scaled cleanly to inner_font_sz so capsules stay line-contained)
         ImVec2 actual_icon_size = icon_size;
         if (has_icon) {
             if (actual_icon_size.y <= 0.0f) {
-                float target_h = has_vec_icon ? (font_size * 0.90f) : font_size;
+                float target_h = has_vec_icon ? (inner_font_sz * 0.92f) : inner_font_sz;
                 float aspect = (actual_icon_size.x > 0.0f && actual_icon_size.y > 0.0f) ? (actual_icon_size.x / actual_icon_size.y) : 1.0f;
                 actual_icon_size = ImVec2(target_h * aspect, target_h);
             } else if (actual_icon_size.x <= 0.0f) {
@@ -353,30 +357,32 @@ namespace ImGui {
             actual_icon_size = ImVec2(0.0f, 0.0f);
         }
 
-        // Intrinsic padding: backdrop frames the content symmetrically
+        // Intrinsic padding: compact line-contained capsule fitting cleanly within font_size
         const bool is_pill = (custom_rounding > 4.0f * scale || custom_rounding >= 900.0f);
-        float pad_x = is_pill ? ImMax(7.0f * scale, 6.0f) : ImMax(5.0f * scale, 4.0f);
-        const float pad_y = ImMax(2.0f * scale, 2.0f);
+        float pad_x = is_pill ? ImMax(6.0f * scale, 5.0f) : ImMax(4.5f * scale, 3.5f);
+        const float pad_y = ImMax(1.0f * scale, 1.0f);
         if (has_icon && !has_text) {
             // Unary / icon-only annunciator capsule
-            pad_x = is_pill ? ImMax(5.0f * scale, 4.0f) : ImMax(4.0f * scale, 3.0f);
+            pad_x = is_pill ? ImMax(4.5f * scale, 3.5f) : ImMax(3.5f * scale, 3.0f);
         }
-        const float gap_x = (has_icon && has_text) ? ImMax(4.0f * scale, 3.0f) : 0.0f;
+        const float gap_x = (has_icon && has_text) ? ImMax(3.5f * scale, 2.5f) : 0.0f;
 
         const float content_w = (has_icon ? actual_icon_size.x : 0.0f) + gap_x + (has_text ? text_size.x : 0.0f);
         const float content_h = ImMax(has_icon ? actual_icon_size.y : 0.0f, has_text ? text_size.y : 0.0f);
 
         const float total_w = content_w + pad_x * 2.0f;
-        const float total_h = content_h + pad_y * 2.0f;
+        const float raw_h   = content_h + pad_y * 2.0f;
+        const float total_h = (has_icon && actual_icon_size.y > font_size) ? raw_h : ImMin(font_size, raw_h);
+        const float line_h  = ImMax(font_size, total_h);
 
-        // Continuous baseline alignment:
+        // Continuous baseline alignment: center outer capsule cleanly within [text_y, text_y + font_size]
         const ImVec2 pos = window->DC.CursorPos;
         const float text_y = pos.y + window->DC.CurrLineTextBaseOffset;
+        const float box_y  = text_y + (line_h - total_h) * 0.5f;
 
-        // Expand the pill/badge bounding box symmetrically around the content:
-        const ImRect bb(ImVec2(pos.x, text_y - pad_y), ImVec2(pos.x + total_w, text_y + content_h + pad_y));
+        const ImRect bb(ImVec2(pos.x, box_y), ImVec2(pos.x + total_w, box_y + total_h));
 
-        ItemSize(ImVec2(total_w, content_h), 0.0f);
+        ItemSize(ImVec2(total_w, line_h), 0.0f);
         const ImGuiID id = window->GetID(has_text ? text : (has_vec_icon ? vec_icon_name.c_str() : (has_tex_icon ? (const void*)icon : "##badge")));
         if (!ItemAdd(bb, id)) return;
         Detail::RegisterItemTooltipToggle(true);
@@ -389,7 +395,7 @@ namespace ImGui {
 
         // Render icon
         if (has_icon) {
-            float icon_y = text_y + (content_h - actual_icon_size.y) * 0.5f;
+            float icon_y = box_y + (total_h - actual_icon_size.y) * 0.5f;
             ImVec2 icon_min(pos.x + pad_x, icon_y);
             if (has_tex_icon) {
                 ImVec2 icon_max(icon_min.x + actual_icon_size.x, icon_min.y + actual_icon_size.y);
@@ -405,7 +411,8 @@ namespace ImGui {
         // Render text
         if (has_text) {
             float text_x = pos.x + pad_x + (has_icon ? (actual_icon_size.x + gap_x) : 0.0f);
-            GetWindowDrawList()->AddText(ImVec2(text_x, text_y), GetColorU32(text_col), text, text_end);
+            float draw_text_y = box_y + (total_h - text_size.y) * 0.5f;
+            GetWindowDrawList()->AddText(font, inner_font_sz, ImVec2(text_x, draw_text_y), GetColorU32(text_col), text, text_end);
         }
     }
 
@@ -507,7 +514,9 @@ namespace ImGui {
         if (window->SkipItems) return;
 
         const float font_size = GetFontSize();
+        const float inner_font_sz = font_size * 0.82f;
         const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
+        ImFont* font = GetFont();
 
         bool is_icon = false;
         std::string icon_name;
@@ -522,24 +531,28 @@ namespace ImGui {
 #endif
 
         const char* text_end = FindRenderedTextEnd(key_label);
-        const ImVec2 text_size = is_icon ? ImVec2(font_size * 0.90f, font_size * 0.90f) : CalcTextSize(key_label, text_end, true);
+        const ImVec2 text_size = is_icon
+            ? ImVec2(inner_font_sz * 0.92f, inner_font_sz * 0.92f)
+            : (font ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, key_label, text_end) : CalcTextSize(key_label, text_end, true));
 
-        // Intrinsic keycap padding: matching Badge/Pill inline optical bounds
-        const float pad_x = ImMax(5.5f * scale, 5.0f);
-        const float pad_y = ImMax(2.0f * scale, 2.0f);
-        const float bevel = 1.0f * scale;
+        // Compact, line-contained keycap bounds fitting cleanly within font_size
+        const float pad_x = ImMax(4.5f * scale, 4.0f);
+        const float pad_y = ImMax(1.0f * scale, 1.0f);
+        const float bevel = ImMax(1.0f * scale, 1.0f);
 
         const float total_w = text_size.x + pad_x * 2.0f;
-        const float total_h = text_size.y + pad_y * 2.0f + bevel;
+        const float total_h = ImMin(font_size, text_size.y + pad_y * 2.0f + bevel);
 
-        // Continuous baseline alignment:
+        // Continuous baseline alignment: center keycap cleanly inside [text_y, text_y + font_size]
         const ImVec2 pos = window->DC.CursorPos;
         const float text_y = pos.y + window->DC.CurrLineTextBaseOffset;
-        const ImVec2 text_pos(pos.x + pad_x, text_y);
+        const float box_y  = text_y + (font_size - total_h) * 0.5f;
 
-        const ImRect bb(ImVec2(pos.x, text_y - pad_y), ImVec2(pos.x + total_w, text_y - pad_y + total_h));
+        const ImRect bb(ImVec2(pos.x, box_y), ImVec2(pos.x + total_w, box_y + total_h));
+        const float face_h = ImMax(1.0f, (bb.Max.y - bevel) - bb.Min.y);
+        const ImVec2 text_pos(pos.x + pad_x, bb.Min.y + (face_h - text_size.y) * 0.5f);
 
-        ItemSize(ImVec2(total_w, text_size.y), 0.0f);
+        ItemSize(ImVec2(total_w, font_size), 0.0f);
         const ImGuiID id = window->GetID(key_label);
         if (!ItemAdd(bb, id)) return;
         Detail::RegisterItemTooltipToggle(true);
@@ -560,7 +573,7 @@ namespace ImGui {
             text_col_u32 = GetColorU32(ImVec4(0.92f, 0.94f, 0.96f, 1.0f));
         }
 
-        const float rounding = 3.5f * scale;
+        const float rounding = 3.0f * scale;
         ImDrawList* dl = GetWindowDrawList();
 
         // 3D bottom bevel / shadow for keycap effect
@@ -578,7 +591,7 @@ namespace ImGui {
         } else
 #endif
         {
-            dl->AddText(text_pos, text_col_u32, key_label, text_end);
+            dl->AddText(font, inner_font_sz, text_pos, text_col_u32, key_label, text_end);
         }
     }
 

@@ -385,16 +385,20 @@ namespace ImGui {
             auto calcCapsuleWidth = [](const char* labelText, const std::string& iconNameStr, bool isPill) -> float {
 #if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
                 const float font_size = ImGui::GetFontSize();
+                const float inner_font_sz = font_size * 0.82f;
                 const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
+                ImFont* font = ImGui::GetFont();
                 const bool has_text = (labelText != nullptr && *labelText != '\0');
                 const bool has_icon = !iconNameStr.empty();
-                const float text_w = has_text ? ImGui::CalcTextSize(labelText, nullptr, true).x : 0.0f;
-                const float icon_w = has_icon ? (font_size * 0.90f) : 0.0f;
-                float pad_x = isPill ? (std::max)(7.0f * scale, 6.0f) : (std::max)(5.0f * scale, 4.0f);
+                const float text_w = has_text
+                    ? (font ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, labelText).x : ImGui::CalcTextSize(labelText, nullptr, true).x)
+                    : 0.0f;
+                const float icon_w = has_icon ? (inner_font_sz * 0.92f) : 0.0f;
+                float pad_x = isPill ? (std::max)(6.0f * scale, 5.0f) : (std::max)(4.5f * scale, 3.5f);
                 if (has_icon && !has_text) {
-                    pad_x = isPill ? (std::max)(5.0f * scale, 4.0f) : (std::max)(4.0f * scale, 3.0f);
+                    pad_x = isPill ? (std::max)(4.5f * scale, 3.5f) : (std::max)(3.5f * scale, 3.0f);
                 }
-                const float gap_x = (has_icon && has_text) ? (std::max)(4.0f * scale, 3.0f) : 0.0f;
+                const float gap_x = (has_icon && has_text) ? (std::max)(3.5f * scale, 2.5f) : 0.0f;
                 return icon_w + gap_x + text_w + pad_x * 2.0f;
 #else
                 (void)iconNameStr;
@@ -409,15 +413,17 @@ namespace ImGui {
 #if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
                 if (!keyLabel || !*keyLabel) return 0.0f;
                 const float font_size = ImGui::GetFontSize();
+                const float inner_font_sz = font_size * 0.82f;
                 const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
-                float text_w = ImGui::CalcTextSize(keyLabel, nullptr, true).x;
+                ImFont* font = ImGui::GetFont();
+                float text_w = font ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, keyLabel).x : ImGui::CalcTextSize(keyLabel, nullptr, true).x;
 #if defined(IMGUI_STYLED_TEXT_HAS_ICONS)
                 std::string norm = NormalizeIconName(keyLabel);
                 if (IsVectorIcon(norm.c_str())) {
-                    text_w = font_size * 0.90f;
+                    text_w = inner_font_sz * 0.92f;
                 }
 #endif
-                const float pad_x = (std::max)(5.5f * scale, 5.0f);
+                const float pad_x = (std::max)(4.5f * scale, 4.0f);
                 return text_w + pad_x * 2.0f;
 #else
                 if (!keyLabel || !*keyLabel) return 0.0f;

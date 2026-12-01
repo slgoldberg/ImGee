@@ -45,15 +45,28 @@
 #include <string>
 #include <vector>
 
-#if defined(__APPLE__)
-    #define IMGEE_DEMO_KEY_FINE   "Opt"
-    #define IMGEE_DEMO_KEY_COARSE "Cmd"
-#else
-    #define IMGEE_DEMO_KEY_FINE   "Shift"
-    #define IMGEE_DEMO_KEY_COARSE "Ctrl"
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
 #endif
 
 namespace ImGeeDemoDetail {
+
+inline bool IsApplePlatform() {
+#if defined(__APPLE__)
+    return true;
+#elif defined(__EMSCRIPTEN__)
+    static const bool s_IsMacBrowser = (EM_ASM_INT({
+        var nav = (typeof navigator !== 'undefined') ? ((navigator.platform || '') + ' ' + (navigator.userAgent || '')) : '';
+        return /Mac|iPhone|iPad/i.test(nav) ? 1 : 0;
+    }) != 0);
+    return s_IsMacBrowser;
+#else
+    return false;
+#endif
+}
+
+inline const char* KeyFineName()   { return IsApplePlatform() ? "Opt" : "Shift"; }
+inline const char* KeyCoarseName() { return IsApplePlatform() ? "Cmd" : "Ctrl"; }
 
 struct DemoContextKey {
     ImGuiContext* ctx = nullptr;
@@ -757,10 +770,10 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
         "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Adjust dwell (`-1` = click-only) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine step (`0.25x`) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine step (`0.25x`) |\n"
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
         "| <kbd>↺</kbd> Reset button | Revert to host default (`%d`) / Undo |",
-        st.default_tooltip_delay_frames);
+        KeyFineName(), KeyCoarseName(), st.default_tooltip_delay_frames);
 #endif
 }
 
@@ -770,13 +783,18 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
 
 inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
     (void)st;
-    static const DemoHeaderTag kSliderTags[] = {
+    const bool is_apple = IsApplePlatform();
+    const DemoHeaderTag kSliderTags[] = {
         { DemoTag_Kbd, "Wheel", 0,
           "**Mouse-Wheel Stepping**\nHover any slider track or combo and roll the wheel to step smoothly without clicking or stealing keyboard focus." },
-        { DemoTag_Kbd, IMGEE_DEMO_KEY_FINE "=Fine", 0,
-          "**Fine Precision Modifier (`" IMGEE_DEMO_KEY_FINE "`+Wheel)**\nHold `" IMGEE_DEMO_KEY_FINE "` while scrolling (`0.25x` step) for delicate sub-unit tuning." },
-        { DemoTag_Kbd, IMGEE_DEMO_KEY_COARSE "=Coarse", 0,
-          "**Coarse Jump Modifier (`" IMGEE_DEMO_KEY_COARSE "`+Wheel)**\nHold `" IMGEE_DEMO_KEY_COARSE "` while scrolling (`4.0x` step) to traverse wide ranges rapidly." }
+        { DemoTag_Kbd, is_apple ? "Opt=Fine" : "Shift=Fine", 0,
+          is_apple
+              ? "**Fine Precision Modifier (`Opt`+Wheel)**\nHold `Opt` while scrolling (`0.25x` step) for delicate sub-unit tuning."
+              : "**Fine Precision Modifier (`Shift`+Wheel)**\nHold `Shift` while scrolling (`0.25x` step) for delicate sub-unit tuning." },
+        { DemoTag_Kbd, is_apple ? "Cmd=Coarse" : "Ctrl=Coarse", 0,
+          is_apple
+              ? "**Coarse Jump Modifier (`Cmd`+Wheel)**\nHold `Cmd` while scrolling (`4.0x` step) to traverse wide ranges rapidly."
+              : "**Coarse Jump Modifier (`Ctrl`+Wheel)**\nHold `Ctrl` while scrolling (`4.0x` step) to traverse wide ranges rapidly." }
     };
     DemoSectionHeader(st, "Mouse-Wheel Sliders & 1-Click Reset-with-Undo", kSliderTags, 3);
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS)
@@ -789,10 +807,11 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
         "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Adjust gamma (`0.01` step) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
         "| <kbd>↺</kbd> Reset button | Revert to `2.20` (click again to undo) |\n\n"
-        "<small>*Auto-Defeat:* automatically yields wheel input to panel scrolling if the window becomes scrollable.</small>");
+        "<small>*Auto-Defeat:* automatically yields wheel input to panel scrolling if the window becomes scrollable.</small>",
+        KeyFineName(), KeyCoarseName());
 
     ImGui::SetNextItemWidth(220.0f);
     if (ImGui::PercentSliderWithReset("HUD Opacity", &st.slider_opacity, 0.72f, 0.10f, 1.00f, "%.0f%%")) {
@@ -808,9 +827,10 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
         "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Adjust transparency (`1%%` step) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
-        "| <kbd>↺</kbd> Reset button | Revert to `72%%` / Undo |");
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
+        "| <kbd>↺</kbd> Reset button | Revert to `72%%` / Undo |",
+        KeyFineName(), KeyCoarseName());
 
     ImGui::SetNextItemWidth(220.0f);
     ImGui::SliderWithReset("Grid Divisions", &st.slider_steps, 12, 2, 32);
@@ -821,8 +841,9 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
         "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Step `±1` division |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Jump `±4` divisions |\n"
-        "| <kbd>↺</kbd> Reset button | Revert to `12` / Undo |");
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Jump `±4` divisions |\n"
+        "| <kbd>↺</kbd> Reset button | Revert to `12` / Undo |",
+        KeyCoarseName());
 
     static const char* const kPresets[] = { "Balanced", "High Contrast", "Night Vision", "Studio Warm" };
     ImGui::SetNextItemWidth(220.0f);
@@ -877,11 +898,15 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
 #endif
 
     ImGui::Spacing();
-    static const DemoHeaderTag kKnobTags[] = {
+    const DemoHeaderTag kKnobTags[] = {
         { DemoTag_Kbd, "Drag", 0,
-          "**Vertical or Horizontal Scrub**\nClick and drag on any knob dial to sweep smoothly (`" IMGEE_DEMO_KEY_FINE "` = `0.1x` fine, `" IMGEE_DEMO_KEY_COARSE "` = `2.0x` coarse)." },
+          is_apple
+              ? "**Vertical or Horizontal Scrub**\nClick and drag on any knob dial to sweep smoothly (`Opt` = `0.1x` fine, `Cmd` = `2.0x` coarse)."
+              : "**Vertical or Horizontal Scrub**\nClick and drag on any knob dial to sweep smoothly (`Shift` = `0.1x` fine, `Ctrl` = `2.0x` coarse)." },
         { DemoTag_Kbd, "Wheel", 0,
-          "**Mouse-Wheel Dial Control**\nHover the knob dial and roll the wheel (`" IMGEE_DEMO_KEY_FINE "` = `0.25x` fine, `" IMGEE_DEMO_KEY_COARSE "` = `4.0x` coarse)." },
+          is_apple
+              ? "**Mouse-Wheel Dial Control**\nHover the knob dial and roll the wheel (`Opt` = `0.25x` fine, `Cmd` = `4.0x` coarse)."
+              : "**Mouse-Wheel Dial Control**\nHover the knob dial and roll the wheel (`Shift` = `0.25x` fine, `Ctrl` = `4.0x` coarse)." },
         { DemoTag_Kbd, "Dbl-Click", 0,
           "**Double-Click Calibrated Reset**\nDouble-clicking the dial snaps directly to its calibrated default (or toggles between OFF and default on `DimmerKnob`)." }
     };
@@ -895,10 +920,11 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
         "| <kbd>Drag</kbd> / <kbd>Wheel</kbd> on dial | Adjust gain (`ResizeEW`) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse sweep (`4.0x`) |\n"
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse sweep (`4.0x`) |\n"
         "| <kbd>Dbl-Click</kbd> dial or <kbd>↺</kbd> | Reset to `72%%` / Undo |\n"
-        "| Click **Monitor Gain** label | Toggle this tooltip ON/OFF |");
+        "| Click **Monitor Gain** label | Toggle this tooltip ON/OFF |",
+        KeyFineName(), KeyCoarseName());
 
     ImGui::SameLine(0.0f, 24.0f);
     ImGui::Knob("Input Trim", &st.knob_trim, 0.0f, 1.0f, "%.2f", 22.0f, 0.01f,
@@ -910,9 +936,10 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
         "| <kbd>Drag</kbd> / <kbd>Wheel</kbd> on dial | Adjust trim (`0.00..1.00`) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_FINE "</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
-        "| <kbd>" IMGEE_DEMO_KEY_COARSE "</kbd>+<kbd>Wheel</kbd> | Coarse sweep (`4.0x`) |\n"
-        "| Click **Input Trim** label | Toggle this tooltip ON/OFF |");
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
+        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse sweep (`4.0x`) |\n"
+        "| Click **Input Trim** label | Toggle this tooltip ON/OFF |",
+        KeyFineName(), KeyCoarseName());
 
     ImGui::SameLine(0.0f, 24.0f);
     ImGui::DimmerKnob("Panel Dimmer", &st.dimmer_panel, 0.05f, 1.0f, 0.80f, "%.0f%%");
