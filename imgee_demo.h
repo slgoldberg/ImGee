@@ -931,6 +931,14 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
     ImGui::SameLine();
     ImGui::Kbd("Esc");
     DemoTooltip(st, "**Keycap (`ImGui::Kbd`)**\nDismisses popups or releases search input focus.");
+    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::Kbd("Alt");
+    DemoTooltip(st, "**Keycap (`ImGui::Kbd`)**\nModifier key paired with a procedural vector arrow keycap.");
+    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::TextUnformatted("+");
+    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::Kbd("\xE2\x86\x91");
+    DemoTooltip(st, "**Vector Arrow Keycap (`ImGui::Kbd(\"↑\")`)**\n`Kbd` automatically rescues `↑`, `↓`, `←`, `→` into crisp straight vector arrows (`arrow-up`/`down`/`left`/`right`).");
 #else
     RenderDisabledBanner("Badges, Pills & Kbd", "IMGEE_DISABLE_BADGES");
 #endif
@@ -977,11 +985,12 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 // ----------------------------------------------------------------------------
 
 inline void RenderTabVectorIcons(ImGeeDemoState& st) {
-    DemoSectionHeader("Procedural Vector Icon Browser", "<pill=info>24 Built-In Icons -- Click Any Tile to Copy</pill>");
+    DemoSectionHeader("Procedural Vector Icon Browser", "<pill=info>28 Built-In Icons -- Click Any Tile to Copy</pill>");
 #if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
     static const char* const kAllIcons[] = {
         "undo", "redo", "external-link",
         "caret-up", "caret-down", "caret-left", "caret-right",
+        "arrow-up", "arrow-down", "arrow-left", "arrow-right",
         "check", "cross", "plus", "minus",
         "gear", "info", "lightbulb", "important",
         "warning", "caution", "star",
@@ -992,7 +1001,7 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
 
     ImGui::SetNextItemWidth(165.0f);
     ImGui::InputTextWithHint("##icon_filter", "Filter icons...", st.icon_filter, sizeof(st.icon_filter));
-    DemoTooltip(st, "**Filter Vector Icons**\nType any substring (e.g. `caret`, `plane`, `ouro`) to filter all 24 procedural icons live.");
+    DemoTooltip(st, "**Filter Vector Icons**\nType any substring (e.g. `arrow`, `caret`, `plane`, `ouro`) to filter all 28 procedural icons live.");
     ImGui::SameLine(0.0f, 10.0f);
     ImGui::SetNextItemWidth(135.0f);
     DemoSliderFloat("Size", &st.icon_size, 18.0f, 12.0f, 36.0f, "%.0f px", 1.0f);
@@ -1483,7 +1492,7 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Icons", 4,
-                             "**Procedural Vector Icons**\nSearch, scale, tint, and copy shortcodes for all 24 built-in vector icons.")) {
+                             "**Procedural Vector Icons**\nSearch, scale, tint, and copy shortcodes for all 28 built-in vector icons.")) {
                 ImGeeDemoDetail::RenderTabVectorIcons(st);
                 ImGui::EndTabItem();
             }

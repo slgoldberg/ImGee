@@ -1552,18 +1552,24 @@ int main(int argc, char** argv) {
             { "caret-up",      ImVec4(0.86f, 0.90f, 0.96f, 1.0f) },
             { "caret-down",    ImVec4(0.86f, 0.90f, 0.96f, 1.0f) },
             { "caret-left",    ImVec4(0.86f, 0.90f, 0.96f, 1.0f) },
-            { "caret-right",   ImVec4(0.86f, 0.90f, 0.96f, 1.0f) }
+            { "caret-right",   ImVec4(0.86f, 0.90f, 0.96f, 1.0f) },
+            { "arrow-up",      ImVec4(0.60f, 0.88f, 1.00f, 1.0f) },
+            { "arrow-down",    ImVec4(0.60f, 0.88f, 1.00f, 1.0f) },
+            { "arrow-left",    ImVec4(0.60f, 0.88f, 1.00f, 1.0f) },
+            { "arrow-right",   ImVec4(0.60f, 0.88f, 1.00f, 1.0f) },
+            { "ouroboros",     ImVec4(0.96f, 0.77f, 0.41f, 1.0f) },
+            { "ouroboros-alt", ImVec4(0.96f, 0.77f, 0.41f, 1.0f) }
         };
         const int numIcons = static_cast<int>(sizeof(kIcons) / sizeof(kIcons[0]));
 
         for (int f = 0; f < 2; ++f) {
             io.DeltaTime = 1.0f / 60.0f;
             ImGui::NewFrame();
-            BeginShowcaseCard("##sc7", "Built-In Procedural Vector Icons",
-                              "Zero-font, zero-texture antialiased ImDrawList geometry with zero-bias center alignment", 610.0f);
+            BeginShowcaseCard("##sc7", "Built-In Procedural Vector Icons (28 Built-In)",
+                              "Zero-font, zero-texture antialiased ImDrawList geometry with zero-bias center alignment", 650.0f);
 
-            const int cols = 6;
-            const float tileW = 90.0f;
+            const int cols = 7;
+            const float tileW = 84.0f;
             const float tileH = 54.0f;
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const ImVec2 gridOrigin = ImGui::GetCursorScreenPos();
@@ -2276,7 +2282,7 @@ int main(int argc, char** argv) {
             435.0f, // Tab 2: Sliders & Knobs
             420.0f, // Tab 3: Menus & Links
             425.0f, // Tab 4: Tooltips & Badges
-            385.0f, // Tab 5: Icons (8 cols x 3 rows at 1140px)
+            425.0f, // Tab 5: Icons (8 cols x 4 rows at 1140px -- 28 built-in icons)
             470.0f, // Tab 6: Files & Diag (with live file preview pane)
             500.0f, // Tab 7: DocViewer
             565.0f  // Tab 8: Markdown (shows full preview + fenced code block)

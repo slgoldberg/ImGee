@@ -17,7 +17,8 @@
 //      - Default: Procedural Vector Paths (100% batched into ImDrawList)
 //   2. Extensive Icon Catalog:
 //      - undo / reset (↺), redo / restore (↻)
-//      - external-link (↗), caret_up (▲), caret_down (▼), caret_left (◀), caret_right (▶)
+//      - external-link (↗), caret-up (▲), caret-down (▼), caret-left (◀), caret-right (▶)
+//      - arrow-up (↑), arrow-down (↓), arrow-left (←), arrow-right (→)
 //      - check (✓), cross / times (✗), plus (+), minus (-)
 //      - gear / settings (⚙), info (ℹ), warning (⚠), star (★)
 //      - search (🔍), plane / aircraft (✈), circle (●), square (■)
@@ -342,6 +343,10 @@ namespace ImGui {
         if (s == "\xE2\x9C\x94") return "check";       // ✔ U+2714
         if (s == "\xE2\x9C\x97") return "cross";       // ✗ U+2717
         if (s == "\xE2\x9C\x98") return "cross";       // ✘ U+2718
+        if (s == "\xE2\x86\x90") return "arrow-left";  // ← U+2190
+        if (s == "\xE2\x86\x91") return "arrow-up";    // ↑ U+2191
+        if (s == "\xE2\x86\x92") return "arrow-right"; // → U+2192
+        if (s == "\xE2\x86\x93") return "arrow-down";  // ↓ U+2193
         if (s == "\xE2\x9A\x99") return "gear";        // ⚙ U+2699
         if (s == "\xE2\x84\xB9") return "info";        // ℹ U+2139
         if (s == "\xE2\x9A\xA0") return "warning";     // ⚠ U+26A0
@@ -366,10 +371,14 @@ namespace ImGui {
         if (s == "external" || s == "open-in-new" || s == "link-external" || s == "external-link-alt" || s == "arrow-up-right") return "external-link";
         if (s == "folder-open" || s == "directory") return "folder";
         if (s == "lock-open" || s == "unlocked") return "unlock";
-        if (s == "chevron-up" || s == "arrow-up" || s == "triangle-up" || s == "^") return "caret-up";
-        if (s == "chevron-down" || s == "arrow-down" || s == "triangle-down" || s == "v") return "caret-down";
-        if (s == "chevron-left" || s == "arrow-left" || s == "triangle-left" || s == "<") return "caret-left";
-        if (s == "chevron-right" || s == "arrow-right" || s == "triangle-right" || s == ">") return "caret-right";
+        if (s == "chevron-up" || s == "triangle-up" || s == "^") return "caret-up";
+        if (s == "chevron-down" || s == "triangle-down" || s == "v") return "caret-down";
+        if (s == "chevron-left" || s == "triangle-left" || s == "<") return "caret-left";
+        if (s == "chevron-right" || s == "triangle-right" || s == ">") return "caret-right";
+        if (s == "up-arrow") return "arrow-up";
+        if (s == "down-arrow") return "arrow-down";
+        if (s == "left-arrow") return "arrow-left";
+        if (s == "right-arrow") return "arrow-right";
         if (s == "checkmark" || s == "ok" || s == "yes") return "check";
         if (s == "times" || s == "cancel" || s == "close" || s == "x") return "cross";
         if (s == "add") return "plus";
@@ -396,6 +405,7 @@ namespace ImGui {
         std::string n = NormalizeIconName(name);
         return (n == "undo" || n == "redo" || n == "external-link" ||
                 n == "caret-up" || n == "caret-down" || n == "caret-left" || n == "caret-right" ||
+                n == "arrow-up" || n == "arrow-down" || n == "arrow-left" || n == "arrow-right" ||
                 n == "check" || n == "cross" || n == "plus" || n == "minus" ||
                 n == "gear" || n == "info" || n == "lightbulb" || n == "important" ||
                 n == "warning" || n == "caution" || n == "star" ||
@@ -452,6 +462,36 @@ namespace ImGui {
             ImVec2 b(center.x - r * 0.75f, center.y - r * 0.95f);
             ImVec2 c(center.x - r * 0.75f, center.y + r * 0.95f);
             draw_list->AddTriangleFilled(a, b, c, col);
+            return true;
+        }
+
+        if (id == "arrow-up" || id == "arrow-down" || id == "arrow-left" || id == "arrow-right") {
+            // Crisp straight keyboard-style arrow: straight shaft + open 90-degree V-chevron arrowhead
+            float dx = 0.0f;
+            float dy = 0.0f;
+            if (id == "arrow-up")         dy = -1.0f;
+            else if (id == "arrow-down")  dy =  1.0f;
+            else if (id == "arrow-left")  dx = -1.0f;
+            else                          dx =  1.0f;
+            const float px = -dy;
+            const float py =  dx;
+
+            const float thickness = Detail::IconMax(1.3f, size * 0.105f);
+            const float half_len  = size * 0.34f;
+            const float wing      = size * 0.24f;
+            const float tip_inset = thickness * 0.35f;
+
+            const ImVec2 tip(center.x + dx * half_len, center.y + dy * half_len);
+            const ImVec2 tail(center.x - dx * half_len, center.y - dy * half_len);
+            const ImVec2 shaft_end(tip.x - dx * tip_inset, tip.y - dy * tip_inset);
+            Detail::StrokeIconLine(draw_list, tail, shaft_end, col, thickness);
+
+            const ImVec2 head_pts[3] = {
+                ImVec2(tip.x - dx * wing + px * wing, tip.y - dy * wing + py * wing),
+                tip,
+                ImVec2(tip.x - dx * wing - px * wing, tip.y - dy * wing - py * wing)
+            };
+            Detail::StrokeIconPolyline(draw_list, head_pts, 3, col, thickness, 0);
             return true;
         }
 

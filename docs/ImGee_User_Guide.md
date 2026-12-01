@@ -254,7 +254,7 @@ ImGui::End();
 
 <img src="images/fig_demo_tab5.png" align="right" width="310" alt="Tab 5: Icons"/>
 
-**5. Icons:** Search and resize all 24 built-in procedural vector icons (`DrawVectorIcon`), test custom tinting, try `IconButton` / `ButtonIcon`, and click any tile to copy its Markdown `:icon:` shortcode to the clipboard.
+**5. Icons:** Search and resize all 28 built-in procedural vector icons (`DrawVectorIcon`, including straight keyboard arrows `arrow-up`/`down`/`left`/`right` and filled `caret-*` triangles), test custom tinting, try `IconButton` / `ButtonIcon`, and click any tile to copy its Markdown `:icon:` shortcode to the clipboard.
 
 <br clear="all"/>
 
@@ -567,9 +567,9 @@ Standard Dear ImGui controls are built primarily for developer overlays and debu
 
 <img src="images/fig_vector_icons.png" align="right" width="385" alt="Procedural Vector Icons, IconButton, and ButtonIcon"/>
 
-Standard Dear ImGui plugins often suffer from missing glyphs when attempting to display symbols like reset arrows (`↺`), sort carets (`▲`, `▼`), checkmarks (`✓`), gears (`⚙`), or airplanes (`✈`).
+Standard ImGui plugins often suffer from missing glyphs when attempting to display symbols like reset arrows (`↺`), keyboard arrows (`↑`, `↓`, `←`, `→`), sort carets (`▲`, `▼`), checkmarks (`✓`), gears (`⚙`), or airplanes (`✈`).
 
-ImGee includes a **zero-texture, zero-font procedural vector engine** (`imgui_icons.h`) that submits antialiased geometric primitives (lines, arcs, bezier curves, and triangles) directly to Dear ImGui's active `ImDrawList` whenever a custom texture or icon-font glyph is not registered.
+ImGee includes a **zero-texture, zero-font procedural vector engine** (`imgui_icons.h`) with **28 built-in icons** that submits antialiased geometric primitives (lines, arcs, bezier curves, and triangles) directly to ImGui's active `ImDrawList` whenever a custom texture or icon-font glyph is not registered -- including automatic Unicode rescue in Markdown, `StyledText`, and `ImGui::Kbd("↑")` / `<kbd>↑</kbd>`.
 
 <br clear="all"/>
 

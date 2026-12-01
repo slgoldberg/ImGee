@@ -453,6 +453,18 @@ namespace ImGui {
                 // 3. Normal plain text segment before next tag or escape
                 if (*cur != '<') {
 #if defined(IMGUI_STYLED_TEXT_HAS_ICONS)
+                    if (cur + 2 < text_end &&
+                        (unsigned char)cur[0] == 0xE2 &&
+                        (unsigned char)cur[1] == 0x86 &&
+                        ((unsigned char)cur[2] >= 0x90 && (unsigned char)cur[2] <= 0x93)) {
+                        static const char* const kArrNames[4] = { "arrow-left", "arrow-up", "arrow-right", "arrow-down" };
+                        placeInlineItem(ImGui::GetFontSize() * 0.90f);
+                        ImGui::Icon(kArrNames[(unsigned char)cur[2] - 0x90]);
+                        needSameLine = true;
+                        softWrapped  = false;
+                        cur += 3;
+                        continue;
+                    }
                     if (cur + 3 < text_end &&
                         (unsigned char)cur[0] == 0xF0 &&
                         (unsigned char)cur[1] == 0x9F &&
@@ -469,6 +481,11 @@ namespace ImGui {
                     const char* seg_start = cur;
                     while (cur < text_end && *cur != '<' && *cur != '\n' && *cur != '\\') {
 #if defined(IMGUI_STYLED_TEXT_HAS_ICONS)
+                        if ((unsigned char)*cur == 0xE2 && cur + 2 < text_end &&
+                            (unsigned char)cur[1] == 0x86 &&
+                            ((unsigned char)cur[2] >= 0x90 && (unsigned char)cur[2] <= 0x93)) {
+                            break;
+                        }
                         if ((unsigned char)*cur == 0xF0 && cur + 3 < text_end &&
                             (unsigned char)cur[1] == 0x9F && (unsigned char)cur[2] == 0x90 &&
                             ((unsigned char)cur[3] == 0x89 || (unsigned char)cur[3] == 0xB2)) {

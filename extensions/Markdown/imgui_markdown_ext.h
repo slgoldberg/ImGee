@@ -755,6 +755,10 @@ namespace ImGui {
                 const char* icon_name = nullptr;
                 if (c1 == 0x86 && c2 == 0xBA) icon_name = "undo";
                 else if (c1 == 0x86 && c2 == 0xBB) icon_name = "redo";
+                else if (c1 == 0x86 && c2 == 0x90) icon_name = "arrow-left";
+                else if (c1 == 0x86 && c2 == 0x91) icon_name = "arrow-up";
+                else if (c1 == 0x86 && c2 == 0x92) icon_name = "arrow-right";
+                else if (c1 == 0x86 && c2 == 0x93) icon_name = "arrow-down";
                 else if (c1 == 0x96 && c2 == 0xB2) icon_name = "caret-up";
                 else if (c1 == 0x96 && (c2 == 0xBC || c2 == 0xBE)) icon_name = "caret-down";
                 else if (c1 == 0x97 && c2 == 0x80) icon_name = "caret-left";
@@ -1082,7 +1086,10 @@ namespace ImGui {
                         std::string inner(text + tag_close + 1, close_pos - (tag_close + 1));
                         std::string params = (name_end < tag_close) ? std::string(text + name_end, tag_close - name_end) : "";
                         bool is_literal_code_tag = (tag_name == "mono" || tag_name == "code");
-                        MarkdownTagStyle style = ParseMarkdownTagStyle(inner, params, false, !is_literal_code_tag);
+                        bool is_capsule_measure = (tag_name == "pill" || tag_name == "badge" || tag_name == "tag" ||
+                                                   tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" ||
+                                                   tag_name == "btn");
+                        MarkdownTagStyle style = ParseMarkdownTagStyle(inner, params, is_capsule_measure, !is_literal_code_tag);
                         if (is_literal_code_tag) style.is_mono = true;
                         ImFont* tf = cur_font ? cur_font : base_font;
                         if (style.is_mono) {
@@ -2220,12 +2227,16 @@ namespace ImGui {
             // Built-in Tag 3c: <kbd>, <key>
             // Delegates directly to ImGui::Kbd standalone C++ widget
             auto kbdHandler = [](const std::string& inner_text, const std::string& param) {
-                auto style = ParseMarkdownTagStyle(inner_text, param);
+                auto style = ParseMarkdownTagStyle(inner_text, param, true);
                 const MarkdownConfig* config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
                 PushMarkdownTagFont(config, style);
 
-                float rendered_w = ImGui::CalcTextSize(style.clean_text.c_str(), style.clean_text.c_str() + style.clean_text.size(), false).x;
+                const std::string& kbd_arg = (!style.clean_text.empty()) ? style.clean_text : style.icon_name;
+                const bool kbd_is_icon_only = style.clean_text.empty() && !style.icon_name.empty();
                 float font_size = ImGui::GetFontSize();
+                float rendered_w = kbd_is_icon_only
+                    ? (font_size * 0.90f)
+                    : ImGui::CalcTextSize(kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size(), false).x;
                 ImVec2 text_size(rendered_w, font_size);
                 float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
                 float pad_x = ImMax(5.5f * scale, 5.0f);
@@ -2233,13 +2244,13 @@ namespace ImGui {
                 EnsureTagFitsOnLine(required_w);
 
 #if defined(CONTRIB_HAS_BADGES)
-                ImGui::Kbd(style.clean_text.c_str());
+                ImGui::Kbd(kbd_arg.c_str());
 #else
-                ImGui::Text("[%s]", style.clean_text.c_str());
+                ImGui::Text("[%s]", kbd_arg.c_str());
 #endif
-                if (!style.clean_text.empty()) {
+                if (!kbd_arg.empty()) {
                     MarkdownDetail::HighlightSearchMatchesInCapsule(
-                        style.clean_text.c_str(), style.clean_text.size(),
+                        kbd_arg.c_str(), kbd_arg.size(),
                         ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
                 }
 

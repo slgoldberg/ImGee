@@ -187,7 +187,7 @@ FEATURE_CATALOG = [
         "title": "Zero-Font Procedural Vector Icon Engine",
         "category": "Widgets",
         "demoTab": 5,
-        "summary": "Draws 24 antialiased procedural vector icons directly to ImDrawList with zero icon fonts or textures, paired with turnkey IconButton and ButtonIcon pushbuttons.",
+        "summary": "Draws 28 antialiased procedural vector icons (including straight keyboard arrows arrow-up/down/left/right) directly to ImDrawList with zero icon fonts or textures, paired with turnkey IconButton and ButtonIcon pushbuttons.",
         "apis": ["DrawVectorIcon", "IconButton", "ButtonIcon", "RenderIcon"],
         "figures": [
             {"label": "Procedural Vector Icons", "short": "Icons", "file": "fig_vector_icons.png"},

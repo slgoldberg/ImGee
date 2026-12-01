@@ -4894,6 +4894,87 @@ int main(int argc, char** argv) {
                         ImGui::GetStyle() = savedStyleBeforeV155;
                     }
                 }
+
+                // 7t. v1.5.5 Straight Keyboard-Style Vector Arrows (arrow-up/down/left/right) & Unicode Rescue:
+                {
+                    // Normalization, aliases, and distinct caret-* preservation:
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("arrow-up") == "arrow-up");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("arrow-down") == "arrow-down");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("arrow-left") == "arrow-left");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("arrow-right") == "arrow-right");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("up-arrow") == "arrow-up");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("down-arrow") == "arrow-down");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("left-arrow") == "arrow-left");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("right-arrow") == "arrow-right");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("\xE2\x86\x91") == "arrow-up");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("\xE2\x86\x93") == "arrow-down");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("\xE2\x86\x90") == "arrow-left");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("\xE2\x86\x92") == "arrow-right");
+                    // Caret filled triangles remain distinct:
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("caret-up") == "caret-up");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("chevron-up") == "caret-up");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("triangle-up") == "caret-up");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("\xE2\x96\xB2") == "caret-up");
+
+                    IMGEE_TEST_CHECK(ImGui::IsVectorIcon("arrow-up"));
+                    IMGEE_TEST_CHECK(ImGui::IsVectorIcon("arrow-down"));
+                    IMGEE_TEST_CHECK(ImGui::IsVectorIcon("arrow-left"));
+                    IMGEE_TEST_CHECK(ImGui::IsVectorIcon("arrow-right"));
+                    IMGEE_TEST_CHECK(ImGui::IsVectorIcon("up-arrow"));
+                    IMGEE_TEST_CHECK(ImGui::IsVectorIcon("\xE2\x86\x91"));
+
+                    // Markdown PreprocessMarkdownIconsAndShortcodes: raw Unicode, backtick rescue, shortcodes
+                    {
+                        const std::string rawMd = "Alt+\xE2\x86\x91 `\xE2\x86\x93` :arrow-left: \xE2\x86\x92";
+                        std::string rescuedMd;
+                        IMGEE_TEST_CHECK(ImGui::PreprocessMarkdownIconsAndShortcodes(rawMd.c_str(), rawMd.size(), rescuedMd));
+                        IMGEE_TEST_CHECK(rescuedMd.find("<icon arrow-up />") != std::string::npos);
+                        IMGEE_TEST_CHECK(rescuedMd.find("<icon arrow-down />") != std::string::npos);
+                        IMGEE_TEST_CHECK(rescuedMd.find("<icon arrow-left />") != std::string::npos);
+                        IMGEE_TEST_CHECK(rescuedMd.find("<icon arrow-right />") != std::string::npos);
+                    }
+
+                    // Live rendering: DrawVectorIcon, ImGui::Kbd("↑"), Markdown <kbd>Alt</kbd>+<kbd>↑</kbd>, and StyledText:
+                    {
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                        ImGui::Begin("V155ArrowIconsWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot v155ArrSnap = StackSnapshot::Capture();
+                        ImDrawList* v155ArrDl = ImGui::GetWindowDrawList();
+
+                        const char* const arrNames[4] = { "arrow-up", "arrow-down", "arrow-left", "arrow-right" };
+                        for (int ai = 0; ai < 4; ++ai) {
+                            const int vBefore = v155ArrDl->VtxBuffer.Size;
+                            IMGEE_TEST_CHECK(ImGui::DrawVectorIcon(v155ArrDl, ImVec2(40.0f + ai * 24.0f, 50.0f), 18.0f, IM_COL32_WHITE, arrNames[ai]));
+                            IMGEE_TEST_CHECK(v155ArrDl->VtxBuffer.Size > vBefore);
+                        }
+
+                        // ImGui::Kbd("↑") emits vector arrow geometry inside the keycap
+                        const int vKbdPlainBefore = v155ArrDl->VtxBuffer.Size;
+                        ImGui::Kbd("X");
+                        const int vKbdPlainDelta = v155ArrDl->VtxBuffer.Size - vKbdPlainBefore;
+                        ImGui::SameLine();
+                        const int vKbdArrBefore = v155ArrDl->VtxBuffer.Size;
+                        ImGui::Kbd("\xE2\x86\x91");
+                        const int vKbdArrDelta = v155ArrDl->VtxBuffer.Size - vKbdArrBefore;
+                        IMGEE_TEST_CHECK(vKbdArrDelta > vKbdPlainDelta); // Vector shaft + V-chevron adds >1 quad vs single glyph
+
+                        // Markdown & StyledText arrow rescue
+                        const int vMdArrBefore = v155ArrDl->VtxBuffer.Size;
+                        ImGui::MD::Text("<kbd>Alt</kbd>+<kbd>\xE2\x86\x91</kbd> Alt+\xE2\x86\x93 :arrow-right:");
+                        IMGEE_TEST_CHECK(v155ArrDl->VtxBuffer.Size > vMdArrBefore);
+
+                        const int vStArrBefore = v155ArrDl->VtxBuffer.Size;
+                        ImGui::StyledText("Step \xE2\x86\x90 \xE2\x86\x91 \xE2\x86\x92 \xE2\x86\x93 <kbd>\xE2\x86\x91</kbd>");
+                        IMGEE_TEST_CHECK(v155ArrDl->VtxBuffer.Size > vStArrBefore);
+
+                        v155ArrSnap.VerifyBalanced("V155ArrowIconsWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    }
+                }
             }
         }
     }

@@ -339,10 +339,10 @@ if (ImGui::OpenFileDialog("Load Workspace Preset", &s_BrowserOpen, &s_ChosenPath
 
 <img src="../docs/images/fig_vector_icons.png" align="right" width="390" alt="Procedural Vector Icons, IconButton, and ButtonIcon"/>
 
-A zero-texture, zero-font procedural vector engine that submits crisp antialiased geometry directly to `ImDrawList` -- eliminating missing-glyph `?` boxes when host font atlases only bake ASCII/Latin-1 (`0x20..0xFF`).
+A zero-texture, zero-font procedural vector engine that submits crisp antialiased geometry directly to `ImDrawList` -- providing 28 built-in icons (including straight keyboard-style `arrow-up`/`down`/`left`/`right` arrows alongside filled `caret-*` triangles) and eliminating missing-glyph `?` boxes when host font atlases only bake ASCII/Latin-1 (`0x20..0xFF`).
 
-* **Forgiving Name & Unicode Rescue:** Accepts `"undo"`, `":gear:"`, `"ICON_FA_UNDO"`, or raw UTF-8 symbols (`↺`, `↻`, `▲`, `▼`, `✓`, `⚙`, `✈`), scaling automatically with `ImGui::GetFontSize()` and baseline alignment.
-* **Markdown & `StyledText` Integration:** Works seamlessly in `<icon gear />` tags, `:plane:` shortcodes, raw Unicode text rescue, and `ButtonMD`.
+* **Forgiving Name & Unicode Rescue:** Accepts `"undo"`, `":gear:"`, `"arrow-up"`, `"up-arrow"`, `"ICON_FA_UNDO"`, or raw UTF-8 symbols (`↺`, `↻`, `↑`, `↓`, `←`, `→`, `▲`, `▼`, `✓`, `⚙`, `✈`), scaling automatically with `ImGui::GetFontSize()` and baseline alignment.
+* **Markdown, `StyledText` & `Kbd` Integration:** Works seamlessly in `<icon arrow-up />` tags, `:plane:` shortcodes, raw Unicode text rescue (`Alt+↑`), `ImGui::Kbd("↑")` / `<kbd>↑</kbd>`, and `ButtonMD`.
 
 <br clear="all"/>
 
