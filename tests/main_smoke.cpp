@@ -5425,6 +5425,49 @@ int main(int argc, char** argv) {
 
                     ImGui::GetStyle() = savedStyleV155x;
                 }
+
+                // 7y. v1.5.5 Exhaustive Theme Invariance Across Starting Themes (0 .. ImGuiCol_COUNT - 1):
+                //     Regression guard for Peter Buckner's Light -> Charcoal color-leakage report.
+                {
+                    using ThemeFn = void (*)(ImGuiStyle*);
+                    const ThemeFn kThemes[3] = {
+                        &ImGui::StyleColorsCharcoal,
+                        &ImGui::StyleColorsRusty,
+                        &ImGui::StyleColorsPaperLight
+                    };
+                    for (int t = 0; t < 3; ++t) {
+                        ImGuiStyle fromLight;
+                        ImGuiStyle fromDark;
+                        ImGuiStyle fromClassic;
+                        ImGui::StyleColorsLight(&fromLight);
+                        ImGui::StyleColorsDark(&fromDark);
+                        ImGui::StyleColorsClassic(&fromClassic);
+
+                        kThemes[t](&fromLight);
+                        kThemes[t](&fromDark);
+                        kThemes[t](&fromClassic);
+
+                        for (int c = 0; c < ImGuiCol_COUNT; ++c) {
+                            IMGEE_TEST_CHECK(std::memcmp(&fromLight.Colors[c], &fromDark.Colors[c], sizeof(ImVec4)) == 0);
+                            IMGEE_TEST_CHECK(std::memcmp(&fromLight.Colors[c], &fromClassic.Colors[c], sizeof(ImVec4)) == 0);
+                        }
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        // Verify InputTextCursor matches theme text (never leaks dark caret onto dark theme)
+                        IMGEE_TEST_CHECK(std::memcmp(&fromLight.Colors[ImGuiCol_InputTextCursor],
+                                                     &fromLight.Colors[ImGuiCol_Text], sizeof(ImVec4)) == 0);
+#endif
+                        if (t == 0 || t == 1) {
+                            // Dark themes: crisp high-luminance text & cursor
+                            const ImVec4& txt = fromLight.Colors[ImGuiCol_Text];
+                            IMGEE_TEST_CHECK((0.299f * txt.x + 0.587f * txt.y + 0.114f * txt.z) > 0.85f);
+                        } else {
+                            // Paper Light: crisp dark ink text & cursor
+                            const ImVec4& txt = fromLight.Colors[ImGuiCol_Text];
+                            IMGEE_TEST_CHECK((0.299f * txt.x + 0.587f * txt.y + 0.114f * txt.z) < 0.25f);
+                        }
+                    }
+                }
             }
         }
     }

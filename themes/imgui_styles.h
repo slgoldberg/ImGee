@@ -38,6 +38,7 @@ namespace ImGui {
 inline void StyleColorsCharcoal(ImGuiStyle* dst = nullptr)
 {
     ImGuiStyle* style = dst ? dst : &ImGui::GetStyle();
+    ImGui::StyleColorsDark(style);
     ImVec4* colors = style->Colors;
 
     // Base background colors - balanced, high-contrast studio slate
@@ -94,8 +95,10 @@ inline void StyleColorsCharcoal(ImGuiStyle* dst = nullptr)
     colors[ImGuiCol_TabHovered]            = ImVec4(0.38f, 0.43f, 0.52f, 0.90f);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19090)
     colors[ImGuiCol_TabSelected]           = ImVec4(0.30f, 0.33f, 0.39f, 1.00f);
+    colors[ImGuiCol_TabSelectedOverline]   = colors[ImGuiCol_HeaderActive];
     colors[ImGuiCol_TabDimmed]             = ImVec4(0.14f, 0.15f, 0.18f, 0.90f);
     colors[ImGuiCol_TabDimmedSelected]     = ImVec4(0.22f, 0.24f, 0.28f, 1.00f);
+    colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0.38f, 0.42f, 0.48f, 0.00f);
 #else
     colors[ImGuiCol_TabActive]             = ImVec4(0.30f, 0.33f, 0.39f, 1.00f);
     colors[ImGuiCol_TabUnfocused]          = ImVec4(0.14f, 0.15f, 0.18f, 0.90f);
@@ -131,6 +134,23 @@ inline void StyleColorsCharcoal(ImGuiStyle* dst = nullptr)
     // High-contrast, legible sky blue for hyperlinks
     colors[ImGuiCol_TextLink]              = ImVec4(0.45f, 0.75f, 1.00f, 1.00f);
 #endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+    colors[ImGuiCol_InputTextCursor]       = colors[ImGuiCol_Text];
+    colors[ImGuiCol_TreeLines]             = colors[ImGuiCol_Border];
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19240)
+    colors[ImGuiCol_UnsavedMarker]         = colors[ImGuiCol_Text];
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19250)
+    colors[ImGuiCol_DragDropTargetBg]      = ImVec4(0.46f, 0.52f, 0.62f, 0.00f);
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+    colors[ImGuiCol_CheckboxSelectedBg]    = ImVec4(0.27f, 0.30f, 0.35f, 0.88f);
+#endif
+#if defined(IMGUI_HAS_DOCK)
+    colors[ImGuiCol_DockingPreview]        = ImVec4(0.46f, 0.52f, 0.62f, 0.70f);
+    colors[ImGuiCol_DockingEmptyBg]        = ImVec4(0.14f, 0.15f, 0.18f, 1.00f);
+#endif
 }
 
 /**
@@ -141,6 +161,7 @@ inline void StyleColorsCharcoal(ImGuiStyle* dst = nullptr)
 inline void StyleColorsRusty(ImGuiStyle* dst = nullptr)
 {
     ImGuiStyle* style = dst ? dst : &ImGui::GetStyle();
+    ImGui::StyleColorsDark(style);
     ImVec4* colors = style->Colors;
 
     colors[ImGuiCol_Text]                  = ImVec4(0.98f, 0.96f, 0.93f, 1.00f);
@@ -188,13 +209,21 @@ inline void StyleColorsRusty(ImGuiStyle* dst = nullptr)
     colors[ImGuiCol_TabHovered]            = ImVec4(0.50f, 0.33f, 0.24f, 0.90f);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19090)
     colors[ImGuiCol_TabSelected]           = ImVec4(0.38f, 0.25f, 0.19f, 1.00f);
+    colors[ImGuiCol_TabSelectedOverline]   = colors[ImGuiCol_HeaderActive];
     colors[ImGuiCol_TabDimmed]             = ImVec4(0.17f, 0.12f, 0.09f, 0.90f);
     colors[ImGuiCol_TabDimmedSelected]     = ImVec4(0.28f, 0.18f, 0.13f, 1.00f);
+    colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0.48f, 0.34f, 0.26f, 0.00f);
 #else
     colors[ImGuiCol_TabActive]             = ImVec4(0.38f, 0.25f, 0.19f, 1.00f);
     colors[ImGuiCol_TabUnfocused]          = ImVec4(0.17f, 0.12f, 0.09f, 0.90f);
     colors[ImGuiCol_TabUnfocusedActive]    = ImVec4(0.28f, 0.18f, 0.13f, 1.00f);
 #endif
+
+    // Plots & Tables (warm bronze & amber accents)
+    colors[ImGuiCol_PlotLines]             = ImVec4(0.86f, 0.68f, 0.48f, 1.00f);
+    colors[ImGuiCol_PlotLinesHovered]      = ImVec4(1.00f, 0.80f, 0.52f, 1.00f);
+    colors[ImGuiCol_PlotHistogram]         = ImVec4(0.76f, 0.48f, 0.26f, 1.00f);
+    colors[ImGuiCol_PlotHistogramHovered]  = ImVec4(0.95f, 0.64f, 0.36f, 1.00f);
 
 #if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM >= 18000)
     colors[ImGuiCol_TableHeaderBg]         = ImVec4(0.24f, 0.16f, 0.12f, 1.00f);
@@ -219,6 +248,23 @@ inline void StyleColorsRusty(ImGuiStyle* dst = nullptr)
     // Warm golden amber for hyperlinks
     colors[ImGuiCol_TextLink]              = ImVec4(0.98f, 0.72f, 0.42f, 1.00f);
 #endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+    colors[ImGuiCol_InputTextCursor]       = colors[ImGuiCol_Text];
+    colors[ImGuiCol_TreeLines]             = colors[ImGuiCol_Border];
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19240)
+    colors[ImGuiCol_UnsavedMarker]         = colors[ImGuiCol_CheckMark];
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19250)
+    colors[ImGuiCol_DragDropTargetBg]      = ImVec4(0.72f, 0.44f, 0.28f, 0.00f);
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+    colors[ImGuiCol_CheckboxSelectedBg]    = ImVec4(0.34f, 0.23f, 0.18f, 0.88f);
+#endif
+#if defined(IMGUI_HAS_DOCK)
+    colors[ImGuiCol_DockingPreview]        = ImVec4(0.72f, 0.44f, 0.28f, 0.70f);
+    colors[ImGuiCol_DockingEmptyBg]        = ImVec4(0.15f, 0.11f, 0.09f, 1.00f);
+#endif
 }
 
 /**
@@ -229,6 +275,7 @@ inline void StyleColorsRusty(ImGuiStyle* dst = nullptr)
 inline void StyleColorsPaperLight(ImGuiStyle* dst = nullptr)
 {
     ImGuiStyle* style = dst ? dst : &ImGui::GetStyle();
+    ImGui::StyleColorsLight(style);
     ImVec4* colors = style->Colors;
 
     // Base background colors -- crisp warm paper and clear contrast
@@ -285,13 +332,21 @@ inline void StyleColorsPaperLight(ImGuiStyle* dst = nullptr)
     colors[ImGuiCol_TabHovered]            = ImVec4(0.82f, 0.86f, 0.92f, 0.90f);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19090)
     colors[ImGuiCol_TabSelected]           = ImVec4(0.98f, 0.99f, 1.00f, 1.00f);
+    colors[ImGuiCol_TabSelectedOverline]   = colors[ImGuiCol_SliderGrab];
     colors[ImGuiCol_TabDimmed]             = ImVec4(0.92f, 0.94f, 0.97f, 0.90f);
     colors[ImGuiCol_TabDimmedSelected]     = ImVec4(0.95f, 0.97f, 0.99f, 1.00f);
+    colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0.20f, 0.50f, 0.90f, 0.00f);
 #else
     colors[ImGuiCol_TabActive]             = ImVec4(0.98f, 0.99f, 1.00f, 1.00f);
     colors[ImGuiCol_TabUnfocused]          = ImVec4(0.92f, 0.94f, 0.97f, 0.90f);
     colors[ImGuiCol_TabUnfocusedActive]    = ImVec4(0.95f, 0.97f, 0.99f, 1.00f);
 #endif
+
+    // Plots & Tables (crisp ink & cobalt tones)
+    colors[ImGuiCol_PlotLines]             = ImVec4(0.24f, 0.34f, 0.48f, 1.00f);
+    colors[ImGuiCol_PlotLinesHovered]      = ImVec4(0.10f, 0.38f, 0.85f, 1.00f);
+    colors[ImGuiCol_PlotHistogram]         = ImVec4(0.20f, 0.50f, 0.90f, 1.00f);
+    colors[ImGuiCol_PlotHistogramHovered]  = ImVec4(0.10f, 0.38f, 0.78f, 1.00f);
 
 #if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM >= 18000)
     colors[ImGuiCol_TableHeaderBg]         = ImVec4(0.92f, 0.94f, 0.97f, 1.00f);
@@ -315,6 +370,23 @@ inline void StyleColorsPaperLight(ImGuiStyle* dst = nullptr)
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19100)
     // Deep royal blue for hyperlinks on paper
     colors[ImGuiCol_TextLink]              = ImVec4(0.10f, 0.38f, 0.85f, 1.00f);
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+    colors[ImGuiCol_InputTextCursor]       = colors[ImGuiCol_Text];
+    colors[ImGuiCol_TreeLines]             = colors[ImGuiCol_Border];
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19240)
+    colors[ImGuiCol_UnsavedMarker]         = colors[ImGuiCol_Text];
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19250)
+    colors[ImGuiCol_DragDropTargetBg]      = ImVec4(0.20f, 0.50f, 0.90f, 0.00f);
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+    colors[ImGuiCol_CheckboxSelectedBg]    = ImVec4(0.87f, 0.90f, 0.95f, 0.90f);
+#endif
+#if defined(IMGUI_HAS_DOCK)
+    colors[ImGuiCol_DockingPreview]        = ImVec4(0.20f, 0.50f, 0.90f, 0.50f);
+    colors[ImGuiCol_DockingEmptyBg]        = ImVec4(0.90f, 0.93f, 0.96f, 1.00f);
 #endif
 }
 
