@@ -794,6 +794,7 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
 inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st, bool host_supports_transparency = true) {
     (void)st;
     const bool effective_glass = host_supports_transparency && st.toggle_hud;
+    (void)effective_glass;
     const bool is_apple = IsApplePlatform();
     const DemoHeaderTag kSliderTags[] = {
         { DemoTag_Kbd, "Wheel", 0,
