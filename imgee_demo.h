@@ -56,7 +56,7 @@ inline bool IsApplePlatform() {
     return true;
 #elif defined(__EMSCRIPTEN__)
     static const bool s_IsMacBrowser = (EM_ASM_INT({
-        var nav = (typeof navigator !== 'undefined') ? ((navigator.platform || '') + ' ' + (navigator.userAgent || '')) : '';
+        var nav = (typeof navigator !== "undefined") ? ((navigator.platform || "") + " " + (navigator.userAgent || "")) : "";
         return /Mac|iPhone|iPad/i.test(nav) ? 1 : 0;
     }) != 0);
     return s_IsMacBrowser;
