@@ -5,7 +5,7 @@ This directory contains developer tooling and build scripts for the ImGee suite:
 * **`generate_manual.py`**: Automated PDF manual generator built on Python, ReportLab, and Pillow. It compiles Markdown documents across `docs/`, `extensions/`, `widgets/`, and `themes/` into publication-grade reference manuals with table of contents, running headers and footers, syntax-highlighted code blocks, and 2x Retina screenshots -- automatically preferring `docs/images/light/fig_*.png` light-theme specimen cards on white PDF pages when available (falling back to `docs/images/fig_*.png`).
 * **`generate_dashboard.py`**: Zero-dependency Python script that introspects the repository (`IMGEE_VERSION`, header counts, exact LOC, git dates, screenshot coverage, and PDF page counts) and emits the self-contained `docs/index.html` At-a-Glance Visual Dashboard (works both offline via `file://` and live at `https://slgoldberg.github.io/ImGee/`). Run alongside `generate_manual.py` before every release.
 * **`render_gallery.cpp`**: Standalone headless renderer for macOS. It creates an offscreen OpenGL context via CGL and renders all 26 ImGee showcase scenes (18 widget/extension cards + all 8 `imgee_demo.h` tabs) into 2x Retina RGBA PNGs with 4px tight transparent margins for both Dark Studio (`docs/images/fig_*.png`) and Paper Light (`docs/images/light/fig_*.png`) palettes with zero display windows.
-* **`wasm_playground/`**: Emscripten + WebGL2 + SDL2 build wrapper (`main.cpp`, `shell.html`, `build_wasm.sh`) that compiles upstream Dear ImGui `v1.92.8` + `imgee_demo.h` into a live 60fps browser playground deployed automatically via `.github/workflows/pages.yml` to `https://slgoldberg.github.io/ImGee/playground/` (zero `.wasm`/`.js` binaries checked into git).
+* **`wasm_playground/`**: Emscripten + WebGL2 + SDL2 build wrapper (`main.cpp`, `shell.html`, `build_wasm.sh`, `preview_ci.sh`) that compiles upstream ImGui `v1.92.8` + `imgee_demo.h` into a live 60fps browser playground -- uploaded as a downloadable `imgee-wasm-playground` CI preview artifact on every `dev` push and deployed automatically via `.github/workflows/pages.yml` to `https://slgoldberg.github.io/ImGee/playground/` (zero `.wasm`/`.js` binaries checked into git).
 * **`fonts/`**: Vendored SIL Open Font License (OFL) monospace typefaces (`RobotoMono-Medium.ttf`, `RobotoMono-Bold.ttf`) used by `generate_manual.py` for code block rendering and typography.
 
 ---
@@ -65,3 +65,19 @@ cmake --build . --config Release
 ```
 
 Dark figures are saved to `docs/images/fig_*.png` and Paper Light specimen cards are saved to `docs/images/light/fig_*.png` (picked up automatically by `generate_manual.py` for white-page PDF manuals).
+
+---
+
+## 3. Previewing the CI-Built WASM Playground Locally
+
+Every `ci.yml` run uploads the freshly built WebAssembly showcase as the `imgee-wasm-playground` artifact (retained for 7 days). To preview a `dev` build in your local browser without installing Emscripten:
+
+```bash
+# Download the latest green 'dev' CI artifact and serve at http://localhost:8765/
+./tools/wasm_playground/preview_ci.sh
+
+# Or specify an explicit CI run ID and/or port:
+./tools/wasm_playground/preview_ci.sh <run_id> 8765
+```
+
+Requires `gh` (authenticated with GitHub) and `python3`. Temporary files are removed automatically when you press `Ctrl+C`.
