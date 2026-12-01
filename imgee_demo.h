@@ -105,7 +105,7 @@ inline const char* DefaultMarkdownPlaygroundText() {
     return
         "# ImGee Markdown & GFM Table Playground\n\n"
         "Edit this Markdown live to test **bold**, *italic*, `inline code`, "
-        "<badge=success>LIVE</badge> <pill=info>v" IMGEE_VERSION "</pill> <kbd>Ctrl+F</kbd>, "
+        "<badge=success>LIVE</badge> <pill=info>v" IMGEE_VERSION "</pill> <key>Ctrl+F</key>, "
         "and procedural icons like :plane: and :gear:.\n\n"
         "> [!TIP]\n"
         "> Hover any table header or resize border below to see `v1.3.0` delayed "
@@ -526,7 +526,7 @@ inline void DemoSectionHeader(const ImGeeDemoState& st, const char* title, const
         } else if (t.kind == DemoTag_Pill) {
             ImGui::Pill(t.text, static_cast<ImGui::ImGuiBadgeVariant>(t.variant));
         } else {
-            ImGui::Kbd(t.text);
+            ImGui::Key(t.text);
         }
         if (t.tooltip_md && t.tooltip_md[0] != '\0') {
             DemoTooltip(st, "%s", t.tooltip_md);
@@ -620,6 +620,15 @@ inline bool DemoSliderFloat(const char* label, float* v, float v_default, float 
 #else
     (void)v_default;
     (void)wheel_step;
+    return ImGui::SliderFloat(label, v, v_min, v_max, format);
+#endif
+}
+
+inline bool DemoPercentSlider(const char* label, float* v, float v_default, float v_min, float v_max, const char* format = "%.0f%%") {
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS)
+    return ImGui::PercentSliderWithReset(label, v, v_default, v_min, v_max, format);
+#else
+    (void)v_default;
     return ImGui::SliderFloat(label, v, v_min, v_max, format);
 #endif
 }
@@ -721,14 +730,14 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
     ImGui::Spacing();
     static const DemoHeaderTag kTypoTags[] = {
         { DemoTag_Badge, "Pure XML Mode", 1,
-          "**Pure XML-Tag Mode (`StyledText` / `StyledTextWrapped`)**\nParses explicit XML tags (`<b>`, `<i>`, `<mono>`, `<color>`, `<badge>`, `<pill>`, `<kbd>`, `<icon>`) without ever treating underscores or `#` as Markdown syntax." }
+          "**Pure XML-Tag Mode (`StyledText` / `StyledTextWrapped`)**\nParses explicit XML tags (`<b>`, `<i>`, `<mono>`, `<color>`, `<badge>`, `<pill>`, `<key>`, `<icon>`) without ever treating underscores or `#` as Markdown syntax." }
     };
     DemoSectionHeader(st, "Inline StyledText & Semantic Typography", kTypoTags, 1);
 #if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
     ImGui::StyledTextWrappedUnformatted(
         "Inline <b>bold</b>, <i>italic</i>, <mono>sim/cockpit2/gauges</mono>, "
         "<color=cyan>tinted prose</color>, <badge=success>OK</badge>, "
-        "<pill=info>v" IMGEE_VERSION "</pill>, and <kbd>Ctrl+F</kbd> with baseline alignment and native word wrapping.");
+        "<pill=info>v" IMGEE_VERSION "</pill>, and <key>Ctrl+F</key> with baseline alignment and native word wrapping.");
 #else
     RenderDisabledBanner("Typography / StyledText", "IMGEE_DISABLE_TYPOGRAPHY");
 #endif
@@ -769,10 +778,10 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
         "Sets how many frames stationary tooltips wait before opening across all 8 tabs (host defaults stay untouched).\n\n"
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
-        "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Adjust dwell (`-1` = click-only) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine step (`0.25x`) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
-        "| <kbd>↺</kbd> Reset button | Revert to host default (`%d`) / Undo |",
+        "| <key>Wheel</key> / <key>Drag</key> | Adjust dwell (`-1` = click-only) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Fine step (`0.25x`) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Coarse jump (`4.0x`) |\n"
+        "| <key>↺</key> Reset button | Revert to host default (`%d`) / Undo |",
         KeyFineName(), KeyCoarseName(), st.default_tooltip_delay_frames);
 #endif
 }
@@ -806,10 +815,10 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "Continuous float slider (`1.00..3.00`) with abutting 1-click default/undo reset.\n\n"
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
-        "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Adjust gamma (`0.01` step) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
-        "| <kbd>↺</kbd> Reset button | Revert to `2.20` (click again to undo) |\n\n"
+        "| <key>Wheel</key> / <key>Drag</key> | Adjust gamma (`0.01` step) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Coarse jump (`4.0x`) |\n"
+        "| <key>↺</key> Reset button | Revert to `2.20` (click again to undo) |\n\n"
         "<small>*Auto-Defeat:* automatically yields wheel input to panel scrolling if the window becomes scrollable.</small>",
         KeyFineName(), KeyCoarseName());
 
@@ -826,10 +835,10 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "Percentage slider (`10%%..100%%`) wired directly to this showcase's **Glass / Transparent HUD** backdrop alpha when enabled.\n\n"
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
-        "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Adjust transparency (`1%%` step) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse jump (`4.0x`) |\n"
-        "| <kbd>↺</kbd> Reset button | Revert to `72%%` / Undo |",
+        "| <key>Wheel</key> / <key>Drag</key> | Adjust transparency (`1%%` step) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Coarse jump (`4.0x`) |\n"
+        "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
         KeyFineName(), KeyCoarseName());
 
     ImGui::SetNextItemWidth(220.0f);
@@ -840,9 +849,9 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "Quantitative integer slider clamped cleanly at `2..32` (never wraps past endpoints).\n\n"
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
-        "| <kbd>Wheel</kbd> / <kbd>Drag</kbd> | Step `±1` division |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Jump `±4` divisions |\n"
-        "| <kbd>↺</kbd> Reset button | Revert to `12` / Undo |",
+        "| <key>Wheel</key> / <key>Drag</key> | Step `±1` division |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Jump `±4` divisions |\n"
+        "| <key>↺</key> Reset button | Revert to `12` / Undo |",
         KeyCoarseName());
 
     static const char* const kPresets[] = { "Balanced", "High Contrast", "Night Vision", "Studio Warm" };
@@ -854,8 +863,8 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "Categorical preset combo with `wrap = true` and Natural List Order.\n\n"
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
-        "| <kbd>Wheel</kbd> Down | Next item (`+1`, wraps at end) |\n"
-        "| <kbd>Wheel</kbd> Up | Previous item (`-1`, wraps at top) |\n"
+        "| <key>Wheel</key> Down | Next item (`+1`, wraps at end) |\n"
+        "| <key>Wheel</key> Up | Previous item (`-1`, wraps at top) |\n"
         "| Click | Open full popup list |");
 #else
     RenderDisabledBanner("Mouse-Wheel Controls", "IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS");
@@ -919,10 +928,10 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "270-degree avionics potentiometer paired with a 1-click Undo reset button.\n\n"
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
-        "| <kbd>Drag</kbd> / <kbd>Wheel</kbd> on dial | Adjust gain (`ResizeEW`) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse sweep (`4.0x`) |\n"
-        "| <kbd>Dbl-Click</kbd> dial or <kbd>↺</kbd> | Reset to `72%%` / Undo |\n"
+        "| <key>Drag</key> / <key>Wheel</key> on dial | Adjust gain (`ResizeEW`) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Coarse sweep (`4.0x`) |\n"
+        "| <key>Dbl-Click</key> dial or <key>↺</key> | Reset to `72%%` / Undo |\n"
         "| Click **Monitor Gain** label | Toggle this tooltip ON/OFF |",
         KeyFineName(), KeyCoarseName());
 
@@ -935,9 +944,9 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "Compact standalone potentiometer with perimeter graduation ticks and bottom readout.\n\n"
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
-        "| <kbd>Drag</kbd> / <kbd>Wheel</kbd> on dial | Adjust trim (`0.00..1.00`) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Fine precision (`0.25x`) |\n"
-        "| <kbd>%s</kbd>+<kbd>Wheel</kbd> | Coarse sweep (`4.0x`) |\n"
+        "| <key>Drag</key> / <key>Wheel</key> on dial | Adjust trim (`0.00..1.00`) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+        "| <key>%s</key>+<key>Wheel</key> | Coarse sweep (`4.0x`) |\n"
         "| Click **Input Trim** label | Toggle this tooltip ON/OFF |",
         KeyFineName(), KeyCoarseName());
 
@@ -949,10 +958,10 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         "Protects flight instrumentation from accidental power-off during rapid dimming.\n\n"
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
-        "| <kbd>Wheel</kbd> Down | Stops firmly at `5%%` minimum active |\n"
-        "| Extra <kbd>Wheel</kbd> Down | Snaps across detente into amber **OFF** |\n"
-        "| <kbd>Wheel</kbd> Up from **OFF** | Snaps back to `5%%` active power |\n"
-        "| <kbd>Dbl-Click</kbd> dial | Toggle between `80%%` default and **OFF** |\n"
+        "| <key>Wheel</key> Down | Stops firmly at `5%%` minimum active |\n"
+        "| Extra <key>Wheel</key> Down | Snaps across detente into amber **OFF** |\n"
+        "| <key>Wheel</key> Up from **OFF** | Snaps back to `5%%` active power |\n"
+        "| <key>Dbl-Click</key> dial | Toggle between `80%%` default and **OFF** |\n"
         "| Click **Panel Dimmer** label | Toggle this tooltip ON/OFF |");
 #else
     RenderDisabledBanner("Rotary Knobs", "IMGEE_DISABLE_KNOBS");
@@ -1081,10 +1090,10 @@ inline void RenderTabMenusPulldownsLinks(ImGeeDemoState& st) {
     ImGui::Spacing();
     ImGui::SetNextItemWidth(240.0f);
     ImGui::InputText("Route", st.copy_input_buf, sizeof(st.copy_input_buf));
-    DemoTooltip(st, "**Flight Plan Route (`InputText`)**\nEdit the route string, then click the adjacent `CopyLastItemButton` to copy it straight to your clipboard.");
+    DemoTooltip(st, "**Flight Plan Route (`InputText`)**\nEdit the route string, then click the adjacent `CopyBufferButton` to copy it straight to your clipboard -- works unconditionally even before focusing the field.");
     ImGui::SameLine();
-    ImGui::CopyLastItemButton("##demo_copy_route", 1.5f, ImVec2(0.0f, 0.0f),
-                              "**Copy Route (`CopyLastItemButton`)**\nAutomatically reads and copies the active **Route** `InputText` buffer to your clipboard.");
+    ImGui::CopyBufferButton("##demo_copy_route", st.copy_input_buf, 1.5f, ImVec2(0.0f, 0.0f),
+                            "**Copy Route (`CopyBufferButton`)**\nUnconditionally copies the **Route** buffer to your clipboard (even when the text field has not been focused yet).");
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Version:");
@@ -1145,7 +1154,7 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
         "| :--- | :--- |\n"
         "| Dwell delay | `%d` frames |\n"
         "| Auto-dismiss | `%d` frames |\n"
-        "| Markdown engine | Tables, `<badge>`, `<pill>`, `<kbd>`, `:icon:` |",
+        "| Markdown engine | Tables, `<badge>`, `<pill>`, `<key>`, `:icon:` |",
         st.tooltip_delay_frames, st.tooltip_max_display_frames,
         st.tooltip_delay_frames, st.tooltip_max_display_frames);
 
@@ -1194,24 +1203,24 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 
     ImGui::TextUnformatted("Shortcuts:");
     ImGui::SameLine();
-    ImGui::Kbd("Ctrl+F");
-    DemoTooltip(st, "**Keycap (`ImGui::Kbd`)**\nStyled keyboard shortcut badge -- opens live Find in `DocumentViewer`.");
+    ImGui::Key("Ctrl+F");
+    DemoTooltip(st, "**Keycap (`ImGui::Key`)**\nStyled keyboard shortcut badge (`<key>`, alias `<kbd>`) -- opens live Find in `DocumentViewer`.");
     ImGui::SameLine();
-    ImGui::Kbd("Shift+Enter");
-    DemoTooltip(st, "**Keycap (`ImGui::Kbd`)**\nSteps backward to the previous search match.");
+    ImGui::Key("Shift+Enter");
+    DemoTooltip(st, "**Keycap (`ImGui::Key`)**\nSteps backward to the previous search match.");
     ImGui::SameLine();
-    ImGui::Kbd("Esc");
-    DemoTooltip(st, "**Keycap (`ImGui::Kbd`)**\nDismisses popups or releases search input focus.");
+    ImGui::Key("Esc");
+    DemoTooltip(st, "**Keycap (`ImGui::Key`)**\nDismisses popups or releases search input focus.");
     ImGui::SameLine(0.0f, 12.0f);
-    ImGui::Kbd("Alt");
-    DemoTooltip(st, "**Keycap (`ImGui::Kbd`)**\nModifier key paired with a procedural vector arrow keycap.");
+    ImGui::Key("Alt");
+    DemoTooltip(st, "**Keycap (`ImGui::Key`)**\nModifier key paired with a procedural vector arrow keycap.");
     ImGui::SameLine(0.0f, 3.0f);
     ImGui::TextUnformatted("+");
     ImGui::SameLine(0.0f, 3.0f);
-    ImGui::Kbd("\xE2\x86\x91");
-    DemoTooltip(st, "**Vector Arrow Keycap (`ImGui::Kbd(\"↑\")`)**\n`Kbd` automatically rescues `↑`, `↓`, `←`, `→` into crisp straight vector arrows (`arrow-up`/`down`/`left`/`right`).");
+    ImGui::Key("\xE2\x86\x91");
+    DemoTooltip(st, "**Vector Arrow Keycap (`ImGui::Key(\"↑\")`)**\n`ImGui::Key` (alias `Kbd`) automatically rescues `↑`, `↓`, `←`, `→` into crisp straight vector arrows (`arrow-up`/`down`/`left`/`right`).");
 #else
-    RenderDisabledBanner("Badges, Pills & Kbd", "IMGEE_DISABLE_BADGES");
+    RenderDisabledBanner("Badges, Pills & Keycaps", "IMGEE_DISABLE_BADGES");
 #endif
 
     ImGui::Spacing();
@@ -1714,17 +1723,17 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
             "Hover and spin the mouse wheel to preview palettes without opening a menu (`wrap = true`).\n\n"
             "| Gesture | Action |\n"
             "| :--- | :--- |\n"
-            "| <kbd>Wheel</kbd> Down / Up | Cycle palettes in Natural List Order |\n"
+            "| <key>Wheel</key> Down / Up | Cycle palettes in Natural List Order |\n"
             "| Click | Open full preset list |\n\n"
             "<small>Synced 1:1 with Tab 1 swatches and Tab 7 `DocumentViewer`.</small>");
     }
 
-    // Live Glass / Background Opacity Toggle (1:1 synced with Tab 2 Transparent HUD & HUD Opacity slider)
+    // Live Glass / Background Opacity Toggle + Inline Opacity Slider when ON (1:1 synced with Tab 2)
     ImGui::SameLine(0.0f, 12.0f);
     if (ImGeeDemoDetail::DemoToggle("Glass", &st.toggle_hud)) {
         st.ApplyGlassOpacityToStyle();
         st.last_action_note = st.toggle_hud
-            ? "Glass HUD opacity active (tune alpha on Tab 2 -> HUD Opacity)."
+            ? "Glass HUD opacity active -- roll wheel on the Opacity slider right beside Glass to tune."
             : "Glass HUD opacity off (restored solid theme backdrop).";
     }
     ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
@@ -1734,6 +1743,24 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
         "<small>Restored cleanly by **Demo -> Restore Host Style**.</small>",
         st.toggle_hud ? "ON" : "OFF",
         (st.toggle_hud ? st.slider_opacity : st.base_window_alpha) * 100.0f);
+    if (st.toggle_hud) {
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SetNextItemWidth(92.0f);
+        if (ImGeeDemoDetail::DemoPercentSlider("##top_glass_opacity", &st.slider_opacity, 0.72f, 0.25f, 1.00f, "%.0f%%")) {
+            st.ApplyGlassOpacityToStyle();
+            st.last_action_note = "Adjusted live Glass HUD backdrop opacity.";
+        }
+        ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
+        ImGeeDemoDetail::DemoTooltip(st,
+            "**Glass Opacity (`%.0f%%`)** <pill=primary>PercentSliderWithReset</pill>\n\n"
+            "Adjust backdrop transparency live from any tab (synced 1:1 with Tab 2's **HUD Opacity**).\n\n"
+            "| Gesture | Action |\n"
+            "| :--- | :--- |\n"
+            "| <key>Wheel</key> / <key>Drag</key> | Tune opacity (`25%%..100%%`) |\n"
+            "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+            "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
+            st.slider_opacity * 100.0f, ImGeeDemoDetail::KeyFineName());
+    }
 
     // Version Pill & ImGui Version
     ImGui::SameLine(0.0f, 12.0f);

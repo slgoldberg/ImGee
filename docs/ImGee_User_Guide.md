@@ -16,7 +16,7 @@ Stock `Dear ImGui` is a brilliant immediate-mode canvas engineered primarily for
 
 * **Polite Stationary `TimedTooltip`s:** Dwell-verified, stationary sticky-note tooltips with viewport clamping, scroll dismissal, damped zoom scaling, and full Markdown formatting.
 * **Tactile Immediate-Mode UI Controls:** Mouse-wheel sliders, combos, and directional `SelectPulldown`s with "Lens UI" tooltip latching, 1-click Reset-with-Undo (`↺` / `↻`), 270° rotary dimmer knobs with `OFF` detents, animated toggle switches, non-blocking file dialogs, and active OS cursor affordances (`Hand`, `ResizeNS`, `ResizeEW`).
-* **Rich Markdown, GFM Tables & Semantic Typography:** Interactive CommonMark with sortable/resizable GFM tables, async 3-tier image loading (memory, disk, and off-thread HTTP/HTTPS) with text-wrapping floats and zoom/pan lightboxes, a turnkey `DocumentViewer`, `ImFontRole` semantic typography, baseline-aligned `StyledText`, status `<pill>` / `<badge>` / `<kbd>` capsules, curated color themes (`Charcoal`, `Rusty`, `Paper Light`), and a zero-font procedural vector icon engine.
+* **Rich Markdown, GFM Tables & Semantic Typography:** Interactive CommonMark with sortable/resizable GFM tables, async 3-tier image loading (memory, disk, and off-thread HTTP/HTTPS) with text-wrapping floats and zoom/pan lightboxes, a turnkey `DocumentViewer`, `ImFontRole` semantic typography, baseline-aligned `StyledText`, status `<pill>` / `<badge>` / `<key>` capsules, curated color themes (`Charcoal`, `Rusty`, `Paper Light`), and a zero-font procedural vector icon engine.
 
 ### Ecosystem Relationship: Standalone `ImGee` & Turnkey `ImgWindow` Integration
 * **`ImGee`** ([`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee)) is a **100% generic, standalone Dear ImGui UI toolkit** (`v1.84` through `v1.92+`), living in its own dedicated GitHub repository alongside Lua's **LuiGee** and potential future language bindings. Born in high-workload studio and flight-simulation environments, nothing in ImGee's core requires X-Plane or any specific windowing backend.
@@ -248,7 +248,7 @@ ImGui::End();
 
 <img src="images/fig_demo_tab4.png" align="right" width="310" alt="Tab 4: Tooltips & Badges"/>
 
-**4. Tooltips & Badges:** Experiment with live-tweakable `TimedTooltip` dwell delay and max-display timeout sliders (affecting tooltips across all 8 tabs without mutating host defaults, plus 1-click Reset Defaults and a `TextMDLink` click-to-toggle chaser), auto-contrasting `Badge` and `Pill` / `PillNamed` capsules, 3D `<kbd>` keycaps, procedural `Spinner`s, and live `RadialTimer` / `CountdownTimer` dials.
+**4. Tooltips & Badges:** Experiment with live-tweakable `TimedTooltip` dwell delay and max-display timeout sliders (affecting tooltips across all 8 tabs without mutating host defaults, plus 1-click Reset Defaults and a `TextMDLink` click-to-toggle chaser), auto-contrasting `Badge` and `Pill` / `PillNamed` capsules, 3D `<key>` keycaps, procedural `Spinner`s, and live `RadialTimer` / `CountdownTimer` dials.
 
 <br clear="all"/>
 
@@ -272,7 +272,7 @@ ImGui::End();
 
 <img src="images/fig_demo_tab8.png" align="right" width="310" alt="Tab 8: Markdown"/>
 
-**8. Markdown:** Edit live CommonMark side-by-side with rendered output featuring inline `<badge>` / `<pill>` / `<kbd>` / `:icon:` tags, GFM alert callout cards, tristate sortable and drag-resizable tables with delayed column tooltips, and copyable fenced code blocks.
+**8. Markdown:** Edit live CommonMark side-by-side with rendered output featuring inline `<badge>` / `<pill>` / `<key>` / `:icon:` tags, GFM alert callout cards, tristate sortable and drag-resizable tables with delayed column tooltips, and copyable fenced code blocks.
 
 <br clear="all"/>
 
@@ -292,7 +292,7 @@ To guide developers through the suite, this manual is structured into dedicated,
   * **[Procedural Vector Icons](#101-procedural-vector-icon-engine--glyphs-imgui_iconsh)**: Zero-texture vector engine and `IconButton` / `ButtonIcon`.
   * **[Rotary Knobs & Dimmer Dials](#102-rotary-knobs--dimmer-dials-imgui_knobsh)**: 270° potentiometers with ticks, readout, 2-step `OFF` detents, and 1-click reset.
   * **[Mouse-Wheel Sliders with Reset](#103-mouse-wheel-sliders--reset-chasers-imgui_mouse_wheel_controlsh)**: Sliders and combos with natural wheel stepping and 1-click Reset-with-Undo.
-  * **[Badges, Pills & Status Capsules](#104-badges-pills--status-capsules-imgui_badgesh)**: Badges, pills, named-icon capsules (`PillNamed`), and `<kbd>` keycaps.
+  * **[Badges, Pills & Status Capsules](#104-badges-pills--status-capsules-imgui_badgesh)**: Badges, pills, named-icon capsules (`PillNamed`), and `<key>` keycaps.
   * **[Tactile Animated Toggles](#105-tactile-animated-toggle-switches-imgui_toggle_buttonsh)**: Animated toggle switches and segmented dual toggles with per-state tooltips.
   * **[Activity Spinners & Countdown Dials](#106-procedural-activity-spinners--countdown-dials-imgui_spinnersh)**: Activity spinners, progress rings, and radial countdown timers.
   * **[Directional Popups, SelectPulldown & Menu Strips](#107-directional-popups-selectpulldown--hover-latching-menu-strips-imgui_popup_menush)**: Directional blossoming popups, 1-line Lens UI selectors, and Hover-Latching Menu Strips.
@@ -429,7 +429,7 @@ Register reusable tag macros that expand into arbitrary Markdown syntax with `%s
 // Register tag templates:
 ImGui::RegisterMarkdownTagAlias("opt", "<pill #444444 fg=#ffffff>%s</pill>");
 ImGui::RegisterMarkdownTagAlias("callsign", "**`%s`**");
-ImGui::RegisterMarkdownTagAlias("hotkey", "<kbd>%s</kbd>");
+ImGui::RegisterMarkdownTagAlias("hotkey", "<key>%s</key>");
 ```
 
 When evaluated, `<opt>Circle view</opt>` expands into `<pill #444444 fg=#ffffff>Circle view</pill>`, complete with background capsule geometry and baseline alignment.
@@ -569,7 +569,7 @@ Standard Dear ImGui controls are built primarily for developer overlays and debu
 
 Standard ImGui plugins often suffer from missing glyphs when attempting to display symbols like reset arrows (`↺`), keyboard arrows (`↑`, `↓`, `←`, `→`), sort carets (`▲`, `▼`), checkmarks (`✓`), gears (`⚙`), or airplanes (`✈`).
 
-ImGee includes a **zero-texture, zero-font procedural vector engine** (`imgui_icons.h`) with **28 built-in icons** that submits antialiased geometric primitives (lines, arcs, bezier curves, and triangles) directly to ImGui's active `ImDrawList` whenever a custom texture or icon-font glyph is not registered -- including automatic Unicode rescue in Markdown, `StyledText`, and `ImGui::Kbd("↑")` / `<kbd>↑</kbd>`.
+ImGee includes a **zero-texture, zero-font procedural vector engine** (`imgui_icons.h`) with **28 built-in icons** that submits antialiased geometric primitives (lines, arcs, bezier curves, and triangles) directly to ImGui's active `ImDrawList` whenever a custom texture or icon-font glyph is not registered -- including automatic Unicode rescue in Markdown, `StyledText`, and `ImGui::Key("↑")` / `<key>↑</key>` (aliases `ImGui::Kbd` / `<kbd>`).
 
 <br clear="all"/>
 
@@ -657,7 +657,7 @@ ImGui::SliderWithReset("Display Gamma", &s_Gamma, s_DefaultGamma, 1.0f, 3.0f, "%
 Dense dashboards, inspector panels, and status bars need clear, glanceable capsules for modes, warnings, and keyboard shortcuts without running a full Markdown parser:
 
 * **Auto-Contrasting Capsules (`Badge` / `Pill`):** Computes ITU-R BT.601 luminance of the background color and chooses crisp dark or white text automatically while centering glyphs on the TrueType baseline.
-* **Icon Capsules & Keycaps (`PillNamed` / `Kbd`):** Combines procedural vector icons (or named memory textures) with status capsules, alongside 3D beveled `<kbd>` shortcut chips.
+* **Icon Capsules & Keycaps (`PillNamed` / `Key`):** Combines procedural vector icons (or named memory textures) with status capsules, alongside 3D beveled `<key>` shortcut chips (aliases: `ImGui::Kbd`, `<kbd>`, `<kdb>`, `<keycap>`).
 
 <br clear="all"/>
 
@@ -666,7 +666,7 @@ ImGui::Pill("ONLINE", ImVec4(0.1f, 0.8f, 0.3f, 1.0f));
 ImGui::SameLine();
 ImGui::PillNamed("check", "SYNCED", ImVec4(0.2f, 0.6f, 1.0f, 1.0f));
 ImGui::SameLine();
-ImGui::Kbd("Ctrl+Z");
+ImGui::Key("Ctrl+Z"); // (permanent alias: ImGui::Kbd)
 ```
 
 ---

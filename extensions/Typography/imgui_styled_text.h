@@ -413,7 +413,7 @@ namespace ImGui {
 #if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
                 if (!keyLabel || !*keyLabel) return 0.0f;
                 const float font_size = ImGui::GetFontSize();
-                const float inner_font_sz = font_size * 0.82f;
+                const float inner_font_sz = font_size * 0.84f;
                 const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
                 ImFont* font = ImGui::GetFont();
                 float text_w = font ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, keyLabel).x : ImGui::CalcTextSize(keyLabel, nullptr, true).x;
@@ -424,7 +424,7 @@ namespace ImGui {
                 }
 #endif
                 const float pad_x = (std::max)(4.5f * scale, 4.0f);
-                return text_w + pad_x * 2.0f;
+                return std::round(text_w + pad_x * 2.0f);
 #else
                 if (!keyLabel || !*keyLabel) return 0.0f;
                 std::string fallback = std::string("[") + keyLabel + "]";
@@ -891,17 +891,15 @@ namespace ImGui {
                     }
                 }
 
-                // <kbd>key</kbd>
-                if (tagName == "kbd" || tagName == "key") {
-                    std::string closeTag = (tagName == "kbd") ? "</kbd>" : "</key>";
+                // <key>...</key> (aliases: <kbd>, <kdb>, <keycap>) -- matches Markdown's proportional font rendering
+                if (tagName == "key" || tagName == "kbd" || tagName == "kdb" || tagName == "keycap") {
+                    std::string closeTag = "</" + tagName + ">";
                     const char* closePos = std::strstr(tag_end, closeTag.c_str());
                     if (closePos && closePos < text_end) {
                         std::string innerText(tag_end, static_cast<size_t>(closePos - tag_end));
 #if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
-                        ImGui::PushFontRole(ImFontRole::Monospace);
                         placeInlineItem(calcKbdWidth(innerText.c_str()));
-                        ImGui::Kbd(innerText.c_str());
-                        ImGui::PopFontRole();
+                        ImGui::Key(innerText.c_str());
 #else
                         placeInlineItem(calcKbdWidth(innerText.c_str()));
                         ImGui::Text("[%s]", innerText.c_str());

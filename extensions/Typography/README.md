@@ -15,7 +15,7 @@ Unlike full Markdown documents (which enforce paragraph margins, headers, block 
 3. **Inline StyledText Engine (`ImGui::StyledText`)**:
    Renders mixed bold, italic, monospace, colored text, badges, pills, keyboard keycaps, and images within a single immediate-mode call.
 4. **Continuous Vertical Baseline Alignment**:
-   Inline badges, pills, `<kbd>` keycaps, and icons automatically compute font metrics (`Font->Ascent`, `Font->Descent`) to align their visual center with the surrounding text baseline, completely eliminating vertical text jitter.
+   Inline badges, pills, `<key>` keycaps (aliases `<kbd>`, `<kdb>`, `<keycap>`), and icons automatically compute line metrics to align their optical center with the surrounding text baseline, completely eliminating vertical text jitter.
 5. **Universal Procedural Vector Icons**:
    Full integration with `imgui_icons.h` -- supports `<icon caret-up />`, emoji shortcodes (`:gear:`), raw Unicode glyphs (`▲`, `↺`), and named memory textures.
 6. **Layout Pre-Measurement**:
@@ -139,7 +139,7 @@ ImGui::StyledTextWrapped("Notice: Route clearance is <i>pending</i> from <color=
 | **Headings** | `<h1>Banner</h1>`, `<h2>Section</h2>`, `<h3>Subsection</h3>` | Applies Heading1..3 / Title / Bold font roles |
 | **Badges** | `<badge=primary>v1.14</badge>` | Inline rounded badge pill |
 | **Pills** | `<pill color=#2ecc71>ARMED</pill>` | Interactive status pill with background color |
-| **Keys** | `<kbd>Ctrl+C</kbd>` | 3D-styled keyboard keycap |
+| **Keys** | `<key>Ctrl+C</key>` *(aliases: `<kbd>`, `<kdb>`, `<keycap>`)* | 3D-styled keyboard keycap (proportional font, matching Markdown) |
 | **Textures** | `<img name="my_logo" width=24 height=24 />` | Named texture resolved via `ImGui::SetNamedTextureResolver` / `ImGee::HostBackend::ResolveNamedTexture` (or `ImgWindow::RegisterNamedTexture` / `RegisterMemoryImage` when hosted in `ImgWindow`) |
 | **Vector Icons**| `<icon caret-up />`, `:gear:`, `▲` | Procedural vector icon from `imgui_icons.h` |
 
@@ -207,7 +207,7 @@ ImGui::StyledText("Heading: ▲ 180° | Pitch: ▼ -2.5° | Revert: ↺");
 
 ## 5. Pre-Measurement for Wrapped Rich Text
 
-`StyledText` is an immediate-mode inline renderer without a standalone size-measurement pass. When calculating floating window bounds, stationary tooltip geometry, or wrapped column heights before drawing, use `ImGui::MD::CalcSize(...)` (aliased as `ImGui::MD::CalcTextSize(...)`) from the companion Markdown extension, which supports `<pill>`, `<badge>`, `<kbd>`, `<icon>`, and `<color>` tags:
+`StyledText` is an immediate-mode inline renderer without a standalone size-measurement pass. When calculating floating window bounds, stationary tooltip geometry, or wrapped column heights before drawing, use `ImGui::MD::CalcSize(...)` (aliased as `ImGui::MD::CalcTextSize(...)`) from the companion Markdown extension, which supports `<pill>`, `<badge>`, `<key>` / `<kbd>`, `<icon>`, and `<color>` tags:
 
 ```cpp
 ImVec2 size = ImGui::MD::CalcSize(ImGui::GetID("transponder_tip"), 1,

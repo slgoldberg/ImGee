@@ -573,6 +573,45 @@ namespace ImGui {
         (void)out;
         return false;
 #else
+        auto matchRescuedGlyph = [](const char* s, size_t pos, size_t end, size_t& out_glyph_len) -> const char* {
+            if (pos + 2 < end && (unsigned char)s[pos] == 0xE2) {
+                unsigned char c1 = (unsigned char)s[pos + 1];
+                unsigned char c2 = (unsigned char)s[pos + 2];
+                const char* icon_name = nullptr;
+                if (c1 == 0x86 && c2 == 0xBA) icon_name = "undo";
+                else if (c1 == 0x86 && c2 == 0xBB) icon_name = "redo";
+                else if (c1 == 0x86 && c2 == 0x90) icon_name = "arrow-left";
+                else if (c1 == 0x86 && c2 == 0x91) icon_name = "arrow-up";
+                else if (c1 == 0x86 && c2 == 0x92) icon_name = "arrow-right";
+                else if (c1 == 0x86 && c2 == 0x93) icon_name = "arrow-down";
+                else if (c1 == 0x96 && c2 == 0xB2) icon_name = "caret-up";
+                else if (c1 == 0x96 && (c2 == 0xBC || c2 == 0xBE)) icon_name = "caret-down";
+                else if (c1 == 0x97 && c2 == 0x80) icon_name = "caret-left";
+                else if (c1 == 0x96 && c2 == 0xB6) icon_name = "caret-right";
+                else if (c1 == 0x9C && (c2 == 0x93 || c2 == 0x94)) icon_name = "check";
+                else if (c1 == 0x9C && (c2 == 0x97 || c2 == 0x98)) icon_name = "cross";
+                else if (c1 == 0x9A && c2 == 0x99) icon_name = "gear";
+                else if (c1 == 0x84 && c2 == 0xB9) icon_name = "info";
+                else if (c1 == 0x9A && c2 == 0xA0) icon_name = "warning";
+                else if (c1 == 0x98 && c2 == 0x85) icon_name = "star";
+                else if (c1 == 0x9C && c2 == 0x88) icon_name = "plane";
+                if (icon_name) {
+                    out_glyph_len = 3;
+                    return icon_name;
+                }
+            }
+            if (pos + 3 < end && (unsigned char)s[pos] == 0xF0 &&
+                (unsigned char)s[pos + 1] == 0x9F && (unsigned char)s[pos + 2] == 0x90) {
+                unsigned char c3 = (unsigned char)s[pos + 3];
+                const char* dragon_icon = (c3 == 0x89) ? "ouroboros" : ((c3 == 0xB2) ? "ouroboros-alt" : nullptr);
+                if (dragon_icon) {
+                    out_glyph_len = 4;
+                    return dragon_icon;
+                }
+            }
+            return nullptr;
+        };
+
         out.reserve(len + 128);
         bool any_replaced = false;
         bool in_fence = false;
@@ -666,6 +705,50 @@ namespace ImGui {
                                     continue;
                                 }
                             }
+
+                            // Multi-character inline code Unicode rescue:
+                            // Split single-backtick spans around embedded rescued vector glyphs
+                            // (e.g. `ImGui::Key("↑")` -> `ImGui::Key("`<icon arrow-up />`")`)
+                            // while leaving ASCII shortcodes like `:arrow-up:` verbatim.
+                            bool has_embedded_glyph = false;
+                            for (size_t gi = 0; gi < inner.size(); ) {
+                                size_t glen = 0;
+                                if (matchRescuedGlyph(inner.c_str(), gi, inner.size(), glen)) {
+                                    has_embedded_glyph = true;
+                                    break;
+                                }
+                                ++gi;
+                            }
+                            if (has_embedded_glyph) {
+                                size_t seg_start = 0;
+                                size_t gi = 0;
+                                while (gi < inner.size()) {
+                                    size_t glen = 0;
+                                    const char* gicon = matchRescuedGlyph(inner.c_str(), gi, inner.size(), glen);
+                                    if (gicon) {
+                                        if (gi > seg_start) {
+                                            out.push_back('`');
+                                            out.append(inner, seg_start, gi - seg_start);
+                                            out.push_back('`');
+                                        }
+                                        out.append("<icon ");
+                                        out.append(gicon);
+                                        out.append(" />");
+                                        gi += glen;
+                                        seg_start = gi;
+                                    } else {
+                                        ++gi;
+                                    }
+                                }
+                                if (seg_start < inner.size()) {
+                                    out.push_back('`');
+                                    out.append(inner, seg_start, inner.size() - seg_start);
+                                    out.push_back('`');
+                                }
+                                any_replaced = true;
+                                i = close_pos + 1;
+                                continue;
+                            }
                         }
 
                         // Preserving inline code verbatim
@@ -748,50 +831,16 @@ namespace ImGui {
                 }
             }
 
-            // 4. Raw 3-byte UTF-8 Unicode glyphs outside code blocks:
-            if (i + 2 < len && (unsigned char)text[i] == 0xE2) {
-                unsigned char c1 = (unsigned char)text[i + 1];
-                unsigned char c2 = (unsigned char)text[i + 2];
-                const char* icon_name = nullptr;
-                if (c1 == 0x86 && c2 == 0xBA) icon_name = "undo";
-                else if (c1 == 0x86 && c2 == 0xBB) icon_name = "redo";
-                else if (c1 == 0x86 && c2 == 0x90) icon_name = "arrow-left";
-                else if (c1 == 0x86 && c2 == 0x91) icon_name = "arrow-up";
-                else if (c1 == 0x86 && c2 == 0x92) icon_name = "arrow-right";
-                else if (c1 == 0x86 && c2 == 0x93) icon_name = "arrow-down";
-                else if (c1 == 0x96 && c2 == 0xB2) icon_name = "caret-up";
-                else if (c1 == 0x96 && (c2 == 0xBC || c2 == 0xBE)) icon_name = "caret-down";
-                else if (c1 == 0x97 && c2 == 0x80) icon_name = "caret-left";
-                else if (c1 == 0x96 && c2 == 0xB6) icon_name = "caret-right";
-                else if (c1 == 0x9C && (c2 == 0x93 || c2 == 0x94)) icon_name = "check";
-                else if (c1 == 0x9C && (c2 == 0x97 || c2 == 0x98)) icon_name = "cross";
-                else if (c1 == 0x9A && c2 == 0x99) icon_name = "gear";
-                else if (c1 == 0x84 && c2 == 0xB9) icon_name = "info";
-                else if (c1 == 0x9A && c2 == 0xA0) icon_name = "warning";
-                else if (c1 == 0x98 && c2 == 0x85) icon_name = "star";
-                else if (c1 == 0x9C && c2 == 0x88) icon_name = "plane";
-
+            // 4. Raw 3-byte & 4-byte UTF-8 Unicode glyphs outside code blocks:
+            {
+                size_t glen = 0;
+                const char* icon_name = matchRescuedGlyph(text, i, len, glen);
                 if (icon_name) {
                     out.append("<icon ");
                     out.append(icon_name);
                     out.append(" />");
                     any_replaced = true;
-                    i += 3;
-                    continue;
-                }
-            }
-
-            // 4b. Raw 4-byte UTF-8 House of Gee Ouroboros glyphs outside code blocks:
-            if (i + 3 < len && (unsigned char)text[i] == 0xF0 &&
-                (unsigned char)text[i + 1] == 0x9F && (unsigned char)text[i + 2] == 0x90) {
-                unsigned char c3 = (unsigned char)text[i + 3];
-                const char* dragon_icon = (c3 == 0x89) ? "ouroboros" : ((c3 == 0xB2) ? "ouroboros-alt" : nullptr);
-                if (dragon_icon) {
-                    out.append("<icon ");
-                    out.append(dragon_icon);
-                    out.append(" />");
-                    any_replaced = true;
-                    i += 4;
+                    i += glen;
                     continue;
                 }
             }
@@ -1087,7 +1136,7 @@ namespace ImGui {
                         std::string params = (name_end < tag_close) ? std::string(text + name_end, tag_close - name_end) : "";
                         bool is_literal_code_tag = (tag_name == "mono" || tag_name == "code");
                         bool is_capsule_measure = (tag_name == "pill" || tag_name == "badge" || tag_name == "tag" ||
-                                                   tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" ||
+                                                   tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap" ||
                                                    tag_name == "btn");
                         MarkdownTagStyle style = ParseMarkdownTagStyle(inner, params, is_capsule_measure, !is_literal_code_tag);
                         if (is_literal_code_tag) style.is_mono = true;
@@ -1115,9 +1164,9 @@ namespace ImGui {
                             const float tf_native = (clamp_ovr > 0.0f) ? clamp_ovr : MarkdownDetail::GetNativeFontPixelSize(tf);
                             if (tf_native > 0.0f) tf_size = tf_native * zoom_ratio;
                         }
-                        const bool is_compact_capsule = (tag_name == "pill" || tag_name == "badge" || tag_name == "tag" ||
-                                                         tag_name == "kbd" || tag_name == "key" || tag_name == "kdb");
-                        const float measure_font_sz = is_compact_capsule ? (tf_size * 0.82f) : tf_size;
+                        const bool is_key_capsule = (tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap");
+                        const bool is_compact_capsule = (tag_name == "pill" || tag_name == "badge" || tag_name == "tag" || is_key_capsule);
+                        const float measure_font_sz = is_key_capsule ? (tf_size * 0.84f) : (is_compact_capsule ? (tf_size * 0.82f) : tf_size);
                         ImVec2 inner_sz = tf->CalcTextSizeA(measure_font_sz, FLT_MAX, 0.0f, style.clean_text.c_str(), style.clean_text.c_str() + style.clean_text.size());
                         float icon_w = 0.0f;
                         float gap_x = 0.0f;
@@ -1140,7 +1189,7 @@ namespace ImGui {
                             pad_x = !style.clean_text.empty() ? ImMax(6.0f * scale, 5.0f) : ImMax(4.5f * scale, 3.5f);
                         } else if (tag_name == "badge" || tag_name == "tag") {
                             pad_x = !style.clean_text.empty() ? ImMax(4.5f * scale, 3.5f) : ImMax(3.5f * scale, 3.0f);
-                        } else if (tag_name == "kbd" || tag_name == "key" || tag_name == "kdb") {
+                        } else if (tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap") {
                             pad_x = ImMax(4.5f * scale, 4.0f);
                         } else if (tag_name == "btn") {
                             pad_x = ImMax(ImGui::GetStyle().FramePadding.x, 8.0f * scale);
@@ -2246,7 +2295,7 @@ namespace ImGui {
                 const std::string& kbd_arg = (!style.clean_text.empty()) ? style.clean_text : style.icon_name;
                 const bool kbd_is_icon_only = style.clean_text.empty() && !style.icon_name.empty();
                 float font_size = ImGui::GetFontSize();
-                float inner_font_sz = font_size * 0.82f;
+                float inner_font_sz = font_size * 0.84f;
                 ImFont* cur_font = ImGui::GetFont();
                 float rendered_w = kbd_is_icon_only
                     ? (inner_font_sz * 0.92f)
@@ -2256,11 +2305,11 @@ namespace ImGui {
                 ImVec2 text_size(rendered_w, font_size);
                 float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
                 float pad_x = ImMax(4.5f * scale, 4.0f);
-                float required_w = text_size.x + pad_x * 2.0f;
+                float required_w = std::round(text_size.x + pad_x * 2.0f);
                 EnsureTagFitsOnLine(required_w);
 
 #if defined(CONTRIB_HAS_BADGES)
-                ImGui::Kbd(kbd_arg.c_str());
+                ImGui::Key(kbd_arg.c_str());
 #else
                 ImGui::Text("[%s]", kbd_arg.c_str());
 #endif
@@ -2273,12 +2322,13 @@ namespace ImGui {
                 PopMarkdownTagFont(config, style);
             };
 
-            s_CustomTags["badge"] = badgeHandler;
-            s_CustomTags["tag"]   = badgeHandler;
-            s_CustomTags["pill"]  = pillHandler;
-            s_CustomTags["kbd"]   = kbdHandler;
-            s_CustomTags["key"]   = kbdHandler;
-            s_CustomTags["kdb"]   = kbdHandler; // Common typo alias for <kbd>
+            s_CustomTags["badge"]  = badgeHandler;
+            s_CustomTags["tag"]    = badgeHandler;
+            s_CustomTags["pill"]   = pillHandler;
+            s_CustomTags["key"]    = kbdHandler;
+            s_CustomTags["kbd"]    = kbdHandler;
+            s_CustomTags["kdb"]    = kbdHandler;    // Common typo alias for <kbd>
+            s_CustomTags["keycap"] = kbdHandler;
 
             // Built-in Tag 4: <btn=...>
             s_CustomTags["btn"] = [](const std::string& inner_text, const std::string& param) {

@@ -354,11 +354,12 @@ namespace ImGui {
     }
 
     // Chaser Form: Automatically inspects the preceding InputText widget's internal state.
-    // NOTE: Dear ImGui's internal InputTextState buffer is populated while the text field
-    // has active focus or was deactivated on the immediate preceding frame. For 100% unconditional
-    // clipboard copies regardless of focus, pass your buffer explicitly via CopyButton(id, buffer)
-    // or CopyBufferButton(id, buffer).
+    // NOTE: ImGui's internal InputTextState buffer is only populated while the text field
+    // has active focus or was deactivated on the immediate preceding frame. Whenever you own
+    // the backing string/buffer, prefer CopyBufferButton(id, buffer) (or pass fallback_text
+    // to the CopyLastItemButton overload below) for 100% unconditional copying even when unfocused.
     IMGUI_API inline bool CopyLastItemButtonEx(const char* str_id, 
+                                               const char* fallback_text,
                                                float duration = 1.5f, 
                                                const ImVec2& size = ImVec2(0, 0), 
                                                bool* p_is_copied = nullptr,
@@ -393,8 +394,30 @@ namespace ImGui {
 #endif
         }
 #endif
+        if (!text_to_copy || text_to_copy[0] == '\0')
+        {
+            text_to_copy = fallback_text;
+        }
 
         return CopyButtonEx(str_id, text_to_copy, duration, size, p_is_copied, tooltip);
+    }
+
+    IMGUI_API inline bool CopyLastItemButtonEx(const char* str_id, 
+                                               float duration = 1.5f, 
+                                               const ImVec2& size = ImVec2(0, 0), 
+                                               bool* p_is_copied = nullptr,
+                                               const char* tooltip = nullptr)
+    {
+        return CopyLastItemButtonEx(str_id, nullptr, duration, size, p_is_copied, tooltip);
+    }
+
+    IMGUI_API inline bool CopyLastItemButton(const char* str_id, 
+                                             const char* fallback_text,
+                                             float duration = 1.5f, 
+                                             const ImVec2& size = ImVec2(0, 0),
+                                             const char* tooltip = nullptr)
+    {
+        return CopyLastItemButtonEx(str_id, fallback_text, duration, size, nullptr, tooltip);
     }
 
     IMGUI_API inline bool CopyLastItemButton(const char* str_id, 
@@ -402,7 +425,7 @@ namespace ImGui {
                                              const ImVec2& size = ImVec2(0, 0),
                                              const char* tooltip = nullptr)
     {
-        return CopyLastItemButtonEx(str_id, duration, size, nullptr, tooltip);
+        return CopyLastItemButtonEx(str_id, nullptr, duration, size, nullptr, tooltip);
     }
 
     // Semantic Intent Aliases

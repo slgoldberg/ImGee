@@ -5195,6 +5195,159 @@ int main(int argc, char** argv) {
                         CompleteHeadlessRenderTextures();
                     }
                 }
+
+                // 7w. v1.5.5 Round-3 Fixes: Bold+Inline-Code '*' Shielding, Multi-Char Inline-Code
+                //     Unicode Rescue, StyledText <key>/<kbd>/<kdb>/<keycap> Proportional Parity &
+                //     CopyLastItemButton fallback_text Overload:
+                {
+                    // 1. Markdown emphasis + inline code precedence: **Zero-Inert-Arrow `*Link` Wrappers**
+                    {
+                        struct EmCapture {
+                            int boldOpen  = 0;
+                            int boldClose = 0;
+                            int codeOpen  = 0;
+                            int codeClose = 0;
+                        } emCap;
+
+                        ImGui::MarkdownConfig emCfg;
+                        emCfg.userData = &emCap;
+                        emCfg.formatCallback = [](const ImGui::MarkdownFormatInfo& info, bool start) {
+                            EmCapture* cap = static_cast<EmCapture*>(info.config ? info.config->userData : nullptr);
+                            if (!cap || info.type != ImGui::MarkdownFormatType::EMPHASIS) return;
+                            if (info.emphasisChar == '*' && info.level == 2) {
+                                if (start) cap->boldOpen++; else cap->boldClose++;
+                            } else if (info.emphasisChar == '`') {
+                                if (start) cap->codeOpen++; else cap->codeClose++;
+                            }
+                        };
+
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(520.0f, 180.0f), ImGuiCond_Always);
+                        ImGui::Begin("V155BoldCodeShieldWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot bcSnap = StackSnapshot::Capture();
+                        const char* sample1 = "**Zero-Inert-Arrow `*Link` Wrappers**";
+                        ImGui::MarkdownExt(sample1, std::strlen(sample1), &emCfg, true);
+                        IMGEE_TEST_CHECK(emCap.boldOpen == 2 && emCap.boldClose == 2);
+                        IMGEE_TEST_CHECK(emCap.codeOpen == 1 && emCap.codeClose == 1);
+
+                        // Also test inline code immediately inside bold: **`*Link`**
+                        emCap = EmCapture{};
+                        const char* sample2 = "**`*Link`**";
+                        ImGui::MarkdownExt(sample2, std::strlen(sample2), &emCfg, true);
+                        IMGEE_TEST_CHECK(emCap.boldOpen == emCap.boldClose);
+                        IMGEE_TEST_CHECK(emCap.codeOpen == 1 && emCap.codeClose == 1);
+
+                        bcSnap.VerifyBalanced("V155BoldCodeShieldWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    }
+
+                    // 2. Multi-character inline code Unicode rescue: `ImGui::Key("↑")`
+                    {
+                        const std::string multiCode = "`ImGui::Key(\"\xE2\x86\x91\")`";
+                        std::string rescuedMulti;
+                        IMGEE_TEST_CHECK(ImGui::PreprocessMarkdownIconsAndShortcodes(multiCode.c_str(), multiCode.size(), rescuedMulti));
+                        IMGEE_TEST_CHECK(rescuedMulti == "`ImGui::Key(\"`<icon arrow-up />`\")`");
+
+                        // Pure ASCII shortcode inside inline code must remain untouched verbatim:
+                        const std::string asciiCode = "`ImGui::Key(\":arrow-up:\")`";
+                        std::string rescuedAscii;
+                        IMGEE_TEST_CHECK(!ImGui::PreprocessMarkdownIconsAndShortcodes(asciiCode.c_str(), asciiCode.size(), rescuedAscii));
+                    }
+
+                    // 3. StyledText <key>/<kbd>/<kdb>/<keycap> proportional font parity + Key("↑") symmetry:
+                    {
+                        ImGui::SetFontRole(ImGui::ImFontRole::Regular, atlasFonts.regular16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Monospace, atlasFonts.compact12);
+
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(520.0f, 220.0f), ImGuiCond_Always);
+                        ImGui::Begin("V155KeyParityWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot kpSnap = StackSnapshot::Capture();
+                        ImGui::ImGeeCompat::PushFont(atlasFonts.regular16);
+                        const float fs16 = ImGui::GetFontSize();
+
+                        ImGui::Key("Ctrl+F");
+                        const float directKeyW = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+
+                        const char* const keyTags[4] = {
+                            "<key>Ctrl+F</key>",
+                            "<kbd>Ctrl+F</kbd>",
+                            "<kdb>Ctrl+F</kdb>",
+                            "<keycap>Ctrl+F</keycap>"
+                        };
+                        for (int ti = 0; ti < 4; ++ti) {
+                            ImGui::StyledTextUnformatted(keyTags[ti]);
+                            const float stKeyW = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                            IMGEE_TEST_CHECK(std::fabs(stKeyW - directKeyW) < 0.5f);
+                        }
+
+                        // Straight arrow keycap horizontal symmetry & optical bounds
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 0.37f); // Fractional cursor test
+                        ImGui::Key("\xE2\x86\x91");
+                        const ImVec2 arrMin = ImGui::GetItemRectMin();
+                        const ImVec2 arrMax = ImGui::GetItemRectMax();
+                        const float arrW = arrMax.x - arrMin.x;
+                        const float arrH = arrMax.y - arrMin.y;
+                        IMGEE_TEST_CHECK(std::fabs(arrMin.x - std::floor(arrMin.x)) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(arrW - std::round(arrW)) < 0.001f);
+                        IMGEE_TEST_CHECK(arrH <= fs16 + 0.5f);
+
+                        ImGui::PopFont();
+                        kpSnap.VerifyBalanced("V155KeyParityWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                        ImGui::ClearFontRoles();
+                    }
+
+                    // 4. CopyLastItemButton fallback_text overload works unconditionally when InputText is unfocused:
+                    {
+                        char unfocusBuf[64] = "KSFO DCT KLAX";
+                        ImVec2 cbCenter(0.0f, 0.0f);
+                        bool cbFired = false;
+                        bool prevDown = false;
+                        auto runCbFrame = [&](ImVec2 mPos, bool down, bool measure) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                            io.AddMousePosEvent(mPos.x, mPos.y);
+                            if (down != prevDown) { io.AddMouseButtonEvent(0, down); prevDown = down; }
+#else
+                            io.MousePos = mPos; io.MouseDown[0] = down; prevDown = down;
+#endif
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(420.0f, 140.0f), ImGuiCond_Always);
+                            ImGui::Begin("V155CopyFallbackWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            ImGui::SetNextItemWidth(180.0f);
+                            ImGui::InputText("##v155w_in", unfocusBuf, sizeof(unfocusBuf));
+                            ImGui::SameLine();
+                            if (ImGui::CopyLastItemButton("##v155w_cb", unfocusBuf)) {
+                                cbFired = true;
+                            }
+                            if (measure) {
+                                ImVec2 rMin = ImGui::GetItemRectMin();
+                                ImVec2 rMax = ImGui::GetItemRectMax();
+                                cbCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        ImGui::SetClipboardText("");
+                        runCbFrame(ImVec2(4.0f, 4.0f), false, true);
+                        runCbFrame(cbCenter, false, false);
+                        runCbFrame(cbCenter, true, false);
+                        runCbFrame(cbCenter, false, false);
+                        IMGEE_TEST_CHECK(cbFired);
+                        IMGEE_TEST_CHECK(std::strcmp(ImGui::GetClipboardText(), "KSFO DCT KLAX") == 0);
+                        runCbFrame(ImVec2(4.0f, 4.0f), false, false);
+                    }
+                }
             }
         }
     }

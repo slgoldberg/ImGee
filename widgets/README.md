@@ -165,11 +165,11 @@ ImGui::RadioButtonLink("NAV 1", &s_NavSource, 1);
 
 <img src="../docs/images/fig_pills_and_badges.png" align="left" width="380" alt="Semantic Badges, Pills, PillNamed annunciators, and 3D Kbd keycaps"/>
 
-Standalone immediate-mode status capsules, annunciators, and 3D keyboard shortcut chips -- usable directly in C++ panels with zero Markdown parsing overhead (and also backing Markdown's `<badge>`, `<pill>`, and `<kbd>` tags):
+Standalone immediate-mode status capsules, annunciators, and 3D keyboard shortcut chips -- usable directly in C++ panels with zero Markdown parsing overhead (and also backing Markdown's `<badge>`, `<pill>`, and `<key>` / `<kbd>` tags):
 
 * **Baseline-Centered Geometry:** Aligns capsule padding against TrueType `Ascent`/`Descent` so descenders (`p`, `g`, `y`) never clip or sag.
 * **Automatic ITU-R BT.601 Contrast:** Picks crisp dark or white foreground text automatically from background luminance whenever foreground color is omitted.
-* **Tactile Keycaps (`ImGui::Kbd`):** Draws rounded key borders with a subtle bottom bevel shadow.
+* **Tactile Keycaps (`ImGui::Key`, alias `ImGui::Kbd`):** Draws compact, line-contained rounded key borders with a subtle 3D bottom bevel shadow.
 
 <br clear="all"/>
 
@@ -182,7 +182,7 @@ ImGui::Pill("v1.1",    ImGui::ImGuiBadgeVariant_Primary);
 
 ImGui::TextUnformatted("Toggle Autopilot:");
 ImGui::SameLine();
-ImGui::Kbd("Ctrl+Shift+Z");
+ImGui::Key("Ctrl+Shift+Z"); // (permanent alias: ImGui::Kbd)
 ```
 
 ---
@@ -342,7 +342,7 @@ if (ImGui::OpenFileDialog("Load Workspace Preset", &s_BrowserOpen, &s_ChosenPath
 A zero-texture, zero-font procedural vector engine that submits crisp antialiased geometry directly to `ImDrawList` -- providing 28 built-in icons (including straight keyboard-style `arrow-up`/`down`/`left`/`right` arrows alongside filled `caret-*` triangles) and eliminating missing-glyph `?` boxes when host font atlases only bake ASCII/Latin-1 (`0x20..0xFF`).
 
 * **Forgiving Name & Unicode Rescue:** Accepts `"undo"`, `":gear:"`, `"arrow-up"`, `"up-arrow"`, `"ICON_FA_UNDO"`, or raw UTF-8 symbols (`↺`, `↻`, `↑`, `↓`, `←`, `→`, `▲`, `▼`, `✓`, `⚙`, `✈`), scaling automatically with `ImGui::GetFontSize()` and baseline alignment.
-* **Markdown, `StyledText` & `Kbd` Integration:** Works seamlessly in `<icon arrow-up />` tags, `:plane:` shortcodes, raw Unicode text rescue (`Alt+↑`), `ImGui::Kbd("↑")` / `<kbd>↑</kbd>`, and `ButtonMD`.
+* **Markdown, `StyledText` & `Key` Integration:** Works seamlessly in `<icon arrow-up />` tags, `:plane:` shortcodes, raw Unicode text rescue (`Alt+↑` and inside inline code spans), `ImGui::Key("↑")` / `<key>↑</key>` (aliases `ImGui::Kbd` / `<kbd>`), and `ButtonMD`.
 
 <br clear="all"/>
 

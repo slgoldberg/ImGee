@@ -198,8 +198,8 @@ FEATURE_CATALOG = [
         "title": "Badges, Pills, Icon Capsules & 3D Keycaps",
         "category": "Widgets",
         "demoTab": 4,
-        "summary": "Auto-contrasting ITU-R BT.601 luminance status badges, rounded pills, named-icon capsules (PillNamed), and beveled 3D keyboard shortcut chips (<kbd>).",
-        "apis": ["Badge", "Pill", "PillNamed", "Kbd"],
+        "summary": "Auto-contrasting ITU-R BT.601 luminance status badges, rounded pills, named-icon capsules (PillNamed), and compact line-contained 3D keyboard shortcut chips (Key / <key>, alias Kbd / <kbd>).",
+        "apis": ["Badge", "Pill", "PillNamed", "Key", "Kbd"],
         "figures": [
             {"label": "Badges, Pills & Keycaps", "short": "Badges", "file": "fig_pills_and_badges.png"},
         ],

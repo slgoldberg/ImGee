@@ -7388,8 +7388,109 @@ namespace ImGui
 					em.text.start = i;
 					em.state = Emphasis::MIDDLE;
 				}
-				break;
+                // Fall through if the first character inside emphasis is an inline code span (`...`)
+                if( c != '`' )
+                {
+				    break;
+                }
 			case Emphasis::MIDDLE:
+				if( em.sym != '`' && c == '`' && link.state == Link::NO_LINK )
+                {
+                    // CommonMark precedence: inline code spans (`...`) inside emphasis shield
+                    // inner '*' / '_' characters from closing or aborting the outer emphasis.
+                    int btCount = 0;
+                    while( i + btCount < (int)markdownLength_ && markdown_[i + btCount] == '`' )
+                    {
+                        ++btCount;
+                    }
+                    int codeCloseStart = -1;
+                    for( int k = i + btCount; k < (int)markdownLength_ && markdown_[k] != '\n' && markdown_[k] != '\r'; )
+                    {
+                        if( markdown_[k] == '`' )
+                        {
+                            int matchLen = 0;
+                            while( k + matchLen < (int)markdownLength_ && markdown_[k + matchLen] == '`' )
+                            {
+                                ++matchLen;
+                            }
+                            if( matchLen == btCount )
+                            {
+                                codeCloseStart = k;
+                                break;
+                            }
+                            k += matchLen;
+                        }
+                        else
+                        {
+                            ++k;
+                        }
+                    }
+                    if( codeCloseStart != -1 && codeCloseStart > i + btCount )
+                    {
+                        const int codeCloseEnd = codeCloseStart + btCount;
+                        // 1. Flush any plain text preceding the outer emphasis delimiter
+                        int preEmphasisEnd = em.text.start - line.emphasisCount;
+                        if( preEmphasisEnd > line.lineStart && preEmphasisEnd > line.lastRenderPosition + 1 )
+                        {
+                            line.lineEnd = preEmphasisEnd;
+                            RenderLine( markdown_, line, textRegion, mdConfig_ );
+                            ImGui::SameLine( 0.0f, 0.0f );
+                            line.isUnorderedListStart = false;
+                            line.isOrderedListStart = false;
+                            line.lastRenderPosition = preEmphasisEnd - 1;
+                            line.lineStart = preEmphasisEnd;
+                        }
+                        else if( line.isUnorderedListStart )
+                        {
+                            int numLeadIndents = line.leadSpaceCount / 2;
+                            textRegion.ApplyLeadIndent( numLeadIndents );
+                            textRegion.ApplyBullet( mdConfig_.bulletSpacing > 0.0f ? mdConfig_.bulletSpacing : -1.0f );
+                            line.isUnorderedListStart = false;
+                        }
+                        else if( line.isOrderedListStart )
+                        {
+                            int numLeadIndents = line.leadSpaceCount / 2;
+                            textRegion.ApplyLeadIndent( numLeadIndents );
+                            textRegion.ApplyOrderedNumber( markdown_ + line.orderedListNumStart, markdown_ + line.orderedListNumEnd, mdConfig_.bulletSpacing > 0.0f ? mdConfig_.bulletSpacing : -1.0f );
+                            line.isOrderedListStart = false;
+                        }
+
+                        // 2. Flush emphasized text before this inline code span
+                        if( i > em.text.start && i > line.lastRenderPosition + 1 )
+                        {
+                            line.isEmphasis = true;
+                            line.lastRenderPosition = em.text.start - 1;
+                            line.lineStart = em.text.start;
+                            line.lineEnd = i;
+                            RenderLine( markdown_, line, textRegion, mdConfig_ );
+                            line.isEmphasis = false;
+                            ImGui::SameLine( 0.0f, 0.0f );
+                        }
+
+                        // 3. Render the inline code span itself (shielded from outer emphasis delimiters)
+                        const char savedEmChar  = line.emphasisChar;
+                        const int  savedEmCount = line.emphasisCount;
+                        line.isEmphasis         = true;
+                        line.emphasisChar       = '`';
+                        line.emphasisCount      = btCount;
+                        line.lastRenderPosition = ( i + btCount ) - 1;
+                        line.lineStart          = i + btCount;
+                        line.lineEnd            = codeCloseStart;
+                        RenderLine( markdown_, line, textRegion, mdConfig_ );
+                        line.isEmphasis         = false;
+                        line.emphasisChar       = savedEmChar;
+                        line.emphasisCount      = savedEmCount;
+                        ImGui::SameLine( 0.0f, 0.0f );
+
+                        // 4. Resume outer emphasis seamlessly after the closing backtick(s)
+                        em.state                = Emphasis::MIDDLE;
+                        em.text.start           = codeCloseEnd;
+                        line.lineStart          = codeCloseEnd;
+                        line.lastRenderPosition = codeCloseEnd - 1;
+                        i                       = codeCloseEnd - 1;
+                        continue;
+                    }
+                }
 				if( em.sym == c )
                 {
 					em.state = Emphasis::RIGHT;

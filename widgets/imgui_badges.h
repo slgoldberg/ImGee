@@ -373,16 +373,17 @@ namespace ImGui {
         const float total_w = content_w + pad_x * 2.0f;
         const float raw_h   = content_h + pad_y * 2.0f;
         const float total_h = (has_icon && actual_icon_size.y > font_size) ? raw_h : ImMin(font_size, raw_h);
-        const float line_h  = ImMax(font_size, total_h);
+        const float effective_line_h = ImMax(font_size, window->DC.CurrLineSize.y - window->DC.CurrLineTextBaseOffset * 2.0f);
+        const float line_h  = ImMax(effective_line_h, total_h);
 
-        // Continuous baseline alignment: center outer capsule cleanly within [text_y, text_y + font_size]
+        // Continuous baseline alignment: center outer capsule cleanly within [text_y, text_y + effective_line_h]
         const ImVec2 pos = window->DC.CursorPos;
         const float text_y = pos.y + window->DC.CurrLineTextBaseOffset;
         const float box_y  = text_y + (line_h - total_h) * 0.5f;
 
         const ImRect bb(ImVec2(pos.x, box_y), ImVec2(pos.x + total_w, box_y + total_h));
 
-        ItemSize(ImVec2(total_w, line_h), 0.0f);
+        ItemSize(ImVec2(total_w, ImMax(font_size, total_h)), 0.0f);
         const ImGuiID id = window->GetID(has_text ? text : (has_vec_icon ? vec_icon_name.c_str() : (has_tex_icon ? (const void*)icon : "##badge")));
         if (!ItemAdd(bb, id)) return;
         Detail::RegisterItemTooltipToggle(true);
@@ -514,7 +515,7 @@ namespace ImGui {
         if (window->SkipItems) return;
 
         const float font_size = GetFontSize();
-        const float inner_font_sz = font_size * 0.82f;
+        const float inner_font_sz = font_size * 0.84f;
         const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
         ImFont* font = GetFont();
 
@@ -540,17 +541,23 @@ namespace ImGui {
         const float pad_y = ImMax(1.0f * scale, 1.0f);
         const float bevel = ImMax(1.0f * scale, 1.0f);
 
-        const float total_w = text_size.x + pad_x * 2.0f;
+        const float total_w = std::round(text_size.x + pad_x * 2.0f);
         const float total_h = ImMin(font_size, text_size.y + pad_y * 2.0f + bevel);
+        const float face_h  = ImMax(1.0f, total_h - bevel);
+        const float effective_line_h = ImMax(font_size, window->DC.CurrLineSize.y - window->DC.CurrLineTextBaseOffset * 2.0f);
 
-        // Continuous baseline alignment: center keycap cleanly inside [text_y, text_y + font_size]
+        // Optical baseline alignment: align the bright key face (not the dark 3D bevel)
+        // to the line center, allowing the bottom bevel to sit ~0.5*bevel into the descender margin.
         const ImVec2 pos = window->DC.CursorPos;
+        const float bx     = std::floor(pos.x);
         const float text_y = pos.y + window->DC.CurrLineTextBaseOffset;
-        const float box_y  = text_y + (font_size - total_h) * 0.5f;
+        float box_y        = text_y + (effective_line_h - face_h) * 0.5f;
+        const float max_y  = text_y + effective_line_h + bevel * 0.5f - total_h;
+        if (box_y > max_y) box_y = max_y;
+        if (box_y < text_y) box_y = text_y;
 
-        const ImRect bb(ImVec2(pos.x, box_y), ImVec2(pos.x + total_w, box_y + total_h));
-        const float face_h = ImMax(1.0f, (bb.Max.y - bevel) - bb.Min.y);
-        const ImVec2 text_pos(pos.x + pad_x, bb.Min.y + (face_h - text_size.y) * 0.5f);
+        const ImRect bb(ImVec2(bx, box_y), ImVec2(bx + total_w, box_y + total_h));
+        const ImVec2 text_pos(bx + (total_w - text_size.x) * 0.5f, bb.Min.y + (face_h - text_size.y) * 0.5f);
 
         ItemSize(ImVec2(total_w, font_size), 0.0f);
         const ImGuiID id = window->GetID(key_label);
@@ -577,7 +584,7 @@ namespace ImGui {
         ImDrawList* dl = GetWindowDrawList();
 
         // 3D bottom bevel / shadow for keycap effect
-        dl->AddRectFilled(ImVec2(pos.x, bb.Min.y + bevel), bb.Max, bottom_shadow, rounding);
+        dl->AddRectFilled(ImVec2(bx, bb.Min.y + bevel), bb.Max, bottom_shadow, rounding);
         dl->AddRectFilled(bb.Min, ImVec2(bb.Max.x, bb.Max.y - bevel), bg_col, rounding);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
         dl->AddRect(bb.Min, ImVec2(bb.Max.x, bb.Max.y - bevel), border_col, rounding, 1.0f * scale, 0);
