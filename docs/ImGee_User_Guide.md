@@ -215,12 +215,13 @@ if (s_ShowImGeeDemo) {
 
 // 2. Host-owned / embedded window (caller owns ImGui::Begin/End or ImgWindow frame):
 if (ImGui::Begin("ImGee Interactive Gallery")) {
-    ImGui::ShowImGeeDemoContent("##Demo");
+    // Pass host_supports_transparency = false when popped out to opaque OS chrome:
+    ImGui::ShowImGeeDemoContent("##Demo", /*host_supports_transparency=*/true);
 }
 ImGui::End();
 ```
 
-**Non-Destructive Theme & Glass Opacity Testing (`Restore Host Style`):** When the showcase first opens in an `ImGuiContext*`, it captures a snapshot of your host application's current `ImGuiStyle` and auto-detects whether it matches one of the 5 built-in presets or a custom `"Host Style"`. Hover and spin the mouse wheel directly over the top-bar `Theme:` `MouseWheelCombo` to preview palettes without opening a menu, toggle **Glass** (synced 1:1 with Tab 2's **Transparent HUD** & **HUD Opacity** slider) to adjust live window backdrop transparency, and click **`Demo -> Restore Host Style`** (or the **Restore Host Style** button on Tab 1) at any time to put your application's original palette, alpha, and metrics back untouched.
+**Non-Destructive Theme, Glass Opacity & Opaque Saturation (`Restore Host Style`):** When the showcase first opens in an `ImGuiContext*`, it captures a snapshot of your host application's current `ImGuiStyle` and auto-detects whether it matches one of the 5 built-in presets or a custom `"Host Style"`. Hover and spin the mouse wheel directly over the top-bar `Theme:` `MouseWheelCombo` to preview palettes without opening a menu. The adjacent **Glass** toggle and always-visible percentage slider (synced 1:1 with Tab 2's **Transparent HUD** toggle and slider) never reset your slider value when switching modes: when **Glass** is ON on a transparent-capable host, **Opacity** adjusts live `ImGuiCol_WindowBg` translucency; when **Glass** is OFF or `host_supports_transparency` is `false` (e.g., popped out to an opaque OS window), ImGee draws a 100% opaque neutral backdrop behind the window so **Saturation** smoothly tunes theme tint intensity with 0% see-through. Click **`Demo -> Restore Host Style`** (or the **Restore Host Style** button on Tab 1) at any time to put your application's original palette, alpha, and metrics back untouched.
 
 **Global Dynamic Cursor Switch (`v1.5.5`):** Call `ImGui::SetDynamicCursorsEnabled(bool enabled)` (default `true`) and `ImGui::GetDynamicCursorsEnabled()` at any time to globally enable or suppress ImGee's `Hand`, `ResizeNS`, and `ResizeEW` hover cursor overrides across every widget and extension (useful when users prefer the native OS pointer or notice software-cursor latency under heavy GPU load).
 

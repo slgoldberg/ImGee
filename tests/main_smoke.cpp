@@ -5348,6 +5348,83 @@ int main(int argc, char** argv) {
                         runCbFrame(ImVec2(4.0f, 4.0f), false, false);
                     }
                 }
+
+                // 7x. v1.5.5 ABC Opaque Neutral Backdrop + Saturation / Opacity Model in ShowImGeeDemoContent:
+                {
+                    const ImGuiStyle savedStyleV155x = ImGui::GetStyle();
+                    ImGui::StyleColorsCharcoal();
+                    ImGuiID xDemoId = 0;
+
+                    auto runDemoBackdropFrame = [&](bool hostTransparent, int tabIdx, int& outBgVtxDelta) {
+                        ImGui::SetImGeeDemoTab(tabIdx);
+                        io.DeltaTime = 1.0f / 60.0f;
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(920.0f, 640.0f), ImGuiCond_Always);
+                        ImGui::Begin("V155xBackdropWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot xSnap = StackSnapshot::Capture();
+                        xDemoId = ImGui::GetID("##v155x_backdrop_demo");
+                        const int bgBefore = ImGui::GetBackgroundDrawList()->VtxBuffer.Size;
+                        ImGui::ShowImGeeDemoContent("##v155x_backdrop_demo", hostTransparent);
+                        const int bgAfter = ImGui::GetBackgroundDrawList()->VtxBuffer.Size;
+                        outBgVtxDelta = bgAfter - bgBefore;
+                        xSnap.VerifyBalanced("V155xBackdropWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    };
+
+                    // 1. Default state (Glass OFF, host transparent): opaque neutral backdrop is drawn
+                    int bgDeltaOpaque = 0;
+                    runDemoBackdropFrame(true, 0, bgDeltaOpaque);
+                    IMGEE_TEST_CHECK(bgDeltaOpaque > 0);
+
+                    auto& xSt = ImGeeDemoDetail::GetOrCreateDemoState(xDemoId);
+                    xSt.slider_opacity = 0.42f;
+                    xSt.ApplyGlassOpacityToStyle();
+                    IMGEE_TEST_CHECK(std::fabs(ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w - 0.42f) < 0.001f);
+
+                    // 2. Glass ON on transparent host (Tab 2): no neutral backdrop drawn; slider_opacity preserved
+                    xSt.toggle_hud = true;
+                    xSt.ApplyGlassOpacityToStyle();
+                    int bgDeltaGlass = 0;
+                    runDemoBackdropFrame(true, 1, bgDeltaGlass);
+                    IMGEE_TEST_CHECK(bgDeltaGlass == 0);
+                    IMGEE_TEST_CHECK(std::fabs(xSt.slider_opacity - 0.42f) < 0.0001f);
+                    IMGEE_TEST_CHECK(std::fabs(ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w - 0.42f) < 0.001f);
+
+                    // 3. Popped out to opaque OS window (host_supports_transparency = false) while Glass preference stays ON:
+                    //    opaque neutral backdrop MUST be drawn, and both slider_opacity & toggle_hud remain intact
+                    int bgDeltaPopout = 0;
+                    runDemoBackdropFrame(false, 1, bgDeltaPopout);
+                    IMGEE_TEST_CHECK(bgDeltaPopout > 0);
+                    IMGEE_TEST_CHECK(xSt.toggle_hud == true);
+                    IMGEE_TEST_CHECK(std::fabs(xSt.slider_opacity - 0.42f) < 0.0001f);
+                    IMGEE_TEST_CHECK(std::fabs(ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w - 0.42f) < 0.001f);
+
+                    // 4. Light theme (Paper Light) opaque backdrop + pop back into transparent host
+                    ImGeeDemoDetail::ApplyDemoTheme(xSt, 4);
+                    int bgDeltaLightOpaque = 0;
+                    runDemoBackdropFrame(false, 0, bgDeltaLightOpaque);
+                    IMGEE_TEST_CHECK(bgDeltaLightOpaque > 0);
+                    IMGEE_TEST_CHECK(std::fabs(xSt.slider_opacity - 0.42f) < 0.0001f);
+
+                    int bgDeltaReturnGlass = 0;
+                    runDemoBackdropFrame(true, 0, bgDeltaReturnGlass);
+                    IMGEE_TEST_CHECK(bgDeltaReturnGlass == 0);
+                    IMGEE_TEST_CHECK(std::fabs(xSt.slider_opacity - 0.42f) < 0.0001f);
+
+                    // 5. Glass OFF on transparent host: neutral backdrop returns and slider_opacity stays 0.42f
+                    xSt.toggle_hud = false;
+                    xSt.ApplyGlassOpacityToStyle();
+                    int bgDeltaOffAgain = 0;
+                    runDemoBackdropFrame(true, 1, bgDeltaOffAgain);
+                    IMGEE_TEST_CHECK(bgDeltaOffAgain > 0);
+                    IMGEE_TEST_CHECK(std::fabs(xSt.slider_opacity - 0.42f) < 0.0001f);
+                    IMGEE_TEST_CHECK(std::fabs(ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w - 0.42f) < 0.001f);
+
+                    ImGui::GetStyle() = savedStyleV155x;
+                }
             }
         }
     }

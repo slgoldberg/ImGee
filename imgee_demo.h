@@ -288,15 +288,15 @@ struct ImGeeDemoState {
 
     void ApplyGlassOpacityToStyle() const {
         ImGuiStyle& style = ImGui::GetStyle();
-        if (toggle_hud) {
-            const float a = (std::max)(0.10f, (std::min)(1.0f, slider_opacity));
-            style.Colors[ImGuiCol_WindowBg].w = a;
-            if (base_child_alpha > 0.0f) {
-                style.Colors[ImGuiCol_ChildBg].w = (std::min)(base_child_alpha, a);
-            }
+        const float a = (std::max)(0.10f, (std::min)(1.0f, slider_opacity));
+        style.Colors[ImGuiCol_WindowBg].w = a;
+        if (base_child_alpha > 0.0f) {
+            const float scaled_child = (base_window_alpha > 0.001f)
+                ? (base_child_alpha * (a / base_window_alpha))
+                : (base_child_alpha * a);
+            style.Colors[ImGuiCol_ChildBg].w = (std::max)(0.0f, (std::min)(base_child_alpha, (std::min)(scaled_child, a)));
         } else {
-            style.Colors[ImGuiCol_WindowBg].w = base_window_alpha;
-            style.Colors[ImGuiCol_ChildBg].w  = base_child_alpha;
+            style.Colors[ImGuiCol_ChildBg].w = 0.0f;
         }
     }
 
@@ -352,10 +352,10 @@ inline ImGeeDemoState& GetOrCreateDemoState(ImGuiID demo_id) {
     DemoContextKey key{ ImGui::GetCurrentContext(), demo_id };
     ImGeeDemoState& st = GetDemoStateMap()[key];
     const int cur_frame = ImGui::GetFrameCount();
-    if (st.last_frame_seen > cur_frame || !st.initialized) {
-        st.ResetDemoValues(false);
+    if (st.last_frame_seen > cur_frame) {
+        st.has_host_style_snapshot = false;
+        st.initialized             = false;
     }
-    st.last_frame_seen = cur_frame;
     if (!st.has_host_style_snapshot) {
         st.host_style_snapshot     = ImGui::GetStyle();
         st.has_host_style_snapshot = true;
@@ -363,10 +363,11 @@ inline ImGeeDemoState& GetOrCreateDemoState(ImGuiID demo_id) {
         st.theme_index             = st.host_detected_theme;
         st.base_window_alpha       = st.host_style_snapshot.Colors[ImGuiCol_WindowBg].w;
         st.base_child_alpha        = st.host_style_snapshot.Colors[ImGuiCol_ChildBg].w;
-#if defined(IMGUI_DOC_VIEWER_H) && !defined(IMGEE_DISABLE_DOC_VIEWER) && !defined(CONTRIB_DISABLE_DOC_VIEWER)
-        st.doc_state.theme_index = (st.theme_index >= 0) ? st.theme_index : 0;
-#endif
     }
+    if (!st.initialized) {
+        st.ResetDemoValues(true);
+    }
+    st.last_frame_seen = cur_frame;
     st.dynamic_cursors = ImGui::GetDynamicCursorsEnabled();
     return st;
 }
@@ -790,8 +791,9 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
 // Tab 2: Sliders & Knobs
 // ----------------------------------------------------------------------------
 
-inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
+inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st, bool host_supports_transparency = true) {
     (void)st;
+    const bool effective_glass = host_supports_transparency && st.toggle_hud;
     const bool is_apple = IsApplePlatform();
     const DemoHeaderTag kSliderTags[] = {
         { DemoTag_Kbd, "Wheel", 0,
@@ -823,23 +825,39 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
         KeyFineName(), KeyCoarseName());
 
     ImGui::SetNextItemWidth(220.0f);
-    if (ImGui::PercentSliderWithReset("HUD Opacity", &st.slider_opacity, 0.72f, 0.10f, 1.00f, "%.0f%%")) {
-        if (st.toggle_hud) {
-            st.ApplyGlassOpacityToStyle();
-            st.last_action_note = "Adjusted live Glass HUD backdrop opacity.";
-        }
+    const char* tab2_opacity_label = effective_glass
+        ? "HUD Opacity###demo_hud_opacity"
+        : "Saturation###demo_hud_opacity";
+    if (ImGui::PercentSliderWithReset(tab2_opacity_label, &st.slider_opacity, 0.72f, 0.10f, 1.00f, "%.0f%%")) {
+        st.ApplyGlassOpacityToStyle();
+        st.last_action_note = effective_glass
+            ? "Adjusted live Glass HUD backdrop opacity."
+            : "Adjusted opaque theme saturation over neutral backdrop.";
     }
     MaybeNotifyAutoDefeat(st);
-    DemoTooltip(st,
-        "**HUD Opacity** <pill=primary>PercentSliderWithReset</pill>\n\n"
-        "Percentage slider (`10%%..100%%`) wired directly to this showcase's **Glass / Transparent HUD** backdrop alpha when enabled.\n\n"
-        "| Gesture | Action |\n"
-        "| :--- | :--- |\n"
-        "| <key>Wheel</key> / <key>Drag</key> | Adjust transparency (`1%%` step) |\n"
-        "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
-        "| <key>%s</key>+<key>Wheel</key> | Coarse jump (`4.0x`) |\n"
-        "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
-        KeyFineName(), KeyCoarseName());
+    if (effective_glass) {
+        DemoTooltip(st,
+            "**HUD Opacity (`%.0f%%`)** <pill=primary>PercentSliderWithReset</pill>\n\n"
+            "Percentage slider (`10%%..100%%`) controlling live **Glass / Transparent HUD** backdrop translucency (`ImGuiCol_WindowBg` alpha, synced 1:1 with the header slider).\n\n"
+            "| Gesture | Action |\n"
+            "| :--- | :--- |\n"
+            "| <key>Wheel</key> / <key>Drag</key> | Adjust opacity (`1%%` step) |\n"
+            "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+            "| <key>%s</key>+<key>Wheel</key> | Coarse jump (`4.0x`) |\n"
+            "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
+            st.slider_opacity * 100.0f, KeyFineName(), KeyCoarseName());
+    } else {
+        DemoTooltip(st,
+            "**Theme Saturation (`%.0f%%`)** <pill=primary>PercentSliderWithReset</pill>\n\n"
+            "Percentage slider (`10%%..100%%`) controlling theme tint intensity blended over a 100%% opaque neutral backdrop with **0%% see-through** (synced 1:1 with the header slider).\n\n"
+            "| Gesture | Action |\n"
+            "| :--- | :--- |\n"
+            "| <key>Wheel</key> / <key>Drag</key> | Adjust saturation (`1%%` step) |\n"
+            "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+            "| <key>%s</key>+<key>Wheel</key> | Coarse jump (`4.0x`) |\n"
+            "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
+            st.slider_opacity * 100.0f, KeyFineName(), KeyCoarseName());
+    }
 
     ImGui::SetNextItemWidth(220.0f);
     ImGui::SliderWithReset("Grid Divisions", &st.slider_steps, 12, 2, 32);
@@ -882,13 +900,22 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st) {
                         "**Live Preview: ON**\nClick or roll wheel down to pause live preview updates.");
     MaybeNotifyAutoDefeat(st);
     ImGui::SameLine(0.0f, 18.0f);
-    if (ImGui::ToggleButton("Transparent HUD", &st.toggle_hud,
-                            "**Transparent HUD: OFF**\nSolid theme backdrop active. Toggle ON (or click **Glass** in the top bar) to apply the live **HUD Opacity** slider above.",
-                            "**Transparent HUD: ON**\nLive translucent Glass backdrop active! Adjust **HUD Opacity** above to tune alpha, or toggle OFF to restore solid theme opacity.")) {
+    const char* hud_off_tip = host_supports_transparency
+        ? "**Transparent HUD: OFF (Opaque Neutral Backdrop)**\nTheme blends over a 100% opaque neutral backdrop with 0% see-through; use **Saturation** above to tune tint intensity. Toggle ON (or click **Glass** in the top bar) for true translucent glass without resetting your slider."
+        : "**Transparent HUD: Unavailable (Opaque Host Chrome)**\nTrue translucent glass is unavailable while popped out or hosted on opaque OS chrome. Theme stays 100% opaque over a neutral backdrop; use **Saturation** above to tune tint intensity.";
+    const char* hud_on_tip = host_supports_transparency
+        ? "**Transparent HUD: ON (True Glass)**\nLive translucent Glass backdrop active! Adjust **HUD Opacity** above to tune alpha, or toggle OFF to switch to an opaque neutral backdrop without resetting your slider."
+        : "**Transparent HUD: ON (Unavailable on Opaque Host Chrome)**\nTrue translucent glass is unavailable while popped out or hosted on opaque OS chrome -- currently using the 100% opaque neutral backdrop (**Saturation** slider). Your Glass preference is preserved if you pop back into a transparent host.";
+    if (ImGui::ToggleButton("Transparent HUD", &st.toggle_hud, hud_off_tip, hud_on_tip)) {
         st.ApplyGlassOpacityToStyle();
-        st.last_action_note = st.toggle_hud
-            ? "Transparent HUD (Glass) enabled -- adjust HUD Opacity above."
-            : "Transparent HUD (Glass) disabled -- restored solid theme backdrop.";
+        const bool now_glass = host_supports_transparency && st.toggle_hud;
+        if (!host_supports_transparency && st.toggle_hud) {
+            st.last_action_note = "Glass preference enabled, but host chrome is opaque -- using opaque neutral backdrop.";
+        } else {
+            st.last_action_note = now_glass
+                ? "Transparent HUD (Glass) enabled -- adjust HUD Opacity above."
+                : "Transparent HUD (Glass) disabled -- opaque neutral backdrop active (adjust Saturation above).";
+        }
     }
     MaybeNotifyAutoDefeat(st);
     ImGui::Spacing();
@@ -1634,7 +1661,8 @@ inline void SetImGeeDemoTheme(int theme_index) {
 
 /// Renders the interactive ImGee showcase body directly inside the caller's active window.
 /// Ideal for hosts that already own ImGui::Begin()/End() (e.g. X-Plane ImgWindow / FlyWithLua).
-inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
+/// Set host_supports_transparency = false when hosted inside an opaque OS window (e.g. popped out).
+inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_supports_transparency = true) {
     const char* safe_id = (str_id && str_id[0] != '\0') ? str_id : "##ImGeeDemo";
     const ImGuiID demo_id = ImGui::GetID(safe_id);
     ImGui::PushID(static_cast<int>(demo_id));
@@ -1644,6 +1672,26 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
         const int target_theme = ImGeeDemoDetail::GetPendingThemeIndex();
         ImGeeDemoDetail::GetPendingThemeIndex() = -1;
         ImGeeDemoDetail::ApplyDemoTheme(st, target_theme);
+    }
+
+    // ABC-style Opaque Neutral Backdrop vs. True Glass Mode:
+    // When Glass is OFF or the host window does not support transparency (e.g. popped-out OS window),
+    // draw a 100% opaque neutral backdrop behind the host window so WindowBg alpha-blends cleanly
+    // over solid neutral gray with 0% see-through ("Saturation" mode).
+    const bool effective_glass = host_supports_transparency && st.toggle_hud;
+    if (!effective_glass) {
+        const ImVec2 win_min  = ImGui::GetWindowPos();
+        const ImVec2 win_size = ImGui::GetWindowSize();
+        if (win_size.x > 0.0f && win_size.y > 0.0f) {
+            const ImVec2  win_max(win_min.x + win_size.x, win_min.y + win_size.y);
+            const ImVec4& win_bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+            const float   bg_luma = 0.299f * win_bg.x + 0.587f * win_bg.y + 0.114f * win_bg.z;
+            const ImU32   neutral_u32 = (bg_luma >= 0.5f)
+                ? IM_COL32(236, 238, 242, 255)   // Neutral light paper (Paper Light / ImGui Light)
+                : IM_COL32(36, 38, 42, 255);     // Neutral X-Plane dark slate (dark themes)
+            ImGui::GetBackgroundDrawList()->AddRectFilled(
+                win_min, win_max, neutral_u32, ImGui::GetStyle().WindowRounding);
+        }
     }
 
     // 1. Top Strip: Hover-Latching Menu Strip (Demo / UX) + Hover-and-Wheel Theme Combo + Live Glass + Version Pill
@@ -1728,35 +1776,70 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
             "<small>Synced 1:1 with Tab 1 swatches and Tab 7 `DocumentViewer`.</small>");
     }
 
-    // Live Glass / Background Opacity Toggle + Inline Opacity Slider when ON (1:1 synced with Tab 2)
+    // Live Glass Toggle + Always-Visible Opacity / Saturation Slider (1:1 synced with Tab 2)
     ImGui::SameLine(0.0f, 12.0f);
     if (ImGeeDemoDetail::DemoToggle("Glass", &st.toggle_hud)) {
         st.ApplyGlassOpacityToStyle();
-        st.last_action_note = st.toggle_hud
-            ? "Glass HUD opacity active -- roll wheel on the Opacity slider right beside Glass to tune."
-            : "Glass HUD opacity off (restored solid theme backdrop).";
+        const bool now_glass = host_supports_transparency && st.toggle_hud;
+        if (!host_supports_transparency && st.toggle_hud) {
+            st.last_action_note =
+                "Glass preference enabled, but host chrome is opaque (e.g. popped-out OS window) -- using opaque neutral backdrop.";
+        } else {
+            st.last_action_note = now_glass
+                ? "Glass mode ON -- adjust Opacity right beside Glass to tune live translucency."
+                : "Opaque mode ON -- adjust Saturation right beside Glass to tune theme tint over neutral backdrop.";
+        }
     }
     ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
-    ImGeeDemoDetail::DemoTooltip(st,
-        "**Glass Backdrop (%s -- %.0f%%)**\n\n"
-        "Applies live translucent backdrop alpha (`ImGuiCol_WindowBg`) synced 1:1 with Tab 2's **Transparent HUD** toggle and **HUD Opacity** slider.\n\n"
-        "<small>Restored cleanly by **Demo -> Restore Host Style**.</small>",
-        st.toggle_hud ? "ON" : "OFF",
-        (st.toggle_hud ? st.slider_opacity : st.base_window_alpha) * 100.0f);
-    if (st.toggle_hud) {
-        ImGui::SameLine(0.0f, 8.0f);
-        ImGui::SetNextItemWidth(92.0f);
-        if (ImGeeDemoDetail::DemoPercentSlider("##top_glass_opacity", &st.slider_opacity, 0.72f, 0.25f, 1.00f, "%.0f%%")) {
-            st.ApplyGlassOpacityToStyle();
-            st.last_action_note = "Adjusted live Glass HUD backdrop opacity.";
-        }
-        ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
+    const bool live_glass = host_supports_transparency && st.toggle_hud;
+    if (!host_supports_transparency) {
+        ImGeeDemoDetail::DemoTooltip(st,
+            "**Glass Backdrop (Unavailable -- Opaque Host Chrome)**\n\n"
+            "True translucent glass is unavailable while this window is popped out or hosted on opaque OS chrome.\n\n"
+            "ImGee draws a 100%% opaque neutral backdrop behind the theme so **Saturation** (`%.0f%%`) stays active with 0%% see-through. Your `Glass` preference (`%s`) is preserved if you return to a transparent host.",
+            st.slider_opacity * 100.0f,
+            st.toggle_hud ? "ON" : "OFF");
+    } else {
+        ImGeeDemoDetail::DemoTooltip(st,
+            "**Glass Backdrop (%s -- %.0f%%)**\n\n"
+            "- **ON (Glass):** Blends `ImGuiCol_WindowBg` directly at **Opacity** (`%.0f%%`) for true live translucency.\n"
+            "- **OFF (Opaque):** Draws a 100%% opaque neutral backdrop behind the window so **Saturation** (`%.0f%%`) tunes theme tint intensity with 0%% see-through.\n\n"
+            "<small>Synced 1:1 with Tab 2's **Transparent HUD** toggle. Toggling never resets your slider value.</small>",
+            live_glass ? "ON" : "OFF",
+            st.slider_opacity * 100.0f,
+            st.slider_opacity * 100.0f,
+            st.slider_opacity * 100.0f);
+    }
+
+    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::SetNextItemWidth(86.0f);
+    const char* top_slider_label = live_glass
+        ? "Opacity###top_glass_opacity"
+        : "Saturation###top_glass_opacity";
+    if (ImGeeDemoDetail::DemoPercentSlider(top_slider_label, &st.slider_opacity, 0.72f, 0.10f, 1.00f, "%.0f%%")) {
+        st.ApplyGlassOpacityToStyle();
+        st.last_action_note = live_glass
+            ? "Adjusted live Glass backdrop opacity."
+            : "Adjusted opaque theme saturation over neutral backdrop.";
+    }
+    ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
+    if (live_glass) {
         ImGeeDemoDetail::DemoTooltip(st,
             "**Glass Opacity (`%.0f%%`)** <pill=primary>PercentSliderWithReset</pill>\n\n"
-            "Adjust backdrop transparency live from any tab (synced 1:1 with Tab 2's **HUD Opacity**).\n\n"
+            "Controls live background translucency (`ImGuiCol_WindowBg` alpha) while **Glass** is ON (synced 1:1 with Tab 2).\n\n"
             "| Gesture | Action |\n"
             "| :--- | :--- |\n"
-            "| <key>Wheel</key> / <key>Drag</key> | Tune opacity (`25%%..100%%`) |\n"
+            "| <key>Wheel</key> / <key>Drag</key> | Tune opacity (`10%%..100%%`) |\n"
+            "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+            "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
+            st.slider_opacity * 100.0f, ImGeeDemoDetail::KeyFineName());
+    } else {
+        ImGeeDemoDetail::DemoTooltip(st,
+            "**Theme Saturation (`%.0f%%`)** <pill=primary>PercentSliderWithReset</pill>\n\n"
+            "Controls theme tint intensity blended over a 100%% opaque neutral backdrop with **0%% see-through** (synced 1:1 with Tab 2).\n\n"
+            "| Gesture | Action |\n"
+            "| :--- | :--- |\n"
+            "| <key>Wheel</key> / <key>Drag</key> | Tune saturation (`10%%..100%%`) |\n"
             "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
             "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
             st.slider_opacity * 100.0f, ImGeeDemoDetail::KeyFineName());
@@ -1815,8 +1898,8 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo") {
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Sliders & Knobs", 1,
-                             "**Sliders, Toggles & Knobs**\nMouse-wheel sliders with 1-click undo reset, wrapping combos, spring toggles, live Glass HUD opacity, and 270-degree avionics knobs.")) {
-                ImGeeDemoDetail::RenderTabSlidersTogglesKnobs(st);
+                             "**Sliders, Toggles & Knobs**\nMouse-wheel sliders with 1-click undo reset, wrapping combos, spring toggles, live Glass Opacity / Opaque Saturation, and 270-degree avionics knobs.")) {
+                ImGeeDemoDetail::RenderTabSlidersTogglesKnobs(st, host_supports_transparency);
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Menus & Links", 2,
