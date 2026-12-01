@@ -64,6 +64,31 @@
   #define ImTrunc(v) ((float)(int)(v))
 #endif
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 #ifndef IMGEE_INTERNAL_COMPAT_DEFINED
 #define IMGEE_INTERNAL_COMPAT_DEFINED
 namespace ImGui {
@@ -2651,7 +2676,7 @@ namespace ImGui
                 bool chip_hovered = ImGui::IsItemHovered();
                 if( chip_hovered )
                 {
-                    ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                    ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                 }
 
                 const char* tip_text = nullptr;
@@ -2758,7 +2783,7 @@ namespace ImGui
 
                     if( btn_hovered )
                     {
-                        ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                        ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                     }
 
                     if( btn_clicked )
@@ -2931,7 +2956,7 @@ namespace ImGui
                     MarkdownDetail::ClearActiveTooltip();
                 }
                 bool raw_hovered = ImGui::IsItemHovered();
-                if( raw_hovered ) ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                if( raw_hovered ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                 MarkdownDetail::ShowCodeBlockTooltip( code_id + 4u, raw_hovered, "Switch to raw markdown text format (Unrendered plain text with markdown syntax).", false );
 
                 // Zone 2: Switch track (middle)
@@ -2950,7 +2975,7 @@ namespace ImGui
                 bool track_hovered = ImGui::IsItemHovered();
                 if( track_hovered )
                 {
-                    ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                    ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                     if( !ImGui::Contrib::IsCurrentWindowScrollableY() )
                     {
                         ImGuiIO& io = ImGui::GetIO();
@@ -2997,7 +3022,7 @@ namespace ImGui
                     MarkdownDetail::ClearActiveTooltip();
                 }
                 bool prev_hovered = ImGui::IsItemHovered();
-                if( prev_hovered ) ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                if( prev_hovered ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                 MarkdownDetail::ShowCodeBlockTooltip( code_id + 5u, prev_hovered, "Switch to live rendered markdown preview (Formatted headings, lists, pills, and styles).", false );
 
                 // Animation smoothing
@@ -4612,7 +4637,7 @@ namespace ImGui
 
                     if( hovered && !border_active )
                     {
-                        ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                        ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                     }
 
                     if( pressed && table->ReorderColumn != (int)col && !border_active )
@@ -4963,7 +4988,7 @@ namespace ImGui
 
                 if( grip_hovered || ( grip_held && !is_resetting ) )
                 {
-                    ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeEW );
+                    ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_ResizeEW );
                     ImU32 line_col = ImGui::GetColorU32( ( grip_held && !is_resetting ) ? ImGuiCol_SeparatorActive : ImGuiCol_SeparatorHovered );
                     ImGui::GetWindowDrawList()->AddLine( ImVec2( right_x, top_y ), ImVec2( right_x, bot_y ), line_col, 2.0f * scale );
                 }
@@ -5501,7 +5526,7 @@ namespace ImGui
 
             if( use_lightbox || has_link_cb ) {
                 if( img_hovered ) {
-                    ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                    ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                 }
             }
 
@@ -5576,7 +5601,7 @@ namespace ImGui
                         const bool close_hovered = ImGui::IsItemHovered();
                         const bool close_active = ImGui::IsItemActive();
                         if( close_hovered ) {
-                            ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                            ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                         }
                         if( close_pressed ) {
                             should_close = true;
@@ -5621,7 +5646,7 @@ namespace ImGui
                             const bool dec_clicked = ImGui::InvisibleButton( "##imgee_lb_zdec", ImVec2( z_dec_w, btn_in_h ) );
                             z_dec_hov = ImGui::IsItemHovered();
                             z_dec_act = ImGui::IsItemActive();
-                            if( z_dec_hov && !at_min_z ) ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                            if( z_dec_hov && !at_min_z ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                             if( dec_clicked && !at_min_z ) lb_view.SetZoom( lb_view.zoom - 0.25f );
                             MarkdownDetail::ShowImageLightboxTooltip( mdConfig_, ImGui::GetID( "##imgee_lb_zdec_tip" ), z_dec_hov, "Zoom Out (Wheel Down)" );
 
@@ -5629,7 +5654,7 @@ namespace ImGui
                             const bool pct_clicked = ImGui::InvisibleButton( "##imgee_lb_zpct", ImVec2( z_pct_w, btn_in_h ) );
                             z_pct_hov = ImGui::IsItemHovered();
                             z_pct_act = ImGui::IsItemActive();
-                            if( z_pct_hov && ( is_z_mod || can_z_restore ) ) ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                            if( z_pct_hov && ( is_z_mod || can_z_restore ) ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                             if( pct_clicked ) lb_view.ToggleResetZoom();
                             MarkdownDetail::ShowImageLightboxTooltip( mdConfig_, ImGui::GetID( "##imgee_lb_zpct_tip" ), z_pct_hov, is_z_mod ? "Reset to Fitted View (Click or 1-click Reset)" : "Restore Previous Zoom" );
 
@@ -5637,7 +5662,7 @@ namespace ImGui
                             const bool inc_clicked = ImGui::InvisibleButton( "##imgee_lb_zinc", ImVec2( z_inc_w, btn_in_h ) );
                             z_inc_hov = ImGui::IsItemHovered();
                             z_inc_act = ImGui::IsItemActive();
-                            if( z_inc_hov && !at_max_z ) ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                            if( z_inc_hov && !at_max_z ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                             if( inc_clicked && !at_max_z ) lb_view.SetZoom( lb_view.zoom + 0.25f );
                             MarkdownDetail::ShowImageLightboxTooltip( mdConfig_, ImGui::GetID( "##imgee_lb_zinc_tip" ), z_inc_hov, "Zoom In (Wheel Up)" );
 
@@ -5645,7 +5670,7 @@ namespace ImGui
                             const bool rst_clicked = ImGui::InvisibleButton( "##imgee_lb_zrst", ImVec2( z_rst_w, btn_in_h ) );
                             z_rst_hov = ImGui::IsItemHovered();
                             z_rst_act = ImGui::IsItemActive();
-                            if( z_rst_hov && ( is_z_mod || can_z_restore ) ) ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                            if( z_rst_hov && ( is_z_mod || can_z_restore ) ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                             if( rst_clicked ) lb_view.ToggleResetZoom();
                             MarkdownDetail::ShowImageLightboxTooltip( mdConfig_, ImGui::GetID( "##imgee_lb_zrst_tip" ), z_rst_hov, can_z_restore ? "Restore Previous Zoom" : "Reset Zoom & Pan" );
 
@@ -5842,12 +5867,12 @@ namespace ImGui
                                     lb_view.wasDragging = true;
                                     lb_view.pan.x += lb_io.MouseDelta.x;
                                     lb_view.pan.y += lb_io.MouseDelta.y;
-                                    ImGui::SetMouseCursor( ImGuiMouseCursor_ResizeAll );
+                                    ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_ResizeAll );
                                 } else if( lb_img_hov ) {
-                                    ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                                    ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                                 }
                             } else if( lb_img_hov ) {
-                                ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                                ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                             }
 
                             if( lb_img_clicked ) {
@@ -7842,7 +7867,7 @@ namespace ImGui
                 ImGui::PopStyleColor();
                 if( markdownFormatInfo_.itemHovered )
                 {
-                    ImGui::SetMouseCursor( ImGuiMouseCursor_Hand );
+                    ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
                     ImGui::UnderLine( linkHoverCol );
                 }
                 else

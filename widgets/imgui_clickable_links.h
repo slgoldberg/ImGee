@@ -69,6 +69,31 @@
     #include "imgui_icons.h"
 #endif
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 #ifndef IMGUI_LINK_CLICK_RESULT_DEFINED
 #define IMGUI_LINK_CLICK_RESULT_DEFINED
 namespace ImGui {
@@ -241,7 +266,7 @@ namespace ImGui {
     inline IMGUI_API void AttachItemCursor(ImGuiMouseCursor cursor = ImGuiMouseCursor_Hand)
     {
         if (IsItemHovered()) {
-            SetMouseCursor(cursor);
+            ImGui::Detail::SetActiveMouseCursor(cursor);
         }
     }
 
@@ -621,7 +646,7 @@ namespace ImGui {
 
         Dummy(ImVec2(icon_sz, font_size));
         if (IsItemHovered()) {
-            SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
         }
         if (IsItemClicked()) {
             clicked = true;

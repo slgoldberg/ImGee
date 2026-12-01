@@ -2,7 +2,7 @@
 ## Ergonomics, Cognitive Affordances, and Human Factors for Simulation User Interfaces
 
 **Authors & Architecture:** Steven L. Goldberg (@slgoldberg) & the Antigravity Engineering Team  
-**Custodian:** ImGee Platform (ImGee / ImgWindow / LuiGee / PyGee) • **Version:** v1.5.4 (Living Standard • Nov 2026)
+**Custodian:** ImGee Platform (ImGee / ImgWindow / LuiGee / PyGee) • **Version:** v1.5.5 (Living Standard • Nov 2026)
 
 ---
 
@@ -331,7 +331,7 @@ While the Zero-Inert Law is an absolute standard for widget design, the underlyi
 2. **Turnkey Support in ImgWindow v2:**  
    In the X-Plane ecosystem, ImGee is delivered alongside **`ImgWindow v2`**, which natively features a complete hardware and software cursor management subsystem. Custom cursors are supported out of the box -- both on a granular per-window basis (`SetUseCustomCursors(true)`) and globally across the plugin. Well-behaved plugins should ensure custom cursors are enabled by default so users immediately enjoy active visual feedback.
 3. **User Sovereignty (The 1-Click Toggle):**  
-   Users must always get the final say. Some simulation pilots perceive minor latency with software-rendered cursor overlays under heavy GPU loads, or simply prefer their OS pointer. Well-engineered plugins should provide an accessible preference toggle in their settings menu allowing users to disable custom cursor rendering (and re-enable it at will).
+   Users must always get the final say. Some simulation pilots perceive minor latency with software-rendered cursor overlays under heavy GPU loads, or simply prefer their OS pointer. Well-engineered plugins should provide an accessible preference toggle in their settings menu wired directly to `ImGui::SetDynamicCursorsEnabled(bool enabled)` (queried via `ImGui::GetDynamicCursorsEnabled()`, default `true`), allowing users to disable ImGee's dynamic cursor overrides globally and re-enable them at will.
 4. **Developer Responsibility: "Eat Your Own Dogfood":**  
    Developers should make every effort to keep custom cursors **enabled in their own development environments**. If you disable cursors while designing panels, you become blind to what end users experience by default. Keeping cursors active guarantees you will immediately catch regressions -- such as buttons erroneously hovering on inert `Arrow` or dropdown lists failing to switch to `ResizeNS`.
 

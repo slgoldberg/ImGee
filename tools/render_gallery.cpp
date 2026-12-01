@@ -2262,24 +2262,24 @@ int main(int argc, char** argv) {
     // ========================================================================
     {
         static const char* const kDemoTabTitles[8] = {
-            "Tab 1: Overview & Themes",
-            "Tab 2: Sliders, Toggles & Knobs",
-            "Tab 3: Menus, Pulldowns & Links",
-            "Tab 4: Tooltips, Badges & Spinners",
-            "Tab 5: Vector Icons",
-            "Tab 6: File & Diagnostics",
-            "Tab 7: DocumentViewer & Find",
-            "Tab 8: Markdown & GFM Tables"
+            "Tab 1: Overview",
+            "Tab 2: Sliders & Knobs",
+            "Tab 3: Menus & Links",
+            "Tab 4: Tooltips & Badges",
+            "Tab 5: Icons",
+            "Tab 6: Files & Diag",
+            "Tab 7: DocViewer",
+            "Tab 8: Markdown"
         };
         static const float kDemoTabHeights[8] = {
-            395.0f, // Tab 1: Overview & Themes
-            425.0f, // Tab 2: Sliders, Toggles & Knobs
-            395.0f, // Tab 3: Menus, Pulldowns & Links
-            415.0f, // Tab 4: Tooltips, Badges & Spinners (includes live dwell/max sliders + TextMDLink)
-            355.0f, // Tab 5: Vector Icons (8 cols x 3 rows at 1140px)
-            465.0f, // Tab 6: File & Diagnostics (with live file preview pane)
-            500.0f, // Tab 7: DocumentViewer & Find
-            565.0f  // Tab 8: Markdown & GFM Tables (shows full preview + fenced code block)
+            425.0f, // Tab 1: Overview
+            435.0f, // Tab 2: Sliders & Knobs
+            420.0f, // Tab 3: Menus & Links
+            425.0f, // Tab 4: Tooltips & Badges
+            385.0f, // Tab 5: Icons (8 cols x 3 rows at 1140px)
+            470.0f, // Tab 6: Files & Diag (with live file preview pane)
+            500.0f, // Tab 7: DocViewer
+            565.0f  // Tab 8: Markdown (shows full preview + fenced code block)
         };
 
         const int targetDemoTheme = s_GalleryLightPass ? 4 : 0; // 4 = Paper Light, 0 = Charcoal
@@ -2311,7 +2311,7 @@ int main(int argc, char** argv) {
                         demoSt.file_preview_content =
                             "// ImGee: Master Suite Umbrella Header (imgee.h)\n"
                             "#define IMGEE_VERSION     \"" IMGEE_VERSION "\"\n"
-                            "// Single-header ergonomic UI toolkit for Dear ImGui (v1.84-v1.92+)";
+                            "// Single-header ergonomic UI toolkit for ImGui (v1.84-v1.92+)";
                     }
                     if (tabIdx == 6 && f == 0) {
                         std::snprintf(demoSt.doc_state.search_query, sizeof(demoSt.doc_state.search_query), "%s", "ImGee");

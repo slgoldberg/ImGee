@@ -142,6 +142,31 @@ enum ImGuiKnobFlags_ {
 };
 typedef int ImGuiKnobFlags;
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 namespace ImGui {
 
 namespace Detail {
@@ -256,9 +281,36 @@ namespace Detail {
         ItemSize(bb, style.FramePadding.y);
         if (!ItemAdd(bb, id)) return false;
 
+        // Compute exact label rect for hover affordance & click-to-toggle tooltip
+        ImRect label_rect(ImVec2(0.0f, 0.0f), ImVec2(0.0f, 0.0f));
+        if (has_label) {
+            if (is_stacked) {
+                float label_x = pos.x + (total_w - label_size.x) * 0.5f;
+                label_rect = ImRect(ImVec2(label_x, pos.y), ImVec2(label_x + label_size.x, pos.y + label_size.y));
+            } else {
+                float label_x = pos.x + diameter + style.ItemInnerSpacing.x;
+                if (has_val_text) label_x += val_size.x + style.ItemInnerSpacing.x;
+                float label_y = pos.y + (total_h - ImMax(val_size.y, label_size.y)) * 0.5f;
+                label_rect = ImRect(ImVec2(label_x, label_y), ImVec2(label_x + label_size.x, label_y + label_size.y));
+            }
+        }
+
         // Interaction behavior
         bool hovered = false, held = false;
         ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_None);
+
+        ImGuiStorage* storage = window->DC.StateStorage;
+        const ImGuiID storage_key_was_min     = id + 0x1000;
+        const ImGuiID storage_key_label_press = id + 0x1001;
+
+        const bool label_hovered = hovered && has_label && label_rect.Contains(g.IO.MousePos);
+        if (hovered && IsMouseClicked(0)) {
+            storage->SetBool(storage_key_label_press, label_hovered);
+        } else if (!held) {
+            storage->SetBool(storage_key_label_press, false);
+        }
+        const bool press_started_on_label = held && storage->GetBool(storage_key_label_press, false);
+        const bool dragging_dial = held && !press_started_on_label;
 
         // Center coordinates of the circular knob dial
         ImVec2 center;
@@ -270,12 +322,14 @@ namespace Detail {
             center = ImVec2(pos.x + radius, pos.y + total_h * 0.5f);
         }
 
-        // Mouse cursor affordance: Default to ResizeEW (<-->) for range selection
-        if (hovered && !(flags & ImGuiKnobFlags_NoInput)) {
+        // Mouse cursor affordance: Hand over label text (tooltip toggle), ResizeEW (<-->) over dial
+        if (label_hovered && !dragging_dial) {
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+        } else if (hovered && !(flags & ImGuiKnobFlags_NoInput)) {
             if (flags & ImGuiKnobFlags_CursorHand) {
-                SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             } else {
-                SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeEW);
             }
         }
 
@@ -288,8 +342,6 @@ namespace Detail {
         bool value_changed = false;
         bool input_interacted = false;
         bool wheel_interacted = false;
-        ImGuiStorage* storage = window->DC.StateStorage;
-        const ImGuiID storage_key_was_min = id + 0x1000;
 
         // ---------------------------------------------------------------------
         // Input Handling: Mouse Wheel & Drag
@@ -297,8 +349,8 @@ namespace Detail {
         if (!(flags & ImGuiKnobFlags_NoInput)) {
             float step_delta = 0.0f;
 
-            // 1. Mouse Wheel
-            if (hovered) {
+            // 1. Mouse Wheel (dial/value area only; label passes wheel through)
+            if (hovered && !label_hovered) {
                 float wheel = Detail::GetKnobMouseWheel(true);
                 if (wheel != 0.0f) {
                     input_interacted = true;
@@ -311,7 +363,7 @@ namespace Detail {
             }
 
             // 2. Mouse Drag (Vertical or Horizontal Scrub)
-            if (held) {
+            if (dragging_dial) {
                 float drag_dy = -g.IO.MouseDelta.y; // Standard ImGui drag: up = increase
                 if (std::abs(g.IO.MouseDelta.x) > std::abs(g.IO.MouseDelta.y)) {
                     drag_dy = g.IO.MouseDelta.x;   // Right = increase
@@ -326,8 +378,8 @@ namespace Detail {
                 }
             }
 
-            // 3. Double-Click to Reset / Toggle Detente
-            if (hovered && IsMouseDoubleClicked(0)) {
+            // 3. Double-Click to Reset / Toggle Detente (dial/value area only)
+            if (hovered && !label_hovered && IsMouseDoubleClicked(0)) {
                 input_interacted = true;
                 if (has_off_detente) {
                     if (*p_value <= v_off) {
@@ -509,7 +561,7 @@ namespace Detail {
         ImU32 needle_col = IM_COL32(255, 255, 255, 255);
         if (is_in_off_detente) {
             needle_col = IM_COL32(230, 126, 34, 230);
-        } else if (held) {
+        } else if (dragging_dial) {
             needle_col = GetColorU32(ImGuiCol_SliderGrabActive);
         }
         stroke_knob_line(np1, np2, needle_col, ImMax(1.5f, radius * 0.12f));
@@ -551,12 +603,18 @@ namespace Detail {
             }
         }
 
-        if (out_is_active)    *out_is_active = held;
+        if (label_hovered && !dragging_dial && !input_interacted) {
+#if defined(IMGUI_LINK_CLICK_RESULT_DEFINED)
+            Detail::RegisterItemTooltipToggle(true);
+#endif
+        }
+
+        if (out_is_active)    *out_is_active = dragging_dial;
         if (out_is_hovered)   *out_is_hovered = hovered;
         if (out_is_scrolling) *out_is_scrolling = wheel_interacted;
 
         // Active interaction suppresses tooltips and isolates hover
-        if (input_interacted || held) {
+        if (input_interacted || dragging_dial) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
 #endif
@@ -741,6 +799,7 @@ namespace Detail {
 #endif
 #endif
 
+        bool label_hovered = false;
         if (has_label) {
             SameLine(0.0f, GetStyle().ItemInnerSpacing.x);
             float font_size = GetFontSize();
@@ -755,6 +814,10 @@ namespace Detail {
             } else {
                 TextUnformatted(label);
             }
+            label_hovered = IsItemHovered();
+            if (label_hovered && !knob_active && !is_scrolling) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+            }
         }
 
         PopID();
@@ -765,6 +828,12 @@ namespace Detail {
 #else
         g.LastItemData.ID = group_id;
 #endif
+
+        if (label_hovered && !reset_hovered && !knob_active && !is_scrolling) {
+#if defined(IMGUI_LINK_CLICK_RESULT_DEFINED)
+            Detail::RegisterItemTooltipToggle(true);
+#endif
+        }
 
         if (knob_active || is_scrolling || changed) {
 #if defined(IMGUI_TOOLTIP_EXT_H)

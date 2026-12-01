@@ -125,6 +125,31 @@
   #define IMGUI_CONTRIB_INTERNAL_INCLUDED 1
 #endif
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 namespace ImGui {
 namespace Contrib {
     inline bool& GetMouseWheelAutoDefeatEnabled() {
@@ -302,7 +327,7 @@ namespace ImGui {
         bool is_scrolling = false;
         if (switch_hovered) {
             if (!scroll_defeated && hover_cursor != ImGuiMouseCursor_None) {
-                SetMouseCursor(hover_cursor);
+                ImGui::Detail::SetActiveMouseCursor(hover_cursor);
             }
             if (allow_mouse_wheel && !scroll_defeated) {
                 float wheel = ToggleButtonDetail::ConsumeMouseWheel();
@@ -416,7 +441,7 @@ namespace ImGui {
             label_hovered = IsItemHovered();
             if (label_hovered) {
                 if (!scroll_defeated) {
-                    SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 }
                 if (IsItemClicked()) {
                     *v = !(*v);
@@ -669,7 +694,7 @@ namespace ImGui {
             label_hovered = IsItemHovered();
             if (label_hovered) {
                 if (!scroll_defeated) {
-                    SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 }
                 if (IsItemClicked()) {
                     s_WheelLatchToggleID = 0;
@@ -683,7 +708,7 @@ namespace ImGui {
         bool is_scrolling = false;
         if (off_hovered || on_hovered) {
             if (!scroll_defeated && hover_cursor != ImGuiMouseCursor_None) {
-                SetMouseCursor(hover_cursor);
+                ImGui::Detail::SetActiveMouseCursor(hover_cursor);
             }
             if (allow_mouse_wheel && !scroll_defeated) {
                 float wheel = ToggleButtonDetail::ConsumeMouseWheel();

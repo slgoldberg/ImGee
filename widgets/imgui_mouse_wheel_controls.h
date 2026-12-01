@@ -113,6 +113,31 @@ enum ImGuiComboArrowStyle {
     ImGuiComboArrowStyle_StaticDown      = 3  // Vanilla ImGui: always ▼
 };
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 namespace ImGui {
     using ComboArrowStyle = ImGuiComboArrowStyle;
     constexpr ImGuiComboArrowStyle ComboArrowStyle_DownWhenClosed  = ImGuiComboArrowStyle_DownWhenClosed;
@@ -525,7 +550,7 @@ namespace ImGui {
 
             if (IsCurrentWindowScrollableY()) {
                 if (setCustomCursor) {
-                    SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 }
                 return false;
             }
@@ -552,7 +577,7 @@ namespace ImGui {
             }
 
             if (setCustomCursor) {
-                SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeEW);
             }
 
             return isHandled;
@@ -580,7 +605,7 @@ namespace ImGui {
 
             if (IsCurrentWindowScrollableY()) {
                 if (setCustomCursor) {
-                    SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 }
                 return false;
             }
@@ -610,7 +635,7 @@ namespace ImGui {
             }
 
             if (setCustomCursor) {
-                SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeEW);
             }
 
             return isHandled;
@@ -868,12 +893,12 @@ namespace ImGui {
 
                 bool wheel_stepped = false;
                 if (arrow_hovered && !popup_hovered) {
-                    SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 } else if (popup_hovered || preview_hovered) {
                     if (popup_hovered && popup_cursor != ImGuiMouseCursor_None) {
-                        SetMouseCursor(popup_cursor);
+                        ImGui::Detail::SetActiveMouseCursor(popup_cursor);
                     } else if (preview_hovered && hover_cursor != ImGuiMouseCursor_None) {
-                        SetMouseCursor(hover_cursor);
+                        ImGui::Detail::SetActiveMouseCursor(hover_cursor);
                     }
                     float clicks = GetMouseWheelEither(true);
                     if (clicks != 0.0f) {
@@ -903,7 +928,7 @@ namespace ImGui {
                     }
                     bool item_hovered = IsItemHovered();
                     if (item_hovered && popup_cursor != ImGuiMouseCursor_None) {
-                        SetMouseCursor(popup_cursor);
+                        ImGui::Detail::SetActiveMouseCursor(popup_cursor);
                     }
                     if (item_tooltips && item_tooltips[i] && item_tooltips[i][0] != '\0') {
                         bool tooltip_target = (s_WheelLatchComboID == combo_id || ((preview_hovered || arrow_hovered) && !popup_hovered))
@@ -931,11 +956,11 @@ namespace ImGui {
                 //  - Hovering over the preview text box [box_min.x .. value_x2] shows hover_cursor
                 //    (ResizeNS / ResizeEW) and cycles items on mouse-wheel.
                 if (arrow_hovered) {
-                    SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 } else if (preview_hovered) {
                     if (!IsCurrentWindowScrollableY()) {
                         if (hover_cursor != ImGuiMouseCursor_None) {
-                            SetMouseCursor(hover_cursor);
+                            ImGui::Detail::SetActiveMouseCursor(hover_cursor);
                         }
                         float clicks = GetMouseWheelEither(true);
                         if (clicks != 0.0f) {
@@ -1086,7 +1111,7 @@ namespace ImGui {
             // preserve any explicit cursor (such as ImGuiMouseCursor_Hand on an inner TextLink or MenuItemLink)
             // already set by a hovered child widget inside the group:
             if (GetItemID() != 0 || GetMouseCursor() == ImGuiMouseCursor_Arrow) {
-                SetMouseCursor(hover_cursor);
+                ImGui::Detail::SetActiveMouseCursor(hover_cursor);
             }
         }
 
@@ -1143,14 +1168,14 @@ namespace ImGui {
             if (GetIO().MousePos.x > box_max_x) {
                 // Mouse is over the checkbox text label: show Hand cursor (clickable)
                 // and ignore mouse-wheel scrolling!
-                SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 return false;
             }
         }
 
         if (hover_cursor != ImGuiMouseCursor_None) {
             if (GetItemID() != 0 || GetMouseCursor() == ImGuiMouseCursor_Arrow) {
-                SetMouseCursor(hover_cursor);
+                ImGui::Detail::SetActiveMouseCursor(hover_cursor);
             }
         }
 
@@ -1473,7 +1498,7 @@ namespace ImGui {
         PopID();
 
         if (hovered) {
-            SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
         }
         // When already at default with nothing to restore (!is_actionable), clicking the
         // dimmed reset button immediately toggles its status tooltip ON/OFF!

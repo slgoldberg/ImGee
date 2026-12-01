@@ -95,6 +95,40 @@ jobs:
           fi
           echo "[PASS] Zero rogue stock SetTooltip/BeginTooltip calls across widgets, extensions, and imgee_demo.h"
 
+          # ImGee Showcase Dogfooding Guard: zero non-fallback raw ImGui controls or "Dear ImGui" in imgee_demo.h
+          python3 - <<'PYEOF'
+          import re, sys
+          raw_pat = re.compile(r'\bImGui::(Checkbox|RadioButton|SliderInt|SliderFloat|Button|MenuItem)\s*\(')
+          stack = []
+          errors = []
+          with open('imgee/imgee_demo.h', 'r', encoding='utf-8') as f:
+              for lineno, raw_line in enumerate(f, 1):
+                  if 'Dear ImGui' in raw_line:
+                      errors.append(f'imgee_demo.h:{lineno}: contains "Dear ImGui" (use "ImGui")')
+                  stripped = raw_line.strip()
+                  if re.match(r'^#\s*(if|ifdef|ifndef)\b', stripped):
+                      stack.append(False)
+                      continue
+                  if re.match(r'^#\s*else\b', stripped):
+                      if stack:
+                          stack[-1] = True
+                      continue
+                  if re.match(r'^#\s*endif\b', stripped):
+                      if stack:
+                          stack.pop()
+                      continue
+                  if stripped.startswith('//'):
+                      continue
+                  if not any(stack) and raw_pat.search(raw_line):
+                      errors.append(f'imgee_demo.h:{lineno}: non-fallback raw ImGui control: {stripped}')
+          if errors:
+              print('[FAIL] imgee_demo.h dogfooding guard failed:')
+              for e in errors:
+                  print('  ' + e)
+              sys.exit(1)
+          print('[PASS] imgee_demo.h dogfooding guard passed (zero non-fallback raw controls, zero "Dear ImGui")')
+          PYEOF
+
           if [ "${{ matrix.toolchain }}" = "gcc" ]; then
             CXX_BIN="g++"
           elif [ "${{ matrix.toolchain }}" = "clang" ]; then

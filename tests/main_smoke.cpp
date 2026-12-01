@@ -4666,6 +4666,234 @@ int main(int argc, char** argv) {
                     setTt154Mouse(ImVec2(10.0f, 10.0f), false);
                     ImGui::TimedTooltip::SetDefaultTooltipConfig(nullptr);
                 }
+
+                // 7s. v1.5.5 Dynamic Cursors Switch, Knob Label Hover/Click-to-Toggle Tooltip & Demo Host-Theme Sync:
+                {
+                    bool v155PrevDown = false;
+                    auto setV155Mouse = [&](ImVec2 p, bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                        io.AddMousePosEvent(p.x, p.y);
+                        if (down != v155PrevDown) {
+                            io.AddMouseButtonEvent(0, down);
+                            v155PrevDown = down;
+                        }
+#else
+                        io.MousePos = p;
+                        io.MouseDown[0] = down;
+                        v155PrevDown = down;
+#endif
+                    };
+
+                    // 1. ImGui::SetDynamicCursorsEnabled(false) suppresses Hand / ResizeEW cursor overrides
+                    {
+                        IMGEE_TEST_CHECK(ImGui::GetDynamicCursorsEnabled());
+                        ImVec2 btnCenter(0.0f, 0.0f);
+                        ImVec2 knobDialCenter(0.0f, 0.0f);
+                        float v155CursorKnobVal = 0.5f;
+                        ImGuiMouseCursor observedCursor = ImGuiMouseCursor_None;
+
+                        auto runCursorFrame = [&](ImVec2 mPos, bool measure) {
+                            setV155Mouse(mPos, false);
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(360.0f, 180.0f), ImGuiCond_Always);
+                            ImGui::Begin("V155DynamicCursorWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            (void)ImGui::ButtonLink("CursorTarget##v155");
+                            if (measure) {
+                                ImVec2 rMin = ImGui::GetItemRectMin();
+                                ImVec2 rMax = ImGui::GetItemRectMax();
+                                btnCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImVec2 kStart = ImGui::GetCursorScreenPos();
+                            (void)ImGui::Knob("Dial##v155_cur", &v155CursorKnobVal, 0.0f, 1.0f, "%.2f", 16.0f);
+                            if (measure) {
+                                knobDialCenter = ImVec2(kStart.x + 16.0f, kStart.y + 16.0f);
+                            }
+                            observedCursor = ImGui::GetMouseCursor();
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        runCursorFrame(ImVec2(4.0f, 4.0f), true);
+                        // Enabled (default): ButtonLink -> Hand, Knob dial -> ResizeEW
+                        ImGui::SetDynamicCursorsEnabled(true);
+                        runCursorFrame(btnCenter, false);
+                        IMGEE_TEST_CHECK(observedCursor == ImGuiMouseCursor_Hand);
+                        runCursorFrame(knobDialCenter, false);
+                        IMGEE_TEST_CHECK(observedCursor == ImGuiMouseCursor_ResizeEW);
+
+                        // Disabled: both stay on Arrow
+                        ImGui::SetDynamicCursorsEnabled(false);
+                        IMGEE_TEST_CHECK(!ImGui::GetDynamicCursorsEnabled());
+                        runCursorFrame(btnCenter, false);
+                        IMGEE_TEST_CHECK(observedCursor == ImGuiMouseCursor_Arrow);
+                        runCursorFrame(knobDialCenter, false);
+                        IMGEE_TEST_CHECK(observedCursor == ImGuiMouseCursor_Arrow);
+
+                        // Restore enabled
+                        ImGui::SetDynamicCursorsEnabled(true);
+                        IMGEE_TEST_CHECK(ImGui::GetDynamicCursorsEnabled());
+                    }
+
+                    // 2. Knob & KnobWithReset label hover (Hand cursor) and click-to-toggle trailing TimedTooltip
+                    {
+                        ImGui::TimedTooltip::TooltipConfig v155TipCfg = ImGui::TimedTooltip::GetConfig();
+                        v155TipCfg.hover_delay_cycles = 60; // High dwell so only click-toggle opens on frame 1
+                        v155TipCfg.grace_period_cycles = 0;
+                        ImGui::TimedTooltip::SetDefaultTooltipConfig(&v155TipCfg);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+
+                        float v155Knob1 = 0.50f;
+                        float v155Knob2 = 0.72f;
+                        ImVec2 k1LabelCenter(0.0f, 0.0f);
+                        ImVec2 k1DialCenter(0.0f, 0.0f);
+                        ImVec2 k2LabelCenter(0.0f, 0.0f);
+                        ImGuiMouseCursor k1Cursor = ImGuiMouseCursor_None;
+                        ImGuiMouseCursor k2Cursor = ImGuiMouseCursor_None;
+                        bool k1TipShown = false;
+                        bool k2TipShown = false;
+
+                        auto runKnobLabelFrame = [&](ImVec2 mPos, bool down, bool measure) {
+                            setV155Mouse(mPos, down);
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                            ImGui::Begin("V155KnobLabelTipWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            StackSnapshot v155KSnap = StackSnapshot::Capture();
+
+                            const ImVec2 k1Pos = ImGui::GetCursorScreenPos();
+                            (void)ImGui::Knob("Input Trim##v155_k1", &v155Knob1, 0.0f, 1.0f, "%.2f", 16.0f);
+                            k1Cursor = ImGui::GetMouseCursor();
+                            if (measure) {
+                                ImVec2 rMin = ImGui::GetItemRectMin();
+                                ImVec2 rMax = ImGui::GetItemRectMax();
+                                k1DialCenter  = ImVec2(k1Pos.x + 16.0f, k1Pos.y + 16.0f);
+                                k1LabelCenter = ImVec2(rMax.x - 20.0f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            k1TipShown = ImGui::TimedTooltip::TextMD("Standalone knob tooltip");
+
+                            ImGui::Spacing();
+                            (void)ImGui::KnobWithReset("Monitor Gain##v155_k2", &v155Knob2, 0.72f, 0.0f, 1.0f, "%.0f%%");
+                            k2Cursor = ImGui::GetMouseCursor();
+                            if (measure) {
+                                ImVec2 rMin = ImGui::GetItemRectMin();
+                                ImVec2 rMax = ImGui::GetItemRectMax();
+                                k2LabelCenter = ImVec2(rMax.x - 24.0f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            k2TipShown = ImGui::TimedTooltip::TextMD("KnobWithReset tooltip");
+
+                            v155KSnap.VerifyBalanced("V155KnobLabelTipWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        runKnobLabelFrame(ImVec2(4.0f, 4.0f), false, true);
+
+                        // Standalone Knob: hover label -> Hand cursor; click label -> toggles tooltip ON then OFF
+                        runKnobLabelFrame(k1LabelCenter, false, false);
+                        IMGEE_TEST_CHECK(k1Cursor == ImGuiMouseCursor_Hand);
+                        IMGEE_TEST_CHECK(!k1TipShown);
+
+                        runKnobLabelFrame(k1LabelCenter, true, false);
+                        IMGEE_TEST_CHECK(k1TipShown);
+                        IMGEE_TEST_CHECK(std::fabs(v155Knob1 - 0.50f) < 0.001f);
+                        runKnobLabelFrame(k1LabelCenter, false, false);
+                        IMGEE_TEST_CHECK(k1TipShown);
+
+                        // Second click on label dismisses tooltip
+                        runKnobLabelFrame(k1LabelCenter, true, false);
+                        IMGEE_TEST_CHECK(!k1TipShown);
+                        runKnobLabelFrame(k1LabelCenter, false, false);
+                        IMGEE_TEST_CHECK(!k1TipShown);
+
+                        // Dial click suppresses tooltip (does NOT toggle it open)
+                        runKnobLabelFrame(k1DialCenter, false, false);
+                        IMGEE_TEST_CHECK(k1Cursor == ImGuiMouseCursor_ResizeEW);
+                        runKnobLabelFrame(k1DialCenter, true, false);
+                        IMGEE_TEST_CHECK(!k1TipShown);
+                        runKnobLabelFrame(k1DialCenter, false, false);
+                        IMGEE_TEST_CHECK(!k1TipShown);
+
+                        // KnobWithReset: hover label -> Hand cursor; click label -> toggles tooltip ON then OFF
+                        runKnobLabelFrame(k2LabelCenter, false, false);
+                        IMGEE_TEST_CHECK(k2Cursor == ImGuiMouseCursor_Hand);
+                        IMGEE_TEST_CHECK(!k2TipShown);
+
+                        runKnobLabelFrame(k2LabelCenter, true, false);
+                        IMGEE_TEST_CHECK(k2TipShown);
+                        runKnobLabelFrame(k2LabelCenter, false, false);
+                        IMGEE_TEST_CHECK(k2TipShown);
+
+                        runKnobLabelFrame(k2LabelCenter, true, false);
+                        IMGEE_TEST_CHECK(!k2TipShown);
+                        runKnobLabelFrame(k2LabelCenter, false, false);
+                        IMGEE_TEST_CHECK(!k2TipShown);
+
+                        ImGui::TimedTooltip::SetDefaultTooltipConfig(nullptr);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        setV155Mouse(ImVec2(4.0f, 4.0f), false);
+                    }
+
+                    // 3. ShowImGeeDemoContent host-theme detection & RestoreHostStyle synchronization
+                    {
+                        const ImGuiStyle savedStyleBeforeV155 = ImGui::GetStyle();
+
+                        // Case A: Host starts on ImGui Dark -> must detect theme_index == 2 (not 0)
+                        ImGui::StyleColorsDark();
+                        ImGuiID darkDemoId = 0;
+                        {
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(900.0f, 640.0f), ImGuiCond_Always);
+                            ImGui::Begin("V155DemoDarkSyncWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            darkDemoId = ImGui::GetID("##v155_dark_demo");
+                            ImGui::ShowImGeeDemoContent("##v155_dark_demo");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+                        {
+                            auto& darkSt = ImGeeDemoDetail::GetOrCreateDemoState(darkDemoId);
+                            IMGEE_TEST_CHECK(darkSt.theme_index == 2);
+                            ImGeeDemoDetail::ApplyDemoTheme(darkSt, 0);
+                            IMGEE_TEST_CHECK(darkSt.theme_index == 0);
+                            ImGeeDemoDetail::RestoreHostStyle(darkSt);
+                            IMGEE_TEST_CHECK(darkSt.theme_index == 2);
+                        }
+
+                        // Case B: Host starts on custom colors -> must detect theme_index == -1 ("Host Style")
+                        ImGui::StyleColorsDark();
+                        const ImVec4 customBg(0.11f, 0.27f, 0.19f, 1.0f);
+                        ImGui::GetStyle().Colors[ImGuiCol_WindowBg] = customBg;
+                        ImGuiID customDemoId = 0;
+                        {
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(900.0f, 640.0f), ImGuiCond_Always);
+                            ImGui::Begin("V155DemoCustomSyncWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            customDemoId = ImGui::GetID("##v155_custom_demo");
+                            ImGui::ShowImGeeDemoContent("##v155_custom_demo");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+                        {
+                            auto& customSt = ImGeeDemoDetail::GetOrCreateDemoState(customDemoId);
+                            IMGEE_TEST_CHECK(customSt.theme_index == -1);
+                            ImGeeDemoDetail::ApplyDemoTheme(customSt, 4);
+                            IMGEE_TEST_CHECK(customSt.theme_index == 4);
+                            ImGeeDemoDetail::RestoreHostStyle(customSt);
+                            IMGEE_TEST_CHECK(customSt.theme_index == -1);
+                            IMGEE_TEST_CHECK(std::fabs(ImGui::GetStyle().Colors[ImGuiCol_WindowBg].y - customBg.y) < 0.001f);
+                        }
+
+                        ImGui::GetStyle() = savedStyleBeforeV155;
+                    }
+                }
             }
         }
     }

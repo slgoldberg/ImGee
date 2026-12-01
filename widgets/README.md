@@ -137,8 +137,9 @@ ImGui::MouseWheelCheckbox("Enable Auto-Zoom", &s_AutoZoom);
 
 Stock Dear ImGui leaves buttons, checkboxes, menu items, and clickable labels on the default OS `Arrow` cursor. `imgui_clickable_links.h` provides zero-boilerplate `*Link` wrappers (`ButtonLink`, `TextLink`, `CheckboxLink`, `RadioButtonLink`, `SelectableLink`, `MenuItemLink`) plus `AttachItemCursor()`.
 
-* **Ambient Color Preservation:** Unlike Dear ImGui 1.91+'s sky-blue underlined `TextLink`, `ImGui::TextLink` preserves your ambient `ImGuiCol_Text` color by default (with Dear ImGui's hyperlink preserved as `ImGui::NativeTextLink`).
+* **Ambient Color Preservation:** Unlike ImGui 1.91+'s sky-blue underlined `TextLink`, `ImGui::TextLink` preserves your ambient `ImGuiCol_Text` color by default (with ImGui's hyperlink preserved as `ImGui::NativeTextLink`).
 * **Smart Click-to-Toggle Tooltips (`LinkClickResult`):** Testing `if (ImGui::ButtonLink("Save"))` marks the click handled and dismisses any open tooltip; calling `ImGui::TextLink("(i) Help");` as a standalone statement leaves the click unconsumed so clicking toggles a trailing `TimedTooltip` ON and OFF immediately.
+* **Global Dynamic Cursor Switch (`v1.5.5`):** Call `ImGui::SetDynamicCursorsEnabled(false)` (or query `ImGui::GetDynamicCursorsEnabled()`) to globally suppress ImGee's `Hand`, `ResizeNS`, and `ResizeEW` hover cursors across all widgets and extensions when users prefer the native OS pointer.
 
 <br clear="all"/>
 
@@ -254,7 +255,7 @@ ImGui::Knob("Input Trim", &s_InputTrim, 0.0f, 1.0f, "%.2f", 20.0f, 0.01f,
 ![Rotary Knobs & Dimmer Dials: 270-degree Omega arc, two-step OFF detente, and 1-click Reset](../docs/images/fig_rotary_knobs.png)
 
 * **Two-Step `OFF` Detente Safety:** Rotating counter-clockwise stops cleanly at the minimum active floor (`5%`) so users never cut lighting or output power by accident during rapid adjustments. One deliberate extra downward wheel notch (or drag) snaps across the detente into amber `"OFF"`; rotating clockwise from `"OFF"` restores active power immediately.
-* **Precision Modifiers & Double-Click Reset:** Hold `Shift` (`0.25x` fine wheel / `0.1x` fine drag) or `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`, `4.0x` coarse wheel / `2.0x` coarse drag), hover for `ResizeEW` cursor feedback, or double-click to restore baseline default.
+* **Precision Modifiers, Double-Click Reset & Label Tooltips:** Hold `Shift` (`0.25x` fine wheel / `0.1x` fine drag) or `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`, `4.0x` coarse wheel / `2.0x` coarse drag), hover the dial for `ResizeEW` cursor feedback, double-click the dial to restore baseline default, or hover/click the knob's label text (`Hand` cursor) to show or toggle any trailing `TimedTooltip` ON/OFF cleanly.
 
 ---
 

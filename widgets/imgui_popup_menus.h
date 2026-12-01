@@ -153,6 +153,31 @@ enum ImGuiPopupAlign {
     ImGuiPopupAlign_Auto   = 3  // Left-align, but right-align if near display right boundary
 };
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 namespace ImGui {
 
     using PopupAnchor = ImGuiPopupAnchor;
@@ -853,7 +878,7 @@ namespace ImGui {
         if (btn_hovered) {
             st->_hovered_menu_id_curr = menu_id;
             if (cfg.dynamicCursors) {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
         }
 
@@ -1103,7 +1128,7 @@ namespace ImGui {
         ImGuiHoveredFlags hover_flags = is_open ? ImGuiHoveredFlags_AllowWhenBlockedByPopup : ImGuiHoveredFlags_None;
         bool btn_hovered = ImGui::IsItemHovered(hover_flags);
         if (btn_hovered) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
         }
 
         if (is_open) {
@@ -1171,7 +1196,7 @@ namespace ImGui {
 
             // In-menu wheel cycling: allow spinning while hovering popup items OR the opener button!
             if (popup_hovered || btn_hovered) {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeNS);
                 float clicks = Detail::GetPopupMouseWheel(true);
                 if (clicks != 0.0f) {
                     s_WheelLatchPulldownID = id;
@@ -1199,7 +1224,7 @@ namespace ImGui {
                 }
                 bool item_hovered = ImGui::IsItemHovered();
                 if (item_hovered) {
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeNS);
                 }
                 if (tooltips && tooltips[i] && tooltips[i][0] != '\0') {
                     bool tooltip_target = (s_WheelLatchPulldownID == id)

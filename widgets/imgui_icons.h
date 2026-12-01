@@ -72,6 +72,31 @@
 #define IMGUI_API
 #endif
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 #ifndef IMGEE_GET_ITEM_ID_COMPAT_DEFINED
 #define IMGEE_GET_ITEM_ID_COMPAT_DEFINED
 namespace ImGui {
@@ -858,7 +883,7 @@ namespace ImGui {
 
         bool clicked = Button(invisible_label.c_str(), btn_sz);
         if (IsItemHovered()) {
-            SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
         }
         Detail::AttachIconTooltip(tooltip);
 
@@ -896,7 +921,7 @@ namespace ImGui {
         if (!icon_name || !*icon_name) {
             bool clicked = Button(label, size);
             if (IsItemHovered()) {
-                SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
             Detail::AttachIconTooltip(tooltip);
             return clicked;
@@ -934,7 +959,7 @@ namespace ImGui {
         std::string invisible_label = "###" + id_part;
         bool clicked = Button(invisible_label.c_str(), btn_sz);
         if (IsItemHovered()) {
-            SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
         }
         Detail::AttachIconTooltip(tooltip);
 

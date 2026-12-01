@@ -66,6 +66,31 @@
 #include <cstdio>
 #include <vector>
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 #ifndef IMGEE_INTERNAL_COMPAT_DEFINED
 #define IMGEE_INTERNAL_COMPAT_DEFINED
 namespace ImGui {
@@ -338,7 +363,7 @@ inline bool ZoomViewportControls(ZoomableViewportState& state, const char* id_su
     ImGui::PopButtonRepeat();
 #endif
     if (!at_min && ImGui::IsItemHovered()) {
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
     }
     if (at_min) ImGui::PopStyleVar();
 
@@ -352,7 +377,7 @@ inline bool ZoomViewportControls(ZoomableViewportState& state, const char* id_su
         changed |= state.ToggleResetZoom();
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
         const float wheel = ImGui::GetIO().MouseWheel;
         if (wheel != 0.0f) {
             changed |= state.StepZoom(wheel * state.wheel_step);
@@ -377,7 +402,7 @@ inline bool ZoomViewportControls(ZoomableViewportState& state, const char* id_su
     ImGui::PopButtonRepeat();
 #endif
     if (!at_max && ImGui::IsItemHovered()) {
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
     }
     if (at_max) ImGui::PopStyleVar();
 

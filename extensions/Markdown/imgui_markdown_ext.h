@@ -138,6 +138,31 @@
 #endif
 #endif
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 namespace ImGui {
 
     // -------------------------------------------------------------------------
@@ -3544,7 +3569,7 @@ namespace ImGui {
         inline LinkClickResult TextUnformattedLink(const char* text, const char* text_end = nullptr, const MarkdownConfig* config_override = nullptr) {
             TextUnformatted(text, text_end, config_override);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
             bool clicked = ImGui::IsItemClicked();
             ImGui::Detail::RegisterItemTooltipToggle(true);
@@ -3560,7 +3585,7 @@ namespace ImGui {
         inline LinkClickResult TextLink(const std::string& markdown_text, const MarkdownConfig* config_override = nullptr) {
             Text(markdown_text, config_override);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
             bool clicked = ImGui::IsItemClicked();
             ImGui::Detail::RegisterItemTooltipToggle(true);
@@ -3570,7 +3595,7 @@ namespace ImGui {
         inline LinkClickResult TextLink(const std::string& markdown_text, float wrap_width, const MarkdownConfig* config_override = nullptr) {
             Text(markdown_text, wrap_width, config_override);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
             bool clicked = ImGui::IsItemClicked();
             ImGui::Detail::RegisterItemTooltipToggle(true);
@@ -3597,7 +3622,7 @@ namespace ImGui {
         inline LinkClickResult TextWrappedLink(const std::string& markdown_text, const MarkdownConfig* config_override = nullptr) {
             TextWrapped(markdown_text, config_override);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
             bool clicked = ImGui::IsItemClicked();
             ImGui::Detail::RegisterItemTooltipToggle(true);
@@ -3607,7 +3632,7 @@ namespace ImGui {
         inline LinkClickResult TextWrappedLink(const std::string& markdown_text, float wrap_width, const MarkdownConfig* config_override = nullptr) {
             TextWrapped(markdown_text, wrap_width, config_override);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
             bool clicked = ImGui::IsItemClicked();
             ImGui::Detail::RegisterItemTooltipToggle(true);
@@ -3888,7 +3913,7 @@ namespace ImGui {
                 btn_id = ImGui::GetItemID();
                 btn_hovered = ImGui::IsItemHovered();
                 if (btn_hovered) {
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 }
                 is_handled = true;
             }
@@ -4000,7 +4025,7 @@ namespace ImGui {
                     btn_id = ImGui::GetItemID();
                     btn_hovered = ImGui::IsItemHovered();
                     if (btn_hovered) {
-                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                     }
 
                     ImVec2 p_min = ImGui::GetItemRectMin();
@@ -4066,7 +4091,7 @@ namespace ImGui {
                     btn_id = ImGui::GetItemID();
                     btn_hovered = ImGui::IsItemHovered();
                     if (btn_hovered) {
-                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                     }
 
                     ImVec2 p_min = ImGui::GetItemRectMin();
@@ -4083,7 +4108,7 @@ namespace ImGui {
                 btn_id = ImGui::GetItemID();
                 btn_hovered = ImGui::IsItemHovered();
                 if (btn_hovered) {
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 }
             }
 
@@ -4391,7 +4416,7 @@ namespace TimedTooltip {
         // internal IsItemHovered() check failed or ran out of order. Since this is an interactive tooltippable 
         // widget, we violently force the Hand cursor!
         if (is_hovered && previous_cursor == ImGuiMouseCursor_Arrow) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             previous_cursor = ImGuiMouseCursor_Hand;
         }
 
@@ -4516,7 +4541,7 @@ namespace TimedTooltip {
         
         // Violently restore the underlying widget's cursor if ImGui's Tooltip engine tried to defeat it!
         if (previous_cursor != ImGui::GetMouseCursor()) {
-            ImGui::SetMouseCursor(previous_cursor);
+            ImGui::Detail::SetActiveMouseCursor(previous_cursor);
         }
         return displayed;
     }

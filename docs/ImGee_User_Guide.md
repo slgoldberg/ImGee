@@ -1,5 +1,5 @@
-# ImGee: Modern Ergonomic UI Toolkit for Dear ImGui
-## Comprehensive Developer & User Manual (v1.5.4)
+# ImGee: Modern Ergonomic UI Toolkit for ImGui
+## Comprehensive Developer & User Manual (v1.5.5)
 
 ---
 
@@ -220,57 +220,59 @@ if (ImGui::Begin("ImGee Interactive Gallery")) {
 ImGui::End();
 ```
 
-**Non-Destructive Theme Testing (`Restore Host Style`):** When the showcase first opens in an `ImGuiContext*`, it captures a snapshot of your host application's current `ImGuiStyle`. You can freely test-drive `Charcoal`, `Rusty`, or `Paper Light` live and click **`Demo -> Restore Host Style`** at any time to put your application's original palette and metrics back untouched.
+**Non-Destructive Theme Testing (`Restore Host Style`):** When the showcase first opens in an `ImGuiContext*`, it captures a snapshot of your host application's current `ImGuiStyle` and auto-detects whether it matches one of the 5 built-in presets or a custom `"Host Style"`. You can freely test-drive `Charcoal`, `Rusty`, or `Paper Light` live and click **`Demo -> Restore Host Style`** (or the **Restore Host Style** button on Tab 1) at any time to put your application's original palette and metrics back untouched.
 
-**Programmatic Tab & Theme Helpers (`v1.5.0`) & Live Browser Playground:** Call `ImGui::SetImGeeDemoTab(int tab_index_0_based)` or `ImGui::SetImGeeDemoTheme(int theme_index)` to jump straight to a specific tab (`0..7`) or palette (`0..4`) on the next frame without locking out manual tab switching. You can also test-drive the exact C++ showcase at 60fps right in your web browser (WebAssembly + WebGL2, zero install) at [`https://slgoldberg.github.io/ImGee/playground/`](https://slgoldberg.github.io/ImGee/playground/) (supporting `?tab=1..8` and `?theme=dark|light` deep links).
+**Global Dynamic Cursor Switch (`v1.5.5`):** Call `ImGui::SetDynamicCursorsEnabled(bool enabled)` (default `true`) and `ImGui::GetDynamicCursorsEnabled()` at any time to globally enable or suppress ImGee's `Hand`, `ResizeNS`, and `ResizeEW` hover cursor overrides across every widget and extension (useful when users prefer the native OS pointer or notice software-cursor latency under heavy GPU load).
+
+**Programmatic Tab & Theme Helpers (`v1.5.0`) & Live Browser Playground:** Call `ImGui::SetImGeeDemoTab(int tab_index_0_based)` or `ImGui::SetImGeeDemoTheme(int theme_index)` to jump straight to a specific tab (`0..7`) or palette (`0..4`) on the next frame without locking out manual tab switching. Hovering the 8 tab headers also supports Natural List Order mouse-wheel cycling (`wheel down` -> next tab, clamped `0..7`, respecting `GetMouseWheelAutoDefeat()`). You can test-drive the exact C++ showcase at 60fps right in your web browser (WebAssembly + WebGL2, zero install) at [`https://slgoldberg.github.io/ImGee/playground/`](https://slgoldberg.github.io/ImGee/playground/) (supporting `?tab=1..8` and `?theme=dark|light` deep links).
 
 #### Visual Tour of All 8 Interactive Tabs
 
-<img src="images/fig_demo_tab1.png" align="right" width="310" alt="Tab 1: Overview & Themes"/>
+<img src="images/fig_demo_tab1.png" align="right" width="310" alt="Tab 1: Overview"/>
 
-**1. Overview & Themes:** Switch live between `Charcoal`, `Rusty`, `ImGui Dark`, `ImGui Classic`, and `Paper Light`, inspect active palette swatches, preview baseline-aligned `StyledText`, toggle runtime UX settings, and click **Restore Host Style** to revert cleanly.
-
-<br clear="all"/>
-
-<img src="images/fig_demo_tab2.png" align="right" width="310" alt="Tab 2: Sliders, Toggles & Knobs"/>
-
-**2. Sliders, Toggles & Knobs:** Test mouse-wheel `SliderWithReset`, `PercentSliderWithReset`, and `MouseWheelCombo` alongside animated `ToggleButton` switches, segmented `ToggleButtons`, and 270-degree `Knob`, `KnobWithReset`, and two-step `OFF` `DimmerKnob` controls.
+**1. Overview:** Switch live between `Charcoal`, `Rusty`, `ImGui Dark`, `ImGui Classic`, and `Paper Light`, inspect live color swatches, preview wrapped `StyledText`, toggle global UX controls (`SetMouseWheelAutoDefeat`, `SetDynamicCursorsEnabled`, live Demo dwell delay), and click **Restore Host Style** to revert cleanly.
 
 <br clear="all"/>
 
-<img src="images/fig_demo_tab3.png" align="right" width="310" alt="Tab 3: Menus, Pulldowns & Links"/>
+<img src="images/fig_demo_tab2.png" align="right" width="310" alt="Tab 2: Sliders & Knobs"/>
 
-**3. Menus, Pulldowns & Links:** Try `SelectPulldownMD` (scroll pass-through when closed, Lens UI wheel tooltips when open), a Hover-Latching Menu Strip (`BeginMenuStrip` / `BeginStripMenu`) with live `AboveItem` / `BelowItem` anchor direction switching, `*Link` hand-cursor controls, and `CopyButton` / `CopyLastItemButton`.
-
-<br clear="all"/>
-
-<img src="images/fig_demo_tab4.png" align="right" width="310" alt="Tab 4: Tooltips, Badges & Spinners"/>
-
-**4. Tooltips, Badges & Spinners:** Experiment with live-tweakable `TimedTooltip` dwell delay and max-display timeout sliders (plus 1-click Reset Defaults and a `TextMDLink` click-to-toggle chaser), auto-contrasting `Badge` and `Pill` / `PillNamed` capsules, 3D `<kbd>` keycaps, procedural `Spinner`s, and live `RadialTimer` / `CountdownTimer` dials.
+**2. Sliders & Knobs:** Test mouse-wheel `SliderWithReset`, `PercentSliderWithReset`, and `MouseWheelCombo` alongside animated `ToggleButton` switches, segmented `ToggleButtons`, and 270-degree `Knob`, `KnobWithReset`, and two-step `OFF` `DimmerKnob` controls (including hover/click-to-toggle knob label tooltips).
 
 <br clear="all"/>
 
-<img src="images/fig_demo_tab5.png" align="right" width="310" alt="Tab 5: Vector Icons"/>
+<img src="images/fig_demo_tab3.png" align="right" width="310" alt="Tab 3: Menus & Links"/>
 
-**5. Vector Icons:** Search and resize all 24 built-in procedural vector icons (`DrawVectorIcon`), test custom tinting, try `IconButton` / `ButtonIcon`, and click any tile to copy its Markdown `:icon:` shortcode to the clipboard.
-
-<br clear="all"/>
-
-<img src="images/fig_demo_tab6.png" align="right" width="310" alt="Tab 6: File & Diagnostics"/>
-
-**6. File & Diagnostics:** Exercise non-blocking `FilePickerCombo`, `OpenFileDialog`, and `SaveFileDialog` modals with a live scrollable file preview (and sample file saving in the local directory or `/assets/samples` browser sandbox) alongside live `IMGEE_VERSION`, `IMGUI_VERSION`, `HostBackend` callback status, and active subsystem compile-time flags.
+**3. Menus & Links:** Try `SelectPulldownMD` (scroll pass-through when closed, Lens UI wheel tooltips when open), a Hover-Latching Menu Strip (`BeginMenuStrip` / `BeginStripMenu`) with live `AboveItem` / `BelowItem` anchor switching, `*Link` hand-cursor controls, and `CopyButton` / `CopyLastItemButton`.
 
 <br clear="all"/>
 
-<img src="images/fig_demo_tab7.png" align="right" width="310" alt="Tab 7: DocumentViewer & Find"/>
+<img src="images/fig_demo_tab4.png" align="right" width="310" alt="Tab 4: Tooltips & Badges"/>
 
-**7. DocumentViewer & Find:** Test-drive an embedded `DocumentViewer` with `50%-250%` zoom, ATX Table-of-Contents jumping, live In-Document Search (`Ctrl+F`) drawing highlights behind text glyphs, and two-way theme synchronization with the showcase's top bar.
+**4. Tooltips & Badges:** Experiment with live-tweakable `TimedTooltip` dwell delay and max-display timeout sliders (affecting tooltips across all 8 tabs without mutating host defaults, plus 1-click Reset Defaults and a `TextMDLink` click-to-toggle chaser), auto-contrasting `Badge` and `Pill` / `PillNamed` capsules, 3D `<kbd>` keycaps, procedural `Spinner`s, and live `RadialTimer` / `CountdownTimer` dials.
 
 <br clear="all"/>
 
-<img src="images/fig_demo_tab8.png" align="right" width="310" alt="Tab 8: Markdown & GFM Tables"/>
+<img src="images/fig_demo_tab5.png" align="right" width="310" alt="Tab 5: Icons"/>
 
-**8. Markdown & GFM Tables:** Edit live CommonMark side-by-side with rendered output featuring inline `<badge>` / `<pill>` / `<kbd>` / `:icon:` tags, GFM alert callout cards, tristate sortable and drag-resizable tables with delayed column tooltips, and copyable fenced code blocks.
+**5. Icons:** Search and resize all 24 built-in procedural vector icons (`DrawVectorIcon`), test custom tinting, try `IconButton` / `ButtonIcon`, and click any tile to copy its Markdown `:icon:` shortcode to the clipboard.
+
+<br clear="all"/>
+
+<img src="images/fig_demo_tab6.png" align="right" width="310" alt="Tab 6: Files & Diag"/>
+
+**6. Files & Diag:** Exercise non-blocking `FilePickerCombo`, `OpenFileDialog`, and `SaveFileDialog` modals with a live scrollable file preview (and sample file saving in the local directory or `/assets/samples` browser sandbox) alongside live `IMGEE_VERSION`, `IMGUI_VERSION`, `HostBackend` callback status, and active subsystem compile-time flags.
+
+<br clear="all"/>
+
+<img src="images/fig_demo_tab7.png" align="right" width="310" alt="Tab 7: DocViewer"/>
+
+**7. DocViewer:** Test-drive an embedded `DocumentViewer` with `50%-250%` zoom, ATX Table-of-Contents jumping, live In-Document Search (`Ctrl+F`) drawing highlights behind text glyphs, and two-way theme synchronization with the showcase's top bar.
+
+<br clear="all"/>
+
+<img src="images/fig_demo_tab8.png" align="right" width="310" alt="Tab 8: Markdown"/>
+
+**8. Markdown:** Edit live CommonMark side-by-side with rendered output featuring inline `<badge>` / `<pill>` / `<kbd>` / `:icon:` tags, GFM alert callout cards, tristate sortable and drag-resizable tables with delayed column tooltips, and copyable fenced code blocks.
 
 <br clear="all"/>
 
@@ -609,6 +611,7 @@ Horizontal sliders take up wide column footprints when laying out audio mixers, 
 1. **270-Degree "Omega" Arc:** An open deadband at 6 o'clock immediately communicates an interactive dial.
 2. **Tactile Two-Step Detente Switch:** Counter-clockwise rotation dims smoothly down to minimum operating value (e.g., 5%). A deliberate extra mouse-wheel click or drag snaps across the detente gap into the powered-down `"OFF"` state. Rotating clockwise from `"OFF"` snaps instantly back to minimum active power.
 3. **Scroll-Wheel & Drag Modifiers:** Hover and roll the wheel (`Shift` for `0.25x` fine, `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`) for `4.0x` coarse) or drag (`Shift` for `0.1x` fine, `Ctrl` / `Cmd` for `2.0x` coarse).
+4. **Label Hover & Click-to-Toggle Tooltips (`v1.5.5`):** Hovering a knob's label text switches to `ImGuiMouseCursor_Hand` (while the dial shows `ResizeEW`), and clicking the label cleanly toggles any trailing `TimedTooltip` ON/OFF without dragging or resetting the dial value.
 
 ```cpp
 static float s_PanelLight = 0.75f;

@@ -117,6 +117,31 @@
 #include <unordered_map>
 #include <vector>
 
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
 #ifndef IMGEE_INTERNAL_COMPAT_DEFINED
 #define IMGEE_INTERNAL_COMPAT_DEFINED
 namespace ImGui {
@@ -374,7 +399,7 @@ namespace DocViewerDetail {
 
     inline void SetToolbarCursor(const DocumentViewerState& state, ImGuiMouseCursor cursor) {
         if (state.dynamic_cursors_enabled) {
-            ImGui::SetMouseCursor(cursor);
+            ImGui::Detail::SetActiveMouseCursor(cursor);
         }
     }
 
