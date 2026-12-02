@@ -5547,8 +5547,7 @@ int main(int argc, char** argv) {
                             }
 #else
                             io.KeyCtrl = sendCtrlF;
-                            const int fIdx = io.KeyMap[ImGuiKey_F];
-                            if (fIdx >= 0 && fIdx < 512) io.KeysDown[fIdx] = sendCtrlF;
+                            io.KeysDown[static_cast<int>('F')] = sendCtrlF;
 #endif
                             ImGui::NewFrame();
                             ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
@@ -5621,6 +5620,7 @@ int main(int argc, char** argv) {
                             io.MouseDown[0] = lmbDown;
                             prevDown = lmbDown;
                             io.MouseWheel = wheelDelta;
+                            if (io.KeyMap[ImGuiKey_Enter] < 0) io.KeyMap[ImGuiKey_Enter] = 13;
                             const int eIdx = io.KeyMap[ImGuiKey_Enter];
                             if (eIdx >= 0 && eIdx < 512) io.KeysDown[eIdx] = pressEnter;
 #endif
