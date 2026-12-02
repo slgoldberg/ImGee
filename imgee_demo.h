@@ -105,7 +105,7 @@ inline const char* DefaultMarkdownPlaygroundText() {
     return
         "# ImGee Markdown & GFM Table Playground\n\n"
         "Edit this Markdown live to test **bold**, *italic*, `inline code`, "
-        "<badge=success>LIVE</badge> <pill=info>v" IMGEE_VERSION "</pill> <key>Ctrl+F</key>, "
+        "<badge=success>LIVE</badge> <pill=info>v" IMGEE_VERSION "</pill> <key>Enter</key>, "
         "and procedural icons like :plane: and :gear:.\n\n"
         "> [!TIP]\n"
         "> Hover any table header or resize border below to see `v1.3.0` delayed "
@@ -127,7 +127,7 @@ inline const char* DefaultDocViewerManualText() {
     return
         "# ImGee Quick Reference Manual\n\n"
         "Welcome to the embedded **DocumentViewer** showcase! Try **Zoom** (`50%..250%`), "
-        "jump between sections via **Section:**, press **Ctrl+F** (or click the magnifying glass) "
+        "jump between sections via **Section:**, click the magnifying glass "
         "for live **Find in Doc**, or follow an internal link like [Jump to UX Tenets](#ux-tenets).\n\n"
         "> [!NOTE]\n"
         "> Both header rows, the collapsible Find bar, and the footer stay crisp at `1.0x` "
@@ -253,6 +253,7 @@ struct ImGeeDemoState {
     bool  chk_link_val       = true;
     int   radio_link_val     = 1;
     int   strip_action_cnt   = 0;
+    int   link_click_cnt     = 0;
     char  copy_input_buf[128] = {};
 
     // Tab 4: Tooltips & Badges
@@ -300,6 +301,24 @@ struct ImGeeDemoState {
         }
     }
 
+    void OnGlassToggled(bool was_glass_on, bool host_supports_transparency) {
+        if (!was_glass_on && toggle_hud) {
+            // Clamp opacity into [85%, 95%] when entering Glass mode so the window stays immediately readable
+            if (slider_opacity < 0.85f) slider_opacity = 0.85f;
+            if (slider_opacity > 0.95f) slider_opacity = 0.95f;
+        }
+        ApplyGlassOpacityToStyle();
+        const bool now_glass = host_supports_transparency && toggle_hud;
+        if (!host_supports_transparency && toggle_hud) {
+            last_action_note =
+                "Glass preference enabled, but host chrome is opaque (e.g. popped-out OS window) -- using opaque neutral backdrop.";
+        } else {
+            last_action_note = now_glass
+                ? "Glass mode ON (opacity clamped into 85%-95% on entry) -- adjust Opacity to tune translucency."
+                : "Opaque mode ON -- adjust Saturation to tune theme tint over neutral backdrop.";
+        }
+    }
+
     void ResetDemoValues(bool preserve_host_snapshot) {
         ImGuiStyle saved_host = host_style_snapshot;
         bool had_host         = has_host_style_snapshot;
@@ -328,9 +347,10 @@ struct ImGeeDemoState {
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP)
         {
             const ImGui::TimedTooltip::TooltipConfig& defTip = ImGui::TimedTooltip::GetCurrentTooltipConfig();
-            tooltip_delay_frames         = defTip.hover_delay_cycles;
+            const int clamped_dwell = (defTip.hover_delay_cycles < 6) ? 25 : (std::min)(90, defTip.hover_delay_cycles);
+            tooltip_delay_frames         = clamped_dwell;
             tooltip_max_display_frames   = defTip.max_display_cycles;
-            default_tooltip_delay_frames = defTip.hover_delay_cycles;
+            default_tooltip_delay_frames = clamped_dwell;
             default_tooltip_max_frames   = defTip.max_display_cycles;
         }
 #endif
@@ -519,19 +539,23 @@ inline void DemoSectionHeader(const ImGeeDemoState& st, const char* title, const
     ImGui::TextUnformatted(title);
 #endif
 #if defined(IMGUI_BADGES_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_BADGES)
-    for (size_t i = 0; i < tag_count; ++i) {
-        const DemoHeaderTag& t = tags[i];
-        ImGui::SameLine(0.0f, (i == 0) ? 8.0f : 5.0f);
-        if (t.kind == DemoTag_Badge) {
-            ImGui::Badge(t.text, static_cast<ImGui::ImGuiBadgeVariant>(t.variant));
-        } else if (t.kind == DemoTag_Pill) {
-            ImGui::Pill(t.text, static_cast<ImGui::ImGuiBadgeVariant>(t.variant));
-        } else {
-            ImGui::Key(t.text);
+    if (tag_count > 0 && tags) {
+        ImGui::PushID(title ? title : "##demo_hdr_tags");
+        for (size_t i = 0; i < tag_count; ++i) {
+            const DemoHeaderTag& t = tags[i];
+            ImGui::SameLine(0.0f, (i == 0) ? 8.0f : 5.0f);
+            if (t.kind == DemoTag_Badge) {
+                ImGui::Badge(t.text, static_cast<ImGui::ImGuiBadgeVariant>(t.variant));
+            } else if (t.kind == DemoTag_Pill) {
+                ImGui::Pill(t.text, static_cast<ImGui::ImGuiBadgeVariant>(t.variant));
+            } else {
+                ImGui::Key(t.text);
+            }
+            if (t.tooltip_md && t.tooltip_md[0] != '\0') {
+                DemoTooltip(st, "%s", t.tooltip_md);
+            }
         }
-        if (t.tooltip_md && t.tooltip_md[0] != '\0') {
-            DemoTooltip(st, "%s", t.tooltip_md);
-        }
+        ImGui::PopID();
     }
 #else
     (void)st;
@@ -561,6 +585,33 @@ inline void DemoPassiveButton(const char* label, const ImVec2& size = ImVec2(0.0
     if (ImGui::IsItemHovered()) {
         ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
     }
+#endif
+}
+
+inline void DemoPassiveIconButton(const char* icon_name, const char* label, const char* id_suffix) {
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float font_size = ImGui::GetFontSize();
+    const float icon_sz   = std::round(font_size * 0.92f);
+    const float gap       = 6.0f;
+    const ImVec2 text_sz  = ImGui::CalcTextSize(label, nullptr, true);
+    const float btn_w     = style.FramePadding.x * 2.0f + icon_sz + gap + text_sz.x;
+    const float btn_h     = ImGui::GetFrameHeight();
+    DemoPassiveButton(id_suffix, ImVec2(btn_w, btn_h));
+    const ImVec2 r_min    = ImGui::GetItemRectMin();
+    const ImVec2 r_max    = ImGui::GetItemRectMax();
+    ImDrawList* dl        = ImGui::GetWindowDrawList();
+    const ImU32 txt_col   = ImGui::GetColorU32(ImGuiCol_Text);
+    const ImVec2 icon_pos(std::floor(r_min.x + style.FramePadding.x),
+                          std::floor(r_min.y + (r_max.y - r_min.y - icon_sz) * 0.5f));
+    ImGui::DrawVectorIcon(dl, icon_pos, icon_sz, txt_col, icon_name);
+    const ImVec2 text_pos(r_min.x + style.FramePadding.x + icon_sz + gap,
+                          r_min.y + (r_max.y - r_min.y - text_sz.y) * 0.5f);
+    dl->AddText(ImGui::GetFont(), font_size, text_pos, txt_col, label);
+#else
+    (void)icon_name;
+    (void)id_suffix;
+    DemoPassiveButton(label);
 #endif
 }
 
@@ -639,10 +690,91 @@ inline bool DemoPercentSlider(const char* label, float* v, float v_default, floa
 // ----------------------------------------------------------------------------
 
 inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
-    ImGui::TextWrapped(
-        "ImGee v%s (ImGui %s) -- header-only ergonomic widgets, stationary TimedTooltips, "
-        "CommonMark + sortable GFM tables, procedural vector icons, curated themes, and a turnkey DocumentViewer.",
-        IMGEE_VERSION, IMGUI_VERSION);
+    // 0. Crisp Hero Header + Float-Right Emblem Card + Quick Guide to Tabs 2-8
+    {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float avail_w = ImGui::GetContentRegionAvail().x;
+        const bool show_card = (avail_w >= 620.0f);
+        const float card_w   = show_card ? 214.0f : 0.0f;
+        const float left_w   = show_card ? (avail_w - card_w - 14.0f) : avail_w;
+
+        const ImVec2 hero_start = ImGui::GetCursorScreenPos();
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + left_w);
+#if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        ImGui::StyledText("<h1>ImGee v%s</h1>", IMGEE_VERSION);
+#else
+        ImGui::Text("ImGee v%s", IMGEE_VERSION);
+#endif
+        ImGui::TextDisabled("Header-only ergonomic widgets, stationary TimedTooltips, CommonMark + sortable GFM tables, vector icons, themes, and DocumentViewer (ImGui %s).", IMGUI_VERSION);
+        ImGui::Spacing();
+#if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        ImGui::StyledTextWrappedUnformatted(
+            "<b>Explore Tabs:</b> "
+            "<b>2</b> Sliders, toggles & 270 deg knobs  |  "
+            "<b>3</b> SelectPulldown, Menu Strip & Copy  |  "
+            "<b>4</b> TimedTooltips, badges & <key>Key</key>  |  "
+            "<b>5</b> 28 vector icons  |  "
+            "<b>6</b> File dialogs  |  "
+            "<b>7</b> DocumentViewer  |  "
+            "<b>8</b> Live Markdown & GFM tables.");
+#else
+        ImGui::TextWrapped(
+            "Explore Tabs: 2 Sliders & Knobs | 3 Menus & Links | 4 Tooltips & Badges | "
+            "5 Icons | 6 Files & Diag | 7 DocViewer | 8 Markdown & GFM Tables.");
+#endif
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+
+        const float left_h = ImGui::GetItemRectSize().y;
+        if (show_card) {
+            const float fs = ImGui::GetFontSize();
+            const float min_card_h = 26.0f + 10.0f + 8.0f + fs * 2.95f + 12.0f;
+            const float card_h = (std::max)(min_card_h, left_h);
+            const ImVec2 c_min(hero_start.x + left_w + 14.0f, hero_start.y);
+            const ImVec2 c_max(c_min.x + card_w, c_min.y + card_h);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec4 win_bg = style.Colors[ImGuiCol_WindowBg];
+            const bool is_light = (win_bg.x * 0.299f + win_bg.y * 0.587f + win_bg.z * 0.114f) > 0.55f;
+            const ImU32 card_bg = is_light
+                ? IM_COL32(238, 243, 250, 220)
+                : IM_COL32(28, 31, 38, 210);
+            const ImU32 card_bdr = ImGui::GetColorU32(ImGuiCol_Border);
+            const ImU32 accent   = is_light
+                ? IM_COL32(37, 99, 215, 255)
+                : IM_COL32(96, 165, 250, 255);
+            const ImU32 muted_col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+            const ImU32 txt_col   = ImGui::GetColorU32(ImGuiCol_Text);
+            dl->AddRectFilled(c_min, c_max, card_bg, 6.0f);
+            dl->AddRect(c_min, c_max, card_bdr, 6.0f);
+
+            const float cx = (c_min.x + c_max.x) * 0.5f;
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
+            const float main_sz = 26.0f;
+            const float side_sz = 16.0f;
+            const float icon_y  = c_min.y + 10.0f;
+            ImGui::DrawVectorIcon(dl, ImVec2(cx - main_sz * 0.5f, icon_y), main_sz, accent, "plane");
+            ImGui::DrawVectorIcon(dl, ImVec2(cx - main_sz * 0.5f - side_sz - 12.0f, icon_y + 5.0f), side_sz, muted_col, "gear");
+            ImGui::DrawVectorIcon(dl, ImVec2(cx + main_sz * 0.5f + 12.0f, icon_y + 5.0f), side_sz, muted_col, "search");
+            const float cap_y = icon_y + main_sz + 7.0f;
+#else
+            const float cap_y = c_min.y + 16.0f;
+#endif
+            const char* line1 = "C++11 Header-Only";
+            const char* line2 = "28 Icons  |  5 Themes  |  0 Deps";
+            const char* line3 = "Wheel on tabs to switch";
+            const ImVec2 s1 = ImGui::CalcTextSize(line1);
+            const ImVec2 s2 = ImGui::CalcTextSize(line2);
+            const ImVec2 s3 = ImGui::CalcTextSize(line3);
+            dl->AddText(ImGui::GetFont(), fs, ImVec2(std::floor(cx - s1.x * 0.5f), cap_y), txt_col, line1);
+            dl->AddText(ImGui::GetFont(), fs * 0.85f, ImVec2(std::floor(cx - s2.x * 0.425f), cap_y + fs + 2.0f), muted_col, line2);
+            dl->AddText(ImGui::GetFont(), fs * 0.85f, ImVec2(std::floor(cx - s3.x * 0.425f), cap_y + fs * 1.95f + 3.0f), accent, line3);
+
+            if (card_h > left_h) {
+                ImGui::Dummy(ImVec2(0.0f, card_h - left_h));
+            }
+        }
+    }
     ImGui::Spacing();
 
     // 1. Live Curated Theme Palette Swatches
@@ -736,9 +868,9 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
     DemoSectionHeader(st, "Inline StyledText & Semantic Typography", kTypoTags, 1);
 #if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
     ImGui::StyledTextWrappedUnformatted(
-        "Inline <b>bold</b>, <i>italic</i>, <mono>sim/cockpit2/gauges</mono>, "
+        "Pure XML inline runs: <b>bold</b>, <i>italic</i>, <mono>sim/cockpit2/gauges</mono>, "
         "<color=cyan>tinted prose</color>, <badge=success>OK</badge>, "
-        "<pill=info>v" IMGEE_VERSION "</pill>, and <key>Ctrl+F</key> with baseline alignment and native word wrapping.");
+        "<pill=info>v" IMGEE_VERSION "</pill>, and <key>Esc</key>.");
 #else
     RenderDisabledBanner("Typography / StyledText", "IMGEE_DISABLE_TYPOGRAPHY");
 #endif
@@ -749,7 +881,7 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
           "**Live Showcase Settings**\nControls below take effect immediately across every tab -- cursor affordances globally via `SetDynamicCursorsEnabled(...)`, and dwell timing locally inside the showcase without mutating your host app's tooltip config." }
     };
     DemoSectionHeader(st, "UX Tenets Runtime Controls", kUxTags, 1);
-    if (DemoToggle("Dynamic OS Cursor Affordances (Hand / ResizeNS / ResizeEW)", &st.dynamic_cursors)) {
+    if (DemoToggle("Dynamic OS Cursors", &st.dynamic_cursors)) {
         ImGui::SetDynamicCursorsEnabled(st.dynamic_cursors);
         st.last_action_note = st.dynamic_cursors
             ? "Dynamic OS cursor affordances enabled globally."
@@ -767,23 +899,28 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
         "<small>Disable if software-cursor latency appears under heavy GPU load.</small>",
         st.dynamic_cursors ? "ON" : "OFF",
         st.dynamic_cursors ? "true" : "false");
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::TextDisabled("Hand / ResizeNS / ResizeEW -- off for native OS arrow");
 
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
-    ImGui::SetNextItemWidth(190.0f);
-    if (DemoSliderInt("Demo TimedTooltip Dwell Delay (frames)", &st.tooltip_delay_frames, st.default_tooltip_delay_frames, -1, 90)) {
+    ImGui::SetNextItemWidth(175.0f);
+    if (DemoSliderInt("Tooltip Dwell (frames)##tab1_dwell", &st.tooltip_delay_frames, st.default_tooltip_delay_frames, 6, 90)) {
         st.last_action_note = "Updated Demo TimedTooltip dwell delay across all 8 tabs.";
     }
     MaybeNotifyAutoDefeat(st);
     DemoTooltip(st,
         "**Demo TimedTooltip Dwell Delay** <pill=primary>SliderWithReset</pill>\n\n"
-        "Sets how many frames stationary tooltips wait before opening across all 8 tabs (host defaults stay untouched).\n\n"
+        "Frames stationary tooltips wait before opening across all 8 tabs (`6..90` floor; host defaults stay untouched).\n\n"
         "| Gesture | Action |\n"
         "| :--- | :--- |\n"
-        "| <key>Wheel</key> / <key>Drag</key> | Adjust dwell (`-1` = click-only) |\n"
+        "| <key>Wheel</key> / <key>Drag</key> | Adjust dwell (`6..90` frames) |\n"
         "| <key>%s</key>+<key>Wheel</key> | Fine step (`0.25x`) |\n"
         "| <key>%s</key>+<key>Wheel</key> | Coarse jump (`4.0x`) |\n"
-        "| <key>↺</key> Reset button | Revert to host default (`%d`) / Undo |",
+        "| <key>↺</key> Reset button | Revert to default (`%d`) / Undo |\n\n"
+        "<small>In C++/Lua, passing `< 0` (e.g. `-1`) selects click-only mode; `0..5` defensively clamps to `6`.</small>",
         KeyFineName(), KeyCoarseName(), st.default_tooltip_delay_frames);
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::TextDisabled("6-frame floor (C++/Lua < 0 = click-only)");
 #endif
 }
 
@@ -902,21 +1039,14 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st, bool host_supports_
     MaybeNotifyAutoDefeat(st);
     ImGui::SameLine(0.0f, 18.0f);
     const char* hud_off_tip = host_supports_transparency
-        ? "**Transparent HUD: OFF (Opaque Neutral Backdrop)**\nTheme blends over a 100% opaque neutral backdrop with 0% see-through; use **Saturation** above to tune tint intensity. Toggle ON (or click **Glass** in the top bar) for true translucent glass without resetting your slider."
+        ? "**Transparent HUD: OFF (Opaque Neutral Backdrop)**\nTheme blends over a 100% opaque neutral backdrop with 0% see-through; use **Saturation** above to tune tint intensity. Toggling ON clamps opacity into `85%-95%` for instant glass legibility."
         : "**Transparent HUD: Unavailable (Opaque Host Chrome)**\nTrue translucent glass is unavailable while popped out or hosted on opaque OS chrome. Theme stays 100% opaque over a neutral backdrop; use **Saturation** above to tune tint intensity.";
     const char* hud_on_tip = host_supports_transparency
-        ? "**Transparent HUD: ON (True Glass)**\nLive translucent Glass backdrop active! Adjust **HUD Opacity** above to tune alpha, or toggle OFF to switch to an opaque neutral backdrop without resetting your slider."
+        ? "**Transparent HUD: ON (True Glass)**\nLive translucent Glass backdrop active! Adjust **HUD Opacity** above to tune alpha, or toggle OFF to switch to an opaque neutral backdrop (leaving your slider value untouched)."
         : "**Transparent HUD: ON (Unavailable on Opaque Host Chrome)**\nTrue translucent glass is unavailable while popped out or hosted on opaque OS chrome -- currently using the 100% opaque neutral backdrop (**Saturation** slider). Your Glass preference is preserved if you pop back into a transparent host.";
+    const bool was_hud_tab2 = st.toggle_hud;
     if (ImGui::ToggleButton("Transparent HUD", &st.toggle_hud, hud_off_tip, hud_on_tip)) {
-        st.ApplyGlassOpacityToStyle();
-        const bool now_glass = host_supports_transparency && st.toggle_hud;
-        if (!host_supports_transparency && st.toggle_hud) {
-            st.last_action_note = "Glass preference enabled, but host chrome is opaque -- using opaque neutral backdrop.";
-        } else {
-            st.last_action_note = now_glass
-                ? "Transparent HUD (Glass) enabled -- adjust HUD Opacity above."
-                : "Transparent HUD (Glass) disabled -- opaque neutral backdrop active (adjust Saturation above).";
-        }
+        st.OnGlassToggled(was_hud_tab2, host_supports_transparency);
     }
     MaybeNotifyAutoDefeat(st);
     ImGui::Spacing();
@@ -1031,58 +1161,91 @@ inline void RenderTabMenusPulldownsLinks(ImGeeDemoState& st) {
 
     ImGui::Spacing();
     static const DemoHeaderTag kStripTags[] = {
-        { DemoTag_Pill, "Click Once, Glide Across Siblings", 1,
-          "**Hover-Latching Menu Strip (`BeginMenuStrip` / `BeginStripMenu`)**\nClick any menu trigger once to open, then glide horizontally across sibling triggers to switch popups instantaneously with zero extra clicks." }
+        { DemoTag_Pill, "Click Once, Glide + Wheel", 1,
+          "**Hover-Latching Menu Strip (`BeginMenuStrip` / `BeginStripMenu`)**\nClick any menu trigger once to open, glide horizontally across sibling triggers to switch popups instantaneously, or spin the mouse wheel inside an open popup to step rows and press <key>Enter</key> to activate." }
     };
     DemoSectionHeader(st, "Hover-Latching Menu Strip", kStripTags, 1);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Anchor:");
-    ImGui::SameLine(0.0f, 6.0f);
-    DemoRadioButton("AboveItem##strip_dir", &st.strip_anchor_below, 0);
-    DemoTooltip(st, "**AboveItem Anchor**\nOpens strip menus upward -- ideal for bottom status bars and HUD control strips.");
-    ImGui::SameLine(0.0f, 10.0f);
-    DemoRadioButton("BelowItem##strip_dir", &st.strip_anchor_below, 1);
-    DemoTooltip(st, "**BelowItem Anchor**\nOpens strip menus downward -- ideal for top window menu bars.");
+    {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float strip_box_h = ImGui::GetFrameHeight() * 2.0f + style.ItemSpacing.y + style.WindowPadding.y * 2.0f + 4.0f;
+        const bool strip_open_prev = ImGui::IsMenuStripOpen("##demo_bottom_strip");
+        const ImVec2 pop_sz_prev   = ImGui::GetMenuStripLastPopupSize("##demo_bottom_strip");
 
-    ImGui::MenuStripConfig stripCfg;
-    stripCfg.anchor         = st.strip_anchor_below ? ImGuiPopupAnchor_BelowItem : ImGuiPopupAnchor_AboveItem;
-    stripCfg.align          = ImGuiPopupAlign_Left;
-    stripCfg.dynamicCursors = ImGui::GetDynamicCursorsEnabled();
+        if (BeginChildCompat("##demo_strip_container", ImVec2(0.0f, strip_box_h), true,
+                             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+        {
+            // Compact inset header: Anchor segmented ToggleButtons on the left, live status on the right
+            // (placed ABOVE the strip triggers so BelowItem popups never cover the status readout)
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Anchor:");
+            ImGui::SameLine(0.0f, 6.0f);
+#if defined(IMGUI_TOGGLE_BUTTONS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_TOGGLE_BUTTONS)
+            static const char* const kAnchorTips[2] = {
+                "**AboveItem Anchor**\nOpens strip menus upward -- ideal for bottom status bars and HUD control strips.",
+                "**BelowItem Anchor**\nOpens strip menus downward -- ideal for top window menu bars."
+            };
+            ImGui::ToggleButtons("##strip_anchor_mode", &st.strip_anchor_below, "AboveItem", "BelowItem",
+                                 ImVec2(0.0f, 0.0f), kAnchorTips);
+#else
+            DemoRadioButton("AboveItem##strip_dir", &st.strip_anchor_below, 0);
+            DemoTooltip(st, "**AboveItem Anchor**\nOpens strip menus upward -- ideal for bottom status bars and HUD control strips.");
+            ImGui::SameLine(0.0f, 10.0f);
+            DemoRadioButton("BelowItem##strip_dir", &st.strip_anchor_below, 1);
+            DemoTooltip(st, "**BelowItem Anchor**\nOpens strip menus downward -- ideal for top window menu bars.");
+#endif
+            MaybeNotifyAutoDefeat(st);
 
-    if (ImGui::BeginMenuStrip("##demo_bottom_strip", &stripCfg)) {
-        if (ImGui::BeginStripMenu("View", "**View Modes**\nClick to open, then glide right across sibling menus.")) {
-            if (DemoMenuItem("Cockpit")) { st.strip_action_cnt++; st.last_action_note = "Strip -> View / Cockpit"; }
-            DemoTooltip(st, "**Cockpit View**\nSwitch to interior 3-D flight deck.");
-            if (DemoMenuItem("Chase"))   { st.strip_action_cnt++; st.last_action_note = "Strip -> View / Chase"; }
-            DemoTooltip(st, "**Chase View**\nTrail directly behind the aircraft tail.");
-            if (DemoMenuItem("Tower"))   { st.strip_action_cnt++; st.last_action_note = "Strip -> View / Tower"; }
-            DemoTooltip(st, "**Tower View**\nObserve from the nearest airfield control tower.");
-            ImGui::EndStripMenu();
+            char status_buf[128];
+            std::snprintf(status_buf, sizeof(status_buf), "Latched: %s  |  Popup: %.0fx%.0f  |  Actions: %d",
+                          strip_open_prev ? "YES" : "no", pop_sz_prev.x, pop_sz_prev.y, st.strip_action_cnt);
+            const float status_w = ImGui::CalcTextSize(status_buf).x;
+            ImGui::SameLine(0.0f, 12.0f);
+            const float rem_x = ImGui::GetContentRegionAvail().x;
+            if (rem_x > status_w) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (rem_x - status_w));
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("%s", status_buf);
+
+            // Unified horizontal menu strip row
+            ImGui::MenuStripConfig stripCfg;
+            stripCfg.anchor         = st.strip_anchor_below ? ImGuiPopupAnchor_BelowItem : ImGuiPopupAnchor_AboveItem;
+            stripCfg.align          = ImGuiPopupAlign_Left;
+            stripCfg.dynamicCursors = ImGui::GetDynamicCursorsEnabled();
+
+            if (ImGui::BeginMenuStrip("##demo_bottom_strip", &stripCfg)) {
+                if (ImGui::BeginStripMenu("View", "**View Modes**\nClick to open, glide across siblings, or wheel-step rows + <key>Enter</key>.")) {
+                    if (DemoMenuItem("Cockpit")) { st.strip_action_cnt++; st.last_action_note = "Strip -> View / Cockpit"; }
+                    DemoTooltip(st, "**Cockpit View**\nSwitch to interior 3-D flight deck.");
+                    if (DemoMenuItem("Chase"))   { st.strip_action_cnt++; st.last_action_note = "Strip -> View / Chase"; }
+                    DemoTooltip(st, "**Chase View**\nTrail directly behind the aircraft tail.");
+                    if (DemoMenuItem("Tower"))   { st.strip_action_cnt++; st.last_action_note = "Strip -> View / Tower"; }
+                    DemoTooltip(st, "**Tower View**\nObserve from the nearest airfield control tower.");
+                    ImGui::EndStripMenu();
+                }
+                if (ImGui::BeginStripMenu("Tracking", "**Tracking Targets**\nSwitch active camera target.")) {
+                    if (DemoMenuItem("User Aircraft")) { st.strip_action_cnt++; st.last_action_note = "Strip -> Tracking / User"; }
+                    DemoTooltip(st, "**User Aircraft**\nLock tracking onto your own aircraft.");
+                    if (DemoMenuItem("Nearest AI"))    { st.strip_action_cnt++; st.last_action_note = "Strip -> Tracking / AI"; }
+                    DemoTooltip(st, "**Nearest AI**\nTrack the closest AI or multiplayer traffic target.");
+                    ImGui::EndStripMenu();
+                }
+                if (ImGui::BeginStripMenu("Quick Actions", "**Quick Commands**\nOne-click camera utilities.")) {
+                    if (DemoMenuItem("Reset Camera")) { st.strip_action_cnt++; st.last_action_note = "Strip -> Reset Camera"; }
+                    DemoTooltip(st, "**Reset Camera**\nReturn camera orientation to calibrated default.");
+                    if (DemoMenuItem("Center View"))  { st.strip_action_cnt++; st.last_action_note = "Strip -> Center View"; }
+                    DemoTooltip(st, "**Center View**\nRe-center horizon and heading on target.");
+                    ImGui::EndStripMenu();
+                }
+                if (ImGui::BeginStripMenu("Locked", "**Disabled Trigger**\nDemonstrates an inactive strip menu slot.", false)) {
+                    (void)DemoMenuItem("Unreachable");
+                    ImGui::EndStripMenu();
+                }
+                ImGui::EndMenuStrip();
+            }
         }
-        if (ImGui::BeginStripMenu("Tracking", "**Tracking Targets**\nSwitch active camera target.")) {
-            if (DemoMenuItem("User Aircraft")) { st.strip_action_cnt++; st.last_action_note = "Strip -> Tracking / User"; }
-            DemoTooltip(st, "**User Aircraft**\nLock tracking onto your own aircraft.");
-            if (DemoMenuItem("Nearest AI"))    { st.strip_action_cnt++; st.last_action_note = "Strip -> Tracking / AI"; }
-            DemoTooltip(st, "**Nearest AI**\nTrack the closest AI or multiplayer traffic target.");
-            ImGui::EndStripMenu();
-        }
-        if (ImGui::BeginStripMenu("Quick Actions", "**Quick Commands**\nOne-click camera utilities.")) {
-            if (DemoMenuItem("Reset Camera")) { st.strip_action_cnt++; st.last_action_note = "Strip -> Reset Camera"; }
-            DemoTooltip(st, "**Reset Camera**\nReturn camera orientation to calibrated default.");
-            if (DemoMenuItem("Center View"))  { st.strip_action_cnt++; st.last_action_note = "Strip -> Center View"; }
-            DemoTooltip(st, "**Center View**\nRe-center horizon and heading on target.");
-            ImGui::EndStripMenu();
-        }
-        if (ImGui::BeginStripMenu("Locked", "**Disabled Trigger**\nDemonstrates an inactive strip menu slot.", false)) {
-            (void)DemoMenuItem("Unreachable");
-            ImGui::EndStripMenu();
-        }
-        ImGui::EndMenuStrip();
+        ImGui::EndChild();
     }
-    const bool strip_open = ImGui::IsMenuStripOpen("##demo_bottom_strip");
-    const ImVec2 pop_sz   = ImGui::GetMenuStripLastPopupSize("##demo_bottom_strip");
-    ImGui::TextDisabled("Strip latched: %s  |  Last popup size: %.0fx%.0f px  |  Actions triggered: %d",
-                        strip_open ? "YES" : "no", pop_sz.x, pop_sz.y, st.strip_action_cnt);
 #else
     RenderDisabledBanner("Popup Menus & Menu Strip", "IMGEE_DISABLE_POPUP_MENUS");
 #endif
@@ -1095,12 +1258,37 @@ inline void RenderTabMenusPulldownsLinks(ImGeeDemoState& st) {
     DemoSectionHeader(st, "Clickable Links & Clipboard Copy Chasers", kLinkTags, 1);
 #if defined(IMGUI_CLICKABLE_LINKS_READY) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_CLICKABLE_LINKS)
     if (ImGui::ButtonLink("Execute Action")) {
-        st.last_action_note = "ButtonLink clicked (dismisses any active tooltip).";
+        st.link_click_cnt++;
+        char note[96];
+        std::snprintf(note, sizeof(note), "ButtonLink clicked #%d (action ran & dismissed any active tooltip).", st.link_click_cnt);
+        st.last_action_note = note;
     }
-    DemoTooltip(st, "**Action Button (`ButtonLink`)**\nShows `Hand` cursor on hover; clicking runs the handler and dismisses any open tooltip.");
-    ImGui::SameLine(0.0f, 14.0f);
-    ImGui::TextLinkUnformatted("(i) Click or hover for info");
-    DemoTooltip(st, "**Standalone Info Link (`TextLink`)**\nClicking an ignored `TextLink` toggles its `TimedTooltip` ON and OFF immediately.");
+    DemoTooltip(st, "**Action Button (`ButtonLink`)**\nShows `Hand` cursor on hover; testing its return value runs your handler (incrementing the counter) and dismisses any open tooltip.");
+    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Clicks: %d", st.link_click_cnt);
+    ImGui::SameLine(0.0f, 16.0f);
+    {
+        ImGui::AlignTextToFramePadding();
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
+        const float font_size = ImGui::GetFontSize();
+        const float icon_sz   = std::round(font_size * 0.94f);
+        const float space_w   = (std::max)(1.0f, ImGui::CalcTextSize(" ").x);
+        const int   pad_sp    = (std::max)(3, static_cast<int>(std::ceil((icon_sz + 5.0f) / space_w)));
+        std::string padded(static_cast<size_t>(pad_sp), ' ');
+        padded += "Click or hover for info";
+        ImGui::TextLinkUnformatted(padded.c_str());
+        const ImVec2 r_min = ImGui::GetItemRectMin();
+        const ImVec2 r_max = ImGui::GetItemRectMax();
+        const ImU32 icon_col = ImGui::GetColorU32(ImGuiCol_Text);
+        ImGui::DrawVectorIcon(ImGui::GetWindowDrawList(),
+                              ImVec2(std::floor(r_min.x), std::floor(r_min.y + (r_max.y - r_min.y - icon_sz) * 0.5f)),
+                              icon_sz, icon_col, "info");
+#else
+        ImGui::TextLinkUnformatted("Click or hover for info");
+#endif
+        DemoTooltip(st, "**Standalone Info Link (`TextLink`)**\nCalling `TextLink` without testing its return value turns clicking into an instant `TimedTooltip` ON/OFF toggle -- compare with `Execute Action` on the left!");
+    }
 
     ImGui::CheckboxLink("Enable Autothrottle", &st.chk_link_val);
     DemoTooltip(st, "**Autothrottle (`CheckboxLink`)**\nDrop-in checkbox with active `Hand` cursor affordance.");
@@ -1152,20 +1340,21 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
     DemoSectionHeader(st, "Stationary TimedTooltips", kTipTags, 1);
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP)
     ImGui::SetNextItemWidth(160.0f);
-    DemoSliderInt("Dwell (-1=Click Only)##tt_dwell", &st.tooltip_delay_frames, st.default_tooltip_delay_frames, -1, 90);
+    DemoSliderInt("Dwell (frames)##tt_dwell", &st.tooltip_delay_frames, st.default_tooltip_delay_frames, 6, 90);
     MaybeNotifyAutoDefeat(st);
-    DemoTooltip(st, "**Tooltip Dwell Delay**\nFrames to hover before a `TimedTooltip` opens (`-1` = click-only). Applies live across all 8 Demo tabs.");
+    DemoTooltip(st, "**Tooltip Dwell Delay**\nFrames to hover before a `TimedTooltip` opens (`6..90` floor; `< 0` e.g. `-1` in C++/Lua selects click-only mode). Applies live across all 8 Demo tabs.");
     ImGui::SameLine(0.0f, 14.0f);
     ImGui::SetNextItemWidth(170.0f);
     DemoSliderInt("Max Display (frames)##tt_max", &st.tooltip_max_display_frames, st.default_tooltip_max_frames, 60, 1800);
     MaybeNotifyAutoDefeat(st);
-    DemoTooltip(st, "**Tooltip Max Display Duration**\nAuto-dismiss timer in frames so forgotten tooltips never linger over flight instruments.");
+    DemoTooltip(st, "**Tooltip Max Display Duration**\nBaseline auto-dismiss timer in frames; automatically scales down for short 1-2 line tips and up for tall multi-paragraph manuals.");
     ImGui::SameLine(0.0f, 12.0f);
     if (DemoButton("Reset Defaults##tt_reset")) {
         const ImGui::TimedTooltip::TooltipConfig& defTip = ImGui::TimedTooltip::GetCurrentTooltipConfig();
-        st.tooltip_delay_frames         = defTip.hover_delay_cycles;
+        const int clamped_dwell = (defTip.hover_delay_cycles < 6) ? 25 : (std::min)(90, defTip.hover_delay_cycles);
+        st.tooltip_delay_frames         = clamped_dwell;
         st.tooltip_max_display_frames   = defTip.max_display_cycles;
-        st.default_tooltip_delay_frames = defTip.hover_delay_cycles;
+        st.default_tooltip_delay_frames = clamped_dwell;
         st.default_tooltip_max_frames   = defTip.max_display_cycles;
         ImGui::TimedTooltip::ClearActiveTooltip();
         st.last_action_note = "Reset TimedTooltip dwell and max display to active host defaults.";
@@ -1188,7 +1377,7 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP)
     ImGui::SameLine(0.0f, 14.0f);
-    DemoPassiveButton("(i) Click-to-Toggle Tooltip Chaser");
+    DemoPassiveIconButton("info", "Click-to-Toggle Tooltip Chaser", "##demo_tt_chaser_btn");
     DemoTooltipLink(st,
         "**Click-to-Toggle (`TextMDLink`)**\n\n"
         "Hovering shows after dwell (`%d` frames); clicking shows immediately or dismisses cleanly.",
@@ -1779,17 +1968,9 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
 
     // Live Glass Toggle + Always-Visible Opacity / Saturation Slider (1:1 synced with Tab 2)
     ImGui::SameLine(0.0f, 12.0f);
+    const bool was_hud_top = st.toggle_hud;
     if (ImGeeDemoDetail::DemoToggle("Glass", &st.toggle_hud)) {
-        st.ApplyGlassOpacityToStyle();
-        const bool now_glass = host_supports_transparency && st.toggle_hud;
-        if (!host_supports_transparency && st.toggle_hud) {
-            st.last_action_note =
-                "Glass preference enabled, but host chrome is opaque (e.g. popped-out OS window) -- using opaque neutral backdrop.";
-        } else {
-            st.last_action_note = now_glass
-                ? "Glass mode ON -- adjust Opacity right beside Glass to tune live translucency."
-                : "Opaque mode ON -- adjust Saturation right beside Glass to tune theme tint over neutral backdrop.";
-        }
+        st.OnGlassToggled(was_hud_top, host_supports_transparency);
     }
     ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
     const bool live_glass = host_supports_transparency && st.toggle_hud;
@@ -1803,9 +1984,9 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
     } else {
         ImGeeDemoDetail::DemoTooltip(st,
             "**Glass Backdrop (%s -- %.0f%%)**\n\n"
-            "- **ON (Glass):** Blends `ImGuiCol_WindowBg` directly at **Opacity** (`%.0f%%`) for true live translucency.\n"
-            "- **OFF (Opaque):** Draws a 100%% opaque neutral backdrop behind the window so **Saturation** (`%.0f%%`) tunes theme tint intensity with 0%% see-through.\n\n"
-            "<small>Synced 1:1 with Tab 2's **Transparent HUD** toggle. Toggling never resets your slider value.</small>",
+            "- **ON (Glass):** Blends `ImGuiCol_WindowBg` directly at **Opacity** (`%.0f%%`) for true live translucency; entering Glass clamps opacity into `85%%-95%%` for immediate readability.\n"
+            "- **OFF (Opaque):** Draws a 100%% opaque neutral backdrop behind the window so **Saturation** (`%.0f%%`) tunes theme tint intensity with 0%% see-through (leaving your slider untouched when exiting Glass).\n\n"
+            "<small>Synced 1:1 with Tab 2's **Transparent HUD** toggle.</small>",
             live_glass ? "ON" : "OFF",
             st.slider_opacity * 100.0f,
             st.slider_opacity * 100.0f,
@@ -1924,7 +2105,7 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("DocViewer", 6,
-                             "**DocumentViewer & Find**\nEmbedded zoomed Markdown manual with TOC jump menu, live `Ctrl+F` search, and theme synchronization.")) {
+                             "**DocumentViewer & Find**\nEmbedded zoomed Markdown manual with TOC jump menu, live **Find in Doc** search, and theme synchronization.")) {
                 ImGeeDemoDetail::RenderTabDocumentViewer(st);
                 ImGui::EndTabItem();
             }
@@ -1973,7 +2154,7 @@ inline void ShowImGeeDemoWindow(bool* p_open = nullptr) {
     if (p_open && !*p_open) {
         return;
     }
-    ImGui::SetNextWindowSize(ImVec2(880.0f, 660.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(900.0f, 660.0f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("ImGee Interactive Showcase (v" IMGEE_VERSION ")", p_open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ShowImGeeDemoContent("##ImGeeDemoWindowBody");
     }

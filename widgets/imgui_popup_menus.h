@@ -178,6 +178,37 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_DYNAMIC_CURSORS_DEFINED
 
+#ifndef IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
+#define IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
+namespace ImGui {
+namespace Detail {
+    struct StripPopupWheelNavState {
+        ImGuiContext* context           = nullptr;
+        int           frame_count       = -1;
+        bool          active            = false;
+        int           target_index      = -1;
+        int           current_item_idx  = 0;
+        int           total_enabled     = 0;
+        bool          activate_enter    = false;
+        bool          wheel_stepped     = false;
+        bool          consumed_activate = false;
+    };
+
+    inline StripPopupWheelNavState& GetStripPopupWheelNavState() {
+        static StripPopupWheelNavState s_Nav;
+        return s_Nav;
+    }
+
+    inline bool IsStripPopupWheelNavActive() {
+        const StripPopupWheelNavState& nav = GetStripPopupWheelNavState();
+        return nav.active &&
+               nav.context == ImGui::GetCurrentContext() &&
+               nav.frame_count == ImGui::GetFrameCount();
+    }
+} // namespace Detail
+} // namespace ImGui
+#endif // IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
+
 namespace ImGui {
 
     using PopupAnchor = ImGuiPopupAnchor;
@@ -626,6 +657,11 @@ namespace ImGui {
         bool    _any_open_this_frame       = false;
         int     _item_count                = 0;
         int     _last_frame_seen           = -1;
+        // Internal wheel-navigation state inside open strip popups (v1.5.6)
+        ImGuiID _wheel_nav_menu_id         = 0;
+        int     _wheel_nav_index           = -1;
+        int     _wheel_nav_item_count      = 0;
+        ImVec2  _wheel_nav_mouse_anchor    = ImVec2(-1.0f, -1.0f);
         std::vector<TriggerSlot> _slots_prev;
         std::vector<TriggerSlot> _slots_curr;
     };
@@ -991,12 +1027,118 @@ namespace ImGui {
             st->last_popup_size      = p_sz;
             st->_active_popup_min    = p_pos;
             st->_active_popup_max    = ImVec2(p_pos.x + p_sz.x, p_pos.y + p_sz.y);
+
+            // Reset wheel navigation when entering a different sibling menu popup
+            if (st->_wheel_nav_menu_id != menu_id) {
+                st->_wheel_nav_menu_id      = menu_id;
+                st->_wheel_nav_index        = -1;
+                st->_wheel_nav_item_count   = 0;
+                st->_wheel_nav_mouse_anchor = ImVec2(-1.0f, -1.0f);
+#if defined(IMGUI_LINK_CLICK_RESULT_DEFINED)
+                Detail::GetLinkClickToggleState().wheel_latched = false;
+#endif
+            }
+
+            // Break wheel-driven row focus only on deliberate pointer movement (> 6 px)
+            if (st->_wheel_nav_index >= 0) {
+                if (std::abs(io.MousePos.x - st->_wheel_nav_mouse_anchor.x) > 6.0f ||
+                    std::abs(io.MousePos.y - st->_wheel_nav_mouse_anchor.y) > 6.0f) {
+                    st->_wheel_nav_index = -1;
+#if defined(IMGUI_LINK_CLICK_RESULT_DEFINED)
+                    Detail::GetLinkClickToggleState().wheel_latched = false;
+#endif
+#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
+                    TimedTooltip::ClearActiveTooltip();
+#endif
+                }
+            }
+
+            const bool popup_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) ||
+                                       ImGui::IsWindowHovered() ||
+                                       ImGui::IsAnyItemHovered();
+            bool wheel_stepped = false;
+            if (popup_hovered || btn_hovered) {
+                if (cfg.dynamicCursors && st->_wheel_nav_index >= 0) {
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeNS);
+                }
+                const float clicks = Detail::GetPopupMouseWheel(true);
+                if (clicks != 0.0f) {
+                    const int max_idx = (st->_wheel_nav_item_count > 0) ? (st->_wheel_nav_item_count - 1) : 0;
+                    if (st->_wheel_nav_index < 0) {
+                        st->_wheel_nav_index = (clicks < 0.0f) ? 0 : max_idx;
+                    } else {
+                        const int dir = (clicks < 0.0f) ? 1 : -1; // Natural List Order (clamped, never auto-fires)
+                        int next_idx = st->_wheel_nav_index + dir;
+                        if (next_idx < 0) next_idx = 0;
+                        if (next_idx > max_idx) next_idx = max_idx;
+                        st->_wheel_nav_index = next_idx;
+                    }
+                    st->_wheel_nav_mouse_anchor = io.MousePos;
+                    wheel_stepped = true;
+#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
+                    TimedTooltip::ClearActiveTooltip();
+#endif
+                }
+            }
+
+            bool enter_pressed = false;
+            if (st->_wheel_nav_index >= 0) {
+#if defined(IMGUI_LINK_CLICK_RESULT_DEFINED)
+                if (Detail::KeepWheelLatchAlive(wheel_stepped)) {
+                    st->_wheel_nav_index = -1;
+                }
+#endif
+                if (st->_wheel_nav_index >= 0) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                    enter_pressed = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                                    ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+#else
+                    const int enter_idx = ImGui::GetKeyIndex(ImGuiKey_Enter);
+                    const int kp_idx    = ImGui::GetKeyIndex(ImGuiKey_KeyPadEnter);
+                    enter_pressed = (enter_idx >= 0 && ImGui::IsKeyPressed(enter_idx, false)) ||
+                                    (kp_idx >= 0 && ImGui::IsKeyPressed(kp_idx, false));
+#endif
+                }
+            }
+
+            Detail::StripPopupWheelNavState& nav = Detail::GetStripPopupWheelNavState();
+            nav.context           = ImGui::GetCurrentContext();
+            nav.frame_count       = ImGui::GetFrameCount();
+            nav.active            = true;
+            nav.target_index      = st->_wheel_nav_index;
+            nav.current_item_idx  = 0;
+            nav.total_enabled     = 0;
+            nav.activate_enter    = enter_pressed;
+            nav.wheel_stepped     = wheel_stepped;
+            nav.consumed_activate = false;
             return true;
         }
         return false;
     }
 
     inline IMGUI_API void EndStripMenu() {
+        auto& stack = Detail::GetActiveMenuStripStackMap()[ImGui::GetCurrentContext()];
+        if (!stack.empty() && stack.back().state) {
+            MenuStripState* st = stack.back().state;
+            Detail::StripPopupWheelNavState& nav = Detail::GetStripPopupWheelNavState();
+            if (nav.active && nav.context == ImGui::GetCurrentContext() && nav.frame_count == ImGui::GetFrameCount()) {
+                st->_wheel_nav_item_count = nav.total_enabled;
+                if (st->_wheel_nav_index >= 0 && nav.total_enabled > 0 && st->_wheel_nav_index >= nav.total_enabled) {
+                    st->_wheel_nav_index = nav.total_enabled - 1;
+                }
+                if (nav.consumed_activate) {
+                    st->_wheel_nav_index        = -1;
+                    st->_wheel_nav_menu_id      = 0;
+                    st->_wheel_nav_item_count   = 0;
+                    st->_wheel_nav_mouse_anchor = ImVec2(-1.0f, -1.0f);
+                    st->is_latched              = false;
+#if defined(IMGUI_LINK_CLICK_RESULT_DEFINED)
+                    Detail::GetLinkClickToggleState().wheel_latched = false;
+#endif
+                }
+                nav.active = false;
+            }
+        }
         ImGui::EndPopup();
     }
 
@@ -1014,11 +1156,15 @@ namespace ImGui {
                     st->_opened_while_mouse_down_id = 0;
                 }
                 if (!st->_any_open_this_frame) {
-                    st->is_latched        = false;
-                    st->active_menu_id    = 0;
-                    st->active_menu_index = -1;
-                    st->_active_popup_min = ImVec2(0.0f, 0.0f);
-                    st->_active_popup_max = ImVec2(0.0f, 0.0f);
+                    st->is_latched              = false;
+                    st->active_menu_id          = 0;
+                    st->active_menu_index       = -1;
+                    st->_active_popup_min       = ImVec2(0.0f, 0.0f);
+                    st->_active_popup_max       = ImVec2(0.0f, 0.0f);
+                    st->_wheel_nav_menu_id      = 0;
+                    st->_wheel_nav_index        = -1;
+                    st->_wheel_nav_item_count   = 0;
+                    st->_wheel_nav_mouse_anchor = ImVec2(-1.0f, -1.0f);
                 }
             }
             stack.pop_back();

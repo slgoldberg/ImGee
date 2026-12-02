@@ -431,7 +431,7 @@ int main(int argc, char** argv) {
     // -------------------------------------------------------------------------
     {
         TimedTooltip::TooltipConfig instantCfg = TimedTooltip::GetConfig();
-        instantCfg.hover_delay_cycles = 1;
+        instantCfg.hover_delay_cycles = 6;
 
         ImGuiID idTxtBase   = 0x77000101u;
         ImGuiID idTxtSmall  = 0x77000102u;
@@ -439,7 +439,8 @@ int main(int argc, char** argv) {
         ImGuiID idMdSmall   = 0x77000104u;
         ImGuiID idProxyOpen = 0x77000105u;
 
-        auto runSingleTooltipFrame = [&](int mode) {
+        bool proxyOpenedAtLeastOnce = false;
+        auto runSingleTooltipFrame = [&](int mode, bool expectOpen) {
             ImGui::NewFrame();
             StackSnapshot rootSnap = StackSnapshot::Capture();
             ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
@@ -468,8 +469,11 @@ int main(int argc, char** argv) {
                         "Stationary **Markdown** *inline* `code` isolation check across words.");
                 } else if (mode == 4) {
                     bool opened = TimedTooltip::BeginStationaryTooltipProxy(idProxyOpen, true, &instantCfg);
-                    IMGEE_TEST_CHECK(opened);
+                    if (expectOpen) {
+                        IMGEE_TEST_CHECK(opened);
+                    }
                     if (opened) {
+                        proxyOpenedAtLeastOnce = true;
                         // Inside the tooltip window, the active font MUST be isolated to regular16, NOT small9!
                         IMGEE_TEST_CHECK(ImGui::GetFont() == atlasFonts.regular16);
                         IMGEE_TEST_CHECK(ImGui::GetFontSize() >= 15.0f);
@@ -484,7 +488,9 @@ int main(int argc, char** argv) {
                 smallSnap.VerifyBalanced("TimedTooltip Base-Font Isolation");
             }
 
-            TimedTooltip::ClearActiveTooltip();
+            if (expectOpen) {
+                TimedTooltip::ClearActiveTooltip();
+            }
             ImGui::End();
             rootSnap.VerifyBalanced("FontIsolationTestWindow Root");
             ImGui::Render();
@@ -492,8 +498,11 @@ int main(int argc, char** argv) {
         };
 
         for (int mode = 0; mode < 5; ++mode) {
-            runSingleTooltipFrame(mode);
+            for (int df = 0; df < instantCfg.hover_delay_cycles; ++df) {
+                runSingleTooltipFrame(mode, df == instantCfg.hover_delay_cycles - 1);
+            }
         }
+        IMGEE_TEST_CHECK(proxyOpenedAtLeastOnce);
 
         const auto& stateMap = TimedTooltip::GetTooltipStateMap();
         const auto& stTxtBase  = stateMap.at(idTxtBase);
@@ -733,8 +742,9 @@ int main(int argc, char** argv) {
         MD::TextWrapped(tortureMd);
 
         TimedTooltip::TooltipConfig ttCfg = TimedTooltip::GetConfig();
-        ttCfg.hover_delay_cycles = 1;
+        ttCfg.hover_delay_cycles = 6;
         ImGuiID ttCalloutId = 0x77009901u;
+        TimedTooltip::GetTooltipStateMap()[ttCalloutId].manual_trigger = true;
         (void)TimedTooltip::TextMDProxy(ttCalloutId, true, &ttCfg, "%s", "> [!TIP] Short callout");
         TimedTooltip::ClearActiveTooltip();
 
@@ -841,7 +851,7 @@ int main(int argc, char** argv) {
 
         TimedTooltip::TooltipConfig linearZoomCfg = TimedTooltip::GetConfig();
         linearZoomCfg.font_scale_policy = TimedTooltip::TooltipFontScale_LinearInherit;
-        linearZoomCfg.hover_delay_cycles = 1;
+        linearZoomCfg.hover_delay_cycles = 6;
 
         const ImGuiID idZoomTxt = 0x77110001u;
         const ImGuiID idZoomMd  = 0x77110002u;
@@ -854,6 +864,7 @@ int main(int argc, char** argv) {
         ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
         IMGEE_TEST_CHECK(std::abs(TimedTooltip::GetActiveFontScale(&linearZoomCfg) - 1.0f) < 0.001f);
 
+        TimedTooltip::GetTooltipStateMap()[idZoomTxt].manual_trigger = true;
         (void)TimedTooltip::TextProxy(idZoomTxt, true, &linearZoomCfg, "%s", "Zoomed stationary tooltip measurement.");
         TimedTooltip::ClearActiveTooltip();
         ImGui::PopFont();
@@ -865,6 +876,7 @@ int main(int argc, char** argv) {
         ImGui::Begin("ZoomScaleRegressionWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
         ImGui::ImGeeCompat::PushFont(atlasFonts.baseline14);
         ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+        TimedTooltip::GetTooltipStateMap()[idZoomMd].manual_trigger = true;
         (void)TimedTooltip::TextMDProxy(idZoomMd, true, &linearZoomCfg, "%s", "Zoomed **Markdown** stationary tooltip.");
         TimedTooltip::ClearActiveTooltip();
         (void)TimedTooltip::BeginStationaryTooltipProxy(idZoomRaw, false, &linearZoomCfg);
@@ -891,6 +903,7 @@ int main(int argc, char** argv) {
         ImGui::ImGeeCompat::PushFont(atlasFonts.compact12);
         const float scaleAt15xInCompact12 = TimedTooltip::GetActiveFontScale(&linearZoomCfg);
         IMGEE_TEST_CHECK(std::abs(scaleAt15xInCompact12 - 1.5f) < 0.001f);
+        TimedTooltip::GetTooltipStateMap()[idZoomTxt].manual_trigger = true;
         (void)TimedTooltip::TextProxy(idZoomTxt, true, &linearZoomCfg, "%s", "Zoomed stationary tooltip measurement.");
         TimedTooltip::ClearActiveTooltip();
         ImGui::PopFont();
@@ -909,6 +922,7 @@ int main(int argc, char** argv) {
         ImGui::Begin("ZoomScaleRegressionWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
         ImGui::ImGeeCompat::PushFont(atlasFonts.baseline14);
         ImGui::ImGeeCompat::SetWindowFontScale(1.5f);
+        TimedTooltip::GetTooltipStateMap()[idZoomMd].manual_trigger = true;
         (void)TimedTooltip::TextMDProxy(idZoomMd, true, &linearZoomCfg, "%s", "Zoomed **Markdown** stationary tooltip.");
         TimedTooltip::ClearActiveTooltip();
         ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
@@ -2751,7 +2765,7 @@ int main(int argc, char** argv) {
                 float knobLast = knobDef;
                 ImVec2 resetBtnCenter(0.0f, 0.0f);
                 ImGui::TimedTooltip::TooltipConfig s7TipCfg = ImGui::TimedTooltip::GetConfig();
-                s7TipCfg.hover_delay_cycles = 1;
+                s7TipCfg.hover_delay_cycles = 6;
                 s7TipCfg.grace_period_cycles = 0;
                 ImGui::TimedTooltip::SetDefaultTooltipConfig(&s7TipCfg);
 
@@ -2787,9 +2801,7 @@ int main(int argc, char** argv) {
 
                 // Hover reset button while modified -> custom reset_tooltip activates:
                 setS7Mouse(resetBtnCenter.x, resetBtnCenter.y, false);
-                drawKnobFrame(false);
-                drawKnobFrame(false);
-                drawKnobFrame(false);
+                for (int hf = 0; hf < 7; ++hf) drawKnobFrame(false);
                 const ImGuiID modTipId = capturedTipId;
                 IMGEE_TEST_CHECK(modTipId != 0);
                 const ImGuiID modTextHash = ImGui::TimedTooltip::GetTooltipStateMap()[modTipId].last_text_hash;
@@ -2807,9 +2819,7 @@ int main(int argc, char** argv) {
                 drawKnobFrame(false);
                 drawKnobFrame(false);
                 setS7Mouse(resetBtnCenter.x, resetBtnCenter.y, false);
-                drawKnobFrame(false);
-                drawKnobFrame(false);
-                drawKnobFrame(false);
+                for (int hf = 0; hf < 7; ++hf) drawKnobFrame(false);
                 const ImGuiID undoTipId = capturedTipId;
                 IMGEE_TEST_CHECK(undoTipId != 0);
                 const ImGuiID undoTextHash = ImGui::TimedTooltip::GetTooltipStateMap()[undoTipId].last_text_hash;
@@ -2857,7 +2867,7 @@ int main(int argc, char** argv) {
             // 7c. TimedTooltip conditional-call frame-gap reset (>1 frame gap restarts dwell timer):
             {
                 ImGui::TimedTooltip::TooltipConfig gapCfg = ImGui::TimedTooltip::GetConfig();
-                gapCfg.hover_delay_cycles = 5;
+                gapCfg.hover_delay_cycles = 6;
                 ImGui::TimedTooltip::ClearActiveTooltip();
                 ImGuiID condTipId = 0;
 
@@ -2878,8 +2888,8 @@ int main(int argc, char** argv) {
 
                 bool shown = false;
                 setS7Mouse(60.0f, 60.0f, false);
-                // Hover for 4 frames (just under hover_delay_cycles = 5):
-                for (int f = 0; f < 4; ++f) {
+                // Hover for 5 frames (just under hover_delay_cycles = 6):
+                for (int f = 0; f < 5; ++f) {
                     runCondFrame(true, shown);
                     IMGEE_TEST_CHECK(!shown);
                 }
@@ -2887,12 +2897,12 @@ int main(int argc, char** argv) {
                 runCondFrame(false, shown);
                 runCondFrame(false, shown);
 
-                // Re-entering on frame 1..4 MUST NOT instant-pop (timer reset by frame gap!):
-                for (int f = 0; f < 4; ++f) {
+                // Re-entering on frame 1..5 MUST NOT instant-pop (timer reset by frame gap!):
+                for (int f = 0; f < 5; ++f) {
                     runCondFrame(true, shown);
                     IMGEE_TEST_CHECK(!shown);
                 }
-                // Frame 5 of continuous hover shows cleanly:
+                // Frame 6 of continuous hover shows cleanly:
                 runCondFrame(true, shown);
                 IMGEE_TEST_CHECK(shown);
                 ImGui::TimedTooltip::ClearActiveTooltip();
@@ -2982,7 +2992,7 @@ int main(int argc, char** argv) {
                 ImGui::DocumentViewerConfig s8Cfg;
                 s8Cfg.title = "Find In Doc Test";
                 IMGEE_TEST_CHECK(s8Cfg.showSearchButton == true);
-                IMGEE_TEST_CHECK(s8Cfg.enableSearchShortcut == true);
+                IMGEE_TEST_CHECK(s8Cfg.enableSearchShortcut == false);
                 IMGEE_TEST_CHECK(s8State.search_open == false);
 
                 auto runS8Frame = [&](int themeIdx = ImGui::DocumentViewerTheme_Charcoal) {
@@ -3643,7 +3653,7 @@ int main(int argc, char** argv) {
             {
                 ImGui::TimedTooltip::ClearActiveTooltip();
                 ImGui::TimedTooltip::Config s14Cfg = ImGui::TimedTooltip::GetConfig();
-                s14Cfg.hover_delay_cycles = 2;
+                s14Cfg.hover_delay_cycles = 6;
 
                 auto s14SetMouse = [&](float mx, float my) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
@@ -4619,11 +4629,10 @@ int main(int argc, char** argv) {
                         ImGui::TimedTooltip::ClearActiveTooltip();
                     }
 
-                    // 5. Extreme Frame-1 Handoff (hover_delay_cycles == 1, hovered immediately on first frame):
-                    //    -> default opens on frame 1, trailing caller does NOT double-open on frame 1,
-                    //       and frame 2 renders ONLY caller tip!
+                    // 5. Minimum-Floor Dwell Handoff (hover_delay_cycles == 6, hovered immediately):
+                    //    -> default yields to trailing caller on every dwell frame and caller opens cleanly on frame 6!
                     {
-                        tt154Cfg.hover_delay_cycles = 1;
+                        tt154Cfg.hover_delay_cycles = 6;
                         ImVec2 f1Center(0.0f, 0.0f);
                         ImGuiID f1Id = 0;
                         bool f1CallerShown = false;
@@ -4649,10 +4658,10 @@ int main(int argc, char** argv) {
                         };
 
                         runF1Frame(ImVec2(10.0f, 10.0f), false);
-                        // Frame 1: immediately hovered on brand-new CopyButton + trailing TextMD
-                        runF1Frame(f1Center, true);
-                        IMGEE_TEST_CHECK(!f1CallerShown); // Never opens a second Begin() on frame 1!
-                        // Frame 2: built-in default yields immediately; caller renders exclusively
+                        for (int df = 0; df < 5; ++df) {
+                            runF1Frame(f1Center, true);
+                            IMGEE_TEST_CHECK(!f1CallerShown);
+                        }
                         runF1Frame(f1Center, true);
                         {
                             const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(f1Id);
@@ -5113,14 +5122,14 @@ int main(int argc, char** argv) {
                         const ImGuiStyle savedStyleV155v = ImGui::GetStyle();
                         ImGui::StyleColorsCharcoal();
                         ImGui::TimedTooltip::TooltipConfig isoCfg; // default light yellow sticky-note
-                        isoCfg.hover_delay_cycles = 1;
+                        isoCfg.hover_delay_cycles = 6;
                         isoCfg.grace_period_cycles = 0;
                         ImGui::TimedTooltip::ClearActiveTooltip();
 
                         bool isoOpened = false;
                         float headerLum = 0.0f;
                         float textLum   = 0.0f;
-                        for (int f = 0; f < 3 && !isoOpened; ++f) {
+                        for (int f = 0; f < 8 && !isoOpened; ++f) {
                             io.DeltaTime = 1.0f / 60.0f;
                             ImGui::NewFrame();
                             ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
@@ -5466,6 +5475,218 @@ int main(int argc, char** argv) {
                             const ImVec4& txt = fromLight.Colors[ImGuiCol_Text];
                             IMGEE_TEST_CHECK((0.299f * txt.x + 0.587f * txt.y + 0.114f * txt.z) < 0.25f);
                         }
+                    }
+                }
+
+                // 7z. v1.5.6 Regression Suite (Dwell Floor, Adaptive Timeout, DocViewer Ctrl+F Opt-In,
+                //     Glass OFF->ON Clamp, and BeginMenuStrip Wheel Navigation):
+                {
+                    // 1. TimedTooltip hover_delay_cycles == 0 MUST NEVER fire while unhovered,
+                    //    and MUST defensively clamp to 6 frames when hovered:
+                    {
+                        ImGui::TimedTooltip::TooltipConfig zeroCfg = ImGui::TimedTooltip::GetConfig();
+                        zeroCfg.hover_delay_cycles = 0;
+                        zeroCfg.grace_period_cycles = 0;
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+
+                        const ImGuiID unhovId = 0x77156001u;
+                        const ImGuiID hovId   = 0x77156002u;
+                        for (int f = 0; f < 10; ++f) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(320.0f, 120.0f), ImGuiCond_Always);
+                            ImGui::Begin("V156ZeroDwellWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            const bool firedUnhovered = ImGui::TimedTooltip::TextProxy(unhovId, false, &zeroCfg, "Must never fire unhovered");
+                            IMGEE_TEST_CHECK(!firedUnhovered);
+                            const bool firedHovered = ImGui::TimedTooltip::TextProxy(hovId, true, &zeroCfg, "Clamps to 6-frame dwell floor");
+                            if (f < 5) {
+                                IMGEE_TEST_CHECK(!firedHovered);
+                            } else {
+                                IMGEE_TEST_CHECK(firedHovered);
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                    }
+
+                    // 2. TimedTooltip adaptive short-vs-long max_display_cycles inner height calculation:
+                    {
+                        const int base = 504;
+                        const float lineH = 18.0f;
+                        const float scale = 1.0f;
+                        const float skew  = 0.5f;
+                        const int t1Line = ImGui::TimedTooltip::Detail::ComputeAdaptiveMaxTimeout(base, 180.0f, 16.0f, lineH, scale, skew);
+                        const int t2Line = ImGui::TimedTooltip::Detail::ComputeAdaptiveMaxTimeout(base, 240.0f, 36.0f, lineH, scale, skew);
+                        const int t3Line = ImGui::TimedTooltip::Detail::ComputeAdaptiveMaxTimeout(base, 300.0f, 64.0f, lineH, scale, skew);
+                        const int tTall  = ImGui::TimedTooltip::Detail::ComputeAdaptiveMaxTimeout(base, 360.0f, 220.0f, lineH, scale, skew);
+                        IMGEE_TEST_CHECK(t1Line < base);
+                        IMGEE_TEST_CHECK(t2Line < base);
+                        IMGEE_TEST_CHECK(t1Line <= t2Line);
+                        IMGEE_TEST_CHECK(t3Line == base);
+                        IMGEE_TEST_CHECK(tTall > base);
+                    }
+
+                    // 3. DocumentViewerConfig::enableSearchShortcut defaults to false (does NOT intercept Ctrl+F)
+                    //    and opens Find when explicitly opted in (enableSearchShortcut = true):
+                    {
+                        ImGui::DocumentViewerConfig defDvCfg;
+                        IMGEE_TEST_CHECK(defDvCfg.enableSearchShortcut == false);
+
+                        auto runDvShortcutFrame = [&](ImGui::DocumentViewerConfig& cfg, ImGui::DocumentViewerState& st, bool sendCtrlF) {
+                            io.DeltaTime = 1.0f / 60.0f;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                            if (sendCtrlF) {
+                                io.AddKeyEvent(ImGuiMod_Ctrl, true);
+                                io.AddKeyEvent(ImGuiKey_F, true);
+                            } else {
+                                io.AddKeyEvent(ImGuiKey_F, false);
+                                io.AddKeyEvent(ImGuiMod_Ctrl, false);
+                            }
+#else
+                            io.KeyCtrl = sendCtrlF;
+                            const int fIdx = io.KeyMap[ImGuiKey_F];
+                            if (fIdx >= 0 && fIdx < 512) io.KeysDown[fIdx] = sendCtrlF;
+#endif
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(560.0f, 260.0f), ImGuiCond_Always);
+                            ImGui::Begin("V156DvShortcutWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            (void)ImGui::DocumentViewer("##v156_dv_sc", "# Sample\n\nBody text.", st, &cfg);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        ImGui::DocumentViewerState stOff;
+                        runDvShortcutFrame(defDvCfg, stOff, false);
+                        runDvShortcutFrame(defDvCfg, stOff, true);
+                        runDvShortcutFrame(defDvCfg, stOff, false);
+                        IMGEE_TEST_CHECK(stOff.search_open == false);
+
+                        ImGui::DocumentViewerConfig optInDvCfg;
+                        optInDvCfg.enableSearchShortcut = true;
+                        ImGui::DocumentViewerState stOn;
+                        runDvShortcutFrame(optInDvCfg, stOn, false);
+                        runDvShortcutFrame(optInDvCfg, stOn, true);
+                        runDvShortcutFrame(optInDvCfg, stOn, false);
+                        IMGEE_TEST_CHECK(stOn.search_open == true);
+                    }
+
+                    // 4. Glass OFF -> ON opacity clamp [0.85, 0.95] & ON -> OFF preservation:
+                    {
+                        const ImGuiStyle savedStyleV156 = ImGui::GetStyle();
+                        ImGeeDemoDetail::ImGeeDemoState gState;
+                        gState.slider_opacity = 0.40f;
+                        gState.toggle_hud = true;
+                        gState.OnGlassToggled(false, true);
+                        IMGEE_TEST_CHECK(std::fabs(gState.slider_opacity - 0.85f) < 0.0001f);
+
+                        gState.slider_opacity = 1.00f;
+                        gState.toggle_hud = true;
+                        gState.OnGlassToggled(false, true);
+                        IMGEE_TEST_CHECK(std::fabs(gState.slider_opacity - 0.95f) < 0.0001f);
+
+                        gState.slider_opacity = 0.62f;
+                        gState.toggle_hud = false;
+                        gState.OnGlassToggled(true, true);
+                        IMGEE_TEST_CHECK(std::fabs(gState.slider_opacity - 0.62f) < 0.0001f);
+                        ImGui::GetStyle() = savedStyleV156;
+                    }
+
+                    // 5. BeginMenuStrip / BeginStripMenu + MenuItemLink wheel navigation (step + latch + Enter activate):
+                    {
+                        ImGui::MenuStripState stripSt;
+                        ImGui::MenuStripConfig stripCfg;
+                        stripCfg.anchor = ImGuiPopupAnchor_BelowItem;
+                        stripCfg.align  = ImGuiPopupAlign_Left;
+
+                        ImVec2 triggerCenter(0.0f, 0.0f);
+                        ImVec2 popupCenter(0.0f, 0.0f);
+                        int firedIdx = -1;
+                        int totalFires = 0;
+                        bool prevDown = false;
+
+                        auto runStripWheelFrame = [&](ImVec2 mPos, bool lmbDown, float wheelDelta, bool pressEnter, bool measureTrigger) {
+                            io.DeltaTime = 1.0f / 60.0f;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                            io.AddMousePosEvent(mPos.x, mPos.y);
+                            if (lmbDown != prevDown) { io.AddMouseButtonEvent(0, lmbDown); prevDown = lmbDown; }
+                            if (wheelDelta != 0.0f) { io.AddMouseWheelEvent(0.0f, wheelDelta); }
+                            io.AddKeyEvent(ImGuiKey_Enter, pressEnter);
+#else
+                            io.MousePos = mPos;
+                            io.MouseDown[0] = lmbDown;
+                            prevDown = lmbDown;
+                            io.MouseWheel = wheelDelta;
+                            const int eIdx = io.KeyMap[ImGuiKey_Enter];
+                            if (eIdx >= 0 && eIdx < 512) io.KeysDown[eIdx] = pressEnter;
+#endif
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(480.0f, 260.0f), ImGuiCond_Always);
+                            ImGui::Begin("V156StripWheelWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            StackSnapshot swSnap = StackSnapshot::Capture();
+                            if (ImGui::BeginMenuStrip("##v156_sw_strip", &stripCfg, &stripSt)) {
+                                if (ImGui::BeginStripMenu("Actions##v156_sw")) {
+                                    const ImVec2 pPos = ImGui::GetWindowPos();
+                                    const ImVec2 pSz  = ImGui::GetWindowSize();
+                                    popupCenter = ImVec2(pPos.x + pSz.x * 0.5f, pPos.y + pSz.y * 0.5f);
+                                    if (ImGui::MenuItemLink("First"))  { firedIdx = 0; totalFires++; }
+                                    if (ImGui::MenuItemLink("Second")) { firedIdx = 1; totalFires++; }
+                                    if (ImGui::MenuItemLink("Third"))  { firedIdx = 2; totalFires++; }
+                                    ImGui::EndStripMenu();
+                                }
+                                if (measureTrigger && !stripSt._slots_curr.empty()) {
+                                    const auto& sl = stripSt._slots_curr[0];
+                                    triggerCenter = ImVec2((sl.rect_min.x + sl.rect_max.x) * 0.5f,
+                                                           (sl.rect_min.y + sl.rect_max.y) * 0.5f);
+                                }
+                                ImGui::EndMenuStrip();
+                            }
+                            swSnap.VerifyBalanced("V156StripWheelWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        // Measure trigger, click to open popup
+                        runStripWheelFrame(ImVec2(4.0f, 4.0f), false, 0.0f, false, true);
+                        runStripWheelFrame(triggerCenter, false, 0.0f, false, false);
+                        runStripWheelFrame(triggerCenter, true,  0.0f, false, false);
+                        runStripWheelFrame(triggerCenter, false, 0.0f, false, false);
+                        runStripWheelFrame(triggerCenter, false, 0.0f, false, false);
+                        IMGEE_TEST_CHECK(stripSt.is_latched);
+                        IMGEE_TEST_CHECK(stripSt._wheel_nav_item_count == 3);
+                        IMGEE_TEST_CHECK(stripSt._wheel_nav_index == -1);
+
+                        // Move mouse into popup and wheel down twice: -1 -> 0 -> 1 (clamped, zero fires!)
+                        runStripWheelFrame(popupCenter, false, 0.0f, false, false);
+                        runStripWheelFrame(popupCenter, false, -1.0f, false, false);
+                        IMGEE_TEST_CHECK(stripSt._wheel_nav_index == 0);
+                        IMGEE_TEST_CHECK(totalFires == 0);
+                        runStripWheelFrame(popupCenter, false, -1.0f, false, false);
+                        IMGEE_TEST_CHECK(stripSt._wheel_nav_index == 1);
+                        IMGEE_TEST_CHECK(totalFires == 0);
+                        // Wheel down past end clamps at 2
+                        runStripWheelFrame(popupCenter, false, -1.0f, false, false);
+                        runStripWheelFrame(popupCenter, false, -1.0f, false, false);
+                        IMGEE_TEST_CHECK(stripSt._wheel_nav_index == 2);
+                        IMGEE_TEST_CHECK(totalFires == 0);
+                        // Wheel up steps back to 1
+                        runStripWheelFrame(popupCenter, false, +1.0f, false, false);
+                        IMGEE_TEST_CHECK(stripSt._wheel_nav_index == 1);
+                        IMGEE_TEST_CHECK(totalFires == 0);
+
+                        // Press Enter -> activates item 1 ("Second") and closes popup cleanly
+                        runStripWheelFrame(popupCenter, false, 0.0f, true, false);
+                        runStripWheelFrame(popupCenter, false, 0.0f, false, false);
+                        IMGEE_TEST_CHECK(totalFires == 1);
+                        IMGEE_TEST_CHECK(firedIdx == 1);
+                        IMGEE_TEST_CHECK(!stripSt.is_latched);
+                        IMGEE_TEST_CHECK(stripSt._wheel_nav_index == -1);
                     }
                 }
             }

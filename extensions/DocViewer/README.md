@@ -63,7 +63,7 @@ Rather than scaling the entire `ImGuiWindow` (which bloats toolbar buttons and c
 | Symbol | Purpose |
 | :--- | :--- |
 | `ImGui::DocumentViewerState` | Holds persistent viewer state: `viewport` (`ZoomableViewportState`), `saved_scroll_y`, `window_opacity` (`0.80f`), `transparent_hud` (`true`), `theme_index`, `dynamic_cursors_enabled`, cached `toc` entries, and live Find-in-Doc state (`search_open`, `search_query`, `search_case_sensitive`, `search_match_count`, `search_active_index`). |
-| `ImGui::DocumentViewerConfig` | Per-call options: `title`, `baseDir`, `externalPdfPath`, `maxTocHeadingLevel` (`3`), `tocWidth`, `showHeaderRow1`, `showHeaderRow2`, `showScrollResetButton` (`true`), `showSearchButton` (`true`), `enableSearchShortcut` (`true`), `showFooter`, optional `markdownConfig` override, and host window flags/callbacks. |
+| `ImGui::DocumentViewerConfig` | Per-call options: `title`, `baseDir`, `externalPdfPath`, `maxTocHeadingLevel` (`3`), `tocWidth`, `showHeaderRow1`, `showHeaderRow2`, `showScrollResetButton` (`true`), `showSearchButton` (`true`), `enableSearchShortcut` (`false` opt-in for X-Plane safety), `showFooter`, optional `markdownConfig` override, and host window flags/callbacks. |
 | `ImGui::ParseMarkdownToc(...)` | Standalone fence-aware ATX heading parser populating `std::vector<DocumentTocEntry>` with GitHub-compatible `#slug` anchors (including `-1`, `-2` duplicate suffixes). |
 | `ImGui::JumpToDocumentAnchor(...)` | Programmatically scrolls `DocumentViewerState` to a `#heading-slug` anchor on the next frame. |
 | `ImGui::JumpToDocumentHeading(...)` | Programmatically scrolls `DocumentViewerState` to a zero-based TOC heading index. |

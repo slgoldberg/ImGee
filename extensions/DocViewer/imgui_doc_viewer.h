@@ -241,7 +241,7 @@ struct DocumentViewerConfig {
     bool   showHeaderRow2          = true;    // TOC Section Jump + Opacity/Transparent + Theme picker
     bool   showScrollResetButton   = true;    // [Reset / Restore] 1-click jump-to-top / return-to-reading-spot button beside TOC
     bool   showSearchButton        = true;    // [Find] magnifying glass toggle beside TOC/Scroll Reset in Row 2
-    bool   enableSearchShortcut    = true;    // Ctrl+F / Cmd+F opens & focuses inline Find bar when viewer is focused
+    bool   enableSearchShortcut    = false;   // Opt-in Ctrl+F / Cmd+F shortcut (default false for X-Plane plugin safety)
     bool   showOpacityControls     = true;    // Show Opacity/Saturation slider + Transparent/Custom toggle
     bool   showThemePicker         = true;    // Show 5-preset Theme MouseWheelCombo
     bool   showFooter              = true;    // Show compact 1.0x footer bar at bottom of viewer
@@ -1614,7 +1614,9 @@ inline bool DocumentViewer(
             ImGui::SameLine(0.0f, 4.0f);
             const char* find_tip = state.search_open
                 ? "**Close Find Bar**\n\nHides search bar and clears highlights (preserves query text)."
-                : "**Find in Document** (`Ctrl+F` / `Cmd+F`)\n\nSearch headings, prose, code blocks, tables, and styled tags.";
+                : (cfg.enableSearchShortcut
+                    ? "**Find in Document** (`Ctrl+F` / `Cmd+F`)\n\nSearch headings, prose, code blocks, tables, and styled tags."
+                    : "**Find in Document**\n\nSearch headings, prose, code blocks, tables, and styled tags.");
             if (DocViewerDetail::ToolbarGlyphButton("##dv_search_toggle", DocViewerDetail::ToolbarGlyph_Search, state,
                                                     find_tip, ImVec2(24.0f, 0.0f), false, state.search_open)) {
                 if (state.search_open) {

@@ -94,6 +94,37 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_DYNAMIC_CURSORS_DEFINED
 
+#ifndef IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
+#define IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
+namespace ImGui {
+namespace Detail {
+    struct StripPopupWheelNavState {
+        ImGuiContext* context           = nullptr;
+        int           frame_count       = -1;
+        bool          active            = false;
+        int           target_index      = -1;
+        int           current_item_idx  = 0;
+        int           total_enabled     = 0;
+        bool          activate_enter    = false;
+        bool          wheel_stepped     = false;
+        bool          consumed_activate = false;
+    };
+
+    inline StripPopupWheelNavState& GetStripPopupWheelNavState() {
+        static StripPopupWheelNavState s_Nav;
+        return s_Nav;
+    }
+
+    inline bool IsStripPopupWheelNavActive() {
+        const StripPopupWheelNavState& nav = GetStripPopupWheelNavState();
+        return nav.active &&
+               nav.context == ImGui::GetCurrentContext() &&
+               nav.frame_count == ImGui::GetFrameCount();
+    }
+} // namespace Detail
+} // namespace ImGui
+#endif // IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
+
 #ifndef IMGUI_LINK_CLICK_RESULT_DEFINED
 #define IMGUI_LINK_CLICK_RESULT_DEFINED
 namespace ImGui {
@@ -486,16 +517,68 @@ namespace ImGui {
         return result;
     }
 
+    namespace Detail {
+        inline void RenderStripWheelHighlightForLastItem(bool wheel_stepped)
+        {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (dl) {
+                const ImVec2 r_min = ImGui::GetItemRectMin();
+                const ImVec2 r_max = ImGui::GetItemRectMax();
+                const ImGuiStyle& style = ImGui::GetStyle();
+                ImVec4 fill = style.Colors[ImGuiCol_HeaderHovered];
+                fill.w = (fill.w > 0.0f) ? (fill.w * 0.42f) : 0.35f;
+                ImVec4 accent = style.Colors[ImGuiCol_HeaderActive];
+                accent.w = 0.95f;
+                const float rounding = style.FrameRounding > 0.0f ? style.FrameRounding : 2.0f;
+                dl->AddRectFilled(r_min, r_max, ImGui::ColorConvertFloat4ToU32(fill), rounding);
+                dl->AddRectFilled(r_min, ImVec2(r_min.x + 2.5f, r_max.y), ImGui::ColorConvertFloat4ToU32(accent), 1.0f);
+                dl->AddRect(r_min, r_max, ImGui::ColorConvertFloat4ToU32(accent), rounding);
+            }
+            ImGui::SetItemDefaultFocus();
+            if (wheel_stepped) {
+                ImGui::SetScrollHereY();
+            }
+        }
+    } // namespace Detail
+
     inline IMGUI_API LinkClickResult MenuItemLink(const char* label,
                                                   const char* shortcut = nullptr,
                                                   bool selected = false,
                                                   bool enabled = true)
     {
+        bool wheel_nav_active  = false;
+        bool is_wheel_target   = false;
+        bool wheel_stepped     = false;
+        bool wheel_enter_fired = false;
+        if (Detail::IsStripPopupWheelNavActive()) {
+            Detail::StripPopupWheelNavState& nav = Detail::GetStripPopupWheelNavState();
+            wheel_nav_active = (nav.target_index >= 0);
+            wheel_stepped    = nav.wheel_stepped;
+            if (enabled) {
+                const int my_idx = nav.current_item_idx++;
+                nav.total_enabled = nav.current_item_idx;
+                if (nav.target_index >= 0 && my_idx == nav.target_index) {
+                    is_wheel_target = true;
+                    if (nav.activate_enter && !nav.consumed_activate) {
+                        wheel_enter_fired     = true;
+                        nav.consumed_activate = true;
+                    }
+                }
+            }
+        }
+
         bool result = NativeMenuItem(label, shortcut, selected, enabled);
         if (enabled) {
             AttachItemCursor();
         }
-        Detail::RegisterMenuItemSelection(selected, result, true);
+        if (is_wheel_target) {
+            Detail::RenderStripWheelHighlightForLastItem(wheel_stepped);
+        }
+        if (wheel_enter_fired) {
+            result = true;
+            ImGui::CloseCurrentPopup();
+        }
+        Detail::RegisterMenuItemSelection(wheel_nav_active ? is_wheel_target : selected, result, true);
         return LinkClickResult(result);
     }
 
@@ -504,11 +587,42 @@ namespace ImGui {
                                                   bool* p_selected,
                                                   bool enabled = true)
     {
+        bool wheel_nav_active  = false;
+        bool is_wheel_target   = false;
+        bool wheel_stepped     = false;
+        bool wheel_enter_fired = false;
+        if (Detail::IsStripPopupWheelNavActive()) {
+            Detail::StripPopupWheelNavState& nav = Detail::GetStripPopupWheelNavState();
+            wheel_nav_active = (nav.target_index >= 0);
+            wheel_stepped    = nav.wheel_stepped;
+            if (enabled) {
+                const int my_idx = nav.current_item_idx++;
+                nav.total_enabled = nav.current_item_idx;
+                if (nav.target_index >= 0 && my_idx == nav.target_index) {
+                    is_wheel_target = true;
+                    if (nav.activate_enter && !nav.consumed_activate) {
+                        wheel_enter_fired     = true;
+                        nav.consumed_activate = true;
+                    }
+                }
+            }
+        }
+
         bool result = NativeMenuItem(label, shortcut, p_selected, enabled);
         if (enabled) {
             AttachItemCursor();
         }
-        Detail::RegisterMenuItemSelection(p_selected ? *p_selected : false, result, true);
+        if (is_wheel_target) {
+            Detail::RenderStripWheelHighlightForLastItem(wheel_stepped);
+        }
+        if (wheel_enter_fired) {
+            if (p_selected) {
+                *p_selected = !(*p_selected);
+            }
+            result = true;
+            ImGui::CloseCurrentPopup();
+        }
+        Detail::RegisterMenuItemSelection(wheel_nav_active ? is_wheel_target : (p_selected ? *p_selected : false), result, true);
         return LinkClickResult(result);
     }
 

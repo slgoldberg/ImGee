@@ -48,7 +48,8 @@ int main() {
 #endif
 
     ImGui::TimedTooltip::TooltipConfig cfg = ImGui::TimedTooltip::GetConfig();
-    cfg.hover_delay_cycles = 1;
+    cfg.hover_delay_cycles = 6;
+    ImGui::TimedTooltip::GetTooltipStateMap()[0x880001u].manual_trigger = true;
 
     ImGui::NewFrame();
     ImGui::Begin("NoTypographyFallbackWin");

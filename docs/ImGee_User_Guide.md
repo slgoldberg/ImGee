@@ -1,5 +1,5 @@
 # ImGee: Modern Ergonomic UI Toolkit for ImGui
-## Comprehensive Developer & User Manual (v1.5.5)
+## Comprehensive Developer & User Manual (v1.5.6)
 
 ---
 
@@ -338,7 +338,7 @@ if (ImGui::TimedTooltip::BeginStationaryTooltip("EngineMonitorTip")) {
 
 <img src="images/fig_timed_tooltips.png" align="right" width="385" alt="Stationary TimedTooltip with dwell delay and embedded status pills"/>
 
-* **Initial Dwell Delay & Click-Only Mode (`v1.5.1`):** Prevents accidental popup flashing while sweeping the mouse across dense control panels (`hover_delay_cycles`, default `25` frames). Set `hover_delay_cycles < 0` (for example `-1`) to disable hover auto-triggering completely for **click-only tooltips** driven via `TimedTooltip::TextMDLink` or `TimedTooltip::ToggleOnClick()`.
+* **Initial Dwell Delay & Click-Only Mode (`v1.5.1`, 6-frame floor in `v1.5.6`):** Prevents accidental popup flashing while sweeping the mouse across dense control panels (`hover_delay_cycles`, default `25` frames). Active hover dwell enforces a 6-frame minimum floor (`0..5` defensively clamps to `6`), while setting `hover_delay_cycles < 0` (for example `-1`) disables hover auto-triggering completely for **click-only tooltips** driven via `TimedTooltip::TextMDLink` or `TimedTooltip::ToggleOnClick()`. Adaptive `max_display_cycles` measures inner content height (excluding tooltip window padding) so short 1-2 line tips dismiss crisply while tall multi-paragraph manuals gain extra reading time.
 * **Stationary Anchor:** Freezes in position once visible, allowing effortless, relaxed reading.
 * **Smart Screen Clamping:** Automatically nudges inside the display or host window boundaries.
 * **Wheel-Defeat Dismissal:** Rolling the mouse wheel immediately closes the tooltip so it never blocks scrolling views.
@@ -528,7 +528,7 @@ docCfg.baseDir              = "assets/docs";
 docCfg.externalPdfPath      = "assets/docs/User_Manual.pdf";
 docCfg.showCloseButton      = true;
 docCfg.showSearchButton     = true; // Default: shows Row 2 [Find] toggle
-docCfg.enableSearchShortcut = true; // Default: Ctrl+F / Cmd+F opens & focuses Find bar
+docCfg.enableSearchShortcut = true; // Opt-in (default false for X-Plane safety): Ctrl+F / Cmd+F opens & focuses Find bar
 
 if (!ImGui::DocumentViewer("##UserManual", manualMarkdown, s_ManualState, &docCfg)) {
     s_ShowManualWindow = false; // Closed via Row 1 [X] or optional footer Close button
@@ -555,7 +555,7 @@ if (hostRequestedCloseSearch) {
 }
 ```
 
-* **`DocumentViewerConfig` flags:** `showSearchButton` (default `true`) controls the Row 2 magnifying-glass toggle; `enableSearchShortcut` (default `true`) enables `Ctrl+F` / `Cmd+F` when the viewer window is focused.
+* **`DocumentViewerConfig` flags:** `showSearchButton` (default `true`) controls the Row 2 magnifying-glass toggle; `enableSearchShortcut` (default `false` in `v1.5.6` for X-Plane plugin safety; opt-in `true` for standalone desktop apps) enables `Ctrl+F` / `Cmd+F` when the viewer window is focused.
 * **`DocumentViewerState` fields:** `search_open`, `search_query[128]`, `search_case_sensitive`, `search_match_count`, and `search_active_index` let host code inspect or pre-populate queries cleanly before calling `OpenDocumentSearch(state)`.
 
 ---
@@ -719,6 +719,7 @@ Provides precision item-anchored popup placement, upward blossoming for bottom-d
   Builds horizontal toolbar or bottom status-bar menu strips using pure Dear ImGui `Begin`/`End` scoping with **zero C++ callbacks** -- making the exact same API trivial to bind 1:1 into Lua (`LuiGee`) and Python (`PyGee`).
   - **Config & Defaults (`MenuStripConfig`):** `anchor = ImGuiPopupAnchor_Auto` (or `AboveItem` for bottom status bars / `BelowItem` for top toolbars), `align = ImGuiPopupAlign_Auto`, `autoSameLine = true`, `itemSpacingX = -1.0f` (uses `style.ItemSpacing.x`), `showCaret = true`, `flipCaretOnOpen = true`, `matchTriggerWidth = true`, `dynamicCursors = true`, and `popupFlags = 0`.
   - **Per-Trigger Overrides (`-1` Inherit Sentinels):** `BeginStripMenu(label, tooltip_md, enabled, width, anchor_override, align_override)` defaults both overrides to `-1`, which inherits `MenuStripConfig::anchor` / `align`. Pass an explicit `ImGuiPopupAnchor` or `ImGuiPopupAlign` enum value on an individual trigger when one edge menu needs different alignment (for example, right-aligning the last menu in a narrow bar).
+  - **Open-Popup Mousewheel Navigation (`v1.5.6`):** Spinning the mouse wheel inside an open `BeginStripMenu` popup steps highlighted `MenuItemLink` rows in Natural List Order (clamped, never auto-firing on scroll), latches row `TimedTooltip`s with `> 6px` deliberate-motion hysteresis, and activates the focused item on `Enter` (or normal left-click).
   - **Automatic State & Queries:** Pass `state = nullptr` (the default) for automatic internal per-`(ImGuiContext*, ImGuiID)` storage with recycled-context frame guards, or pass a caller-owned `MenuStripState*` to inspect `is_latched` / `active_menu_index` directly. Query strip state from anywhere in the same window with `ImGui::IsMenuStripOpen(str_id)` and `ImGui::GetMenuStripLastPopupSize(str_id)` (useful for headroom checks or disabling conflicting background gestures while a strip menu is open).
   - **Interaction Guarantees:** Clicking any trigger opens its anchored popup and latches the strip; gliding over any sibling trigger switches popups on the exact same frame with zero extra clicks and zero dual-popup overlap. Clicking the active trigger again toggles it closed; clicking outside or pressing `Esc` unlatches automatically; and closed-trigger `TimedTooltip`s are suppressed while any menu is open (staying strictly silent when `TimedTooltip` is disabled).
 * **Item-Anchored Popups (`OpenPopupAtItem` & `BeginAnchoredPopup`)**:

@@ -184,7 +184,7 @@ namespace TimedTooltip {
     }
 
     struct TooltipConfig {
-        int hover_delay_cycles = 25;      // Low Watermark: Cycles before appearing (~0.4s at 60fps; < 0 disables hover trigger for click-only tooltips)
+        int hover_delay_cycles = 25;      // Low Watermark: Cycles before appearing (~0.4s at 60fps; < 0 disables hover trigger for click-only tooltips; 0..5 defensively clamps to 6)
         int max_display_cycles = 504;     // High Watermark: Cycles before auto-hiding (< 0 disables auto-hide)
         int grace_period_cycles = 12;     // Forgiveness cycles for slipping off the widget
         float size_skew_multiplier = 0.5f;// Add extra cycles per pixel of height for massive manuals
@@ -462,6 +462,43 @@ namespace TimedTooltip {
             return true;
         }
 
+        inline int ComputeAdaptiveMaxTimeout(int base_max_display_cycles,
+                                             float inner_w,
+                                             float inner_h,
+                                             float line_h,
+                                             float scale,
+                                             float size_skew_multiplier) {
+            if (base_max_display_cycles < 0 || inner_h <= 0.0f) {
+                return base_max_display_cycles;
+            }
+            const float safe_scale = (scale > 0.0f) ? scale : 1.0f;
+            const float safe_line_h = (std::max)(14.0f * safe_scale, line_h);
+            const float ssMult = (std::min)((std::max)(0.125f, size_skew_multiplier), 0.875f);
+            const float base_f = static_cast<float>(base_max_display_cycles);
+            const float width_chunks = (inner_w > 0.0f) ? (inner_w / safe_line_h) : 0.0f;
+            const int min_floor = (std::min)((std::max)(1, base_max_display_cycles / 4), 90);
+
+            if (inner_h <= 1.35f * safe_line_h) {
+                // 1-line tip: aggressively scale down so short stationary tips dismiss crisply
+                const int raw = static_cast<int>(ssMult * (0.50f * base_f + width_chunks));
+                const int cap = (std::max)(min_floor, static_cast<int>(base_f * 0.65f));
+                return (std::max)(min_floor, (std::min)(cap, raw));
+            }
+            if (inner_h <= 2.45f * safe_line_h) {
+                // 2-line tip: shorten cleanly below baseline
+                const int raw = static_cast<int>(ssMult * (0.67f * base_f + width_chunks));
+                const int cap = (std::max)(min_floor, static_cast<int>(base_f * 0.85f));
+                return (std::max)(min_floor, (std::min)(cap, raw));
+            }
+            if (inner_h <= 4.5f * safe_line_h) {
+                // Medium (3-4 lines): stay at baseline max_display_cycles
+                return base_max_display_cycles;
+            }
+            // Tall multi-paragraph / table manuals: add reading time proportional to height above 4.5 lines
+            const float extra_h = inner_h - 4.5f * safe_line_h;
+            return base_max_display_cycles + (std::max)(1, static_cast<int>(extra_h * ssMult));
+        }
+
         inline bool BeginStationaryTooltipProxyImpl(ImGuiID hash_id, bool is_hovered, const TooltipConfig* config_override, bool prechecked) {
             ImGuiContext* cur_ctx = ImGui::GetCurrentContext();
             int cur_frame = ImGui::GetFrameCount();
@@ -541,6 +578,11 @@ namespace TimedTooltip {
             static const TooltipConfig fallback_config;
             if (!config) config = &fallback_config;
 
+            // Enforce minimum 6-frame active dwell floor (< 0 stays click-only; 0..5 clamps to 6)
+            const int effective_delay = (config->hover_delay_cycles < 0)
+                ? -1
+                : (std::max)(6, config->hover_delay_cycles);
+
             ImGuiIO& io = GetIO();
             const bool is_mouse_wheel_active = (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f);
             const bool is_mouse_dragging = ImGui::IsMouseDragging(0) || ImGui::IsMouseDragging(1) || ImGui::IsMouseDragging(2);
@@ -560,15 +602,15 @@ namespace TimedTooltip {
                 } else if (is_hovered) {
                     state.unhover_grace_cycles = 0;
                     if (!state.is_cooldown) {
-                        if (config->hover_delay_cycles >= 0) {
+                        if (effective_delay >= 0) {
                             state.hover_cycles++;
                         }
-                    } else if (config->hover_delay_cycles >= 0) {
+                    } else if (effective_delay >= 0) {
                         // If in cooldown, wiggling the mouse wakes it back up instantly (skip in click-only mode)
                         ImVec2 current_mouse = ImGui::GetMousePos();
                         if (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f) {
                             state.is_cooldown = false;
-                            state.hover_cycles = config->hover_delay_cycles; // Instant pop!
+                            state.hover_cycles = effective_delay; // Instant pop!
                         }
                     }
                 } else {
@@ -602,8 +644,13 @@ namespace TimedTooltip {
                 }
             }
 
-            // Trigger Display (With Global Mutex; hover_delay_cycles < 0 disables hover auto-trigger for click-only tooltips)
-            const bool hover_ready = (config->hover_delay_cycles >= 0) && (state.hover_cycles >= config->hover_delay_cycles);
+            // Trigger Display (With Global Mutex; effective_delay < 0 disables hover auto-trigger for click-only tooltips)
+            const bool hover_ready = is_hovered &&
+                                     !state.is_cooldown &&
+                                     !is_mouse_wheel_active &&
+                                     !is_mouse_dragging &&
+                                     (effective_delay >= 0) &&
+                                     (state.hover_cycles >= effective_delay);
             if (!state.is_displayed && (state.manual_trigger || hover_ready)) {
                 if (GetActiveTooltipID() == 0 || GetActiveTooltipID() == hash_id) {
                     GetActiveTooltipID() = hash_id; // CLAIM THE MUTEX!
@@ -637,22 +684,19 @@ namespace TimedTooltip {
                     state.display_cycles++;
                 }
             
-                // Calculate size-skewed High Watermark (skip if set to infinite/negative)
+                // Calculate size-skewed High Watermark using true inner content height (excluding window padding)
+                const ImVec2 scaled_padding = ImVec2(config->padding.x * scale, config->padding.y * scale);
                 if (config->max_display_cycles >= 0) {
-                    int max_timeout = config->max_display_cycles;
-                    if (state.last_size.y > 0) {
-/* [Roger: This is experimental: -Steve] */
-/* [The goal being to force very short timeouts for just one line or two.] */
-const float ssMult = (std::min)((std::max)(0.125f, config->size_skew_multiplier), 0.875f);
-const float ssFactor = 16.f * scale; // approx chunk sizes (vertical or horizontal)
-if (state.last_size.y <= ssFactor)
-    max_timeout = (int)(ssMult * (0.5f * (max_timeout) + state.last_size.x / ssFactor));
-else if (state.last_size.y <= 2.f * ssFactor)
-    max_timeout = (int)(ssMult * (0.67f * (max_timeout) + state.last_size.x / ssFactor));
-else // only *add* to max timeout if it's not very short per above:
-                        max_timeout += (int)(state.last_size.y * ssMult/*config->size_skew_multiplier*/);
-                    }
-                
+                    const float inner_h = (state.perfect_size.y > 0.0f)
+                        ? state.perfect_size.y
+                        : ((state.last_size.y > 0.0f) ? (std::max)(0.0f, state.last_size.y - scaled_padding.y * 2.0f) : 0.0f);
+                    const float inner_w = (state.perfect_size.x > 0.0f)
+                        ? state.perfect_size.x
+                        : ((state.last_size.x > 0.0f) ? (std::max)(0.0f, state.last_size.x - scaled_padding.x * 2.0f) : 0.0f);
+                    const float line_h = (std::max)(14.0f * scale, ImGui::GetTextLineHeightWithSpacing());
+                    const int max_timeout = ComputeAdaptiveMaxTimeout(
+                        config->max_display_cycles, inner_w, inner_h, line_h, scale, config->size_skew_multiplier);
+
                     // High Watermark: Auto-hide triggered
                     if (state.display_cycles > max_timeout) {
                         state.is_displayed = false;
@@ -666,7 +710,6 @@ else // only *add* to max timeout if it's not very short per above:
                 // 3. Render Stationary Window with automatic screen-edge clamping (flips above/left of cursor if clipping!)
                 ImVec2 render_pos = state.locked_pos;
                 ImVec2 display_size = ImGui::GetIO().DisplaySize;
-                ImVec2 scaled_padding = ImVec2(config->padding.x * scale, config->padding.y * scale);
                 float expected_h = (state.perfect_size.y > 0.0f) ? (state.perfect_size.y + scaled_padding.y * 2.0f) : ((state.last_size.y >= 20.0f) ? state.last_size.y : 0.0f);
                 float expected_w = (state.perfect_size.x > 0.0f) ? (state.perfect_size.x + scaled_padding.x * 2.0f) : ((state.last_size.x >= 35.0f) ? state.last_size.x : 0.0f);
 
