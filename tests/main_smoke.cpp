@@ -5705,13 +5705,13 @@ int main(int argc, char** argv) {
                         ImGui::Begin("V156SmallWrapWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
                         StackSnapshot swSnap = StackSnapshot::Capture();
 
-                        ImGui::MarkdownConfig mdCfg;
-                        mdCfg.wrapWidth = 340.0f;
+                        ImGui::MarkdownConfig r2MdCfg;
+                        r2MdCfg.wrapWidth = 340.0f;
                         const float y0 = ImGui::GetCursorScreenPos().y;
                         const char* reproSmall =
                             "<small>In C++/Lua, passing `< 0` (e.g. `-1`) selects click-only mode; "
                             "`0..5` defensively clamps to `6`.</small>";
-                        ImGui::MarkdownExt(reproSmall, std::strlen(reproSmall), &mdCfg, true);
+                        ImGui::MarkdownExt(reproSmall, std::strlen(reproSmall), &r2MdCfg, true);
                         const float y1 = ImGui::GetCursorScreenPos().y;
                         const float smallH = y1 - y0;
                         // At 340px width and 12px font, this fits in 2-3 lines (~26..58px), NEVER a 100px+ narrow sliver!
@@ -5722,7 +5722,7 @@ int main(int argc, char** argv) {
                         ImGui::TableCell tc;
                         tc.start = keyComboCell;
                         tc.end   = keyComboCell + std::strlen(keyComboCell);
-                        const float measuredW = ImGui::TableDetail::CalcCellVisualWidth(tc, false, mdCfg);
+                        const float measuredW = ImGui::TableDetail::CalcCellVisualWidth(tc, false, r2MdCfg);
                         const float rawMarkupW = ImGui::CalcTextSize(keyComboCell).x;
                         IMGEE_TEST_CHECK(measuredW > 20.0f && measuredW < rawMarkupW * 0.72f);
 
@@ -5751,7 +5751,7 @@ int main(int argc, char** argv) {
                     // 4. Tab 1 Overview remains strictly non-scrolling at default 900x660 window size:
                     {
                         bool tab1Scrollable = true;
-                        for (int f = 0; f < 3; ++f) {
+                        for (int r2Frame = 0; r2Frame < 3; ++r2Frame) {
                             ImGui::SetImGeeDemoTab(0);
                             io.DeltaTime = 1.0f / 60.0f;
                             ImGui::NewFrame();
@@ -5760,14 +5760,12 @@ int main(int argc, char** argv) {
                             ImGui::Begin("V156Tab1FitWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
                             ImGui::ShowImGeeDemoContent("##v156_tab1_fit");
                             ImGui::End();
-                            ImGuiWindow* tabsChild = ImGui::FindWindowByName("V156Tab1FitWin/##imgee_demo_tabs_region_1111");
-                            (void)tabsChild;
                             // Inspect child window scroll max across all windows containing ##imgee_demo_tabs_region
-                            ImGuiContext& g = *ImGui::GetCurrentContext();
-                            for (int wi = 0; wi < g.Windows.Size; ++wi) {
-                                if (g.Windows[wi] && std::strstr(g.Windows[wi]->Name, "imgee_demo_tabs_region") &&
-                                    std::strstr(g.Windows[wi]->Name, "V156Tab1FitWin")) {
-                                    tab1Scrollable = (g.Windows[wi]->ScrollMax.y > 0.5f);
+                            ImGuiContext& r2Ctx = *ImGui::GetCurrentContext();
+                            for (int wi = 0; wi < r2Ctx.Windows.Size; ++wi) {
+                                if (r2Ctx.Windows[wi] && std::strstr(r2Ctx.Windows[wi]->Name, "imgee_demo_tabs_region") &&
+                                    std::strstr(r2Ctx.Windows[wi]->Name, "V156Tab1FitWin")) {
+                                    tab1Scrollable = (r2Ctx.Windows[wi]->ScrollMax.y > 0.5f);
                                 }
                             }
                             ImGui::Render();
