@@ -5895,6 +5895,187 @@ int main(int argc, char** argv) {
                     ImGui::Render();
                     CompleteHeadlessRenderTextures();
                 }
+
+                // 7zc. Unified Capsule Parity Matrix (Badge/Tag, Pill, Key/Kbd across C++, Markdown, StyledText):
+                {
+                    // 1. Markdown ParseMarkdownTagStyle attribute parity across all spellings
+                    {
+                        auto st1 = ImGui::ParseMarkdownTagStyle("Esc", "text=black bgcol=white", true, true, false);
+                        IMGEE_TEST_CHECK(st1.bg_color == "white" && st1.fg_color == "black");
+
+                        auto st2 = ImGui::ParseMarkdownTagStyle("Esc", "fg=black bg=white", true, true, false);
+                        IMGEE_TEST_CHECK(st2.bg_color == "white" && st2.fg_color == "black");
+
+                        auto st3 = ImGui::ParseMarkdownTagStyle("Esc", "bg=white fg=black", true, true, false);
+                        IMGEE_TEST_CHECK(st3.bg_color == "white" && st3.fg_color == "black");
+
+                        auto st4 = ImGui::ParseMarkdownTagStyle("Esc", "white black", true, true, false);
+                        IMGEE_TEST_CHECK(st4.bg_color == "white" && st4.fg_color == "black");
+
+                        auto st5 = ImGui::ParseMarkdownTagStyle("Esc", "=white", true, true, false);
+                        IMGEE_TEST_CHECK(st5.bg_color == "white" && st5.fg_color.empty());
+
+                        auto st6 = ImGui::ParseMarkdownTagStyle("Abort", "danger", true, true, false);
+                        IMGEE_TEST_CHECK(st6.bg_color == "danger" && st6.fg_color.empty());
+
+                        auto st7 = ImGui::ParseMarkdownTagStyle("Enter", "fg=gold", true, true, false);
+                        IMGEE_TEST_CHECK(st7.bg_color.empty() && st7.color_param.empty() && st7.fg_color == "gold");
+
+                        auto st8 = ImGui::ParseMarkdownTagStyle("Fly", "background=#1e3a5f textcolor=gold", true, true, false);
+                        IMGEE_TEST_CHECK(st8.bg_color == "#1e3a5f" && st8.fg_color == "gold");
+
+                        // Preserves inline <icon ... /> tokens in-order for capsules
+                        auto st9 = ImGui::ParseMarkdownTagStyle("Hello <icon arrow-up />", "success", true, true, false);
+                        IMGEE_TEST_CHECK(st9.clean_text == "Hello <icon arrow-up />");
+                        IMGEE_TEST_CHECK(ImGui::Detail::StripCapsuleIconTags(st9.clean_text.c_str(), false) == "Hello ");
+                    }
+
+                    // 2. StyledText ParseStyledCapsuleTag attribute parity across all spellings
+                    {
+                        ImGui::Detail::StyledCapsuleSpec sp;
+                        ImGui::Detail::ParseStyledCapsuleTag("key text=black bgcol=white", sp);
+                        IMGEE_TEST_CHECK(sp.has_bg && !sp.bg_is_default && sp.has_fg);
+                        IMGEE_TEST_CHECK(sp.bg_col.x > 0.99f && sp.fg_col.x < 0.01f);
+
+                        ImGui::Detail::ParseStyledCapsuleTag("key fg=black bg=white", sp);
+                        IMGEE_TEST_CHECK(sp.has_bg && sp.has_fg && sp.bg_col.x > 0.99f && sp.fg_col.x < 0.01f);
+
+                        ImGui::Detail::ParseStyledCapsuleTag("badge bg=white fg=black", sp);
+                        IMGEE_TEST_CHECK(sp.has_bg && sp.has_fg && sp.bg_col.x > 0.99f && sp.fg_col.x < 0.01f);
+
+                        ImGui::Detail::ParseStyledCapsuleTag("pill white black", sp);
+                        IMGEE_TEST_CHECK(sp.has_bg && sp.has_fg && sp.bg_col.x > 0.99f && sp.fg_col.x < 0.01f);
+
+                        ImGui::Detail::ParseStyledCapsuleTag("key=white", sp);
+                        IMGEE_TEST_CHECK(sp.has_bg && !sp.has_fg && sp.bg_col.x > 0.99f);
+
+                        ImGui::Detail::ParseStyledCapsuleTag("tag=danger", sp);
+                        IMGEE_TEST_CHECK(sp.has_bg && !sp.has_fg && sp.bg_col.x > 0.80f && sp.bg_col.y < 0.25f);
+
+                        ImGui::Detail::ParseStyledCapsuleTag("key fg=gold", sp);
+                        IMGEE_TEST_CHECK(!sp.has_bg && sp.has_fg && sp.fg_col.x > 0.95f && sp.fg_col.y > 0.75f);
+
+                        ImGui::Detail::ParseStyledCapsuleTag("key icon=arrow-up /", sp);
+                        IMGEE_TEST_CHECK(sp.is_self_closing && sp.icon_name == "arrow-up");
+                    }
+
+                    // 3. Badge/Pill tokenization keeps bare text like "OK"/"WARNING" as text while rescuing inline icons
+                    {
+                        std::vector<ImGui::Detail::CapsuleSegment> capSegs;
+                        const char* okLbl = "OK";
+                        ImGui::Detail::TokenizeCapsuleLabel(okLbl, okLbl + 2, capSegs, false);
+                        IMGEE_TEST_CHECK(capSegs.size() == 1 && !capSegs[0].is_icon && capSegs[0].text == "OK");
+
+                        const char* warnLbl = "WARNING";
+                        ImGui::Detail::TokenizeCapsuleLabel(warnLbl, warnLbl + 7, capSegs, false);
+                        IMGEE_TEST_CHECK(capSegs.size() == 1 && !capSegs[0].is_icon && capSegs[0].text == "WARNING");
+
+                        const char* mixLbl = ":left-arrow: / :right-arrow:";
+                        ImGui::Detail::TokenizeCapsuleLabel(mixLbl, mixLbl + std::strlen(mixLbl), capSegs, false);
+                        IMGEE_TEST_CHECK(capSegs.size() == 3);
+                        IMGEE_TEST_CHECK(capSegs[0].is_icon && capSegs[0].text == "arrow-left");
+                        IMGEE_TEST_CHECK(!capSegs[1].is_icon && capSegs[1].text == " / ");
+                        IMGEE_TEST_CHECK(capSegs[2].is_icon && capSegs[2].text == "arrow-right");
+                    }
+
+                    // 4. Optical advance math & live rendering matrix (C++, Markdown, StyledText)
+                    ImGui::NewFrame();
+                    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+                    ImGui::Begin("V156CapsuleParityWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                    StackSnapshot paritySnap = StackSnapshot::Capture();
+
+                    const float pFontSz = ImGui::GetFontSize();
+                    const float pInnerSz = ImMax(8.0f, std::round(pFontSz * 0.84f));
+                    const float pIconSz = std::round(pInnerSz * 0.92f);
+
+                    // Tight optical advance for vertical arrows when mixed vs explicit space vs full icon_sz
+                    const float wShiftTight  = ImGui::Detail::CalcKbdWidth("Shift+:up-arrow:");
+                    const float wShiftSpaced = ImGui::Detail::CalcKbdWidth("Shift+ :up-arrow:");
+                    const float wShiftBare   = ImGui::Detail::CalcKbdWidth("Shift+");
+                    IMGEE_TEST_CHECK(wShiftTight < wShiftSpaced);
+                    IMGEE_TEST_CHECK(wShiftTight > wShiftBare + 2.0f);
+                    IMGEE_TEST_CHECK(wShiftTight < wShiftBare + pIconSz);
+
+                    // Standalone icon-only keycaps keep identical uniform widths across all 4 arrows
+                    const float wSoloUp    = ImGui::Detail::CalcKbdWidth(":up-arrow:");
+                    const float wSoloRight = ImGui::Detail::CalcKbdWidth(":right-arrow:");
+                    const float wSoloDown  = ImGui::Detail::CalcKbdWidth(":down-arrow:");
+                    const float wSoloLeft  = ImGui::Detail::CalcKbdWidth(":left-arrow:");
+                    IMGEE_TEST_CHECK(std::fabs(wSoloUp - wSoloRight) < 0.001f);
+                    IMGEE_TEST_CHECK(std::fabs(wSoloUp - wSoloDown) < 0.001f);
+                    IMGEE_TEST_CHECK(std::fabs(wSoloUp - wSoloLeft) < 0.001f);
+
+                    // New C++ ImGui::Key / ImGui::Kbd color & variant overloads compile & match 1-arg width
+                    const ImVec4 pWhite(1.0f, 1.0f, 1.0f, 1.0f);
+                    const ImVec4 pBlack(0.0f, 0.0f, 0.0f, 1.0f);
+                    const ImVec4 pGold(1.0f, 0.84f, 0.0f, 1.0f);
+                    ImGui::Key("Space");
+                    const float wKeyDef = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                    ImGui::Key("Space", pWhite, &pBlack);
+                    IMGEE_TEST_CHECK(std::fabs((ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x) - wKeyDef) < 0.001f);
+                    ImGui::Key("Space", static_cast<const ImVec4*>(nullptr), &pGold);
+                    IMGEE_TEST_CHECK(std::fabs((ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x) - wKeyDef) < 0.001f);
+                    ImGui::Key("Space", IM_COL32(255, 255, 255, 255), IM_COL32(0, 0, 0, 255));
+                    IMGEE_TEST_CHECK(std::fabs((ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x) - wKeyDef) < 0.001f);
+                    ImGui::Kbd("Space", ImGui::ImGuiBadgeVariant_Danger);
+                    IMGEE_TEST_CHECK(std::fabs((ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x) - wKeyDef) < 0.001f);
+
+                    // C++ Badge and Pill mixed text + inline icons match CalcCapsuleWidth 1:1
+                    ImGui::Badge("Hello ", ImGui::ImGuiBadgeVariant_Primary);
+                    const float wBadgePlain = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                    ImGui::Badge("Hello :arrow-up:", ImGui::ImGuiBadgeVariant_Primary);
+                    const float wBadgeMix = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                    IMGEE_TEST_CHECK(wBadgeMix > wBadgePlain + 4.0f);
+                    IMGEE_TEST_CHECK(std::fabs(wBadgeMix - ImGui::Detail::CalcCapsuleWidth("Hello :arrow-up:", false)) < 0.001f);
+
+                    ImGui::Pill(" / ", ImGui::ImGuiBadgeVariant_Info);
+                    const float wPillPlain = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                    ImGui::Pill(":left-arrow: / :right-arrow:", ImGui::ImGuiBadgeVariant_Info);
+                    const float wPillMix = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                    IMGEE_TEST_CHECK(wPillMix > wPillPlain + 8.0f);
+                    IMGEE_TEST_CHECK(std::fabs(wPillMix - ImGui::Detail::CalcCapsuleWidth(":left-arrow: / :right-arrow:", true)) < 0.001f);
+
+                    // Markdown end-to-end attribute & mixed-run matrix across all 3 capsule families
+                    ImGui::MarkdownConfig parityMdCfg;
+                    parityMdCfg.wrapWidth = 580.0f;
+                    const char* parityMdDoc =
+                        "<badge text=black bgcol=white>Hello :arrow-up:</badge> "
+                        "<tag fg=black bg=white>Shift+:up-arrow:</tag> "
+                        "<pill bg=white fg=black>:left-arrow: / :right-arrow:</pill> "
+                        "<pill=info>:plane: AIRBORNE</pill> "
+                        "<key text=black bgcol=white>Shift+:up-arrow:</key> "
+                        "<key fg=black bg=white>Shift+\xE2\x86\x91</key> "
+                        "<key white black>Esc</key> "
+                        "<key=white>Space</key> "
+                        "<key=danger>Abort</key> "
+                        "<key fg=gold>Enter</key>";
+                    const float mdY0 = ImGui::GetCursorScreenPos().y;
+                    ImGui::MarkdownExt(parityMdDoc, std::strlen(parityMdDoc), &parityMdCfg, true);
+                    IMGEE_TEST_CHECK(ImGui::GetCursorScreenPos().y > mdY0);
+
+                    // StyledText end-to-end attribute & mixed-run matrix across all 3 capsule families
+                    const char* parityStyledDoc =
+                        "<badge text=black bgcol=white>Hello :arrow-up:</badge> "
+                        "<tag fg=black bg=white>Shift+:up-arrow:</tag> "
+                        "<pill bg=white fg=black>:left-arrow: / :right-arrow:</pill> "
+                        "<pill=info>:plane: AIRBORNE</pill> "
+                        "<key text=black bgcol=white>Shift+:up-arrow:</key> "
+                        "<key fg=black bg=white>Shift+\xE2\x86\x91</key> "
+                        "<key white black>Esc</key> "
+                        "<key=white>Space</key> "
+                        "<key=danger>Abort</key> "
+                        "<key fg=gold>Enter</key> "
+                        "<key icon=arrow-up />";
+                    const float stY0 = ImGui::GetCursorScreenPos().y;
+                    ImGui::StyledTextWrapped("%s", parityStyledDoc);
+                    IMGEE_TEST_CHECK(ImGui::GetCursorScreenPos().y > stY0);
+
+                    paritySnap.VerifyBalanced("V156CapsuleParityWin");
+                    ImGui::End();
+                    ImGui::Render();
+                    CompleteHeadlessRenderTextures();
+                }
             }
         }
     }

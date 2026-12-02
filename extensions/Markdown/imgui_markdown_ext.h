@@ -204,7 +204,7 @@ namespace ImGui {
         bool is_underline = false;
     };
 
-    inline MarkdownTagStyle ParseMarkdownTagStyle(const std::string& inner_text, const std::string& param, bool is_capsule_tag = false, bool strip_inner_markdown = true) {
+    inline MarkdownTagStyle ParseMarkdownTagStyle(const std::string& inner_text, const std::string& param, bool is_capsule_tag = false, bool strip_inner_markdown = true, bool extract_inline_icon = false) {
         MarkdownTagStyle style;
         style.clean_text = inner_text;
 
@@ -215,18 +215,39 @@ namespace ImGui {
             return s;
         };
 
-        // 1. Check if param contains 'bold', 'italic', 'mono', or color tokens
+        // 1. Tokenize param (case-insensitive keys, quoted or unquoted values, any order,
+        //    supporting leading '=' shorthand like <key=white> as well as space/comma/semicolon lists).
         std::string p = param;
-        for (char& c : p) {
-            if (c == ',' || c == ';') c = ' ';
+        size_t p_trim = 0;
+        while (p_trim < p.length() && (p[p_trim] == ' ' || p[p_trim] == '\t')) ++p_trim;
+        if (p_trim < p.length() && p[p_trim] == '=') {
+            p.erase(0, p_trim + 1);
         }
+
         size_t pos = 0;
         bool found_explicit_style = false;
+        bool bg_from_bare = false;
         while (pos < p.length()) {
-            while (pos < p.length() && (p[pos] == ' ' || p[pos] == '\t')) ++pos;
+            while (pos < p.length() && (p[pos] == ' ' || p[pos] == '\t' || p[pos] == ',' || p[pos] == ';')) ++pos;
             if (pos >= p.length()) break;
             size_t end = pos;
-            while (end < p.length() && p[end] != ' ' && p[end] != '\t') ++end;
+            char in_quote = 0;
+            while (end < p.length()) {
+                const char ch = p[end];
+                if (in_quote) {
+                    if (ch == in_quote) in_quote = 0;
+                    ++end;
+                } else {
+                    if (ch == '"' || ch == '\'') {
+                        in_quote = ch;
+                        ++end;
+                    } else if (ch == ' ' || ch == '\t' || ch == ',' || ch == ';') {
+                        break;
+                    } else {
+                        ++end;
+                    }
+                }
+            }
             std::string token = p.substr(pos, end - pos);
             std::string t = token;
             for (char& c : t) c = (char)tolower((unsigned char)c);
@@ -258,49 +279,50 @@ namespace ImGui {
             } else if (t.rfind("image=", 0) == 0) {
                 style.icon_name = strip_quotes(token.substr(6));
                 found_explicit_style = true;
-            } else {
-                if (t.rfind("fgcolor=", 0) == 0) {
-                    style.fg_color = strip_quotes(token.substr(8));
-                } else if (t.rfind("fgcol=", 0) == 0) {
-                    style.fg_color = strip_quotes(token.substr(6));
-                } else if (t.rfind("fg=", 0) == 0) {
-                    style.fg_color = strip_quotes(token.substr(3));
-                } else if (t.rfind("text=", 0) == 0) {
-                    style.fg_color = strip_quotes(token.substr(5));
-                } else if (t.rfind("bgcolor=", 0) == 0 || t.rfind("bgcol=", 0) == 0 || t.rfind("bg=", 0) == 0) {
-                    size_t eq = token.find('=');
-                    std::string val = strip_quotes(token.substr(eq + 1));
-                    if (!style.bg_color.empty() && style.fg_color.empty()) {
-                        // Shift previously assigned bare color to foreground text
-                        style.fg_color = style.bg_color;
-                    }
-                    style.bg_color = val;
-                } else if (t.rfind("color=", 0) == 0 || t.rfind("col=", 0) == 0) {
-                    size_t eq = token.find('=');
-                    std::string val = strip_quotes(token.substr(eq + 1));
-                    if (is_capsule_tag) {
-                        if (style.bg_color.empty()) style.bg_color = val;
-                        else style.fg_color = val;
+            } else if (t.rfind("fgcolor=", 0) == 0 || t.rfind("fgcol=", 0) == 0 || t.rfind("fg=", 0) == 0 ||
+                       t.rfind("textcolor=", 0) == 0 || t.rfind("textcol=", 0) == 0 || t.rfind("text=", 0) == 0) {
+                size_t eq = token.find('=');
+                style.fg_color = strip_quotes(token.substr(eq + 1));
+            } else if (t.rfind("background=", 0) == 0 || t.rfind("bgcolor=", 0) == 0 ||
+                       t.rfind("bgcol=", 0) == 0 || t.rfind("bg=", 0) == 0 || t.rfind("fill=", 0) == 0) {
+                size_t eq = token.find('=');
+                std::string val = strip_quotes(token.substr(eq + 1));
+                if (bg_from_bare && !style.bg_color.empty() && style.fg_color.empty()) {
+                    // Shift previously assigned bare color to foreground text
+                    style.fg_color = style.bg_color;
+                }
+                style.bg_color = val;
+                bg_from_bare = false;
+            } else if (t.rfind("color=", 0) == 0 || t.rfind("col=", 0) == 0) {
+                size_t eq = token.find('=');
+                std::string val = strip_quotes(token.substr(eq + 1));
+                if (is_capsule_tag) {
+                    if (style.bg_color.empty()) {
+                        style.bg_color = val;
+                        bg_from_bare = false;
                     } else {
-                        if (style.fg_color.empty()) style.fg_color = val;
-                        else style.bg_color = val;
+                        style.fg_color = val;
                     }
                 } else {
-                    // Bare token (e.g. "green", "#ff0000", "danger")
-                    std::string val = strip_quotes(token);
-                    if (!val.empty()) {
-                        if (is_capsule_tag) {
-                            if (style.bg_color.empty()) {
-                                style.bg_color = val;
-                            } else if (style.fg_color.empty()) {
-                                style.fg_color = val;
-                            }
-                        } else {
-                            if (style.fg_color.empty()) {
-                                style.fg_color = val;
-                            } else if (style.bg_color.empty()) {
-                                style.bg_color = val;
-                            }
+                    if (style.fg_color.empty()) style.fg_color = val;
+                    else style.bg_color = val;
+                }
+            } else {
+                // Positional bare token (e.g. "white", "#ff0000", "danger")
+                std::string val = strip_quotes(token);
+                if (!val.empty()) {
+                    if (is_capsule_tag) {
+                        if (style.bg_color.empty()) {
+                            style.bg_color = val;
+                            bg_from_bare = true;
+                        } else if (style.fg_color.empty()) {
+                            style.fg_color = val;
+                        }
+                    } else {
+                        if (style.fg_color.empty()) {
+                            style.fg_color = val;
+                        } else if (style.bg_color.empty()) {
+                            style.bg_color = val;
                         }
                     }
                 }
@@ -308,12 +330,12 @@ namespace ImGui {
             pos = end;
         }
         if (is_capsule_tag) {
+            // Never copy fg_color into color_param / bg_color so fg-only overrides
+            // (e.g. <key fg=gold>) preserve default capsule background.
             if (!style.bg_color.empty()) {
                 style.color_param = style.bg_color;
-            } else if (!style.fg_color.empty()) {
-                style.color_param = style.fg_color;
-            } else if (!found_explicit_style && !param.empty()) {
-                style.color_param = strip_quotes(param);
+            } else if (style.fg_color.empty() && !found_explicit_style && !p.empty()) {
+                style.color_param = strip_quotes(p);
                 style.bg_color = style.color_param;
             }
         } else {
@@ -321,8 +343,8 @@ namespace ImGui {
                 style.color_param = style.fg_color;
             } else if (!style.bg_color.empty()) {
                 style.color_param = style.bg_color;
-            } else if (!found_explicit_style && !param.empty()) {
-                style.color_param = strip_quotes(param);
+            } else if (!found_explicit_style && !p.empty()) {
+                style.color_param = strip_quotes(p);
                 style.fg_color = style.color_param;
             }
         }
@@ -337,8 +359,9 @@ namespace ImGui {
             }
         }
 
-        // 2b. Extract embedded vector icon tag if inner_text contains an injected <icon ... /> tag (only for dedicated capsule widgets like pill/badge/btn):
-        if (is_capsule_tag) {
+        // 2b. Optional extraction of an embedded <icon ... /> tag (only when explicitly requested;
+        // unified capsules preserve inline <icon ... /> tokens in-order for mixed text+icon rendering).
+        if (extract_inline_icon) {
             size_t icon_tag = style.clean_text.find("<icon ");
             if (icon_tag != std::string::npos) {
                 size_t tag_end = style.clean_text.find(">", icon_tag);
@@ -1166,8 +1189,23 @@ namespace ImGui {
                         }
                         const bool is_key_capsule = (tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap");
                         const bool is_compact_capsule = (tag_name == "pill" || tag_name == "badge" || tag_name == "tag" || is_key_capsule);
-                        const float measure_font_sz = is_key_capsule ? (tf_size * 0.84f) : (is_compact_capsule ? (tf_size * 0.82f) : tf_size);
-                        ImVec2 inner_sz = tf->CalcTextSizeA(measure_font_sz, FLT_MAX, 0.0f, style.clean_text.c_str(), style.clean_text.c_str() + style.clean_text.size());
+                        const float measure_font_sz = is_key_capsule
+                            ? ImMax(8.0f, std::round(tf_size * 0.84f))
+                            : (is_compact_capsule ? ImMax(8.0f, std::round(tf_size * 0.82f)) : tf_size);
+                        float inner_w = 0.0f;
+#if defined(CONTRIB_HAS_BADGES)
+                        if (is_compact_capsule) {
+                            std::vector<ImGui::Detail::CapsuleSegment> m_segs;
+                            const char* ct_beg = style.clean_text.c_str();
+                            const char* ct_end = ImGui::FindRenderedTextEnd(ct_beg, ct_beg + style.clean_text.size());
+                            ImGui::Detail::TokenizeCapsuleLabel(ct_beg, ct_end, m_segs, is_key_capsule);
+                            const float m_icon_sz = std::round(measure_font_sz * 0.92f);
+                            inner_w = ImGui::Detail::CalcCapsuleContentWidth(m_segs, tf, measure_font_sz, m_icon_sz, !style.icon_name.empty());
+                        } else
+#endif
+                        {
+                            inner_w = tf->CalcTextSizeA(measure_font_sz, FLT_MAX, 0.0f, style.clean_text.c_str(), style.clean_text.c_str() + style.clean_text.size()).x;
+                        }
                         float icon_w = 0.0f;
                         float gap_x = 0.0f;
                         if (!style.icon_name.empty()) {
@@ -1175,7 +1213,7 @@ namespace ImGui {
                             if (Detail::GetNamedTextureResolver()) {
                                 Detail::GetNamedTextureResolver()(style.icon_name.c_str(), &isz);
                             }
-                            const float base_icon_h = is_compact_capsule ? (font_size * 0.82f * 0.92f) : font_size;
+                            const float base_icon_h = is_compact_capsule ? std::round(measure_font_sz * 0.92f) : font_size;
                             if (isz.y > 0.0f) {
                                 float aspect = (isz.x > 0.0f) ? (isz.x / isz.y) : 1.0f;
                                 icon_w = base_icon_h * aspect;
@@ -1196,7 +1234,7 @@ namespace ImGui {
                         } else if (tag_name == "mono" || tag_name == "code" || tag_name == "backdrop" || tag_name == "bg" || tag_name == "highlight") {
                             pad_x = 3.0f * scale;
                         }
-                        total_w += icon_w + gap_x + inner_sz.x + pad_x * 2.0f;
+                        total_w += icon_w + gap_x + inner_w + pad_x * 2.0f;
                         i = close_pos + close_tag.size();
                         continue;
                     } else {
@@ -2072,259 +2110,204 @@ namespace ImGui {
             s_CustomTags["bg"]        = backdropHandler;
             s_CustomTags["highlight"] = backdropHandler;
 
-            // Built-in Tag 3: <badge=...>, <tag=...>
-            // Delegates directly to ImGui::Badge standalone C++ widget
-            auto badgeHandler = [](const std::string& inner_text, const std::string& param) {
-                auto style = ParseMarkdownTagStyle(inner_text, param, true);
+            // Built-in Tag 3: Unified Inline Capsule Handler (<badge>/<tag>, <pill>, <key>/<kbd>/<kdb>/<keycap>)
+            // Single shared parser, semantic/color resolver, named-texture lookup, line-wrap measurer,
+            // and renderer across all three capsule families so attributes and mixed text+icons behave identically.
+            enum class MarkdownCapsuleKind { Badge, Pill, Key };
+
+            auto resolveCapsuleColor = [](const std::string& raw, ImVec4& out_col, bool& out_is_default) -> bool {
+                out_is_default = false;
+                if (raw.empty()) return false;
+                std::string s = raw;
+                for (char& c : s) c = (char)tolower((unsigned char)c);
+                if (s == "default" || s == "neutral") {
+                    out_is_default = true;
+                    out_col = ImVec4(0.25f, 0.25f, 0.30f, 1.0f);
+                    return true;
+                }
+                if (s == "primary") {
+                    out_col = ImVec4(0.20f, 0.50f, 0.95f, 1.0f);
+                    return true;
+                }
+                if (s == "success" || s == "ok" || s == "green") {
+                    out_col = ImVec4(0.15f, 0.70f, 0.25f, 1.0f);
+                    return true;
+                }
+                if (s == "warning" || s == "warn" || s == "yellow") {
+                    out_col = ImVec4(0.95f, 0.75f, 0.10f, 1.0f);
+                    return true;
+                }
+                if (s == "danger" || s == "error" || s == "critical" || s == "red") {
+                    out_col = ImVec4(0.85f, 0.15f, 0.15f, 1.0f);
+                    return true;
+                }
+                if (s == "info" || s == "blue") {
+                    out_col = ImVec4(0.20f, 0.55f, 0.90f, 1.0f);
+                    return true;
+                }
+                return ParseMarkdownColor(raw, out_col);
+            };
+
+            auto renderMarkdownCapsule = [resolveCapsuleColor](MarkdownCapsuleKind kind,
+                                                               const std::string& inner_text,
+                                                               const std::string& param) {
+                auto style = ParseMarkdownTagStyle(inner_text, param, true, true, false);
                 const MarkdownConfig* config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
                 PushMarkdownTagFont(config, style);
 
-                ImVec4 bg_col = ImVec4(0.25f, 0.25f, 0.30f, 1.0f); // default charcoal
-                ImVec4 text_col = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+                ImVec4 bg_col(0.25f, 0.25f, 0.30f, 1.0f);
+                bool bg_is_default = false;
+                const std::string& bg_str = !style.bg_color.empty() ? style.bg_color : style.color_param;
+                const bool has_custom_bg = resolveCapsuleColor(bg_str, bg_col, bg_is_default) && !bg_is_default;
 
-                std::string bg_str = !style.bg_color.empty() ? style.bg_color : style.color_param;
+                ImVec4 fg_col(1.0f, 1.0f, 1.0f, 1.0f);
+                bool fg_is_default = false;
+                const bool has_explicit_fg = !style.fg_color.empty() && resolveCapsuleColor(style.fg_color, fg_col, fg_is_default) && !fg_is_default;
 
-                if (bg_str == "danger" || bg_str == "red") {
-                    bg_col = ImVec4(0.85f, 0.15f, 0.15f, 1.0f);
-                } else if (bg_str == "warning" || bg_str == "yellow") {
-                    bg_col = ImVec4(0.95f, 0.75f, 0.10f, 1.0f);
-                    text_col = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
-                } else if (bg_str == "success" || bg_str == "green") {
-                    bg_col = ImVec4(0.15f, 0.70f, 0.25f, 1.0f);
-                } else if (bg_str == "info" || bg_str == "blue") {
-                    bg_col = ImVec4(0.20f, 0.55f, 0.90f, 1.0f);
-                } else if (!bg_str.empty()) {
-                    ParseMarkdownColor(bg_str, bg_col);
-                    float lum = bg_col.x * 0.299f + bg_col.y * 0.587f + bg_col.z * 0.114f;
-                    if (lum > 0.65f) text_col = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
-                }
-
-                bool has_explicit_fg = !style.fg_color.empty();
-                if (has_explicit_fg) {
-                    ParseMarkdownColor(style.fg_color, text_col);
-                }
-
-                ImTextureID icon_tex = (ImTextureID)0;
-                ImVec2 icon_size(0.0f, 0.0f);
-                std::string vec_icon_name;
-                if (!style.icon_name.empty()) {
+                auto lookupNamedTexture = [](const std::string& name, ImVec2& out_sz) -> ImTextureID {
+                    ImTextureID tex = (ImTextureID)0;
+                    if (name.empty()) return tex;
                     if (Detail::GetNamedTextureResolver()) {
-                        icon_tex = Detail::GetNamedTextureResolver()(style.icon_name.c_str(), &icon_size);
+                        tex = Detail::GetNamedTextureResolver()(name.c_str(), &out_sz);
                     }
-                    if (!icon_tex) {
-                        auto imageCb = GetActiveMarkdownConfig() && GetActiveMarkdownConfig()->imageCallback 
-                                       ? GetActiveMarkdownConfig()->imageCallback 
+                    if (!tex) {
+                        auto imageCb = GetActiveMarkdownConfig() && GetActiveMarkdownConfig()->imageCallback
+                                       ? GetActiveMarkdownConfig()->imageCallback
                                        : GetDefaultMarkdownImageCallback();
                         if (imageCb) {
-                            MarkdownImageData imgData = imageCb({ "", 0, style.icon_name.c_str(), (int)style.icon_name.length(), nullptr, true });
+                            MarkdownImageData imgData = imageCb({ "", 0, name.c_str(), (int)name.length(), nullptr, true });
                             if (imgData.isValid) {
-                                icon_tex = imgData.user_texture_id;
-                                icon_size = imgData.size;
+                                tex = imgData.user_texture_id;
+                                out_sz = imgData.size;
                             }
                         }
                     }
+                    return tex;
+                };
+
+                // Resolve explicit icon=/img=/image= attribute (texture or procedural vector icon).
+                // Also support a leading inline <icon custom_tex /> tag when it resolves to a named texture
+                // rather than a procedural vector icon; procedural vector icons stay in-order in clean_text!
+                ImTextureID icon_tex = (ImTextureID)0;
+                ImVec2 icon_size(0.0f, 0.0f);
+                std::string leading_vec_icon;
+                if (!style.icon_name.empty()) {
+                    icon_tex = lookupNamedTexture(style.icon_name, icon_size);
 #if defined(CONTRIB_HAS_ICONS)
                     if (!icon_tex) {
                         std::string norm = NormalizeIconName(style.icon_name.c_str());
                         if (IsVectorIcon(norm.c_str())) {
-                            vec_icon_name = norm;
+                            leading_vec_icon = norm;
                         }
                     }
 #endif
-                }
-
-                const float font_size = ImGui::GetFontSize();
-                const float inner_font_sz = font_size * 0.82f;
-                const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
-                ImFont* cur_font = ImGui::GetFont();
-                const bool has_icon = (icon_tex != (ImTextureID)0 || !vec_icon_name.empty());
-                ImVec2 actual_icon_size = icon_size;
-                if (has_icon) {
-                    if (actual_icon_size.y <= 0.0f) {
-                        float target_h = !vec_icon_name.empty() ? (inner_font_sz * 0.92f) : inner_font_sz;
-                        float aspect = (actual_icon_size.x > 0.0f && actual_icon_size.y > 0.0f) ? (actual_icon_size.x / actual_icon_size.y) : 1.0f;
-                        actual_icon_size = ImVec2(target_h * aspect, target_h);
-                    } else if (actual_icon_size.x <= 0.0f) {
-                        actual_icon_size = ImVec2(actual_icon_size.y, actual_icon_size.y);
-                    }
-                }
-
-                ImVec2 text_size = !style.clean_text.empty()
-                    ? (cur_font ? cur_font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, style.clean_text.c_str()) : ImGui::CalcTextSize(style.clean_text.c_str()))
-                    : ImVec2(0.0f, 0.0f);
-                float pad_x = !style.clean_text.empty() ? ImMax(4.5f * scale, 3.5f) : ImMax(3.5f * scale, 3.0f);
-                float gap_x = (has_icon && !style.clean_text.empty()) ? ImMax(3.5f * scale, 2.5f) : 0.0f;
-                float required_w = (has_icon ? actual_icon_size.x : 0.0f) + gap_x + text_size.x + pad_x * 2.0f;
-                EnsureTagFitsOnLine(required_w);
-
-#if defined(CONTRIB_HAS_BADGES)
-                ImGui::Badge(style.clean_text.empty() ? nullptr : style.clean_text.c_str(),
-                             bg_col,
-                             has_explicit_fg ? &text_col : nullptr,
-                             -1.0f,
-                             icon_tex,
-                             actual_icon_size,
-                             vec_icon_name.empty() ? nullptr : vec_icon_name.c_str());
-#else
-                ImGui::PushStyleColor(ImGuiCol_Text, text_col);
-                ImGui::Text("[%s]", style.clean_text.c_str());
-                ImGui::PopStyleColor();
+                } else if (kind != MarkdownCapsuleKind::Key) {
+                    size_t icon_tag = style.clean_text.find("<icon ");
+                    if (icon_tag != std::string::npos) {
+                        size_t tag_end = style.clean_text.find('>', icon_tag);
+                        if (tag_end != std::string::npos) {
+                            std::string inside = style.clean_text.substr(icon_tag + 6, tag_end - (icon_tag + 6));
+                            while (!inside.empty() && (inside.back() == '/' || inside.back() == ' ' || inside.back() == '\t')) inside.pop_back();
+                            while (!inside.empty() && (inside.front() == ' ' || inside.front() == '\t')) inside.erase(0, 1);
+                            bool is_vec = false;
+#if defined(CONTRIB_HAS_ICONS)
+                            if (!inside.empty()) {
+                                is_vec = IsVectorIcon(NormalizeIconName(inside.c_str()).c_str());
+                            }
 #endif
-                if (!style.clean_text.empty()) {
-                    MarkdownDetail::HighlightSearchMatchesInCapsule(
-                        style.clean_text.c_str(), style.clean_text.size(),
-                        ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-                }
-
-                PopMarkdownTagFont(config, style);
-            };
-
-            // Built-in Tag 3b: <pill=...>
-            // Delegates directly to ImGui::Pill standalone C++ widget
-            auto pillHandler = [](const std::string& inner_text, const std::string& param) {
-                auto style = ParseMarkdownTagStyle(inner_text, param, true);
-                const MarkdownConfig* config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
-                PushMarkdownTagFont(config, style);
-
-                ImVec4 bg_col = ImVec4(0.25f, 0.25f, 0.30f, 1.0f);
-                ImVec4 text_col = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
-
-                std::string bg_str = !style.bg_color.empty() ? style.bg_color : style.color_param;
-
-                if (bg_str == "danger" || bg_str == "red") {
-                    bg_col = ImVec4(0.85f, 0.15f, 0.15f, 1.0f);
-                } else if (bg_str == "warning" || bg_str == "yellow") {
-                    bg_col = ImVec4(0.95f, 0.75f, 0.10f, 1.0f);
-                    text_col = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
-                } else if (bg_str == "success" || bg_str == "green") {
-                    bg_col = ImVec4(0.15f, 0.70f, 0.25f, 1.0f);
-                } else if (bg_str == "info" || bg_str == "blue") {
-                    bg_col = ImVec4(0.20f, 0.55f, 0.90f, 1.0f);
-                } else if (!bg_str.empty()) {
-                    ParseMarkdownColor(bg_str, bg_col);
-                    float lum = bg_col.x * 0.299f + bg_col.y * 0.587f + bg_col.z * 0.114f;
-                    if (lum > 0.65f) text_col = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
-                }
-
-                bool has_explicit_fg = !style.fg_color.empty();
-                if (has_explicit_fg) {
-                    ParseMarkdownColor(style.fg_color, text_col);
-                }
-
-                ImTextureID icon_tex = (ImTextureID)0;
-                ImVec2 icon_size(0.0f, 0.0f);
-                std::string vec_icon_name;
-                if (!style.icon_name.empty()) {
-                    if (Detail::GetNamedTextureResolver()) {
-                        icon_tex = Detail::GetNamedTextureResolver()(style.icon_name.c_str(), &icon_size);
-                    }
-                    if (!icon_tex) {
-                        auto imageCb = GetActiveMarkdownConfig() && GetActiveMarkdownConfig()->imageCallback 
-                                       ? GetActiveMarkdownConfig()->imageCallback 
-                                       : GetDefaultMarkdownImageCallback();
-                        if (imageCb) {
-                            MarkdownImageData imgData = imageCb({ "", 0, style.icon_name.c_str(), (int)style.icon_name.length(), nullptr, true });
-                            if (imgData.isValid) {
-                                icon_tex = imgData.user_texture_id;
-                                icon_size = imgData.size;
+                            if (!is_vec && !inside.empty()) {
+                                ImTextureID found_tex = lookupNamedTexture(inside, icon_size);
+                                if (found_tex) {
+                                    icon_tex = found_tex;
+                                    style.clean_text.erase(icon_tag, tag_end - icon_tag + 1);
+                                    while (!style.clean_text.empty() && (style.clean_text.front() == ' ' || style.clean_text.front() == '\t')) style.clean_text.erase(0, 1);
+                                }
                             }
                         }
                     }
-#if defined(CONTRIB_HAS_ICONS)
-                    if (!icon_tex) {
-                        std::string norm = NormalizeIconName(style.icon_name.c_str());
-                        if (IsVectorIcon(norm.c_str())) {
-                            vec_icon_name = norm;
-                        }
-                    }
-#endif
                 }
 
-                const float font_size = ImGui::GetFontSize();
-                const float inner_font_sz = font_size * 0.82f;
-                const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
-                ImFont* cur_font = ImGui::GetFont();
-                const bool has_icon = (icon_tex != (ImTextureID)0 || !vec_icon_name.empty());
-                ImVec2 actual_icon_size = icon_size;
-                if (has_icon) {
-                    if (actual_icon_size.y <= 0.0f) {
-                        float target_h = !vec_icon_name.empty() ? (inner_font_sz * 0.92f) : inner_font_sz;
-                        float aspect = (actual_icon_size.x > 0.0f && actual_icon_size.y > 0.0f) ? (actual_icon_size.x / actual_icon_size.y) : 1.0f;
-                        actual_icon_size = ImVec2(target_h * aspect, target_h);
-                    } else if (actual_icon_size.x <= 0.0f) {
-                        actual_icon_size = ImVec2(actual_icon_size.y, actual_icon_size.y);
+                if (kind == MarkdownCapsuleKind::Key) {
+                    std::string kbd_arg;
+                    if (!leading_vec_icon.empty() && !style.clean_text.empty()) {
+                        kbd_arg = "<icon " + leading_vec_icon + " /> " + style.clean_text;
+                    } else if (!style.clean_text.empty()) {
+                        kbd_arg = style.clean_text;
+                    } else if (!leading_vec_icon.empty()) {
+                        kbd_arg = leading_vec_icon;
+                    } else {
+                        kbd_arg = style.icon_name;
                     }
-                }
-
-                ImVec2 text_size = !style.clean_text.empty()
-                    ? (cur_font ? cur_font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, style.clean_text.c_str()) : ImGui::CalcTextSize(style.clean_text.c_str()))
-                    : ImVec2(0.0f, 0.0f);
-                float pad_x = !style.clean_text.empty() ? ImMax(6.0f * scale, 5.0f) : ImMax(4.5f * scale, 3.5f);
-                float gap_x = (has_icon && !style.clean_text.empty()) ? ImMax(3.5f * scale, 2.5f) : 0.0f;
-                float required_w = (has_icon ? actual_icon_size.x : 0.0f) + gap_x + text_size.x + pad_x * 2.0f;
-                EnsureTagFitsOnLine(required_w);
 
 #if defined(CONTRIB_HAS_BADGES)
-                ImGui::Pill(style.clean_text.empty() ? nullptr : style.clean_text.c_str(),
-                            bg_col,
-                            has_explicit_fg ? &text_col : nullptr,
-                            icon_tex,
-                            actual_icon_size,
-                            vec_icon_name.empty() ? nullptr : vec_icon_name.c_str());
+                    const float required_w = ImGui::Detail::CalcKbdWidth(kbd_arg.c_str());
+                    EnsureTagFitsOnLine(required_w);
+                    ImGui::Key(kbd_arg.c_str(),
+                               has_custom_bg ? &bg_col : nullptr,
+                               has_explicit_fg ? &fg_col : nullptr);
+                    std::string search_plain = ImGui::Detail::StripCapsuleIconTags(kbd_arg.c_str(), true);
 #else
-                ImGui::PushStyleColor(ImGuiCol_Text, text_col);
-                ImGui::Text("(%s)", style.clean_text.c_str());
-                ImGui::PopStyleColor();
+                    (void)has_custom_bg;
+                    (void)icon_tex;
+                    (void)icon_size;
+                    float font_size = ImGui::GetFontSize();
+                    float inner_font_sz = ImMax(8.0f, std::round(font_size * 0.84f));
+                    ImFont* cur_font = ImGui::GetFont();
+                    float rendered_w = cur_font
+                        ? cur_font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size()).x
+                        : ImGui::CalcTextSize(kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size(), false).x;
+                    float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
+                    float pad_x = ImMax(4.5f * scale, 4.0f);
+                    EnsureTagFitsOnLine(std::round(rendered_w + pad_x * 2.0f));
+                    ImGui::Text("[%s]", kbd_arg.c_str());
+                    std::string search_plain = kbd_arg;
 #endif
-                if (!style.clean_text.empty()) {
-                    MarkdownDetail::HighlightSearchMatchesInCapsule(
-                        style.clean_text.c_str(), style.clean_text.size(),
-                        ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-                }
-
-                PopMarkdownTagFont(config, style);
-            };
-
-            // Built-in Tag 3c: <kbd>, <key>
-            // Delegates directly to ImGui::Kbd standalone C++ widget, preserving inline <icon ... />
-            // tokens in-order so mixed text + icon keycaps (e.g. <key>Shift+:arrow-up:</key>) work.
-            auto kbdHandler = [](const std::string& inner_text, const std::string& param) {
-                auto style = ParseMarkdownTagStyle(inner_text, param, false);
-                const MarkdownConfig* config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
-                PushMarkdownTagFont(config, style);
-
-                std::string kbd_arg;
-                if (!style.icon_name.empty() && !style.clean_text.empty()) {
-                    kbd_arg = "<icon " + style.icon_name + " /> " + style.clean_text;
-                } else if (!style.clean_text.empty()) {
-                    kbd_arg = style.clean_text;
+                    if (!search_plain.empty()) {
+                        MarkdownDetail::HighlightSearchMatchesInCapsule(
+                            search_plain.c_str(), search_plain.size(),
+                            ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                    }
                 } else {
-                    kbd_arg = style.icon_name;
-                }
-
+                    const bool is_pill = (kind == MarkdownCapsuleKind::Pill);
 #if defined(CONTRIB_HAS_BADGES)
-                const float required_w = ImGui::Detail::CalcKbdWidth(kbd_arg.c_str());
-                EnsureTagFitsOnLine(required_w);
-                ImGui::Key(kbd_arg.c_str());
+                    const char* text_arg = style.clean_text.empty() ? nullptr : style.clean_text.c_str();
+                    const char* icon_arg = leading_vec_icon.empty() ? nullptr : leading_vec_icon.c_str();
+                    const float required_w = ImGui::Detail::CalcCapsuleWidth(text_arg, is_pill, icon_tex, icon_size, icon_arg);
+                    EnsureTagFitsOnLine(required_w);
+                    if (is_pill) {
+                        ImGui::Pill(text_arg, bg_col, has_explicit_fg ? &fg_col : nullptr, icon_tex, icon_size, icon_arg);
+                    } else {
+                        ImGui::Badge(text_arg, bg_col, has_explicit_fg ? &fg_col : nullptr, -1.0f, icon_tex, icon_size, icon_arg);
+                    }
+                    std::string search_plain = ImGui::Detail::StripCapsuleIconTags(text_arg, false);
 #else
-                float font_size = ImGui::GetFontSize();
-                float inner_font_sz = ImMax(8.0f, std::round(font_size * 0.84f));
-                ImFont* cur_font = ImGui::GetFont();
-                float rendered_w = cur_font
-                    ? cur_font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size()).x
-                    : ImGui::CalcTextSize(kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size(), false).x;
-                float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
-                float pad_x = ImMax(4.5f * scale, 4.0f);
-                EnsureTagFitsOnLine(std::round(rendered_w + pad_x * 2.0f));
-                ImGui::Text("[%s]", kbd_arg.c_str());
+                    (void)has_custom_bg;
+                    (void)icon_tex;
+                    (void)icon_size;
+                    ImVec4 fallback_fg = has_explicit_fg ? fg_col : ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+                    ImGui::PushStyleColor(ImGuiCol_Text, fallback_fg);
+                    ImGui::Text(is_pill ? "(%s)" : "[%s]", style.clean_text.c_str());
+                    ImGui::PopStyleColor();
+                    std::string search_plain = style.clean_text;
 #endif
-                if (!kbd_arg.empty()) {
-                    MarkdownDetail::HighlightSearchMatchesInCapsule(
-                        kbd_arg.c_str(), kbd_arg.size(),
-                        ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                    if (!search_plain.empty()) {
+                        MarkdownDetail::HighlightSearchMatchesInCapsule(
+                            search_plain.c_str(), search_plain.size(),
+                            ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                    }
                 }
 
                 PopMarkdownTagFont(config, style);
+            };
+
+            auto badgeHandler = [renderMarkdownCapsule](const std::string& inner_text, const std::string& param) {
+                renderMarkdownCapsule(MarkdownCapsuleKind::Badge, inner_text, param);
+            };
+            auto pillHandler = [renderMarkdownCapsule](const std::string& inner_text, const std::string& param) {
+                renderMarkdownCapsule(MarkdownCapsuleKind::Pill, inner_text, param);
+            };
+            auto kbdHandler = [renderMarkdownCapsule](const std::string& inner_text, const std::string& param) {
+                renderMarkdownCapsule(MarkdownCapsuleKind::Key, inner_text, param);
             };
 
             s_CustomTags["badge"]  = badgeHandler;

@@ -1454,6 +1454,19 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
     ImGui::SameLine(0.0f, 3.0f);
     ImGui::Key("\xE2\x86\x91");
     DemoTooltip(st, "**Vector Arrow Keycap (`ImGui::Key(\"↑\")`)**\n`ImGui::Key` (alias `Kbd`) automatically rescues `↑`, `↓`, `←`, `→` into crisp straight vector arrows (`arrow-up`/`down`/`left`/`right`).");
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::Key("Shift+:up-arrow:");
+    DemoTooltip(st, "**Mixed Text + Inline Vector Icon (`ImGui::Key(\"Shift+:up-arrow:\")`)**\nCombines text and inline procedural icons with tight optical horizontal advance so arrows sit cleanly next to `+`.");
+    ImGui::SameLine(0.0f, 10.0f);
+    {
+        const ImVec4 whiteBg(0.96f, 0.97f, 0.99f, 1.0f);
+        const ImVec4 blackFg(0.10f, 0.12f, 0.15f, 1.0f);
+        ImGui::Key("Space", whiteBg, &blackFg);
+        DemoTooltip(st, "**Custom-Colored Keycap (`<key bg=white fg=black>Space</key>`)**\n`ImGui::Key` supports custom background/foreground colors and semantic variants with automatic 3D bevel derivation.");
+    }
+    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::Key("Abort", ImGui::ImGuiBadgeVariant_Danger);
+    DemoTooltip(st, "**Semantic Variant Keycap (`<key=danger>Abort</key>`)**\nShares the same semantic palette (`primary`, `success`, `warning`, `danger`, `info`) as `Badge` and `Pill`.");
 #else
     RenderDisabledBanner("Badges, Pills & Keycaps", "IMGEE_DISABLE_BADGES");
 #endif

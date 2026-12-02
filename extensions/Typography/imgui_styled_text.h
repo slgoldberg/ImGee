@@ -256,6 +256,195 @@ namespace ImGui {
             return !outVal.empty();
         }
 
+        // Unified capsule attribute spec (shared by <badge>/<tag>, <pill>, and <key>/<kbd>/<kdb>/<keycap>)
+        // matching Markdown's capsule attribute grammar 1:1.
+        struct StyledCapsuleSpec {
+            bool        is_self_closing = false;
+            bool        has_bg          = false;
+            bool        bg_is_default   = false;
+            bool        has_fg          = false;
+            bool        is_bold         = false;
+            bool        is_italic       = false;
+            bool        is_mono         = false;
+            ImVec4      bg_col          = ImVec4(0.25f, 0.25f, 0.30f, 1.0f);
+            ImVec4      fg_col          = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+            std::string icon_name;
+        };
+
+        inline bool ParseStyledCapsuleColor(const std::string& raw, ImVec4& out_col, bool& out_is_default) {
+            out_is_default = false;
+            if (raw.empty()) return false;
+            std::string s = raw;
+            for (char& c : s) c = (char)std::tolower(static_cast<unsigned char>(c));
+            if (s == "default" || s == "neutral") {
+                out_is_default = true;
+                out_col = ImVec4(0.25f, 0.25f, 0.30f, 1.0f);
+                return true;
+            }
+            if (s == "primary") {
+                out_col = ImVec4(0.20f, 0.50f, 0.95f, 1.0f);
+                return true;
+            }
+            if (s == "success" || s == "ok" || s == "green") {
+                out_col = ImVec4(0.15f, 0.70f, 0.25f, 1.0f);
+                return true;
+            }
+            if (s == "warning" || s == "warn" || s == "yellow") {
+                out_col = ImVec4(0.95f, 0.75f, 0.10f, 1.0f);
+                return true;
+            }
+            if (s == "danger" || s == "error" || s == "critical" || s == "red") {
+                out_col = ImVec4(0.85f, 0.15f, 0.15f, 1.0f);
+                return true;
+            }
+            if (s == "info" || s == "blue") {
+                out_col = ImVec4(0.20f, 0.55f, 0.90f, 1.0f);
+                return true;
+            }
+            ImU32 ucol = 0;
+            if (ParseColor(raw.c_str(), raw.size(), ucol)) {
+                out_col = ImGui::ColorConvertU32ToFloat4(ucol);
+                return true;
+            }
+            return false;
+        }
+
+        inline void ParseStyledCapsuleTag(const std::string& tagStr, StyledCapsuleSpec& out) {
+            out = StyledCapsuleSpec();
+            if (tagStr.empty()) return;
+
+            std::string work = tagStr;
+            size_t end_trim = work.find_last_not_of(" \t\r\n");
+            if (end_trim == std::string::npos) return;
+            work.erase(end_trim + 1);
+            if (!work.empty() && work.back() == '/') {
+                out.is_self_closing = true;
+                work.pop_back();
+                end_trim = work.find_last_not_of(" \t\r\n");
+                if (end_trim == std::string::npos) return;
+                work.erase(end_trim + 1);
+            }
+
+            // Skip tag name (up to whitespace or '=' shorthand like <key=white>)
+            size_t pos = work.find_first_of(" \t=");
+            if (pos == std::string::npos) return;
+
+            auto stripQuotes = [](std::string s) -> std::string {
+                if (s.size() >= 2 && ((s.front() == '"' && s.back() == '"') || (s.front() == '\'' && s.back() == '\''))) {
+                    return s.substr(1, s.size() - 2);
+                }
+                return s;
+            };
+
+            if (work[pos] == '=') {
+                ++pos; // Advance past shorthand '=' so first token becomes bg shorthand
+            }
+
+            bool bg_from_bare = false;
+            while (pos < work.size()) {
+                while (pos < work.size() && (work[pos] == ' ' || work[pos] == '\t' || work[pos] == ',' || work[pos] == ';')) ++pos;
+                if (pos >= work.size()) break;
+                size_t tok_end = pos;
+                char in_quote = 0;
+                while (tok_end < work.size()) {
+                    const char ch = work[tok_end];
+                    if (in_quote) {
+                        if (ch == in_quote) in_quote = 0;
+                        ++tok_end;
+                    } else {
+                        if (ch == '"' || ch == '\'') {
+                            in_quote = ch;
+                            ++tok_end;
+                        } else if (ch == ' ' || ch == '\t' || ch == ',' || ch == ';') {
+                            break;
+                        } else {
+                            ++tok_end;
+                        }
+                    }
+                }
+                std::string token = work.substr(pos, tok_end - pos);
+                pos = tok_end;
+                if (token.empty() || token == "/") continue;
+
+                std::string t = token;
+                for (char& c : t) c = (char)std::tolower(static_cast<unsigned char>(c));
+
+                if (t == "bolditalic" || t == "bi" || t == "bold-italic" || t == "style=bolditalic" || t == "font=bolditalic") {
+                    out.is_bold = true;
+                    out.is_italic = true;
+                } else if (t == "bold" || t == "b" || t == "font=bold" || t == "style=bold") {
+                    out.is_bold = true;
+                } else if (t == "italic" || t == "italics" || t == "i" || t == "font=italic" || t == "style=italic") {
+                    out.is_italic = true;
+                } else if (t == "mono" || t == "monospace" || t == "code" || t == "m" || t == "font=mono" || t == "style=mono") {
+                    out.is_mono = true;
+                } else if (t.rfind("icon=", 0) == 0) {
+                    out.icon_name = stripQuotes(token.substr(5));
+                } else if (t.rfind("img=", 0) == 0) {
+                    out.icon_name = stripQuotes(token.substr(4));
+                } else if (t.rfind("image=", 0) == 0) {
+                    out.icon_name = stripQuotes(token.substr(6));
+                } else if (t.rfind("fgcolor=", 0) == 0 || t.rfind("fgcol=", 0) == 0 || t.rfind("fg=", 0) == 0 ||
+                           t.rfind("textcolor=", 0) == 0 || t.rfind("textcol=", 0) == 0 || t.rfind("text=", 0) == 0) {
+                    size_t eq = token.find('=');
+                    std::string val = stripQuotes(token.substr(eq + 1));
+                    ImVec4 col;
+                    bool is_def = false;
+                    if (ParseStyledCapsuleColor(val, col, is_def) && !is_def) {
+                        out.fg_col = col;
+                        out.has_fg = true;
+                    }
+                } else if (t.rfind("background=", 0) == 0 || t.rfind("bgcolor=", 0) == 0 ||
+                           t.rfind("bgcol=", 0) == 0 || t.rfind("bg=", 0) == 0 || t.rfind("fill=", 0) == 0) {
+                    size_t eq = token.find('=');
+                    std::string val = stripQuotes(token.substr(eq + 1));
+                    ImVec4 col;
+                    bool is_def = false;
+                    if (ParseStyledCapsuleColor(val, col, is_def)) {
+                        if (bg_from_bare && out.has_bg && !out.bg_is_default && !out.has_fg) {
+                            out.fg_col = out.bg_col;
+                            out.has_fg = true;
+                        }
+                        out.bg_col = col;
+                        out.bg_is_default = is_def;
+                        out.has_bg = true;
+                        bg_from_bare = false;
+                    }
+                } else if (t.rfind("color=", 0) == 0 || t.rfind("col=", 0) == 0) {
+                    size_t eq = token.find('=');
+                    std::string val = stripQuotes(token.substr(eq + 1));
+                    ImVec4 col;
+                    bool is_def = false;
+                    if (ParseStyledCapsuleColor(val, col, is_def)) {
+                        if (!out.has_bg) {
+                            out.bg_col = col;
+                            out.bg_is_default = is_def;
+                            out.has_bg = true;
+                            bg_from_bare = false;
+                        } else if (!is_def) {
+                            out.fg_col = col;
+                            out.has_fg = true;
+                        }
+                    }
+                } else {
+                    std::string val = stripQuotes(token);
+                    ImVec4 col;
+                    bool is_def = false;
+                    if (ParseStyledCapsuleColor(val, col, is_def)) {
+                        if (!out.has_bg) {
+                            out.bg_col = col;
+                            out.bg_is_default = is_def;
+                            out.has_bg = true;
+                            bg_from_bare = true;
+                        } else if (!out.has_fg && !is_def) {
+                            out.fg_col = col;
+                            out.has_fg = true;
+                        }
+                    }
+                }
+            }
+        }
+
     } // namespace Detail
 
 #ifndef IMGEE_TEXT_SEARCH_HOOK_DEFINED
@@ -384,22 +573,12 @@ namespace ImGui {
 
             auto calcCapsuleWidth = [](const char* labelText, const std::string& iconNameStr, bool isPill) -> float {
 #if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
-                const float font_size = ImGui::GetFontSize();
-                const float inner_font_sz = font_size * 0.82f;
-                const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
-                ImFont* font = ImGui::GetFont();
-                const bool has_text = (labelText != nullptr && *labelText != '\0');
-                const bool has_icon = !iconNameStr.empty();
-                const float text_w = has_text
-                    ? (font ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, labelText).x : ImGui::CalcTextSize(labelText, nullptr, true).x)
-                    : 0.0f;
-                const float icon_w = has_icon ? (inner_font_sz * 0.92f) : 0.0f;
-                float pad_x = isPill ? (std::max)(6.0f * scale, 5.0f) : (std::max)(4.5f * scale, 3.5f);
-                if (has_icon && !has_text) {
-                    pad_x = isPill ? (std::max)(4.5f * scale, 3.5f) : (std::max)(3.5f * scale, 3.0f);
-                }
-                const float gap_x = (has_icon && has_text) ? (std::max)(3.5f * scale, 2.5f) : 0.0f;
-                return icon_w + gap_x + text_w + pad_x * 2.0f;
+                return ImGui::Detail::CalcCapsuleWidth(
+                    (labelText && *labelText) ? labelText : nullptr,
+                    isPill,
+                    (ImTextureID)0,
+                    ImVec2(0.0f, 0.0f),
+                    iconNameStr.empty() ? nullptr : iconNameStr.c_str());
 #else
                 (void)iconNameStr;
                 (void)isPill;
@@ -718,182 +897,94 @@ namespace ImGui {
                     continue;
                 }
 
-                // <pill color=#hex>text</pill> or <pill icon=name color=#hex />
-                if (tagName == "pill") {
-                    bool isSelfClosing = false;
-                    size_t slashPos = tagStr.find_last_not_of(" \t\r\n");
-                    if (slashPos != std::string::npos && tagStr[slashPos] == '/') {
-                        isSelfClosing = true;
-                    }
+                // Unified inline capsule tags: <badge>/<tag>, <pill>, <key>/<kbd>/<kdb>/<keycap>
+                // Supports identical attribute grammar, semantic colors, positional colors, inline icons,
+                // and self-closing forms as Markdown's unified capsule handler.
+                if (tagName == "badge" || tagName == "tag" || tagName == "pill" ||
+                    tagName == "key" || tagName == "kbd" || tagName == "kdb" || tagName == "keycap") {
+                    Detail::StyledCapsuleSpec spec;
+                    Detail::ParseStyledCapsuleTag(tagStr, spec);
 
-                    std::string iconName;
-                    if (!Detail::ExtractAttribute(tagStr, "icon", iconName)) {
-                        if (!Detail::ExtractAttribute(tagStr, "img", iconName)) {
-                            Detail::ExtractAttribute(tagStr, "image", iconName);
-                        }
-                    }
+                    const bool isKey  = (tagName == "key" || tagName == "kbd" || tagName == "kdb" || tagName == "keycap");
+                    const bool isPill = (tagName == "pill");
 
-                    std::string colVal;
-                    ImU32 bgCol = IM_COL32(52, 152, 219, 255); // default primary
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal) || Detail::ExtractAttribute(tagStr, "bg", colVal)) {
-                        Detail::ParseColor(colVal.c_str(), colVal.length(), bgCol);
+                    std::string innerText;
+                    const char* nextCur = nullptr;
+                    if (spec.is_self_closing) {
+                        nextCur = tag_end;
                     } else {
-                        std::istringstream iss(tagStr);
-                        std::string token;
-                        iss >> token; // skip "pill"
-                        while (iss >> token) {
-                            if (token == "/" || token == "mono" || token == "bold" || token == "italic") continue;
-                            if (token.rfind("icon=", 0) == 0 || token.rfind("img=", 0) == 0 || token.rfind("image=", 0) == 0) continue;
-                            ImU32 c = 0;
-                            if (Detail::ParseColor(token.c_str(), token.length(), c)) {
-                                bgCol = c;
-                                break;
-                            }
-                        }
-                    }
-
-                    bool isMono = (tagStr.find("mono") != std::string::npos);
-                    (void)isMono;
-
-                    if (isSelfClosing) {
-#if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
-                        if (isMono) ImGui::PushFontRole(ImFontRole::Monospace);
-                        placeInlineItem(calcCapsuleWidth("", iconName, true));
-                        if (!iconName.empty()) {
-                            ImGui::PillNamed(iconName.c_str(), bgCol);
-                        } else {
-                            ImGui::Pill("", bgCol);
-                        }
-                        if (isMono) ImGui::PopFontRole();
-#else
-                        placeInlineItem(calcCapsuleWidth("", iconName, true));
-#endif
-                        needSameLine = true;
-                        softWrapped  = false;
-                        cur = tag_end;
-                        continue;
-                    } else {
-                        std::string closeTag = "</pill>";
+                        std::string closeTag = "</" + tagName + ">";
                         const char* closePos = std::strstr(tag_end, closeTag.c_str());
                         if (closePos && closePos < text_end) {
-                            std::string innerText(tag_end, static_cast<size_t>(closePos - tag_end));
-#if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
-                            if (isMono) ImGui::PushFontRole(ImFontRole::Monospace);
-                            placeInlineItem(calcCapsuleWidth(innerText.c_str(), iconName, true));
-                            if (!iconName.empty()) {
-                                ImGui::PillNamed(iconName.c_str(), innerText.c_str(), bgCol);
+                            innerText.assign(tag_end, static_cast<size_t>(closePos - tag_end));
+                            nextCur = closePos + closeTag.length();
+                        }
+                    }
+
+                    if (nextCur) {
+                        bool pushedRole = false;
+                        if (spec.is_mono) {
+                            ImGui::PushFontRole(ImFontRole::Monospace);
+                            pushedRole = true;
+                        } else if (spec.is_bold && spec.is_italic) {
+                            ImGui::PushFontRole(ImFontRole::BoldItalic);
+                            pushedRole = true;
+                        } else if (spec.is_bold) {
+                            ImGui::PushFontRole(ImFontRole::Bold);
+                            pushedRole = true;
+                        } else if (spec.is_italic) {
+                            ImGui::PushFontRole(ImFontRole::Italic);
+                            pushedRole = true;
+                        }
+
+                        if (isKey) {
+                            std::string kbdArg;
+                            if (!spec.icon_name.empty() && !innerText.empty()) {
+                                kbdArg = "<icon " + spec.icon_name + " /> " + innerText;
+                            } else if (!innerText.empty()) {
+                                kbdArg = innerText;
                             } else {
-                                ImGui::Pill(innerText.c_str(), bgCol);
+                                kbdArg = spec.icon_name;
                             }
-                            if (isMono) ImGui::PopFontRole();
-#else
-                            placeInlineItem(calcCapsuleWidth(innerText.c_str(), iconName, true));
-                            ImGui::Text("[%s]", innerText.c_str());
-#endif
-                            needSameLine = true;
-                            softWrapped  = false;
-                            cur = closePos + closeTag.length();
-                            continue;
-                        }
-                    }
-                }
-
-                // <badge color=#hex>text</badge> or <badge icon=name />
-                if (tagName == "badge") {
-                    bool isSelfClosing = false;
-                    size_t slashPos = tagStr.find_last_not_of(" \t\r\n");
-                    if (slashPos != std::string::npos && tagStr[slashPos] == '/') {
-                        isSelfClosing = true;
-                    }
-
-                    std::string iconName;
-                    if (!Detail::ExtractAttribute(tagStr, "icon", iconName)) {
-                        if (!Detail::ExtractAttribute(tagStr, "img", iconName)) {
-                            Detail::ExtractAttribute(tagStr, "image", iconName);
-                        }
-                    }
-
-                    std::string colVal;
-                    ImU32 bgCol = IM_COL32(52, 73, 94, 255); // default neutral badge
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal) || Detail::ExtractAttribute(tagStr, "bg", colVal)) {
-                        Detail::ParseColor(colVal.c_str(), colVal.length(), bgCol);
-                    } else {
-                        std::istringstream iss(tagStr);
-                        std::string token;
-                        iss >> token; // skip "badge"
-                        while (iss >> token) {
-                            if (token == "/" || token == "mono" || token == "bold" || token == "italic") continue;
-                            if (token.rfind("icon=", 0) == 0 || token.rfind("img=", 0) == 0 || token.rfind("image=", 0) == 0) continue;
-                            ImU32 c = 0;
-                            if (Detail::ParseColor(token.c_str(), token.length(), c)) {
-                                bgCol = c;
-                                break;
-                            }
-                        }
-                    }
-
-                    bool isMono = (tagStr.find("mono") != std::string::npos);
-                    (void)isMono;
-
-                    if (isSelfClosing) {
+                            placeInlineItem(calcKbdWidth(kbdArg.c_str()));
 #if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
-                        if (isMono) ImGui::PushFontRole(ImFontRole::Monospace);
-                        placeInlineItem(calcCapsuleWidth("", iconName, false));
-                        if (!iconName.empty()) {
-                            ImGui::BadgeNamed(iconName.c_str(), bgCol);
+                            ImGui::Key(kbdArg.c_str(),
+                                       (spec.has_bg && !spec.bg_is_default) ? &spec.bg_col : nullptr,
+                                       spec.has_fg ? &spec.fg_col : nullptr);
+#else
+                            ImGui::Text("[%s]", kbdArg.c_str());
+#endif
                         } else {
-                            ImGui::Badge("", bgCol);
-                        }
-                        if (isMono) ImGui::PopFontRole();
-#else
-                        placeInlineItem(calcCapsuleWidth("", iconName, false));
-#endif
-                        needSameLine = true;
-                        softWrapped  = false;
-                        cur = tag_end;
-                        continue;
-                    } else {
-                        std::string closeTag = "</badge>";
-                        const char* closePos = std::strstr(tag_end, closeTag.c_str());
-                        if (closePos && closePos < text_end) {
-                            std::string innerText(tag_end, static_cast<size_t>(closePos - tag_end));
+                            placeInlineItem(calcCapsuleWidth(innerText.c_str(), spec.icon_name, isPill));
 #if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
-                            if (isMono) ImGui::PushFontRole(ImFontRole::Monospace);
-                            placeInlineItem(calcCapsuleWidth(innerText.c_str(), iconName, false));
-                            if (!iconName.empty()) {
-                                ImGui::BadgeNamed(iconName.c_str(), innerText.c_str(), bgCol);
+                            const ImVec4 defaultBg = isPill ? ImVec4(0.20f, 0.50f, 0.95f, 1.0f) : ImVec4(0.25f, 0.25f, 0.30f, 1.0f);
+                            const ImVec4 bgCol = (spec.has_bg && !spec.bg_is_default) ? spec.bg_col : defaultBg;
+                            const ImVec4* fgPtr = spec.has_fg ? &spec.fg_col : nullptr;
+                            const char* textPtr = innerText.empty() ? nullptr : innerText.c_str();
+                            if (isPill) {
+                                if (!spec.icon_name.empty()) {
+                                    ImGui::PillNamed(spec.icon_name.c_str(), textPtr, bgCol, fgPtr);
+                                } else {
+                                    ImGui::Pill(textPtr, bgCol, fgPtr);
+                                }
                             } else {
-                                ImGui::Badge(innerText.c_str(), bgCol);
+                                if (!spec.icon_name.empty()) {
+                                    ImGui::BadgeNamed(spec.icon_name.c_str(), textPtr, bgCol, fgPtr);
+                                } else {
+                                    ImGui::Badge(textPtr, bgCol, fgPtr);
+                                }
                             }
-                            if (isMono) ImGui::PopFontRole();
 #else
-                            placeInlineItem(calcCapsuleWidth(innerText.c_str(), iconName, false));
-                            ImGui::Text("[%s]", innerText.c_str());
+                            if (!innerText.empty()) {
+                                ImGui::Text(isPill ? "(%s)" : "[%s]", innerText.c_str());
+                            }
 #endif
-                            needSameLine = true;
-                            softWrapped  = false;
-                            cur = closePos + closeTag.length();
-                            continue;
                         }
-                    }
-                }
 
-                // <key>...</key> (aliases: <kbd>, <kdb>, <keycap>) -- matches Markdown's proportional font rendering
-                if (tagName == "key" || tagName == "kbd" || tagName == "kdb" || tagName == "keycap") {
-                    std::string closeTag = "</" + tagName + ">";
-                    const char* closePos = std::strstr(tag_end, closeTag.c_str());
-                    if (closePos && closePos < text_end) {
-                        std::string innerText(tag_end, static_cast<size_t>(closePos - tag_end));
-#if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
-                        placeInlineItem(calcKbdWidth(innerText.c_str()));
-                        ImGui::Key(innerText.c_str());
-#else
-                        placeInlineItem(calcKbdWidth(innerText.c_str()));
-                        ImGui::Text("[%s]", innerText.c_str());
-#endif
+                        if (pushedRole) ImGui::PopFontRole();
                         needSameLine = true;
                         softWrapped  = false;
-                        cur = closePos + closeTag.length();
+                        cur = nextCur;
                         continue;
                     }
                 }

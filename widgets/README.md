@@ -167,9 +167,9 @@ ImGui::RadioButtonLink("NAV 1", &s_NavSource, 1);
 
 Standalone immediate-mode status capsules, annunciators, and 3D keyboard shortcut chips -- usable directly in C++ panels with zero Markdown parsing overhead (and also backing Markdown's `<badge>`, `<pill>`, and `<key>` / `<kbd>` tags):
 
-* **Baseline-Centered Geometry:** Aligns capsule padding against TrueType `Ascent`/`Descent` so descenders (`p`, `g`, `y`) never clip or sag.
+* **Baseline-Centered Geometry & Mixed Inline Runs:** Aligns capsule padding against TrueType `Ascent`/`Descent` so descenders (`p`, `g`, `y`) never clip or sag, and tokenizes ordered text + inline procedural icons (`:arrow-up:`, `<icon plane />`, rescued UTF-8 arrows `↑`/`↓`/`←`/`→`) across `Badge`, `Pill`, and `Key` with tight optical advance when mixed and uniform width when icon-only.
 * **Automatic ITU-R BT.601 Contrast:** Picks crisp dark or white foreground text automatically from background luminance whenever foreground color is omitted.
-* **Tactile Keycaps (`ImGui::Key`, alias `ImGui::Kbd`):** Draws compact, line-contained rounded key borders with a subtle 3D bottom bevel shadow.
+* **Tactile Keycaps (`ImGui::Key`, alias `ImGui::Kbd` / `ImGui::KeyCap`):** Draws compact, line-contained rounded key borders with a subtle 3D bottom bevel shadow -- supporting default theme-adaptive styling as well as custom `ImVec4`/`ImU32` background/foreground overrides and `ImGuiBadgeVariant` semantic presets with automatic 3D bevel derivation.
 
 <br clear="all"/>
 
@@ -178,11 +178,15 @@ ImGui::Badge("ONLINE", ImGui::ImGuiBadgeVariant_Success);
 ImGui::SameLine();
 ImGui::Badge("FAULT",  ImGui::ImGuiBadgeVariant_Danger);
 ImGui::SameLine();
-ImGui::Pill("v1.1",    ImGui::ImGuiBadgeVariant_Primary);
+ImGui::Pill(":left-arrow: / :right-arrow:", ImGui::ImGuiBadgeVariant_Primary);
 
-ImGui::TextUnformatted("Toggle Autopilot:");
+ImGui::TextUnformatted("Shortcuts:");
 ImGui::SameLine();
-ImGui::Key("Ctrl+Shift+Z"); // (permanent alias: ImGui::Kbd)
+ImGui::Key("Shift+:up-arrow:");                        // mixed text + tight-advance vector icon
+ImGui::SameLine();
+ImGui::Key("Space", ImVec4(0.96f, 0.97f, 0.99f, 1.0f)); // custom light keycap with derived 3D bevel
+ImGui::SameLine();
+ImGui::Key("Abort", ImGui::ImGuiBadgeVariant_Danger);   // semantic variant keycap
 ```
 
 ---

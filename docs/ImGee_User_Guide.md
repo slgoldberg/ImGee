@@ -658,7 +658,7 @@ ImGui::SliderWithReset("Display Gamma", &s_Gamma, s_DefaultGamma, 1.0f, 3.0f, "%
 Dense dashboards, inspector panels, and status bars need clear, glanceable capsules for modes, warnings, and keyboard shortcuts without running a full Markdown parser:
 
 * **Auto-Contrasting Capsules (`Badge` / `Pill`):** Computes ITU-R BT.601 luminance of the background color and chooses crisp dark or white text automatically while centering glyphs on the TrueType baseline.
-* **Icon Capsules & Keycaps (`PillNamed` / `Key`):** Combines procedural vector icons (or named memory textures) with status capsules, alongside 3D beveled `<key>` shortcut chips (aliases: `ImGui::Kbd`, `<kbd>`, `<kdb>`, `<keycap>`).
+* **Unified Mixed Runs & Keycaps (`PillNamed` / `Key`):** All three capsule families (`Badge`/`Tag`, `Pill`, and `Key`/`Kbd`/`KeyCap`) share one ordered inline tokenizer supporting mixed text and procedural vector icons (`:arrow-up:`, `<icon plane />`, rescued UTF-8 arrows `↑`/`↓`/`←`/`→`) with tight optical advance when mixed and uniform width when icon-only, plus full custom color and semantic variant overloads on `ImGui::Key` / `ImGui::Kbd` with automatic 3D bevel derivation.
 
 <br clear="all"/>
 
@@ -667,8 +667,27 @@ ImGui::Pill("ONLINE", ImVec4(0.1f, 0.8f, 0.3f, 1.0f));
 ImGui::SameLine();
 ImGui::PillNamed("check", "SYNCED", ImVec4(0.2f, 0.6f, 1.0f, 1.0f));
 ImGui::SameLine();
-ImGui::Key("Ctrl+Z"); // (permanent alias: ImGui::Kbd)
+ImGui::Key("Shift+:up-arrow:"); // mixed text + tight-advance vector icon
+ImGui::SameLine();
+ImGui::Key("Space", ImVec4(0.96f, 0.97f, 0.99f, 1.0f)); // custom light keycap (auto dark ink + 3D bevel)
+ImGui::SameLine();
+ImGui::Key("Abort", ImGui::ImGuiBadgeVariant_Danger);   // semantic variant keycap
 ```
+
+#### Inline Capsule Syntax & Attribute Parity (Markdown & `StyledText`)
+
+`<badge>` / `<tag>`, `<pill>`, and `<key>` / `<kbd>` / `<kdb>` / `<keycap>` share one unified attribute grammar across both Markdown and `StyledText` (case-insensitive keys, quoted or unquoted values, any order):
+
+| Feature | Supported Forms | Example |
+| :--- | :--- | :--- |
+| **Background color** | `bg=`, `bgcol=`, `bgcolor=`, `background=`, `fill=`, `=<val>`, or 1st bare token | `<key bg=white>Space</key>`, `<key=white>Space</key>` |
+| **Foreground / text color** | `fg=`, `fgcol=`, `fgcolor=`, `text=`, `textcol=`, `textcolor=`, or 2nd bare token | `<key text=black bgcol=white>Esc</key>`, `<key white black>Esc</key>` |
+| **Foreground-only override** | Set `fg=`/`text=` without `bg=` to keep default theme-adaptive keycap/capsule body | `<key fg=gold>Enter</key>` |
+| **Shorthand color** | `color=`, `col=` (sets `bg` if unset, else `fg`) | `<badge color=info>ATIS B</badge>` |
+| **Semantic palette** | `primary`, `success`/`ok`, `warning`/`warn`, `danger`/`error`/`critical`, `info`, `default`/`neutral` | `<key=danger>Abort</key>`, `<pill=success>SYNCED</pill>` |
+| **Named & hex colors** | Named UI colors (`white`, `black`, `gold`, `cyan`, ...) and `#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA` | `<pill bg=#1e3a5f fg=gold>NAV</pill>` |
+| **Typography modifiers** | `bold`/`b`, `italic`/`i`, `bolditalic`/`bi`, `mono`/`code`/`m` (`font=`/`style=` forms) | `<badge=info bold>VNAV</badge>` |
+| **Inline & attribute icons** | Ordered `:shortcode:`, UTF-8 glyphs (`↑`, `↓`, `←`, `→`), `<icon name />`, or `icon=`/`img=`/`image=` (incl. self-closing `<key icon=arrow-up />`) | `<key>Shift+:up-arrow:</key>`, `<pill>:left-arrow: / :right-arrow:</pill>` |
 
 ---
 
