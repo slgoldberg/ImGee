@@ -2464,19 +2464,18 @@ namespace ImGui {
                     if (has_col) ImGui::PushStyleColor(ImGuiCol_Text, col);
                 }
 
-                ImVec2 text_size = ImGui::CalcTextSize(style.clean_text.c_str());
-                EnsureTagFitsOnLine(text_size.x);
-
-                bool no_wrap = (config && config->wrapWidth < 0.0f);
-                float avail_w = (config && config->wrapWidth > 0.0f) ? config->wrapWidth : ImGui::GetContentRegionAvail().x;
-                if (no_wrap || text_size.x <= avail_w) {
-                    RenderInlineTaggedText(style.clean_text, config);
-                } else {
-                    float wrap_pos = (config && config->wrapWidth > 0.0f) ? (ImGui::GetCursorPos().x + config->wrapWidth) : 0.0f;
-                    ImGui::PushTextWrapPos(wrap_pos);
-                    RenderInlineTaggedText(style.clean_text, config);
-                    ImGui::PopTextWrapPos();
+                // Only force a pre-wrap break for a single unbreakable token (no spaces / nested tags);
+                // multi-word or mixed inline-capsule runs wrap cleanly word-by-word inside RenderInlineTaggedText.
+                const bool is_unbreakable = (style.clean_text.find(' ') == std::string::npos &&
+                                             style.clean_text.find('\t') == std::string::npos &&
+                                             style.clean_text.find('<') == std::string::npos &&
+                                             style.clean_text.find('`') == std::string::npos);
+                if (is_unbreakable) {
+                    ImVec2 text_size = ImGui::CalcTextSize(style.clean_text.c_str());
+                    EnsureTagFitsOnLine(text_size.x);
                 }
+
+                RenderInlineTaggedText(style.clean_text, config);
 
                 DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), false);
 
@@ -2500,19 +2499,18 @@ namespace ImGui {
                     if (has_col) ImGui::PushStyleColor(ImGuiCol_Text, col);
                 }
 
-                ImVec2 text_size = ImGui::CalcTextSize(style.clean_text.c_str());
-                EnsureTagFitsOnLine(text_size.x);
-
-                bool no_wrap = (config && config->wrapWidth < 0.0f);
-                float avail_w = (config && config->wrapWidth > 0.0f) ? config->wrapWidth : ImGui::GetContentRegionAvail().x;
-                if (no_wrap || text_size.x <= avail_w) {
-                    RenderInlineTaggedText(style.clean_text, config);
-                } else {
-                    float wrap_pos = (config && config->wrapWidth > 0.0f) ? (ImGui::GetCursorPos().x + config->wrapWidth) : 0.0f;
-                    ImGui::PushTextWrapPos(wrap_pos);
-                    RenderInlineTaggedText(style.clean_text, config);
-                    ImGui::PopTextWrapPos();
+                // Only force a pre-wrap break for a single unbreakable token (no spaces / nested tags);
+                // multi-word or mixed inline-capsule runs wrap cleanly word-by-word inside RenderInlineTaggedText.
+                const bool is_unbreakable = (style.clean_text.find(' ') == std::string::npos &&
+                                             style.clean_text.find('\t') == std::string::npos &&
+                                             style.clean_text.find('<') == std::string::npos &&
+                                             style.clean_text.find('`') == std::string::npos);
+                if (is_unbreakable) {
+                    ImVec2 text_size = ImGui::CalcTextSize(style.clean_text.c_str());
+                    EnsureTagFitsOnLine(text_size.x);
                 }
+
+                RenderInlineTaggedText(style.clean_text, config);
 
                 DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), true);
 
@@ -2911,19 +2909,18 @@ namespace ImGui {
                     if (has_col) ImGui::PushStyleColor(ImGuiCol_Text, col);
                 }
 
-                ImVec2 text_size = ImGui::CalcTextSize(style.clean_text.c_str());
-                EnsureTagFitsOnLine(text_size.x);
-
-                bool no_wrap = (config && config->wrapWidth < 0.0f);
-                float avail_w = (config && config->wrapWidth > 0.0f) ? config->wrapWidth : ImGui::GetContentRegionAvail().x;
-                if (no_wrap || text_size.x <= avail_w) {
-                    RenderInlineTaggedText(style.clean_text, config);
-                } else {
-                    float wrap_pos = (config && config->wrapWidth > 0.0f) ? (ImGui::GetCursorPos().x + config->wrapWidth) : 0.0f;
-                    ImGui::PushTextWrapPos(wrap_pos);
-                    RenderInlineTaggedText(style.clean_text, config);
-                    ImGui::PopTextWrapPos();
+                // Only force a pre-wrap break for a single unbreakable token (no spaces / nested tags);
+                // multi-word or mixed inline-capsule runs wrap cleanly word-by-word inside RenderInlineTaggedText.
+                const bool is_unbreakable = (style.clean_text.find(' ') == std::string::npos &&
+                                             style.clean_text.find('\t') == std::string::npos &&
+                                             style.clean_text.find('<') == std::string::npos &&
+                                             style.clean_text.find('`') == std::string::npos);
+                if (is_unbreakable) {
+                    ImVec2 text_size = ImGui::CalcTextSize(style.clean_text.c_str());
+                    EnsureTagFitsOnLine(text_size.x);
                 }
+
+                RenderInlineTaggedText(style.clean_text, config);
 
                 if (style.is_strike) {
                     DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), true);
@@ -3119,7 +3116,10 @@ namespace ImGui {
 
     /** Recursively renders text containing embedded inline XML/HTML tags with full nested styling */
     inline void RenderInlineTaggedText(const std::string& input_text, const MarkdownConfig* config) {
-        (void)config;
+        const MarkdownConfig* eff_cfg = config ? config : (GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig());
+        const bool allow_wrap = !(eff_cfg && eff_cfg->wrapWidth < 0.0f);
+        const float cfg_wrap_w = eff_cfg ? eff_cfg->wrapWidth : 0.0f;
+
         std::string preprocessed_icons;
         const std::string& icon_ready = PreprocessMarkdownIconsAndShortcodes(input_text.c_str(), input_text.length(), preprocessed_icons)
                                             ? preprocessed_icons
@@ -3130,8 +3130,80 @@ namespace ImGui {
                            ? ExpandInlineMarkdownEmphasisToTags(icon_ready)
                            : icon_ready;
 
+        // Word-by-word inline plain text emitter: ensures plain text following inline capsules
+        // (<code>, <key>, <badge>, <pill>, etc.) breaks cleanly back to the paragraph's left margin
+        // instead of collapsing into a narrow vertical column at the post-SameLine() X position.
+        auto emitPlainSegment = [&](const std::string& seg, bool& first) {
+            if (seg.empty()) return;
+            if (!allow_wrap) {
+                if (!first) ImGui::SameLine(0.0f, 0.0f);
+                MarkdownDetail::RenderTextWithSearchHighlight(seg.c_str(), seg.c_str() + seg.size());
+                first = false;
+                return;
+            }
+
+            size_t i = 0;
+            const size_t n = seg.size();
+            while (i < n) {
+                if (seg[i] == '\n') {
+                    ImGui::NewLine();
+                    MarkdownDetail::PrepareLineStartForFloats();
+                    first = true;
+                    ++i;
+                    continue;
+                }
+                if (seg[i] == '\r') {
+                    ++i;
+                    continue;
+                }
+
+                // Emit whitespace runs inline without ever forcing a blank wrapped line
+                if (seg[i] == ' ' || seg[i] == '\t') {
+                    size_t ws_start = i;
+                    while (i < n && (seg[i] == ' ' || seg[i] == '\t')) ++i;
+                    if (!first) {
+                        ImGui::SameLine(0.0f, 0.0f);
+                        float lineStartX = 0.0f, avail = 0.0f;
+                        MarkdownDetail::ResolveLineFloatGeometry(cfg_wrap_w, lineStartX, avail);
+                        const float ws_w = ImGui::CalcTextSize(seg.c_str() + ws_start, seg.c_str() + i).x;
+                        if ((ImGui::GetCursorScreenPos().x - lineStartX) > 1.0f && ws_w <= avail + 0.5f) {
+                            ImGui::PushTextWrapPos(-1.0f);
+                            MarkdownDetail::RenderTextWithSearchHighlight(seg.c_str() + ws_start, seg.c_str() + i);
+                            ImGui::PopTextWrapPos();
+                        }
+                    } else {
+                        ImGui::PushTextWrapPos(-1.0f);
+                        MarkdownDetail::RenderTextWithSearchHighlight(seg.c_str() + ws_start, seg.c_str() + i);
+                        ImGui::PopTextWrapPos();
+                        first = false;
+                    }
+                    continue;
+                }
+
+                // Emit non-whitespace word token, wrapping cleanly to paragraph left margin if it overflows
+                size_t w_start = i;
+                while (i < n && seg[i] != ' ' && seg[i] != '\t' && seg[i] != '\n' && seg[i] != '\r') ++i;
+                const float tok_w = ImGui::CalcTextSize(seg.c_str() + w_start, seg.c_str() + i).x;
+                if (!first) {
+                    ImGui::SameLine(0.0f, 0.0f);
+                }
+                float lineStartX = 0.0f, avail = 0.0f;
+                MarkdownDetail::ResolveLineFloatGeometry(cfg_wrap_w, lineStartX, avail);
+                const float cursorX = ImGui::GetCursorScreenPos().x;
+                if ((cursorX - lineStartX) > 2.0f && tok_w > avail + 0.5f) {
+                    ImGui::NewLine();
+                    MarkdownDetail::PrepareLineStartForFloats();
+                }
+                ImGui::PushTextWrapPos(-1.0f);
+                MarkdownDetail::RenderTextWithSearchHighlight(seg.c_str() + w_start, seg.c_str() + i);
+                ImGui::PopTextWrapPos();
+                first = false;
+            }
+        };
+
         if (text.find('<') == std::string::npos) {
-            MarkdownDetail::RenderTextWithSearchHighlight(text.c_str(), text.c_str() + text.size());
+            bool first = true;
+            emitPlainSegment(text, first);
             return;
         }
 
@@ -3144,27 +3216,19 @@ namespace ImGui {
             size_t open = text.find('<', pos);
             if (open == std::string::npos) {
                 std::string rem = text.substr(pos);
-                if (!rem.empty()) {
-                    if (!first) ImGui::SameLine(0.0f, 0.0f);
-                    MarkdownDetail::RenderTextWithSearchHighlight(rem.c_str(), rem.c_str() + rem.size());
-                }
+                emitPlainSegment(rem, first);
                 break;
             }
 
             if (open > pos) {
                 std::string pre = text.substr(pos, open - pos);
-                if (!pre.empty()) {
-                    if (!first) ImGui::SameLine(0.0f, 0.0f);
-                    MarkdownDetail::RenderTextWithSearchHighlight(pre.c_str(), pre.c_str() + pre.size());
-                    first = false;
-                }
+                emitPlainSegment(pre, first);
             }
 
             size_t close_header = text.find('>', open + 1);
             if (close_header == std::string::npos) {
                 std::string rem = text.substr(open);
-                if (!first) ImGui::SameLine(0.0f, 0.0f);
-                MarkdownDetail::RenderTextWithSearchHighlight(rem.c_str(), rem.c_str() + rem.size());
+                emitPlainSegment(rem, first);
                 break;
             }
 
@@ -3211,9 +3275,7 @@ namespace ImGui {
 
             if (close_pos == std::string::npos) {
                 std::string chunk = text.substr(open, close_header + 1 - open);
-                if (!first) ImGui::SameLine(0.0f, 0.0f);
-                MarkdownDetail::RenderTextWithSearchHighlight(chunk.c_str(), chunk.c_str() + chunk.size());
-                first = false;
+                emitPlainSegment(chunk, first);
                 pos = close_header + 1;
                 continue;
             }
@@ -3225,9 +3287,7 @@ namespace ImGui {
                 it->second(inner, tag_param);
                 first = false;
             } else {
-                if (!first) ImGui::SameLine(0.0f, 0.0f);
-                MarkdownDetail::RenderTextWithSearchHighlight(inner.c_str(), inner.c_str() + inner.size());
-                first = false;
+                emitPlainSegment(inner, first);
             }
             pos = close_pos + tag_name.length() + 3;
         }
@@ -4522,6 +4582,15 @@ namespace TimedTooltip {
             if (min_w > max_w) min_w = max_w;
 
             float target_w = (config->default_wrap_width > 0.0f) ? (config->default_wrap_width * scale) : (360.0f * scale);
+            // Give tooltips containing a GFM Markdown table comfortable horizontal breathing room
+            // so compact 2-column Gesture / Action tables avoid premature line wraps.
+            const bool has_md_table = (std::strstr(buffer, "\n|") != nullptr) &&
+                                      (std::strstr(buffer, "---") != nullptr ||
+                                       std::strstr(buffer, ":--") != nullptr ||
+                                       std::strstr(buffer, "--:") != nullptr);
+            if (has_md_table && target_w < 440.0f * scale) {
+                target_w = 440.0f * scale;
+            }
             wrap_limit = ImClamp(target_w, min_w, max_w);
             if (wrap_limit > max_screen_w) wrap_limit = max_screen_w;
         }

@@ -751,11 +751,11 @@ namespace ImGui {
                 ImVec2(center.x + s * 0.95f, center.y + s * 0.10f)
             };
             Detail::StrokeIconPolyline(draw_list, wing_pts, 3, col, Detail::IconMax(1.3f, size * 0.10f), 0);
-            // Tail stabilizer
+            // Tail stabilizer (swept aft/downward matching the main wings)
             const ImVec2 tail_pts[3] = {
-                ImVec2(center.x - s * 0.45f, center.y + s * 0.75f),
-                tail,
-                ImVec2(center.x + s * 0.45f, center.y + s * 0.75f)
+                ImVec2(center.x - s * 0.45f, center.y + s * 0.90f),
+                ImVec2(center.x, center.y + s * 0.68f),
+                ImVec2(center.x + s * 0.45f, center.y + s * 0.90f)
             };
             Detail::StrokeIconPolyline(draw_list, tail_pts, 3, col, Detail::IconMax(1.1f, size * 0.08f), 0);
             return true;

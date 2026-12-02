@@ -3321,6 +3321,234 @@ namespace ImGui
             return true;
         }
 
+        inline float CalcInlineSpanVisualWidth( const char* p, const char* end, bool is_header, const MarkdownConfig& mdConfig_, int depth = 0 )
+        {
+            if( !p || p >= end || depth > 4 ) return 0.0f;
+
+            const float scale = ImGui::GetVisualScale();
+            const float font_size = ImGui::GetFontSize();
+
+            auto measurePlain = [&]( const char* a, const char* b, ImFont* override_font ) -> float
+            {
+                if( !a || a >= b ) return 0.0f;
+                ImFont* f = override_font;
+                if( !f )
+                {
+                    if( is_header )
+                    {
+                        if( mdConfig_.boldFont ) f = mdConfig_.boldFont;
+                        else if( mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font )
+                            f = mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font;
+                    }
+                    else if( mdConfig_.regularFont )
+                    {
+                        f = mdConfig_.regularFont;
+                    }
+                }
+                if( f )
+                {
+                    MarkdownDetail::PushMarkdownFont( f );
+                    const float w = ImGui::CalcTextSize( a, b ).x;
+                    ImGui::PopFont();
+                    return w;
+                }
+                return ImGui::CalcTextSize( a, b ).x;
+            };
+
+            float total_w = 0.0f;
+            const char* run_start = p;
+            const char* cur = p;
+
+            auto flushRun = [&]( const char* upto )
+            {
+                if( upto > run_start )
+                {
+                    total_w += measurePlain( run_start, upto, nullptr );
+                }
+                run_start = upto;
+            };
+
+            while( cur < end )
+            {
+                // 1. HTML/XML-style inline tags: self-closing (<icon .../>) or paired (<key>...</key>, <pill>...</pill>, etc.)
+                if( *cur == '<' )
+                {
+                    const char* tag_close = (const char*)memchr( cur, '>', static_cast<size_t>( end - cur ) );
+                    if( tag_close && tag_close < end )
+                    {
+                        const char* tn_start = cur + 1;
+                        while( tn_start < tag_close && ( *tn_start == ' ' || *tn_start == '\t' ) ) ++tn_start;
+                        const bool is_closing = ( tn_start < tag_close && *tn_start == '/' );
+                        const char* before_gt = tag_close;
+                        while( before_gt > tn_start && ( before_gt[-1] == ' ' || before_gt[-1] == '\t' ) ) --before_gt;
+                        const bool is_self_closing = ( !is_closing && before_gt > tn_start && before_gt[-1] == '/' );
+
+                        const char* tn_end = tn_start;
+                        while( tn_end < before_gt && *tn_end != ' ' && *tn_end != '=' && *tn_end != '\t' && *tn_end != '/' ) ++tn_end;
+                        const size_t tn_len = (size_t)( tn_end - tn_start );
+                        if( !is_closing && tn_len > 0 )
+                        {
+                            std::string tag_name( tn_start, tn_len );
+                            for( size_t k = 0; k < tag_name.size(); ++k )
+                                tag_name[k] = (char)tolower( (unsigned char)tag_name[k] );
+
+                            if( is_self_closing )
+                            {
+                                flushRun( cur );
+                                if( tag_name == "icon" )
+                                {
+                                    total_w += font_size;
+                                }
+                                cur = tag_close + 1;
+                                run_start = cur;
+                                continue;
+                            }
+
+                            const std::string close_tag = "</" + tag_name + ">";
+                            const char* content_start = tag_close + 1;
+                            const char* found_close = nullptr;
+                            for( const char* s = content_start; s + close_tag.length() <= end; ++s )
+                            {
+                                if( StrCaseEqualN( s, close_tag.c_str(), close_tag.length() ) )
+                                {
+                                    found_close = s;
+                                    break;
+                                }
+                            }
+                            if( found_close )
+                            {
+                                flushRun( cur );
+                                float inner_w = 0.0f;
+                                if( ( tag_name == "mono" || tag_name == "code" ) && mdConfig_.monoFont )
+                                {
+                                    inner_w = measurePlain( content_start, found_close, mdConfig_.monoFont );
+                                }
+                                else if( ( tag_name == "b" || tag_name == "strong" ) && mdConfig_.boldFont )
+                                {
+                                    inner_w = measurePlain( content_start, found_close, mdConfig_.boldFont );
+                                }
+                                else
+                                {
+                                    inner_w = CalcInlineSpanVisualWidth( content_start, found_close, is_header, mdConfig_, depth + 1 );
+                                }
+
+                                if( tag_name == "pill" )
+                                {
+                                    total_w += inner_w + 12.0f * scale;
+                                }
+                                else if( tag_name == "badge" || tag_name == "tag" )
+                                {
+                                    total_w += inner_w + 9.0f * scale;
+                                }
+                                else if( tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap" )
+                                {
+                                    // Matches ImGui::Kbd (inner_font_sz = 0.84 * font_size, pad_x = max(4.5 * scale, 4.0))
+                                    const float pad_x = ImMax( 4.5f * scale, 4.0f );
+                                    total_w += inner_w * 0.84f + pad_x * 2.0f;
+                                }
+                                else if( tag_name == "btn" )
+                                {
+                                    total_w += inner_w + ImGui::GetStyle().FramePadding.x * 2.0f;
+                                }
+                                else if( tag_name == "mono" || tag_name == "code" || tag_name == "backdrop" || tag_name == "bg" || tag_name == "highlight" )
+                                {
+                                    total_w += inner_w + 5.0f * scale;
+                                }
+                                else if( tag_name == "small" || tag_name == "tiny" )
+                                {
+                                    total_w += inner_w * 0.85f;
+                                }
+                                else
+                                {
+                                    total_w += inner_w;
+                                }
+
+                                cur = found_close + close_tag.length();
+                                run_start = cur;
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                // 2. Inline code span (`...`)
+                if( *cur == '`' )
+                {
+                    const char* close_bt = (const char*)memchr( cur + 1, '`', static_cast<size_t>( end - ( cur + 1 ) ) );
+                    if( close_bt && close_bt > cur + 1 )
+                    {
+                        flushRun( cur );
+                        const size_t code_len = (size_t)( close_bt - ( cur + 1 ) );
+                        // Single 3-byte UTF-8 rescued glyph (e.g. ↺, ↑, ↓, ←, →) renders at icon width ~font_size
+                        if( code_len == 3 && ( (unsigned char)cur[1] >= 0xE0 ) )
+                        {
+                            total_w += font_size;
+                        }
+                        else
+                        {
+                            total_w += measurePlain( cur + 1, close_bt, mdConfig_.monoFont ) + 4.0f * scale;
+                        }
+                        cur = close_bt + 1;
+                        run_start = cur;
+                        continue;
+                    }
+                }
+
+                // 3. Markdown link [text](url) or {text}(url)
+                if( *cur == '[' || *cur == '{' )
+                {
+                    const char close_b = ( *cur == '[' ) ? ']' : '}';
+                    const char* b_close = (const char*)memchr( cur + 1, close_b, static_cast<size_t>( end - ( cur + 1 ) ) );
+                    if( b_close && b_close + 1 < end && b_close[1] == '(' )
+                    {
+                        const char* p_close = (const char*)memchr( b_close + 2, ')', static_cast<size_t>( end - ( b_close + 2 ) ) );
+                        if( p_close )
+                        {
+                            flushRun( cur );
+                            total_w += CalcInlineSpanVisualWidth( cur + 1, b_close, is_header, mdConfig_, depth + 1 );
+                            cur = p_close + 1;
+                            run_start = cur;
+                            continue;
+                        }
+                    }
+                }
+
+                // 4. Double emphasis delimiters (**bold**, __bold__, ~~strike~~, ++underline++)
+                if( cur + 1 < end && ( ( cur[0] == '*' && cur[1] == '*' ) ||
+                                       ( cur[0] == '_' && cur[1] == '_' ) ||
+                                       ( cur[0] == '~' && cur[1] == '~' ) ||
+                                       ( cur[0] == '+' && cur[1] == '+' ) ) )
+                {
+                    const char d = cur[0];
+                    const char* close_d = nullptr;
+                    for( const char* s = cur + 2; s + 1 < end; ++s )
+                    {
+                        if( s[0] == d && s[1] == d ) { close_d = s; break; }
+                    }
+                    if( close_d )
+                    {
+                        flushRun( cur );
+                        if( ( d == '*' || d == '_' ) && mdConfig_.boldFont )
+                        {
+                            total_w += measurePlain( cur + 2, close_d, mdConfig_.boldFont );
+                        }
+                        else
+                        {
+                            total_w += CalcInlineSpanVisualWidth( cur + 2, close_d, is_header, mdConfig_, depth + 1 );
+                        }
+                        cur = close_d + 2;
+                        run_start = cur;
+                        continue;
+                    }
+                }
+
+                ++cur;
+            }
+
+            flushRun( end );
+            return total_w;
+        }
+
         inline float CalcCellVisualWidth( const TableCell& cell, bool is_header, const MarkdownConfig& mdConfig_ )
         {
             if( cell.empty() ) return 0.0f;
@@ -3331,184 +3559,7 @@ namespace ImGui
             while( end > p && ( end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n' ) ) --end;
             if( p >= end ) return 0.0f;
 
-            float scale = ImGui::GetVisualScale();
-
-            // If cell begins with an HTML-style tag: <tag_name ...>inner_text</tag_name>
-            if( *p == '<' )
-            {
-                const char* tag_close = (const char*)memchr( p, '>', static_cast<size_t>( end - p ) );
-                if( tag_close && tag_close < end )
-                {
-                    // Find tag name
-                    const char* tn_start = p + 1;
-                    while( tn_start < tag_close && ( *tn_start == ' ' || *tn_start == '\t' ) ) ++tn_start;
-                    const char* tn_end = tn_start;
-                    while( tn_end < tag_close && *tn_end != ' ' && *tn_end != '=' && *tn_end != '\t' ) ++tn_end;
-
-                    size_t tn_len = (size_t)( tn_end - tn_start );
-                    std::string tag_name( tn_start, tn_len );
-                    for( size_t k = 0; k < tag_name.size(); ++k )
-                        tag_name[k] = (char)tolower( (unsigned char)tag_name[k] );
-
-                    // Look for closing tag </tag_name>
-                    std::string close_tag = "</" + tag_name + ">";
-                    const char* content_start = tag_close + 1;
-                    const char* content_end = nullptr;
-                    const char* found_close = nullptr;
-
-                    for( const char* s = content_start; s + close_tag.length() <= end; ++s )
-                    {
-                        if( StrCaseEqualN( s, close_tag.c_str(), close_tag.length() ) )
-                        {
-                            content_end = s;
-                            found_close = s;
-                            break;
-                        }
-                    }
-
-                    if( found_close )
-                    {
-                        // Check font for inner text
-                        ImFont* chosen_font = nullptr;
-                        if( is_header )
-                        {
-                            if( mdConfig_.boldFont ) chosen_font = mdConfig_.boldFont;
-                            else if( mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font )
-                                chosen_font = mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font;
-                        }
-                        else if( ( tag_name == "mono" || tag_name == "code" ) && mdConfig_.monoFont )
-                        {
-                            chosen_font = mdConfig_.monoFont;
-                        }
-                        else if( mdConfig_.regularFont )
-                        {
-                            chosen_font = mdConfig_.regularFont;
-                        }
-
-                        ImVec2 inner_sz;
-                        if( chosen_font )
-                        {
-                            ImGui::ImGeeCompat::PushFont( chosen_font );
-                            inner_sz = ImGui::CalcTextSize( content_start, content_end );
-                            ImGui::PopFont();
-                        }
-                        else
-                        {
-                            inner_sz = ImGui::CalcTextSize( content_start, content_end );
-                        }
-
-                        float visual_w = inner_sz.x;
-                        if( tag_name == "pill" )
-                        {
-                            float pad_x = 7.0f * scale;
-                            visual_w += pad_x * 2.0f;
-                        }
-                        else if( tag_name == "badge" || tag_name == "tag" )
-                        {
-                            float pad_x = 5.0f * scale;
-                            visual_w += pad_x * 2.0f;
-                        }
-                        else if( tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" )
-                        {
-                            float pad_x = 5.5f * scale;
-                            visual_w += pad_x * 2.0f;
-                        }
-                        else if( tag_name == "btn" )
-                        {
-                            visual_w += ImGui::GetStyle().FramePadding.x * 2.0f * scale;
-                        }
-                        else if( tag_name == "mono" || tag_name == "code" || tag_name == "backdrop" || tag_name == "bg" || tag_name == "highlight" )
-                        {
-                            float pad_x = 3.0f * scale;
-                            visual_w += pad_x * 2.0f;
-                        }
-
-                        // Any trailing content after closing tag? (e.g. "<pill>OK</pill> extra")
-                        const char* after = found_close + close_tag.length();
-                        while( after < end && ( *after == ' ' || *after == '\t' ) ) ++after;
-                        if( after < end )
-                        {
-                            visual_w += ImGui::GetStyle().ItemSpacing.x * scale + ImGui::CalcTextSize( after, end ).x;
-                        }
-
-                        return visual_w;
-                    }
-                }
-            }
-
-            // Check if markdown link [text](url) or {text}(url)
-            if( ( *p == '[' || *p == '{' ) )
-            {
-                char close_b = ( *p == '[' ) ? ']' : '}';
-                const char* b_close = (const char*)memchr( p, close_b, static_cast<size_t>( end - p ) );
-                if( b_close && b_close + 1 < end && *(b_close + 1) == '(' )
-                {
-                    const char* link_text_start = p + 1;
-                    const char* link_text_end = b_close;
-                    if( is_header && mdConfig_.boldFont )
-                    {
-                        ImGui::ImGeeCompat::PushFont( mdConfig_.boldFont );
-                        ImVec2 sz = ImGui::CalcTextSize( link_text_start, link_text_end );
-                        ImGui::PopFont();
-                        return sz.x;
-                    }
-                    return ImGui::CalcTextSize( link_text_start, link_text_end ).x;
-                }
-            }
-
-            // Markdown formatting symbols: strip leading/trailing **, *, __, _, ~~, ++
-            const char* s = p;
-            const char* e = end;
-            while( s < e && ( *s == ' ' || *s == '\t' ) ) ++s;
-            while( e > s && ( e[-1] == ' ' || e[-1] == '\t' ) ) --e;
-
-            bool is_bold = ( ( e - s >= 4 && s[0] == '*' && s[1] == '*' && e[-1] == '*' && e[-2] == '*' ) ||
-                             ( e - s >= 4 && s[0] == '_' && s[1] == '_' && e[-1] == '_' && e[-2] == '_' ) );
-            bool is_mono = ( e - s >= 2 && s[0] == '`' && e[-1] == '`' );
-
-            while( e > s && ( e[-1] == '*' || e[-1] == '_' || e[-1] == '~' || e[-1] == '+' || e[-1] == '`' ) ) --e;
-            while( s < e && ( *s == '*' || *s == '_' || *s == '~' || *s == '+' || *s == '`' ) ) ++s;
-            while( s < e && ( *s == ' ' || *s == '\t' ) ) ++s;
-            while( e > s && ( e[-1] == ' ' || e[-1] == '\t' ) ) --e;
-
-            ImFont* chosen_font = nullptr;
-            if( is_header )
-            {
-                if( mdConfig_.boldFont ) chosen_font = mdConfig_.boldFont;
-                else if( mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font )
-                    chosen_font = mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font;
-            }
-            else if( is_bold && mdConfig_.boldFont )
-            {
-                chosen_font = mdConfig_.boldFont;
-            }
-            else if( is_mono && mdConfig_.monoFont )
-            {
-                chosen_font = mdConfig_.monoFont;
-            }
-            else if( mdConfig_.regularFont )
-            {
-                chosen_font = mdConfig_.regularFont;
-            }
-
-            ImVec2 sz;
-            if( chosen_font )
-            {
-                MarkdownDetail::PushMarkdownFont( chosen_font );
-                sz = ImGui::CalcTextSize( s, e );
-                ImGui::PopFont();
-            }
-            else
-            {
-                sz = ImGui::CalcTextSize( s, e );
-            }
-
-            if( is_mono )
-            {
-                sz.x += 6.0f * scale; // monospace code padding
-            }
-
-            return sz.x;
+            return CalcInlineSpanVisualWidth( p, end, is_header, mdConfig_, 0 );
         }
 
         inline std::string GetCellPlainText( const TableCell& cell )
@@ -4460,12 +4511,17 @@ namespace ImGui
         float user_norm_w   = ImGui::GetStateStorage()->GetFloat( width_key, 0.0f );
         float preset_norm_w = ImGui::GetStateStorage()->GetFloat( preset_w_key, 0.0f );
 
+        ImGuiWindow* cur_tbl_win = ImGui::GetCurrentWindow();
+        const bool is_tooltip_table = ( cur_tbl_win &&
+                                        ( ( cur_tbl_win->Flags & ImGuiWindowFlags_Tooltip ) != 0 ||
+                                          ( cur_tbl_win->Flags & ImGuiWindowFlags_NoInputs ) != 0 ) );
+
         ImGuiTableFlags flags = mdConfig_.tableFlags;
         if( flags == 0 )
         {
-            flags = ImGuiTableFlags_Borders | 
-                    ImGuiTableFlags_RowBg | 
-                    ImGuiTableFlags_SizingStretchProp | 
+            flags = ImGuiTableFlags_Borders |
+                    ImGuiTableFlags_RowBg |
+                    ImGuiTableFlags_SizingStretchProp |
                     ImGuiTableFlags_Resizable |
                     ImGuiTableFlags_Sortable |
                     ImGuiTableFlags_SortTristate |
@@ -4474,6 +4530,11 @@ namespace ImGui
         else if( flags & ImGuiTableFlags_Sortable )
         {
             flags |= ImGuiTableFlags_SortTristate;
+        }
+        if( is_tooltip_table )
+        {
+            // Non-interactive tooltip tables do not need sortable/resizable header gutters
+            flags &= ~( ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate | ImGuiTableFlags_Resizable );
         }
 
         float scale = ImGui::GetVisualScale();
@@ -4506,8 +4567,9 @@ namespace ImGui
                         if( cw > max_w ) max_w = cw;
                     }
                 }
-                // Add padding: left + right cell padding + extra breathing room (scaled by zoom/font scale)
-                max_w += ( ImGui::GetStyle().CellPadding.x * 2.0f + 16.0f ) * scale;
+                // Add padding: left + right cell padding + breathing room (compact inside tooltips)
+                const float extra_pad = is_tooltip_table ? 6.0f : 16.0f;
+                max_w += ( ImGui::GetStyle().CellPadding.x * 2.0f + extra_pad ) * scale;
                 if( max_w < 30.0f * scale ) max_w = 30.0f * scale;
                 col_widths[col] = max_w;
                 total_content_w += max_w;
@@ -4576,17 +4638,33 @@ namespace ImGui
 
         if( ImGui::BeginTable( table_id, (int)num_cols, flags, ImVec2( table_w, 0.0f ) ) )
         {
-            // 1. Setup column headers with proportional stretch weights based on content
+            const bool compact_two_col_tooltip = ( is_tooltip_table && num_cols == 2 &&
+                                                   ImGui::GetStateStorage()->GetFloat( header_hash + 100, 0.0f ) <= 0.0f );
+            // 1. Setup column headers: compact 2-column tooltip tables size col 0 tightly to its measured
+            //    width and give col 1 (Action/Description) the remaining stretch width.
             for( size_t col = 0; col < num_cols; ++col )
             {
                 TableCell h_cell = ( col < headers.size() ) ? headers[col] : TableCell();
                 std::string col_name = TableDetail::GetCellPlainText( h_cell );
                 if( col_name.empty() ) col_name = "##col";
-                ImGui::TableSetupColumn( col_name.c_str(), ImGuiTableColumnFlags_WidthStretch, col_widths[col] );
+                if( compact_two_col_tooltip && col == 0 )
+                {
+                    const float max_col0 = ( table_w > 0.0f ) ? ( table_w * 0.48f ) : col_widths[0];
+                    const float col0_fixed = ImMin( col_widths[0], max_col0 );
+                    ImGui::TableSetupColumn( col_name.c_str(), ImGuiTableColumnFlags_WidthFixed, col0_fixed );
+                }
+                else if( compact_two_col_tooltip && col == 1 )
+                {
+                    ImGui::TableSetupColumn( col_name.c_str(), ImGuiTableColumnFlags_WidthStretch, 1.0f );
+                }
+                else
+                {
+                    ImGui::TableSetupColumn( col_name.c_str(), ImGuiTableColumnFlags_WidthStretch, col_widths[col] );
+                }
             }
 
             table = ImGui::GetCurrentTable();
-            if( need_init && table )
+            if( need_init && table && !compact_two_col_tooltip )
             {
                 for( size_t c = 0; c < num_cols; ++c )
                 {

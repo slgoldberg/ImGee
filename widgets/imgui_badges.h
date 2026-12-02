@@ -515,7 +515,7 @@ namespace ImGui {
         if (window->SkipItems) return;
 
         const float font_size = GetFontSize();
-        const float inner_font_sz = font_size * 0.84f;
+        const float inner_font_sz = ImMax(8.0f, std::round(font_size * 0.84f));
         const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
         ImFont* font = GetFont();
 
@@ -532,17 +532,20 @@ namespace ImGui {
 #endif
 
         const char* text_end = FindRenderedTextEnd(key_label);
+        const float icon_sz = std::round(inner_font_sz * 0.88f);
         const ImVec2 text_size = is_icon
-            ? ImVec2(inner_font_sz * 0.92f, inner_font_sz * 0.92f)
+            ? ImVec2(icon_sz, icon_sz)
             : (font ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, key_label, text_end) : CalcTextSize(key_label, text_end, true));
 
-        // Compact, line-contained keycap bounds fitting cleanly within font_size
+        // Compact, line-contained keycap bounds fitting cleanly within font_size.
+        // Use a uniform total_h derived from inner_font_sz for both text and icon keycaps
+        // so arrow keycaps ([↑]) align identically with neighboring text keycaps ([Alt]/[Esc]).
         const float pad_x = ImMax(4.5f * scale, 4.0f);
         const float pad_y = ImMax(1.0f * scale, 1.0f);
-        const float bevel = ImMax(1.0f * scale, 1.0f);
+        const float bevel = std::round(ImMax(1.0f * scale, 1.0f));
 
         const float total_w = std::round(text_size.x + pad_x * 2.0f);
-        const float total_h = ImMin(font_size, text_size.y + pad_y * 2.0f + bevel);
+        const float total_h = std::floor(ImMin(font_size, inner_font_sz + pad_y * 2.0f + bevel));
         const float face_h  = ImMax(1.0f, total_h - bevel);
         const float effective_line_h = ImMax(font_size, window->DC.CurrLineSize.y - window->DC.CurrLineTextBaseOffset * 2.0f);
 
@@ -555,9 +558,11 @@ namespace ImGui {
         const float max_y  = text_y + effective_line_h + bevel * 0.5f - total_h;
         if (box_y > max_y) box_y = max_y;
         if (box_y < text_y) box_y = text_y;
+        box_y = std::floor(box_y);
 
         const ImRect bb(ImVec2(bx, box_y), ImVec2(bx + total_w, box_y + total_h));
-        const ImVec2 text_pos(bx + (total_w - text_size.x) * 0.5f, bb.Min.y + (face_h - text_size.y) * 0.5f);
+        const ImVec2 text_pos(std::floor(bx + (total_w - text_size.x) * 0.5f),
+                              std::floor(bb.Min.y + (face_h - text_size.y) * 0.5f));
 
         ItemSize(ImVec2(total_w, font_size), 0.0f);
         const ImGuiID id = window->GetID(key_label);

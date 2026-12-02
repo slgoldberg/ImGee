@@ -1882,10 +1882,10 @@ int main(int argc, char** argv) {
         bool fdBars = true;
         ImVec2 targetHoverPos(0.0f, 0.0f);
         ImGui::TimedTooltip::TooltipConfig fastTip = ImGui::TimedTooltip::GetConfig();
-        fastTip.hover_delay_cycles = 3;
+        fastTip.hover_delay_cycles = 6;
         fastTip.default_wrap_width = 370.0f;
 
-        for (int f = 0; f < 8; ++f) {
+        for (int f = 0; f < 12; ++f) {
             if (f >= 1) {
                 SetSimMouse(io, targetHoverPos.x, targetHoverPos.y, false);
             }
@@ -1911,7 +1911,7 @@ int main(int argc, char** argv) {
 
             ImGui::Dummy(ImVec2(0.0f, 138.0f)); // Keep outer card nicely proportioned behind stationary tooltip
 
-            if (f == 7) {
+            if (f == 11) {
                 DrawShowcaseCursor(ImGui::GetForegroundDrawList(),
                                    ImVec2(targetHoverPos.x + 8.0f, targetHoverPos.y + 4.0f),
                                    ImGuiMouseCursor_Hand);
@@ -1995,12 +1995,12 @@ int main(int argc, char** argv) {
 
         ImGui::MarkdownConfig tblCfg = mdCfg;
         ImGui::TimedTooltip::TooltipConfig fastTtCfg;
-        fastTtCfg.hover_delay_cycles = 2;
+        fastTtCfg.hover_delay_cycles = 6;
         ImGui::TimedTooltip::SetDefaultTooltipConfig(&fastTtCfg);
         ImVec2 tableTopLeft(0.0f, 0.0f);
         ImVec2 sortHeaderPos(0.0f, 0.0f);
 
-        for (int f = 0; f < 7; ++f) {
+        for (int f = 0; f < 12; ++f) {
             if (f >= 1) {
                 SimMouseMove(io, sortHeaderPos.x, sortHeaderPos.y);
             }
@@ -2017,7 +2017,7 @@ int main(int argc, char** argv) {
             ImGui::MD::TextWrapped(kTableMd, &tblCfg);
             ImGui::Dummy(ImVec2(0.0f, 18.0f));
 
-            if (f == 6) {
+            if (f == 11) {
                 DrawShowcaseCursor(ImGui::GetForegroundDrawList(),
                                    ImVec2(sortHeaderPos.x + 12.0f, sortHeaderPos.y + 4.0f),
                                    ImGuiMouseCursor_Hand);

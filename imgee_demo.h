@@ -264,7 +264,7 @@ struct ImGeeDemoState {
     // Tab 5: Icons
     char   icon_filter[64]  = {};
     float  icon_size        = 18.0f;
-    ImVec4 icon_tint        = ImVec4(0.92f, 0.94f, 0.98f, 1.0f);
+    ImVec4 icon_tint        = ImVec4(0.945f, 0.792f, 0.020f, 1.0f); // Vivid aviation gold (#F1CA05FF)
     bool   icon_use_tint    = false;
     std::string last_icon_copied;
 
@@ -690,7 +690,7 @@ inline bool DemoPercentSlider(const char* label, float* v, float v_default, floa
 // ----------------------------------------------------------------------------
 
 inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
-    // 0. Crisp Hero Header + Float-Right Emblem Card + Quick Guide to Tabs 2-8
+    // 0. Crisp Hero Header + Interactive Float-Right Emblem Card + Structured Intro Copy
     {
         const ImGuiStyle& style = ImGui::GetStyle();
         const float avail_w = ImGui::GetContentRegionAvail().x;
@@ -703,46 +703,63 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + left_w);
 #if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
         ImGui::StyledText("<h1>ImGee v%s</h1>", IMGEE_VERSION);
+        ImGui::StyledTextWrappedUnformatted(
+            "This is a survey of some of the top features provided by <b>ImGee</b> -- a header-only toolkit of "
+            "ergonomic ImGui widgets and extensions. Each tab in this window demonstrates one or more key capabilities:");
+        ImGui::Spacing();
+        ImGui::StyledTextWrappedUnformatted(
+            "  <b>- Extensions:</b> Stationary <mono>TimedTooltips</mono>, <b>CommonMark</b> Markdown + sortable GFM tables, "
+            "pure-XML <mono>Typography</mono>, 28 procedural vector icons, 5 themes, and the turnkey <mono>DocumentViewer</mono> (Tabs 4-8).");
+        ImGui::StyledTextWrappedUnformatted(
+            "  <b>- Interactive Widgets:</b> Wheel sliders with 1-click undo reset, spring toggles, 270 deg knobs, "
+            "<mono>SelectPulldown</mono>, hover-latching Menu Strips, <mono>*Link</mono> controls, Copy buttons, and in-viewport file dialogs (Tabs 2-6).");
 #else
         ImGui::Text("ImGee v%s", IMGEE_VERSION);
-#endif
-        ImGui::TextDisabled("Header-only ergonomic widgets, stationary TimedTooltips, CommonMark + sortable GFM tables, vector icons, themes, and DocumentViewer (ImGui %s).", IMGUI_VERSION);
-        ImGui::Spacing();
-#if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
-        ImGui::StyledTextWrappedUnformatted(
-            "<b>Explore Tabs:</b> "
-            "<b>2</b> Sliders, toggles & 270 deg knobs  |  "
-            "<b>3</b> SelectPulldown, Menu Strip & Copy  |  "
-            "<b>4</b> TimedTooltips, badges & <key>Key</key>  |  "
-            "<b>5</b> 28 vector icons  |  "
-            "<b>6</b> File dialogs  |  "
-            "<b>7</b> DocumentViewer  |  "
-            "<b>8</b> Live Markdown & GFM tables.");
-#else
         ImGui::TextWrapped(
-            "Explore Tabs: 2 Sliders & Knobs | 3 Menus & Links | 4 Tooltips & Badges | "
-            "5 Icons | 6 Files & Diag | 7 DocViewer | 8 Markdown & GFM Tables.");
+            "This is a survey of some of the top features provided by ImGee -- a header-only toolkit of "
+            "ergonomic ImGui widgets and extensions. Each tab in this window demonstrates one or more key capabilities:");
+        ImGui::TextWrapped("  - Extensions: TimedTooltips, CommonMark + GFM tables, Typography, icons, themes, DocumentViewer (Tabs 4-8).");
+        ImGui::TextWrapped("  - Interactive Widgets: Wheel sliders, toggles, knobs, SelectPulldown, Menu Strip, Links, Copy, File dialogs (Tabs 2-6).");
 #endif
         ImGui::PopTextWrapPos();
         ImGui::EndGroup();
 
         const float left_h = ImGui::GetItemRectSize().y;
+        const ImVec2 after_left = ImGui::GetCursorScreenPos();
         if (show_card) {
             const float fs = ImGui::GetFontSize();
-            const float min_card_h = 26.0f + 10.0f + 8.0f + fs * 2.95f + 12.0f;
-            const float card_h = (std::max)(min_card_h, left_h);
+            const float min_card_h = 26.0f + 12.0f + 8.0f + fs * 2.95f + 14.0f;
+            const float card_h = (std::min)(left_h, (std::max)(min_card_h, 102.0f));
             const ImVec2 c_min(hero_start.x + left_w + 14.0f, hero_start.y);
             const ImVec2 c_max(c_min.x + card_w, c_min.y + card_h);
+
+            // Interactive hit-box so hovering the card shows Hand cursor & rich summary TimedTooltip
+            ImGui::SetCursorScreenPos(c_min);
+            ImGui::InvisibleButton("##imgee_hero_card", ImVec2(card_w, card_h));
+            const bool card_hov = ImGui::IsItemHovered();
+            if (card_hov) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+            }
+            DemoTooltip(st,
+                "**ImGee v%s -- C++ Header-Only Suite** <pill=primary>0 Deps</pill>\n\n"
+                "| Capability | Summary |\n"
+                "| :--- | :--- |\n"
+                "| **28 Vector Icons** | Crisp `ImDrawList` geometry -- zero icon fonts or textures |\n"
+                "| **5 Curated Themes** | `Charcoal`, `Rusty`, `Dark`, `Classic`, `Paper Light` + host snapshot |\n"
+                "| **0 External Deps** | Pure C++11 headers compatible with ImGui `v1.84` through `v1.93+` |\n"
+                "| **Tab Bar Wheel** | Hover any tab above and spin the wheel to switch tabs (`ResizeEW`) |",
+                IMGEE_VERSION);
+
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const ImVec4 win_bg = style.Colors[ImGuiCol_WindowBg];
             const bool is_light = (win_bg.x * 0.299f + win_bg.y * 0.587f + win_bg.z * 0.114f) > 0.55f;
             const ImU32 card_bg = is_light
-                ? IM_COL32(238, 243, 250, 220)
-                : IM_COL32(28, 31, 38, 210);
-            const ImU32 card_bdr = ImGui::GetColorU32(ImGuiCol_Border);
-            const ImU32 accent   = is_light
+                ? (card_hov ? IM_COL32(230, 238, 249, 235) : IM_COL32(238, 243, 250, 220))
+                : (card_hov ? IM_COL32(34, 38, 48, 225)    : IM_COL32(28, 31, 38, 210));
+            const ImU32 accent = is_light
                 ? IM_COL32(37, 99, 215, 255)
                 : IM_COL32(96, 165, 250, 255);
+            const ImU32 card_bdr = card_hov ? accent : ImGui::GetColorU32(ImGuiCol_Border);
             const ImU32 muted_col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
             const ImU32 txt_col   = ImGui::GetColorU32(ImGuiCol_Text);
             dl->AddRectFilled(c_min, c_max, card_bg, 6.0f);
@@ -752,15 +769,15 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
 #if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
             const float main_sz = 26.0f;
             const float side_sz = 16.0f;
-            const float icon_y  = c_min.y + 10.0f;
+            const float icon_y  = c_min.y + 12.0f;
             ImGui::DrawVectorIcon(dl, ImVec2(cx - main_sz * 0.5f, icon_y), main_sz, accent, "plane");
             ImGui::DrawVectorIcon(dl, ImVec2(cx - main_sz * 0.5f - side_sz - 12.0f, icon_y + 5.0f), side_sz, muted_col, "gear");
             ImGui::DrawVectorIcon(dl, ImVec2(cx + main_sz * 0.5f + 12.0f, icon_y + 5.0f), side_sz, muted_col, "search");
-            const float cap_y = icon_y + main_sz + 7.0f;
+            const float cap_y = icon_y + main_sz + 8.0f;
 #else
             const float cap_y = c_min.y + 16.0f;
 #endif
-            const char* line1 = "C++11 Header-Only";
+            const char* line1 = "C++ Header-Only";
             const char* line2 = "28 Icons  |  5 Themes  |  0 Deps";
             const char* line3 = "Wheel on tabs to switch";
             const ImVec2 s1 = ImGui::CalcTextSize(line1);
@@ -770,9 +787,10 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
             dl->AddText(ImGui::GetFont(), fs * 0.85f, ImVec2(std::floor(cx - s2.x * 0.425f), cap_y + fs + 2.0f), muted_col, line2);
             dl->AddText(ImGui::GetFont(), fs * 0.85f, ImVec2(std::floor(cx - s3.x * 0.425f), cap_y + fs * 1.95f + 3.0f), accent, line3);
 
-            if (card_h > left_h) {
-                ImGui::Dummy(ImVec2(0.0f, card_h - left_h));
-            }
+            // Restore cursor cleanly below the taller of left prose or emblem card
+            const float target_y = (std::max)(after_left.y, c_max.y + style.ItemSpacing.y);
+            ImGui::SetCursorScreenPos(ImVec2(hero_start.x, target_y));
+            ImGui::Dummy(ImVec2(0.0f, 0.0f));
         }
     }
     ImGui::Spacing();
@@ -1420,8 +1438,8 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 
     ImGui::TextUnformatted("Shortcuts:");
     ImGui::SameLine();
-    ImGui::Key("Ctrl+F");
-    DemoTooltip(st, "**Keycap (`ImGui::Key`)**\nStyled keyboard shortcut badge (`<key>`, alias `<kbd>`) -- opens live Find in `DocumentViewer`.");
+    ImGui::Key("Enter");
+    DemoTooltip(st, "**Keycap (`ImGui::Key`)**\nStyled keyboard shortcut badge (`<key>`, alias `<kbd>`) -- confirms selection or advances to the next search match.");
     ImGui::SameLine();
     ImGui::Key("Shift+Enter");
     DemoTooltip(st, "**Keycap (`ImGui::Key`)**\nSteps backward to the previous search match.");
@@ -1507,7 +1525,34 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
     ImGui::SetNextItemWidth(165.0f);
     ImGui::InputTextWithHint("##icon_filter", "Filter icons...", st.icon_filter, sizeof(st.icon_filter));
     DemoTooltip(st, "**Filter Vector Icons**\nType any substring (e.g. `arrow`, `caret`, `plane`, `ouro`) to filter all 28 procedural icons live.");
-    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::SameLine(0.0f, 2.0f);
+    {
+        const bool filter_empty = (st.icon_filter[0] == '\0');
+        if (filter_empty) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18500)
+            ImGui::BeginDisabled(true);
+#else
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.45f);
+#endif
+        }
+        if (ImGui::IconButton("##icon_filter_clear", "cross", ImVec2(0.0f, 0.0f),
+                              filter_empty
+                                  ? "**Clear Filter**\nFilter is currently empty."
+                                  : "**Clear Filter**\nResets the icon search filter to show all 28 procedural icons.")) {
+            if (!filter_empty) {
+                st.icon_filter[0] = '\0';
+                st.last_action_note = "Cleared icon filter.";
+            }
+        }
+        if (filter_empty) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18500)
+            ImGui::EndDisabled();
+#else
+            ImGui::PopStyleVar();
+#endif
+        }
+    }
+    ImGui::SameLine(0.0f, 18.0f);
     ImGui::SetNextItemWidth(135.0f);
     DemoSliderFloat("Size", &st.icon_size, 18.0f, 12.0f, 36.0f, "%.0f px", 1.0f);
     MaybeNotifyAutoDefeat(st);
@@ -2055,21 +2100,50 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
     if (ImGeeDemoDetail::BeginChildCompat("##imgee_demo_tabs_region", ImVec2(0.0f, tabs_h), false)) {
         const ImGuiTabBarFlags tabBarFlags =
             ImGuiTabBarFlags_TabListPopupButton | ImGuiTabBarFlags_FittingPolicyScroll;
+
+        // Keep hovered inactive tabs visually subordinate to the active/selected tab
+        // so wheel-switching across tabs always leaves the active tab unmistakable.
+        const ImGuiStyle& tabStyle = ImGui::GetStyle();
+        const ImVec4 tabBase = tabStyle.Colors[ImGuiCol_Tab];
+        const ImVec4 tabHov  = tabStyle.Colors[ImGuiCol_TabHovered];
+        const ImVec4 mutedTabHov(
+            tabBase.x + (tabHov.x - tabBase.x) * 0.55f,
+            tabBase.y + (tabHov.y - tabBase.y) * 0.55f,
+            tabBase.z + (tabHov.z - tabBase.z) * 0.55f,
+            tabBase.w + (tabHov.w - tabBase.w) * 0.55f);
+        ImGui::PushStyleColor(ImGuiCol_TabHovered, mutedTabHov);
+
         if (ImGui::BeginTabBar("##imgee_demo_tabbar", tabBarFlags)) {
             bool any_tab_hovered = false;
+            const ImVec4 tabWinBg = tabStyle.Colors[ImGuiCol_WindowBg];
+            const bool tabIsLight = (tabWinBg.x * 0.299f + tabWinBg.y * 0.587f + tabWinBg.z * 0.114f) > 0.55f;
+            const bool tabIsRusty = (!tabIsLight && st.theme_index == 1);
+            const ImU32 activeTabAccent = tabIsLight
+                ? IM_COL32(37, 99, 235, 255)
+                : (tabIsRusty ? IM_COL32(250, 184, 107, 255) : IM_COL32(96, 165, 250, 255));
+
             auto tabFlags = [&](int idx) -> ImGuiTabItemFlags {
                 return (select_tab == idx) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
             };
             auto beginDemoTab = [&](const char* label, int idx, const char* tooltip_md) -> bool {
                 const bool open = ImGui::BeginTabItem(label, nullptr, tabFlags(idx));
+                const ImVec2 t_min = ImGui::GetItemRectMin();
+                const ImVec2 t_max = ImGui::GetItemRectMax();
                 if (ImGui::IsItemHovered()) {
                     any_tab_hovered = true;
-                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeEW);
                     ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
                 }
                 ImGeeDemoDetail::DemoTooltip(st, "%s", tooltip_md);
                 if (open) {
                     st.active_tab = idx;
+                    if (t_max.x > t_min.x + 4.0f && t_max.y > t_min.y + 4.0f) {
+                        ImDrawList* tdl = ImGui::GetWindowDrawList();
+                        tdl->AddRectFilled(
+                            ImVec2(std::floor(t_min.x + 2.0f), std::floor(t_min.y)),
+                            ImVec2(std::floor(t_max.x - 2.0f), std::floor(t_min.y + 2.5f)),
+                            activeTabAccent, 1.0f);
+                    }
                 }
                 return open;
             };
@@ -2139,6 +2213,7 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
                 }
             }
         }
+        ImGui::PopStyleColor(); // ImGuiCol_TabHovered
     }
     ImGui::EndChild();
 

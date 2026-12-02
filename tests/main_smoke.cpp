@@ -5689,6 +5689,93 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(stripSt._wheel_nav_index == -1);
                     }
                 }
+
+                // 7za. v1.5.6 Round-2 Polish Regressions (<small>+code wrap, 2-col table cell width,
+                //      uniform text/icon keycap height, and Tab 1 non-scrolling fit at 900x660):
+                {
+                    // 1. <small> with inline code capsules wraps back to paragraph left margin (no narrow vertical sliver):
+                    {
+                        ImGui::SetFontRole(ImGui::ImFontRole::Regular, atlasFonts.regular16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Small, atlasFonts.compact12);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Monospace, atlasFonts.compact12);
+
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(420.0f, 360.0f), ImGuiCond_Always);
+                        ImGui::Begin("V156SmallWrapWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot swSnap = StackSnapshot::Capture();
+
+                        ImGui::MarkdownConfig mdCfg;
+                        mdCfg.wrapWidth = 340.0f;
+                        const float y0 = ImGui::GetCursorScreenPos().y;
+                        const char* reproSmall =
+                            "<small>In C++/Lua, passing `< 0` (e.g. `-1`) selects click-only mode; "
+                            "`0..5` defensively clamps to `6`.</small>";
+                        ImGui::MarkdownExt(reproSmall, std::strlen(reproSmall), &mdCfg, true);
+                        const float y1 = ImGui::GetCursorScreenPos().y;
+                        const float smallH = y1 - y0;
+                        // At 340px width and 12px font, this fits in 2-3 lines (~26..58px), NEVER a 100px+ narrow sliver!
+                        IMGEE_TEST_CHECK(smallH > 12.0f && smallH < 68.0f);
+
+                        // 2. CalcCellVisualWidth strips multi-tag <key>/<icon> markup accurately:
+                        const char* keyComboCell = "<key>Opt</key>+<key>Wheel</key>";
+                        ImGui::TableCell tc;
+                        tc.start = keyComboCell;
+                        tc.end   = keyComboCell + std::strlen(keyComboCell);
+                        const float measuredW = ImGui::TableDetail::CalcCellVisualWidth(tc, false, mdCfg);
+                        const float rawMarkupW = ImGui::CalcTextSize(keyComboCell).x;
+                        IMGEE_TEST_CHECK(measuredW > 20.0f && measuredW < rawMarkupW * 0.72f);
+
+                        // 3. Key("Alt") and Key("↑") share identical uniform height & integer-snapped origin:
+                        ImGui::Key("Alt");
+                        const ImVec2 altMin = ImGui::GetItemRectMin();
+                        const ImVec2 altMax = ImGui::GetItemRectMax();
+                        ImGui::SameLine();
+                        ImGui::Key("\xE2\x86\x91");
+                        const ImVec2 arrMin = ImGui::GetItemRectMin();
+                        const ImVec2 arrMax = ImGui::GetItemRectMax();
+                        const float altH = altMax.y - altMin.y;
+                        const float arrH = arrMax.y - arrMin.y;
+                        IMGEE_TEST_CHECK(std::fabs(altH - arrH) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(altMin.y - arrMin.y) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(arrMin.x - std::floor(arrMin.x)) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(arrMin.y - std::floor(arrMin.y)) < 0.001f);
+
+                        swSnap.VerifyBalanced("V156SmallWrapWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                        ImGui::ClearFontRoles();
+                    }
+
+                    // 4. Tab 1 Overview remains strictly non-scrolling at default 900x660 window size:
+                    {
+                        bool tab1Scrollable = true;
+                        for (int f = 0; f < 3; ++f) {
+                            ImGui::SetImGeeDemoTab(0);
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(900.0f, 660.0f), ImGuiCond_Always);
+                            ImGui::Begin("V156Tab1FitWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImGui::ShowImGeeDemoContent("##v156_tab1_fit");
+                            ImGui::End();
+                            ImGuiWindow* tabsChild = ImGui::FindWindowByName("V156Tab1FitWin/##imgee_demo_tabs_region_1111");
+                            (void)tabsChild;
+                            // Inspect child window scroll max across all windows containing ##imgee_demo_tabs_region
+                            ImGuiContext& g = *ImGui::GetCurrentContext();
+                            for (int wi = 0; wi < g.Windows.Size; ++wi) {
+                                if (g.Windows[wi] && std::strstr(g.Windows[wi]->Name, "imgee_demo_tabs_region") &&
+                                    std::strstr(g.Windows[wi]->Name, "V156Tab1FitWin")) {
+                                    tab1Scrollable = (g.Windows[wi]->ScrollMax.y > 0.5f);
+                                }
+                            }
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+                        IMGEE_TEST_CHECK(!tab1Scrollable);
+                    }
+                }
             }
         }
     }
