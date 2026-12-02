@@ -780,13 +780,13 @@ namespace ImGui {
         dl->AddRect(bb.Min, ImVec2(bb.Max.x, bb.Max.y - bevel), border_col, rounding, 0, 1.0f * scale);
 #endif
 
-        float cur_x = std::floor(bx + (total_w - content_w) * 0.5f);
+        float cur_x = bx + (total_w - content_w) * 0.5f;
         for (size_t i = 0; i < segments.size(); ++i) {
             const Detail::KbdSegment& seg = segments[i];
 #if defined(CONTRIB_BADGES_HAS_ICONS)
             if (seg.is_icon) {
-                const float icon_y = std::floor(bb.Min.y + (face_h - icon_sz) * 0.5f);
-                DrawVectorIcon(dl, ImVec2(std::floor(cur_x), icon_y), icon_sz, text_col_u32, seg.text.c_str());
+                const float icon_y = bb.Min.y + (face_h - icon_sz) * 0.5f;
+                DrawVectorIcon(dl, ImVec2(cur_x, icon_y), icon_sz, text_col_u32, seg.text.c_str());
                 cur_x += icon_sz;
                 continue;
             }

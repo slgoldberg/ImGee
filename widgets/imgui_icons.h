@@ -477,12 +477,17 @@ namespace ImGui {
             const float py =  dx;
 
             const float thickness = Detail::IconMax(1.3f, size * 0.105f);
-            const float half_len  = size * 0.34f;
+            const float half_ink  = size * 0.34f;
+            // Compensate the 90-degree chevron tip inward by its outward miter extension
+            // (thickness * 0.5 * sqrt(2)) so the actual inked bounds [tail .. outer_miter_tip]
+            // are mathematically symmetric around center in all 4 directions.
+            const float miter_ext = thickness * 0.5f * 1.41421356f;
+            const float tip_dist  = (half_ink > miter_ext) ? (half_ink - miter_ext) : (half_ink * 0.5f);
             const float wing      = size * 0.24f;
             const float tip_inset = thickness * 0.35f;
 
-            const ImVec2 tip(center.x + dx * half_len, center.y + dy * half_len);
-            const ImVec2 tail(center.x - dx * half_len, center.y - dy * half_len);
+            const ImVec2 tip(center.x + dx * tip_dist, center.y + dy * tip_dist);
+            const ImVec2 tail(center.x - dx * half_ink, center.y - dy * half_ink);
             const ImVec2 shaft_end(tip.x - dx * tip_inset, tip.y - dy * tip_inset);
             Detail::StrokeIconLine(draw_list, tail, shaft_end, col, thickness);
 
