@@ -45,7 +45,9 @@
     #include "imgui_internal.h"
 #endif
 #include <string>
+#include <vector>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #ifndef IMGEE_GET_ITEM_ID_COMPAT_DEFINED
@@ -507,35 +509,218 @@ namespace ImGui {
         PillNamed(imageName, nullptr, bg_col, 0, icon_size);
     }
 
+    namespace Detail {
+        struct KbdSegment {
+            bool        is_icon = false;
+            std::string text; // plain text when !is_icon, canonical vector icon name when is_icon
+        };
+
+        // Tokenize a keycap label (up to text_end) into an ordered sequence of plain-text
+        // runs and inline vector-icon runs. Preserves exact spaces and order, supporting:
+        //   1. <icon name /> or <icon name> tags (emitted by Markdown or written directly)
+        //   2. :shortcode: tokens on non-alphanumeric boundaries (e.g. :arrow-up:, :up-arrow:)
+        //   3. Raw multi-byte UTF-8 rescued glyphs (e.g. ↑, ↓, ←, →, ↺, ↻, ▲, ▼, ◀, ▶, ✓, ✗, ⚙, ℹ, ⚠, ★, ✈)
+        //   4. Whole-string bare icon name fallback (e.g. ImGui::Key("arrow-up") / ImGui::Key("up-arrow"))
+        inline void TokenizeKbdLabel(const char* key_label, const char* text_end, std::vector<KbdSegment>& out_segments) {
+            out_segments.clear();
+            if (!key_label || !text_end || key_label >= text_end) return;
+
+            auto appendText = [&](const char* start, const char* stop) {
+                if (!start || stop <= start) return;
+                if (!out_segments.empty() && !out_segments.back().is_icon) {
+                    out_segments.back().text.append(start, static_cast<size_t>(stop - start));
+                } else {
+                    KbdSegment seg;
+                    seg.is_icon = false;
+                    seg.text.assign(start, static_cast<size_t>(stop - start));
+                    out_segments.push_back(seg);
+                }
+            };
+
+#if defined(CONTRIB_BADGES_HAS_ICONS)
+            const size_t total_len = static_cast<size_t>(text_end - key_label);
+            const std::string full_str(key_label, total_len);
+            bool found_inline_icon = false;
+            bool prev_was_icon = false;
+            size_t i = 0;
+            size_t run_start = 0;
+
+            auto flushRun = [&](size_t end_idx) {
+                if (end_idx > run_start) {
+                    appendText(key_label + run_start, key_label + end_idx);
+                    prev_was_icon = false;
+                }
+            };
+
+            while (i < total_len) {
+                // 1. <icon name /> or <icon name>
+                if (key_label[i] == '<' && i + 6 < total_len &&
+                    (key_label[i + 1] == 'i' || key_label[i + 1] == 'I') &&
+                    (key_label[i + 2] == 'c' || key_label[i + 2] == 'C') &&
+                    (key_label[i + 3] == 'o' || key_label[i + 3] == 'O') &&
+                    (key_label[i + 4] == 'n' || key_label[i + 4] == 'N') &&
+                    (key_label[i + 5] == ' ' || key_label[i + 5] == '\t')) {
+                    size_t close_gt = full_str.find('>', i + 6);
+                    if (close_gt != std::string::npos) {
+                        std::string inside = full_str.substr(i + 6, close_gt - (i + 6));
+                        while (!inside.empty() && (inside.back() == '/' || inside.back() == ' ' || inside.back() == '\t')) inside.pop_back();
+                        while (!inside.empty() && (inside.front() == ' ' || inside.front() == '\t')) inside.erase(0, 1);
+                        size_t sp = inside.find_first_of(" \t");
+                        if (sp != std::string::npos) inside.erase(sp);
+                        if (!inside.empty()) {
+                            std::string norm = NormalizeIconName(inside.c_str());
+                            if (IsVectorIcon(norm.c_str())) {
+                                flushRun(i);
+                                KbdSegment seg;
+                                seg.is_icon = true;
+                                seg.text = norm;
+                                out_segments.push_back(seg);
+                                found_inline_icon = true;
+                                prev_was_icon = true;
+                                i = close_gt + 1;
+                                run_start = i;
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                // 2. :shortcode: tokens on non-alphanumeric boundaries
+                if (key_label[i] == ':') {
+                    const bool is_boundary = (i == 0 || prev_was_icon ||
+                        (!std::isalnum(static_cast<unsigned char>(key_label[i - 1])) &&
+                         key_label[i - 1] != ':' && key_label[i - 1] != '\\'));
+                    if (is_boundary) {
+                        size_t next_colon = std::string::npos;
+                        for (size_t k = i + 1; k < total_len && (k - i) < 32 &&
+                                               key_label[k] != '\n' && key_label[k] != '\r' &&
+                                               key_label[k] != ' ' && key_label[k] != '\t'; ++k) {
+                            if (key_label[k] == ':') { next_colon = k; break; }
+                        }
+                        if (next_colon != std::string::npos && next_colon > i + 1) {
+                            std::string candidate = full_str.substr(i + 1, next_colon - (i + 1));
+                            std::string norm = NormalizeIconName(candidate.c_str());
+                            if (IsVectorIcon(norm.c_str())) {
+                                flushRun(i);
+                                KbdSegment seg;
+                                seg.is_icon = true;
+                                seg.text = norm;
+                                out_segments.push_back(seg);
+                                found_inline_icon = true;
+                                prev_was_icon = true;
+                                i = next_colon + 1;
+                                run_start = i;
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                // 3. Raw multi-byte UTF-8 rescued glyphs (3-byte 0xE0..0xEF or 4-byte 0xF0..0xF7)
+                const unsigned char ch = static_cast<unsigned char>(key_label[i]);
+                if (ch >= 0xE0) {
+                    size_t utf8_len = 0;
+                    if ((ch & 0xF0) == 0xE0 && i + 3 <= total_len) utf8_len = 3;
+                    else if ((ch & 0xF8) == 0xF0 && i + 4 <= total_len) utf8_len = 4;
+                    if (utf8_len > 0) {
+                        std::string glyph = full_str.substr(i, utf8_len);
+                        std::string norm = NormalizeIconName(glyph.c_str());
+                        if (IsVectorIcon(norm.c_str())) {
+                            flushRun(i);
+                            KbdSegment seg;
+                            seg.is_icon = true;
+                            seg.text = norm;
+                            out_segments.push_back(seg);
+                            found_inline_icon = true;
+                            prev_was_icon = true;
+                            i += utf8_len;
+                            run_start = i;
+                            continue;
+                        }
+                    }
+                }
+
+                prev_was_icon = false;
+                ++i;
+            }
+            flushRun(total_len);
+
+            // 4. Whole-string bare icon name fallback (preserves ImGui::Key("arrow-up"),
+            //    ImGui::Key("up-arrow"), ImGui::Key("undo"), etc.)
+            if (!found_inline_icon) {
+                std::string norm = NormalizeIconName(full_str.c_str());
+                if (IsVectorIcon(norm.c_str())) {
+                    out_segments.clear();
+                    KbdSegment seg;
+                    seg.is_icon = true;
+                    seg.text = norm;
+                    out_segments.push_back(seg);
+                }
+            }
+#else
+            appendText(key_label, text_end);
+#endif
+        }
+
+        // Shared keycap metrics & width calculation (used by Kbd, Markdown, and StyledText
+        // so line-wrapping matches ImGui::Kbd rendered width 1:1).
+        inline float CalcKbdContentWidth(const std::vector<KbdSegment>& segments, ImFont* font, float inner_font_sz, float icon_sz) {
+            float content_w = 0.0f;
+            for (size_t i = 0; i < segments.size(); ++i) {
+                const KbdSegment& seg = segments[i];
+                if (seg.is_icon) {
+                    content_w += icon_sz;
+                } else if (!seg.text.empty()) {
+                    const char* s_beg = seg.text.c_str();
+                    const char* s_end = s_beg + seg.text.size();
+                    content_w += font
+                        ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, s_beg, s_end).x
+                        : CalcTextSize(s_beg, s_end, false).x;
+                }
+            }
+            return content_w;
+        }
+
+        inline float CalcKbdWidth(const char* key_label) {
+            if (!key_label || !*key_label) return 0.0f;
+            const char* text_end = FindRenderedTextEnd(key_label);
+            if (text_end <= key_label) return 0.0f;
+
+            const float font_size = GetFontSize();
+            const float inner_font_sz = ImMax(8.0f, std::round(font_size * 0.84f));
+            const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
+            const float icon_sz = std::round(inner_font_sz * 0.92f);
+            const float pad_x = ImMax(4.5f * scale, 4.0f);
+
+            std::vector<KbdSegment> segments;
+            TokenizeKbdLabel(key_label, text_end, segments);
+            const float content_w = CalcKbdContentWidth(segments, GetFont(), inner_font_sz, icon_sz);
+            return std::round(content_w + pad_x * 2.0f);
+        }
+    } // namespace Detail
+
     // Keyboard Key Cap widget: <kbd> or Kbd("Ctrl+C")
+    // Supports plain text, icon-only labels, and mixed text + inline vector icons
+    // (e.g. "Shift+↑", "Shift+:arrow-up:", "Hello <icon arrow-up />").
     inline IMGUI_API void Kbd(const char* key_label) {
         if (!key_label || !*key_label) return;
 
         ImGuiWindow* window = GetCurrentWindow();
         if (window->SkipItems) return;
 
+        const char* text_end = FindRenderedTextEnd(key_label);
+        if (text_end <= key_label) return;
+
         const float font_size = GetFontSize();
         const float inner_font_sz = ImMax(8.0f, std::round(font_size * 0.84f));
         const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
         ImFont* font = GetFont();
 
-        bool is_icon = false;
-        std::string icon_name;
-#if defined(CONTRIB_BADGES_HAS_ICONS)
-        if (key_label && *key_label) {
-            std::string norm = NormalizeIconName(key_label);
-            if (IsVectorIcon(norm.c_str())) {
-                is_icon = true;
-                icon_name = norm;
-            }
-        }
-#endif
+        std::vector<Detail::KbdSegment> segments;
+        Detail::TokenizeKbdLabel(key_label, text_end, segments);
 
-        const char* text_end = FindRenderedTextEnd(key_label);
-        const float icon_sz = std::round(inner_font_sz * 0.88f);
-        const ImVec2 text_size = is_icon
-            ? ImVec2(icon_sz, icon_sz)
-            : (font ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, key_label, text_end) : CalcTextSize(key_label, text_end, true));
+        const float icon_sz = std::round(inner_font_sz * 0.92f);
+        const float content_w = Detail::CalcKbdContentWidth(segments, font, inner_font_sz, icon_sz);
 
         // Compact, line-contained keycap bounds fitting cleanly within font_size.
         // Use a uniform total_h derived from inner_font_sz for both text and icon keycaps
@@ -544,7 +729,7 @@ namespace ImGui {
         const float pad_y = ImMax(1.0f * scale, 1.0f);
         const float bevel = std::round(ImMax(1.0f * scale, 1.0f));
 
-        const float total_w = std::round(text_size.x + pad_x * 2.0f);
+        const float total_w = std::round(content_w + pad_x * 2.0f);
         const float total_h = std::floor(ImMin(font_size, inner_font_sz + pad_y * 2.0f + bevel));
         const float face_h  = ImMax(1.0f, total_h - bevel);
         const float effective_line_h = ImMax(font_size, window->DC.CurrLineSize.y - window->DC.CurrLineTextBaseOffset * 2.0f);
@@ -561,8 +746,6 @@ namespace ImGui {
         box_y = std::floor(box_y);
 
         const ImRect bb(ImVec2(bx, box_y), ImVec2(bx + total_w, box_y + total_h));
-        const ImVec2 text_pos(std::floor(bx + (total_w - text_size.x) * 0.5f),
-                              std::floor(bb.Min.y + (face_h - text_size.y) * 0.5f));
 
         ItemSize(ImVec2(total_w, font_size), 0.0f);
         const ImGuiID id = window->GetID(key_label);
@@ -597,13 +780,27 @@ namespace ImGui {
         dl->AddRect(bb.Min, ImVec2(bb.Max.x, bb.Max.y - bevel), border_col, rounding, 0, 1.0f * scale);
 #endif
 
+        float cur_x = std::floor(bx + (total_w - content_w) * 0.5f);
+        for (size_t i = 0; i < segments.size(); ++i) {
+            const Detail::KbdSegment& seg = segments[i];
 #if defined(CONTRIB_BADGES_HAS_ICONS)
-        if (is_icon) {
-            DrawVectorIcon(dl, text_pos, text_size.x, text_col_u32, icon_name.c_str());
-        } else
+            if (seg.is_icon) {
+                const float icon_y = std::floor(bb.Min.y + (face_h - icon_sz) * 0.5f);
+                DrawVectorIcon(dl, ImVec2(std::floor(cur_x), icon_y), icon_sz, text_col_u32, seg.text.c_str());
+                cur_x += icon_sz;
+                continue;
+            }
 #endif
-        {
-            dl->AddText(font, inner_font_sz, text_pos, text_col_u32, key_label, text_end);
+            if (!seg.text.empty()) {
+                const char* s_beg = seg.text.c_str();
+                const char* s_end = s_beg + seg.text.size();
+                const ImVec2 seg_sz = font
+                    ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, s_beg, s_end)
+                    : CalcTextSize(s_beg, s_end, false);
+                const float seg_y = std::floor(bb.Min.y + (face_h - seg_sz.y) * 0.5f);
+                dl->AddText(font, inner_font_sz, ImVec2(std::floor(cur_x), seg_y), text_col_u32, s_beg, s_end);
+                cur_x += seg_sz.x;
+            }
         }
     }
 

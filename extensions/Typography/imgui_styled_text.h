@@ -411,20 +411,7 @@ namespace ImGui {
 
             auto calcKbdWidth = [](const char* keyLabel) -> float {
 #if defined(IMGUI_STYLED_TEXT_HAS_BADGES)
-                if (!keyLabel || !*keyLabel) return 0.0f;
-                const float font_size = ImGui::GetFontSize();
-                const float inner_font_sz = font_size * 0.84f;
-                const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
-                ImFont* font = ImGui::GetFont();
-                float text_w = font ? font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, keyLabel).x : ImGui::CalcTextSize(keyLabel, nullptr, true).x;
-#if defined(IMGUI_STYLED_TEXT_HAS_ICONS)
-                std::string norm = NormalizeIconName(keyLabel);
-                if (IsVectorIcon(norm.c_str())) {
-                    text_w = inner_font_sz * 0.92f;
-                }
-#endif
-                const float pad_x = (std::max)(4.5f * scale, 4.0f);
-                return std::round(text_w + pad_x * 2.0f);
+                return ImGui::Detail::CalcKbdWidth(keyLabel);
 #else
                 if (!keyLabel || !*keyLabel) return 0.0f;
                 std::string fallback = std::string("[") + keyLabel + "]";

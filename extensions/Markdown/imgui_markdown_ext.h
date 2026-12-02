@@ -2286,31 +2286,36 @@ namespace ImGui {
             };
 
             // Built-in Tag 3c: <kbd>, <key>
-            // Delegates directly to ImGui::Kbd standalone C++ widget
+            // Delegates directly to ImGui::Kbd standalone C++ widget, preserving inline <icon ... />
+            // tokens in-order so mixed text + icon keycaps (e.g. <key>Shift+:arrow-up:</key>) work.
             auto kbdHandler = [](const std::string& inner_text, const std::string& param) {
-                auto style = ParseMarkdownTagStyle(inner_text, param, true);
+                auto style = ParseMarkdownTagStyle(inner_text, param, false);
                 const MarkdownConfig* config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
                 PushMarkdownTagFont(config, style);
 
-                const std::string& kbd_arg = (!style.clean_text.empty()) ? style.clean_text : style.icon_name;
-                const bool kbd_is_icon_only = style.clean_text.empty() && !style.icon_name.empty();
-                float font_size = ImGui::GetFontSize();
-                float inner_font_sz = font_size * 0.84f;
-                ImFont* cur_font = ImGui::GetFont();
-                float rendered_w = kbd_is_icon_only
-                    ? (inner_font_sz * 0.92f)
-                    : (cur_font
-                        ? cur_font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size()).x
-                        : ImGui::CalcTextSize(kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size(), false).x);
-                ImVec2 text_size(rendered_w, font_size);
-                float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
-                float pad_x = ImMax(4.5f * scale, 4.0f);
-                float required_w = std::round(text_size.x + pad_x * 2.0f);
-                EnsureTagFitsOnLine(required_w);
+                std::string kbd_arg;
+                if (!style.icon_name.empty() && !style.clean_text.empty()) {
+                    kbd_arg = "<icon " + style.icon_name + " /> " + style.clean_text;
+                } else if (!style.clean_text.empty()) {
+                    kbd_arg = style.clean_text;
+                } else {
+                    kbd_arg = style.icon_name;
+                }
 
 #if defined(CONTRIB_HAS_BADGES)
+                const float required_w = ImGui::Detail::CalcKbdWidth(kbd_arg.c_str());
+                EnsureTagFitsOnLine(required_w);
                 ImGui::Key(kbd_arg.c_str());
 #else
+                float font_size = ImGui::GetFontSize();
+                float inner_font_sz = ImMax(8.0f, std::round(font_size * 0.84f));
+                ImFont* cur_font = ImGui::GetFont();
+                float rendered_w = cur_font
+                    ? cur_font->CalcTextSizeA(inner_font_sz, FLT_MAX, 0.0f, kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size()).x
+                    : ImGui::CalcTextSize(kbd_arg.c_str(), kbd_arg.c_str() + kbd_arg.size(), false).x;
+                float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
+                float pad_x = ImMax(4.5f * scale, 4.0f);
+                EnsureTagFitsOnLine(std::round(rendered_w + pad_x * 2.0f));
                 ImGui::Text("[%s]", kbd_arg.c_str());
 #endif
                 if (!kbd_arg.empty()) {

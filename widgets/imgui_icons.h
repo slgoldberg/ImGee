@@ -371,10 +371,10 @@ namespace ImGui {
         if (s == "external" || s == "open-in-new" || s == "link-external" || s == "external-link-alt" || s == "arrow-up-right") return "external-link";
         if (s == "folder-open" || s == "directory") return "folder";
         if (s == "lock-open" || s == "unlocked") return "unlock";
-        if (s == "chevron-up" || s == "triangle-up" || s == "^") return "caret-up";
-        if (s == "chevron-down" || s == "triangle-down" || s == "v") return "caret-down";
-        if (s == "chevron-left" || s == "triangle-left" || s == "<") return "caret-left";
-        if (s == "chevron-right" || s == "triangle-right" || s == ">") return "caret-right";
+        if (s == "chevron-up" || s == "triangle-up" || s == "up-caret" || s == "^") return "caret-up";
+        if (s == "chevron-down" || s == "triangle-down" || s == "down-caret" || s == "v") return "caret-down";
+        if (s == "chevron-left" || s == "triangle-left" || s == "left-caret" || s == "<") return "caret-left";
+        if (s == "chevron-right" || s == "triangle-right" || s == "right-caret" || s == ">") return "caret-right";
         if (s == "up-arrow") return "arrow-up";
         if (s == "down-arrow") return "arrow-down";
         if (s == "left-arrow") return "arrow-left";

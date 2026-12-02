@@ -5774,6 +5774,127 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(!tab1Scrollable);
                     }
                 }
+
+                // 7zb. Mixed Text + Inline Vector Icons inside <key>/<kbd> and ImGui::Key/Kbd:
+                {
+                    // Verify symmetric *-caret aliases alongside *-arrow aliases
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("up-arrow") == "arrow-up");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("down-arrow") == "arrow-down");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("left-arrow") == "arrow-left");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("right-arrow") == "arrow-right");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("up-caret") == "caret-up");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("down-caret") == "caret-down");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("left-caret") == "caret-left");
+                    IMGEE_TEST_CHECK(ImGui::NormalizeIconName("right-caret") == "caret-right");
+
+                    // Tokenization ordering & segment preservation
+                    std::vector<ImGui::Detail::KbdSegment> kbdSegs;
+                    auto tokenizeLabel = [&](const char* lbl) {
+                        ImGui::Detail::TokenizeKbdLabel(lbl, ImGui::FindRenderedTextEnd(lbl), kbdSegs);
+                    };
+
+                    tokenizeLabel("Hello <icon arrow-up />");
+                    IMGEE_TEST_CHECK(kbdSegs.size() == 2);
+                    IMGEE_TEST_CHECK(!kbdSegs[0].is_icon && kbdSegs[0].text == "Hello ");
+                    IMGEE_TEST_CHECK(kbdSegs[1].is_icon && kbdSegs[1].text == "arrow-up");
+
+                    tokenizeLabel("Shift+:up-arrow:");
+                    IMGEE_TEST_CHECK(kbdSegs.size() == 2);
+                    IMGEE_TEST_CHECK(!kbdSegs[0].is_icon && kbdSegs[0].text == "Shift+");
+                    IMGEE_TEST_CHECK(kbdSegs[1].is_icon && kbdSegs[1].text == "arrow-up");
+
+                    tokenizeLabel(":arrow-up: Up");
+                    IMGEE_TEST_CHECK(kbdSegs.size() == 2);
+                    IMGEE_TEST_CHECK(kbdSegs[0].is_icon && kbdSegs[0].text == "arrow-up");
+                    IMGEE_TEST_CHECK(!kbdSegs[1].is_icon && kbdSegs[1].text == " Up");
+
+                    tokenizeLabel(":left-arrow: / :right-arrow:");
+                    IMGEE_TEST_CHECK(kbdSegs.size() == 3);
+                    IMGEE_TEST_CHECK(kbdSegs[0].is_icon && kbdSegs[0].text == "arrow-left");
+                    IMGEE_TEST_CHECK(!kbdSegs[1].is_icon && kbdSegs[1].text == " / ");
+                    IMGEE_TEST_CHECK(kbdSegs[2].is_icon && kbdSegs[2].text == "arrow-right");
+
+                    tokenizeLabel("Shift+\xE2\x86\x91"); // Shift+↑
+                    IMGEE_TEST_CHECK(kbdSegs.size() == 2);
+                    IMGEE_TEST_CHECK(!kbdSegs[0].is_icon && kbdSegs[0].text == "Shift+");
+                    IMGEE_TEST_CHECK(kbdSegs[1].is_icon && kbdSegs[1].text == "arrow-up");
+
+                    tokenizeLabel("up-caret");
+                    IMGEE_TEST_CHECK(kbdSegs.size() == 1);
+                    IMGEE_TEST_CHECK(kbdSegs[0].is_icon && kbdSegs[0].text == "caret-up");
+
+                    tokenizeLabel("\xE2\x86\x91"); // ↑ icon-only
+                    IMGEE_TEST_CHECK(kbdSegs.size() == 1);
+                    IMGEE_TEST_CHECK(kbdSegs[0].is_icon && kbdSegs[0].text == "arrow-up");
+
+                    // End-to-end rendering width & stack balance in C++, Markdown, and StyledText
+                    ImGui::NewFrame();
+                    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(520.0f, 400.0f), ImGuiCond_Always);
+                    ImGui::Begin("V156MixedKbdWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                    StackSnapshot kbdSnap = StackSnapshot::Capture();
+
+                    auto measureMdKeyWidth = [&](const char* mdText) -> float {
+                        ImGui::MarkdownConfig kbdMdCfg;
+                        kbdMdCfg.wrapWidth = 480.0f;
+                        ImGui::MarkdownExt(mdText, std::strlen(mdText), &kbdMdCfg, true);
+                        return ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                    };
+
+                    // Markdown mixed text + icons preserve both text and icons (wider than text-only)
+                    const float wMdHelloTextOnly = measureMdKeyWidth("<key>Hello </key>");
+                    const float wMdHelloArrow    = measureMdKeyWidth("<key>Hello :arrow-up:</key>");
+                    IMGEE_TEST_CHECK(wMdHelloArrow > wMdHelloTextOnly + 6.0f);
+
+                    const float wMdShiftTextOnly = measureMdKeyWidth("<key>Shift+</key>");
+                    const float wMdShiftUpArrow  = measureMdKeyWidth("<key>Shift+:up-arrow:</key>");
+                    IMGEE_TEST_CHECK(wMdShiftUpArrow > wMdShiftTextOnly + 6.0f);
+
+                    const float wMdUpTextOnly    = measureMdKeyWidth("<key> Up</key>");
+                    const float wMdArrowUpText   = measureMdKeyWidth("<key>:arrow-up: Up</key>");
+                    IMGEE_TEST_CHECK(wMdArrowUpText > wMdUpTextOnly + 6.0f);
+
+                    const float wMdSlashOnly     = measureMdKeyWidth("<key> / </key>");
+                    const float wMdLeftRight     = measureMdKeyWidth("<key>:left-arrow: / :right-arrow:</key>");
+                    IMGEE_TEST_CHECK(wMdLeftRight > wMdSlashOnly + 12.0f);
+
+                    // Existing icon-only <key>:arrow-up:</key> matches ImGui::Key("↑") identically
+                    const float wMdIconOnly = measureMdKeyWidth("<key>:arrow-up:</key>");
+                    const float hMdIconOnly = ImGui::GetItemRectMax().y - ImGui::GetItemRectMin().y;
+
+                    ImGui::Key("\xE2\x86\x91");
+                    const float wCppIconOnly = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                    const float hCppIconOnly = ImGui::GetItemRectMax().y - ImGui::GetItemRectMin().y;
+                    IMGEE_TEST_CHECK(std::fabs(wMdIconOnly - wCppIconOnly) < 0.001f);
+                    IMGEE_TEST_CHECK(std::fabs(hMdIconOnly - hCppIconOnly) < 0.001f);
+
+                    // C++ ImGui::Key mixed UTF-8 glyph and :shortcode: render wider than text-only
+                    // and match Detail::CalcKbdWidth 1:1
+                    ImGui::Key("Shift+");
+                    const float wCppShiftOnly = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+
+                    ImGui::Key("Shift+\xE2\x86\x91");
+                    const float wCppShiftUtf8 = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                    IMGEE_TEST_CHECK(wCppShiftUtf8 > wCppShiftOnly + 6.0f);
+                    IMGEE_TEST_CHECK(std::fabs(wCppShiftUtf8 - ImGui::Detail::CalcKbdWidth("Shift+\xE2\x86\x91")) < 0.001f);
+
+                    ImGui::Key("Shift+:down-arrow:");
+                    const float wCppShiftShort = ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x;
+                    IMGEE_TEST_CHECK(wCppShiftShort > wCppShiftOnly + 6.0f);
+                    IMGEE_TEST_CHECK(std::fabs(wCppShiftShort - wCppShiftUtf8) < 0.001f);
+                    IMGEE_TEST_CHECK(std::fabs(wCppShiftShort - ImGui::Detail::CalcKbdWidth("Shift+:down-arrow:")) < 0.001f);
+
+                    // StyledText mixed text + icon keycaps wrap & render identically
+                    const float styledY0 = ImGui::GetCursorScreenPos().y;
+                    ImGui::StyledText("<key>Hello :arrow-up:</key> <key>Shift+\xE2\x86\x91</key>");
+                    const float styledY1 = ImGui::GetCursorScreenPos().y;
+                    IMGEE_TEST_CHECK(styledY1 > styledY0);
+
+                    kbdSnap.VerifyBalanced("V156MixedKbdWin");
+                    ImGui::End();
+                    ImGui::Render();
+                    CompleteHeadlessRenderTextures();
+                }
             }
         }
     }
