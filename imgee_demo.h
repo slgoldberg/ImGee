@@ -269,9 +269,19 @@ struct ImGeeDemoState {
     std::string last_icon_copied;
 
     // Tab 8: Markdown
-    char        md_editor_buf[4096] = {};
-    bool        md_show_source      = true;
-    std::string md_last_table_state = "(interact with the table header or borders to inspect live state)";
+    char        md_editor_buf[4096]     = {};
+    bool        md_show_source          = true;
+    float       md_split_ratio          = 0.45f; // Clamped [0.15f .. 0.85f]
+    bool        md_word_wrap            = true;
+    bool        md_sync_scroll          = true;
+    bool        md_last_both_scrollable = false;
+    int         md_cached_cursor_pos    = -1;
+    ImGuiID     md_editor_id            = 0;
+    ImVec2      md_wrap_rect_min        = ImVec2(0.0f, 0.0f);
+    ImVec2      md_wrap_rect_max        = ImVec2(0.0f, 0.0f);
+    ImVec2      md_sync_rect_min        = ImVec2(0.0f, 0.0f);
+    ImVec2      md_sync_rect_max        = ImVec2(0.0f, 0.0f);
+    std::string md_last_table_state     = "(interact with the table header or borders to inspect live state)";
 
     // Tab 7: DocViewer
 #if defined(IMGUI_DOC_VIEWER_H) && !defined(IMGEE_DISABLE_DOC_VIEWER) && !defined(CONTRIB_DISABLE_DOC_VIEWER)
@@ -654,6 +664,109 @@ inline bool DemoToggle(const char* label, bool* v) {
         ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
     }
     return changed;
+#endif
+}
+
+inline float CalcDemoToggleWidth(const char* label_text) {
+    const char* id_pos    = std::strstr(label_text, "##");
+    const ImVec2 text_sz  = id_pos ? ImGui::CalcTextSize(label_text, id_pos) : ImGui::CalcTextSize(label_text);
+#if defined(IMGUI_TOGGLE_BUTTONS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_TOGGLE_BUTTONS)
+    const float font_size = ImGui::GetFontSize();
+    const float height    = std::floor(font_size * 0.78f + 0.5f);
+    const float width     = std::floor(height * 1.90f + 0.5f);
+    return width + ImGui::GetStyle().ItemInnerSpacing.x + text_sz.x;
+#else
+    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + text_sz.x;
+#endif
+}
+
+inline bool DemoRectContains(const ImVec2& r_min, const ImVec2& r_max, const ImVec2& pt) {
+    return (r_max.x > r_min.x && r_max.y > r_min.y &&
+            pt.x >= r_min.x && pt.x <= r_max.x &&
+            pt.y >= r_min.y && pt.y <= r_max.y);
+}
+
+// 1-Click Active-ID Toolbar ToggleButton (works on the 1st click even when an InputTextMultiline
+// currently holds g.ActiveId, eliminating the two-click penalty while preserving editor focus).
+inline bool DemoToolbarToggle(const char* label, bool* v) {
+#if defined(IMGUI_INTERNAL_H)
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const ImGuiID id = window->GetID(label);
+
+    const bool editor_was_active = (g.ActiveId != 0 && g.InputTextState.ID != 0 && g.ActiveId == g.InputTextState.ID);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
+    const bool editor_just_deactivated = (g.ActiveId == 0 && (g.InputTextDeactivatedState.ID != 0 || g.DeactivatedItemData.ID != 0));
+#else
+    const bool editor_just_deactivated = false;
+#endif
+    const bool active_id_blocked = (g.ActiveId != 0 && g.ActiveId != id);
+
+    bool changed = DemoToggle(label, v);
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+
+    if (!changed && (active_id_blocked || editor_just_deactivated) && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        *v = !(*v);
+        changed = true;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19270)
+        if (editor_was_active) {
+            g.InputTextReactivateId = g.ActiveId;
+        } else if (editor_just_deactivated) {
+            const ImGuiID reactivate_id = (g.InputTextDeactivatedState.ID != 0) ? g.InputTextDeactivatedState.ID : g.DeactivatedItemData.ID;
+            g.InputTextReactivateId = reactivate_id;
+            if (g.ActiveId == id) {
+                ImGui::ClearActiveID();
+            }
+        }
+#else
+        if (g.ActiveId == id) {
+            ImGui::ClearActiveID();
+        }
+#endif
+    } else if (editor_was_active && hovered) {
+        ImGuiIO& io = ImGui::GetIO();
+        const float wheel = (io.MouseWheel != 0.0f) ? io.MouseWheel : io.MouseWheelH;
+        if (wheel != 0.0f) {
+            if (wheel > 0.0f && !(*v)) {
+                *v = true;
+                changed = true;
+            } else if (wheel < 0.0f && *v) {
+                *v = false;
+                changed = true;
+            }
+            io.MouseWheel  = 0.0f;
+            io.MouseWheelH = 0.0f;
+        }
+    }
+    return changed;
+#else
+    return DemoToggle(label, v);
+#endif
+}
+
+// 1-Click Active-ID Toolbar Button (fires on the 1st click even when an InputTextMultiline holds g.ActiveId).
+inline bool DemoToolbarButton(const char* label, const ImVec2& size = ImVec2(0.0f, 0.0f)) {
+#if defined(IMGUI_INTERNAL_H)
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const ImGuiID id = window->GetID(label);
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
+    const bool editor_just_deactivated = (g.ActiveId == 0 && (g.InputTextDeactivatedState.ID != 0 || g.DeactivatedItemData.ID != 0));
+#else
+    const bool editor_just_deactivated = false;
+#endif
+    const bool active_id_blocked = (g.ActiveId != 0 && g.ActiveId != id);
+
+    bool clicked = DemoButton(label, size);
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    if (!clicked && (active_id_blocked || editor_just_deactivated) && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        clicked = true;
+        ImGui::ClearActiveID();
+    }
+    return clicked;
+#else
+    return DemoButton(label, size);
 #endif
 }
 
@@ -1649,7 +1762,7 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
 
 inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
 #if defined(IMGUI_MARKDOWN_EXT_H) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
-    if (DemoToggle("Show Editable Source", &st.md_show_source)) {
+    if (DemoToolbarToggle("Show Editable Source", &st.md_show_source)) {
         st.last_action_note = st.md_show_source
             ? "Markdown side-by-side source pane visible."
             : "Markdown source pane hidden (full-width preview).";
@@ -1658,39 +1771,268 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
     DemoTooltip(st, "**Show Editable Source (%s)**\nToggles the live side-by-side Markdown source editor pane.",
                 st.md_show_source ? "ON" : "OFF");
     ImGui::SameLine(0.0f, 12.0f);
-    if (DemoButton("Reset Sample Markdown")) {
+    if (DemoToolbarButton("Reset Sample Markdown")) {
         std::snprintf(st.md_editor_buf, sizeof(st.md_editor_buf), "%s", DefaultMarkdownPlaygroundText());
+        st.md_cached_cursor_pos = -1;
         st.last_action_note = "Restored default Markdown + GFM table playground document.";
     }
     DemoTooltip(st, "**Reset Sample Markdown**\nRestores the built-in CommonMark + sortable GFM table example.");
     ImGui::SameLine(0.0f, 12.0f);
     ImGui::TextDisabled("Table State: %s", st.md_last_table_state.c_str());
 
-    const float avail_h = (std::max)(180.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float avail_w = ImGui::GetContentRegionAvail().x;
+    const float pane_h  = (std::max)(180.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+
+#if defined(IMGUI_INTERNAL_H) && defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19270)
+    // Seamless 1-click active retention for pane header toggles while editing in ##md_src:
+    {
+        ImGuiContext& g_pre = *GImGui;
+        const ImGuiIO& io_pre = ImGui::GetIO();
+        if (io_pre.MouseClicked[0] &&
+            (DemoRectContains(st.md_wrap_rect_min, st.md_wrap_rect_max, io_pre.MousePos) ||
+             DemoRectContains(st.md_sync_rect_min, st.md_sync_rect_max, io_pre.MousePos))) {
+            if (g_pre.InputTextState.ID != 0 && g_pre.ActiveId == g_pre.InputTextState.ID) {
+                g_pre.InputTextReactivateId = g_pre.ActiveId;
+            }
+        }
+    }
+#endif
+
+    const float splitter_w   = style.ItemSpacing.x;
+    const float total_pane_w = (std::max)(200.0f, avail_w - splitter_w);
+    float pane_left_w  = 0.0f;
+    float pane_right_w = avail_w;
+
     if (st.md_show_source) {
-        const float half_w = (std::max)(160.0f, ImGui::GetContentRegionAvail().x * 0.44f);
-        ImGui::InputTextMultiline("##md_src", st.md_editor_buf, sizeof(st.md_editor_buf), ImVec2(half_w, avail_h));
-        ImGui::SameLine(0.0f, 8.0f);
+        const float left_title_w = ImGui::CalcTextSize("Markdown Source:").x;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19250)
+        // ImGuiInputTextFlags_WordWrap is an enum constant introduced in ImGui 1.92.5+
+        const float left_wrap_w  = CalcDemoToggleWidth("Word Wrap");
+        const float min_left_w   = left_title_w + style.ItemSpacing.x + left_wrap_w + style.WindowPadding.x * 2.0f + 6.0f;
+#else
+        const float min_left_w   = left_title_w + style.WindowPadding.x * 2.0f + 12.0f;
+#endif
+        const float right_title_w = ImGui::CalcTextSize("Live Rendered Output:").x;
+        const float right_sync_w  = CalcDemoToggleWidth("Sync Scroll");
+        const float min_right_w   = right_title_w + style.ItemSpacing.x + right_sync_w + style.WindowPadding.x * 2.0f + 6.0f;
+
+        st.md_split_ratio = (std::max)(0.15f, (std::min)(0.85f, st.md_split_ratio));
+        pane_left_w = total_pane_w * st.md_split_ratio;
+        if (total_pane_w >= (min_left_w + min_right_w)) {
+            pane_left_w = (std::max)(min_left_w, (std::min)(pane_left_w, total_pane_w - min_right_w));
+        } else {
+            pane_left_w = total_pane_w * 0.50f;
+        }
+        pane_right_w = (std::max)(80.0f, total_pane_w - pane_left_w);
     }
 
-    if (BeginChildCompat("##md_preview_pane", ImVec2(0.0f, avail_h), true)) {
-        const ImGui::MarkdownConfig* base_md = ImGui::GetDefaultMarkdownConfig();
-        ImGui::MarkdownConfig md_cfg = base_md ? *base_md : ImGui::MarkdownConfig();
-        md_cfg.userData = &st;
-        md_cfg.tableStateCallback = [](const ImGui::MarkdownTableState& tblState, void* ud) {
-            ImGeeDemoState* dst = static_cast<ImGeeDemoState*>(ud);
-            if (dst && tblState.isCommitted) {
-                char buf[160];
-                std::snprintf(buf, sizeof(buf), "width=%.0f sort=%s dir=%d",
-                              tblState.totalWidth,
-                              tblState.sortColumnName.empty() ? "none" : tblState.sortColumnName.c_str(),
-                              tblState.sortDirection);
-                dst->md_last_table_state = buf;
+#if defined(IMGUI_INTERNAL_H)
+    ImGuiWindow* editor_win  = nullptr;
+    ImGuiWindow* preview_win = nullptr;
+#endif
+
+    // 1. Left Pane: Markdown Source Editor (bordered child with Word Wrap toggle)
+    if (st.md_show_source) {
+        if (BeginChildCompat("##md_src_pane", ImVec2(pane_left_w, pane_h), true,
+                             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Markdown Source:");
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19250)
+            const float wrap_w        = CalcDemoToggleWidth("Word Wrap");
+            const float min_wrap_x    = ImGui::GetCursorPosX() + style.ItemSpacing.x;
+            const float target_wrap_x = ImGui::GetWindowWidth() - wrap_w - style.WindowPadding.x;
+            ImGui::SameLine((std::max)(min_wrap_x, target_wrap_x));
+            if (DemoToolbarToggle("Word Wrap##md_word_wrap", &st.md_word_wrap)) {
+                st.last_action_note = st.md_word_wrap
+                    ? "Markdown editor soft word wrap ON."
+                    : "Markdown editor soft word wrap OFF (horizontal scroll enabled).";
             }
-        };
-        ImGui::MarkdownExt(st.md_editor_buf, std::strlen(st.md_editor_buf), &md_cfg, true);
+            MaybeNotifyAutoDefeat(st);
+            st.md_wrap_rect_min = ImGui::GetItemRectMin();
+            st.md_wrap_rect_max = ImGui::GetItemRectMax();
+            DemoTooltip(st, "**Word Wrap (%s)**\nToggle soft word-wrapping in the raw Markdown editor. When OFF, long lines and tables scroll horizontally.",
+                        st.md_word_wrap ? "ON" : "OFF");
+#else
+            st.md_wrap_rect_min = ImVec2(0.0f, 0.0f);
+            st.md_wrap_rect_max = ImVec2(0.0f, 0.0f);
+#endif
+            ImGui::Separator();
+
+            ImGuiInputTextFlags editor_flags = ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackAlways;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19250)
+            if (st.md_word_wrap) {
+                editor_flags |= ImGuiInputTextFlags_WordWrap;
+            }
+#endif
+            auto cursorCallback = [](ImGuiInputTextCallbackData* data) -> int {
+                if (data && data->UserData) {
+                    static_cast<ImGeeDemoState*>(data->UserData)->md_cached_cursor_pos = data->CursorPos;
+                }
+                return 0;
+            };
+            st.md_editor_id = ImGui::GetID("##md_src");
+            ImGui::InputTextMultiline("##md_src", st.md_editor_buf, sizeof(st.md_editor_buf),
+                                      ImVec2(-FLT_MIN, -FLT_MIN), editor_flags, cursorCallback, &st);
+#if defined(IMGUI_INTERNAL_H)
+            ImGuiWindow* input_child_win = ImGui::GetCurrentWindow();
+            if (input_child_win && !input_child_win->DC.ChildWindows.empty()) {
+                editor_win = input_child_win->DC.ChildWindows.back();
+            }
+#endif
+        }
+        ImGui::EndChild();
+
+        // 2. Draggable Vertical Splitter flush between Left & Right panes
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::InvisibleButton("##md_splitter", ImVec2(splitter_w, pane_h));
+        const bool splitter_hovered = ImGui::IsItemHovered();
+        const bool splitter_active  = ImGui::IsItemActive();
+        if (splitter_hovered || splitter_active) {
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeEW);
+        }
+        if (splitter_active) {
+            const float delta_x = ImGui::GetIO().MouseDelta.x;
+            if (delta_x != 0.0f && total_pane_w > 0.0f) {
+                st.md_split_ratio = (std::max)(0.15f, (std::min)(0.85f, st.md_split_ratio + delta_x / total_pane_w));
+            }
+        }
+        if (splitter_hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            st.md_split_ratio = 0.50f;
+            st.last_action_note = "Restored balanced 50/50 Markdown split.";
+        }
+        DemoTooltip(st, "**Resize Split Panes**\nDrag left or right to resize the Markdown source and preview panes.\nDouble-click to restore a balanced 50/50 split.");
+
+        const ImVec2 split_p0 = ImGui::GetItemRectMin();
+        const ImVec2 split_p1 = ImGui::GetItemRectMax();
+        const float split_mid_x = (split_p0.x + split_p1.x) * 0.5f;
+        const ImU32 split_col = splitter_active
+            ? ImGui::GetColorU32(ImGuiCol_SeparatorActive)
+            : (splitter_hovered ? ImGui::GetColorU32(ImGuiCol_SeparatorHovered)
+                                : ImGui::GetColorU32(ImGuiCol_Separator, 0.40f));
+        ImGui::GetWindowDrawList()->AddLine(
+            ImVec2(split_mid_x, split_p0.y + 4.0f),
+            ImVec2(split_mid_x, split_p1.y - 4.0f),
+            split_col, 1.0f);
+
+        ImGui::SameLine(0.0f, 0.0f);
+    } else {
+        st.md_wrap_rect_min = ImVec2(0.0f, 0.0f);
+        st.md_wrap_rect_max = ImVec2(0.0f, 0.0f);
+    }
+
+    // 3. Right Pane: Live Rendered Output (bordered child with parallel Sync Scroll toggle)
+    if (BeginChildCompat("##md_preview_pane", ImVec2(pane_right_w, pane_h), true,
+                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Live Rendered Output:");
+        if (st.md_show_source) {
+            const float sync_w        = CalcDemoToggleWidth("Sync Scroll");
+            const float min_sync_x    = ImGui::GetCursorPosX() + style.ItemSpacing.x;
+            const float target_sync_x = ImGui::GetWindowWidth() - sync_w - style.WindowPadding.x;
+            ImGui::SameLine((std::max)(min_sync_x, target_sync_x));
+            if (DemoToolbarToggle("Sync Scroll##md_sync_scroll", &st.md_sync_scroll)) {
+                st.last_action_note = st.md_sync_scroll
+                    ? "Synchronized Markdown editor/preview scrolling ON."
+                    : "Synchronized Markdown editor/preview scrolling OFF.";
+            }
+            MaybeNotifyAutoDefeat(st);
+            st.md_sync_rect_min = ImGui::GetItemRectMin();
+            st.md_sync_rect_max = ImGui::GetItemRectMax();
+            DemoTooltip(st, "**Synchronized Scrolling (%s)**\nProportionally syncs vertical scroll positions between the raw editor and live rendered Markdown preview (with bottom-pinning while typing at the end).",
+                        st.md_sync_scroll ? "ON" : "OFF");
+        } else {
+            st.md_sync_rect_min = ImVec2(0.0f, 0.0f);
+            st.md_sync_rect_max = ImVec2(0.0f, 0.0f);
+        }
+        ImGui::Separator();
+
+        if (BeginChildCompat("##md_preview_scroll", ImVec2(-FLT_MIN, -FLT_MIN), false, ImGuiWindowFlags_HorizontalScrollbar)) {
+#if defined(IMGUI_INTERNAL_H)
+            preview_win = ImGui::GetCurrentWindow();
+#endif
+            const ImGui::MarkdownConfig* base_md = ImGui::GetDefaultMarkdownConfig();
+            ImGui::MarkdownConfig md_cfg = base_md ? *base_md : ImGui::MarkdownConfig();
+            md_cfg.userData = &st;
+            md_cfg.tableStateCallback = [](const ImGui::MarkdownTableState& tblState, void* ud) {
+                ImGeeDemoState* dst = static_cast<ImGeeDemoState*>(ud);
+                if (dst && tblState.isCommitted) {
+                    char buf[160];
+                    std::snprintf(buf, sizeof(buf), "width=%.0f sort=%s dir=%d",
+                                  tblState.totalWidth,
+                                  tblState.sortColumnName.empty() ? "none" : tblState.sortColumnName.c_str(),
+                                  tblState.sortDirection);
+                    dst->md_last_table_state = buf;
+                }
+            };
+            ImGui::MarkdownExt(st.md_editor_buf, std::strlen(st.md_editor_buf), &md_cfg, true);
+        }
+        ImGui::EndChild();
     }
     ImGui::EndChild();
+
+#if defined(IMGUI_INTERNAL_H)
+    // 4. Single-Driver Two-Way Sync Scroll Arbitration (active only when BOTH panes are scrollable)
+    const bool both_scrollable = (st.md_show_source && st.md_sync_scroll &&
+                                  editor_win != nullptr && preview_win != nullptr &&
+                                  editor_win->ScrollMax.y > 0.0f && preview_win->ScrollMax.y > 0.0f);
+    const bool sync_resumed = (both_scrollable && !st.md_last_both_scrollable);
+    st.md_last_both_scrollable = both_scrollable;
+
+    if (both_scrollable) {
+        if (sync_resumed) {
+            const float r = (std::max)(0.0f, (std::min)(1.0f, editor_win->Scroll.y / editor_win->ScrollMax.y));
+            const float target_y = r * preview_win->ScrollMax.y;
+            ImGui::SetScrollY(preview_win, target_y);
+            preview_win->Scroll.y = target_y;
+        }
+        ImGuiContext& g = *GImGui;
+        const float wheel = ImGui::GetIO().MouseWheel;
+        const bool editor_hovered  = ImGui::IsMouseHoveringRect(editor_win->Rect().Min, editor_win->Rect().Max);
+        const bool preview_hovered = ImGui::IsMouseHoveringRect(preview_win->Rect().Min, preview_win->Rect().Max);
+        const ImGuiID sb_editor    = ImGui::GetWindowScrollbarID(editor_win, ImGuiAxis_Y);
+        const ImGuiID sb_preview   = ImGui::GetWindowScrollbarID(preview_win, ImGuiAxis_Y);
+
+        const bool editor_focused  = (g.InputTextState.ID != 0 &&
+                                      (g.ActiveId == st.md_editor_id || g.InputTextState.ID == st.md_editor_id));
+        const bool preview_driving = (g.ActiveId == sb_preview) || (preview_hovered && wheel != 0.0f);
+        const bool editor_driving  = (g.ActiveId == sb_editor)  || (editor_hovered && wheel != 0.0f) ||
+                                     (editor_focused && !preview_driving);
+
+        if (editor_driving && !preview_driving) {
+            float target_y = 0.0f;
+            bool at_bottom = (editor_win->Scroll.y >= editor_win->ScrollMax.y - 12.0f);
+            if (!at_bottom && editor_focused && st.md_cached_cursor_pos >= 0 && st.md_editor_buf[0] != '\0') {
+                const char* last_nl = std::strrchr(st.md_editor_buf, '\n');
+                if (!last_nl || st.md_cached_cursor_pos >= static_cast<int>(last_nl - st.md_editor_buf)) {
+                    at_bottom = true;
+                }
+            }
+            if (at_bottom) {
+                target_y = preview_win->ScrollMax.y;
+            } else if (editor_win->Scroll.y <= 4.0f) {
+                target_y = 0.0f;
+            } else {
+                const float r = (std::max)(0.0f, (std::min)(1.0f, editor_win->Scroll.y / editor_win->ScrollMax.y));
+                target_y = r * preview_win->ScrollMax.y;
+            }
+            ImGui::SetScrollY(preview_win, target_y);
+            preview_win->Scroll.y = target_y;
+        } else if (preview_driving) {
+            float target_y = 0.0f;
+            if (preview_win->Scroll.y >= preview_win->ScrollMax.y - 4.0f) {
+                target_y = editor_win->ScrollMax.y;
+            } else if (preview_win->Scroll.y <= 4.0f) {
+                target_y = 0.0f;
+            } else {
+                const float r = (std::max)(0.0f, (std::min)(1.0f, preview_win->Scroll.y / preview_win->ScrollMax.y));
+                target_y = r * editor_win->ScrollMax.y;
+            }
+            ImGui::SetScrollY(editor_win, target_y);
+            editor_win->Scroll.y = target_y;
+        }
+    }
+#endif
 #else
     (void)st;
     RenderDisabledBanner("Markdown & GFM Tables", "IMGEE_DISABLE_MARKDOWN");
@@ -1712,7 +2054,6 @@ inline void RenderTabDocumentViewer(ImGeeDemoState& st) {
     doc_cfg.title                = "ImGee Quick Reference";
     doc_cfg.showOpacityControls  = false;
     doc_cfg.showSearchButton     = true;
-    doc_cfg.enableSearchShortcut = true;
     doc_cfg.userData             = &st;
     doc_cfg.onThemeChanged       = [](int newThemeIdx, void* ud) {
         ImGeeDemoState* dst = static_cast<ImGeeDemoState*>(ud);

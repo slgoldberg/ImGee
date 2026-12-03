@@ -6436,6 +6436,97 @@ int main(int argc, char** argv) {
                     CompleteHeadlessRenderTextures();
                     ImGui::GetCustomMarkdownTags().erase("md_prev_probe");
                 }
+
+                // 7zg. Tab 8 Split-Pane Markdown Editor (Splitter, Word Wrap, Sync Scroll) & Tab 7 Cleanup:
+                {
+                    auto runTab8Frame = [&](int tabIdx, auto&& preHook, auto&& postHook) {
+                        ImGui::SetImGeeDemoTab(tabIdx);
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(920.0f, 660.0f), ImGuiCond_Always);
+                        ImGui::Begin("V156Tab8SplitWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot t8Snap = StackSnapshot::Capture();
+                        ImGeeDemoDetail::ImGeeDemoState& t8St =
+                            ImGeeDemoDetail::GetOrCreateDemoState(ImGui::GetID("##v156_tab8_split"));
+                        preHook(t8St);
+                        ImGui::ShowImGeeDemoContent("##v156_tab8_split");
+                        postHook(t8St);
+                        t8Snap.VerifyBalanced("V156Tab8SplitWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    };
+
+                    // 1. Default split-pane state renders both panes, splitter, Sync Scroll, and (on 1.92.5+) Word Wrap:
+                    //    (Frame 0 initializes BeginTabBar and queues Tab 8 selection; Frame 1 renders Tab 8.)
+                    runTab8Frame(7,
+                        [](ImGeeDemoDetail::ImGeeDemoState&) {},
+                        [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                    runTab8Frame(7,
+                        [](ImGeeDemoDetail::ImGeeDemoState&) {},
+                        [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                            IMGEE_TEST_CHECK(st.md_show_source == true);
+                            IMGEE_TEST_CHECK(st.md_word_wrap == true);
+                            IMGEE_TEST_CHECK(st.md_sync_scroll == true);
+                            IMGEE_TEST_CHECK(std::fabs(st.md_split_ratio - 0.45f) < 0.001f);
+                            IMGEE_TEST_CHECK(st.md_editor_id != 0);
+                            IMGEE_TEST_CHECK(st.md_sync_rect_max.x > st.md_sync_rect_min.x);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19250)
+                            IMGEE_TEST_CHECK(st.md_wrap_rect_max.x > st.md_wrap_rect_min.x);
+                            IMGEE_TEST_CHECK(st.md_wrap_rect_max.x < st.md_sync_rect_min.x);
+#endif
+                        });
+
+                    // 2. Toggle Word Wrap OFF + Sync Scroll OFF + test splitter clamping at lower bound:
+                    runTab8Frame(7,
+                        [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                            st.md_word_wrap   = false;
+                            st.md_sync_scroll = false;
+                            st.md_split_ratio = 0.05f;
+                        },
+                        [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                            IMGEE_TEST_CHECK(std::fabs(st.md_split_ratio - 0.15f) < 0.001f);
+                            IMGEE_TEST_CHECK(st.md_last_both_scrollable == false);
+                        });
+
+                    // 3. Toggle Word Wrap ON + Sync Scroll ON + test splitter clamping at upper bound:
+                    runTab8Frame(7,
+                        [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                            st.md_word_wrap   = true;
+                            st.md_sync_scroll = true;
+                            st.md_split_ratio = 0.95f;
+                        },
+                        [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                            IMGEE_TEST_CHECK(std::fabs(st.md_split_ratio - 0.85f) < 0.001f);
+                        });
+
+                    // 4. Full-width preview mode (Show Editable Source OFF) hides both pane header toggles cleanly:
+                    runTab8Frame(7,
+                        [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                            st.md_show_source = false;
+                        },
+                        [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                            IMGEE_TEST_CHECK(st.md_wrap_rect_max.x == 0.0f);
+                            IMGEE_TEST_CHECK(st.md_sync_rect_max.x == 0.0f);
+                            st.ResetDemoValues(true);
+                            IMGEE_TEST_CHECK(st.md_show_source == true);
+                            IMGEE_TEST_CHECK(st.md_word_wrap == true);
+                            IMGEE_TEST_CHECK(st.md_sync_scroll == true);
+                            IMGEE_TEST_CHECK(std::fabs(st.md_split_ratio - 0.45f) < 0.001f);
+                            IMGEE_TEST_CHECK(st.md_cached_cursor_pos == -1);
+                        });
+
+                    // 5. Tab 7 DocumentViewer renders cleanly and inherits default enableSearchShortcut == false:
+                    {
+                        ImGui::DocumentViewerConfig defaultDvCfg;
+                        IMGEE_TEST_CHECK(defaultDvCfg.enableSearchShortcut == false);
+                        runTab8Frame(6,
+                            [](ImGeeDemoDetail::ImGeeDemoState&) {},
+                            [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                IMGEE_TEST_CHECK(st.doc_state.search_open == false);
+                            });
+                    }
+                }
             }
         }
     }
