@@ -34,6 +34,21 @@
 #include "imgee.h"
 #endif
 
+#ifndef IMGUI_CONTRIB_INTERNAL_INCLUDED
+  #if defined(__has_include)
+    #if __has_include("imgui_internal.h")
+      #include "imgui_internal.h"
+      #define IMGUI_CONTRIB_INTERNAL_INCLUDED 1
+    #endif
+  #endif
+#endif
+#if !defined(IMGUI_CONTRIB_INTERNAL_INCLUDED) && (defined(IMGUI_WINDOW_HARD_MIN_SIZE) || defined(IMGUI_INTERNAL_H))
+  #define IMGUI_CONTRIB_INTERNAL_INCLUDED 1
+#endif
+#if defined(IMGUI_CONTRIB_INTERNAL_INCLUDED) || defined(IMGUI_INTERNAL_H) || defined(IMGUI_WINDOW_HARD_MIN_SIZE)
+  #define IMGEE_DEMO_HAS_IMGUI_INTERNAL 1
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -277,11 +292,15 @@ struct ImGeeDemoState {
     bool        md_last_both_scrollable = false;
     int         md_cached_cursor_pos    = -1;
     ImGuiID     md_editor_id            = 0;
-    ImVec2      md_wrap_rect_min        = ImVec2(0.0f, 0.0f);
-    ImVec2      md_wrap_rect_max        = ImVec2(0.0f, 0.0f);
-    ImVec2      md_sync_rect_min        = ImVec2(0.0f, 0.0f);
-    ImVec2      md_sync_rect_max        = ImVec2(0.0f, 0.0f);
-    std::string md_last_table_state     = "(interact with the table header or borders to inspect live state)";
+    ImVec2      md_wrap_rect_min         = ImVec2(0.0f, 0.0f);
+    ImVec2      md_wrap_rect_max         = ImVec2(0.0f, 0.0f);
+    ImVec2      md_sync_rect_min         = ImVec2(0.0f, 0.0f);
+    ImVec2      md_sync_rect_max         = ImVec2(0.0f, 0.0f);
+    float       md_prev_editor_scroll_y  = -1.0f;
+    float       md_prev_preview_scroll_y = -1.0f;
+    ImGuiID     md_editor_child_win_id   = 0;
+    ImGuiID     md_preview_scroll_win_id = 0;
+    std::string md_last_table_state      = "(interact with the table header or borders to inspect live state)";
 
     // Tab 7: DocViewer
 #if defined(IMGUI_DOC_VIEWER_H) && !defined(IMGEE_DISABLE_DOC_VIEWER) && !defined(CONTRIB_DISABLE_DOC_VIEWER)
@@ -689,7 +708,7 @@ inline bool DemoRectContains(const ImVec2& r_min, const ImVec2& r_max, const ImV
 // 1-Click Active-ID Toolbar ToggleButton (works on the 1st click even when an InputTextMultiline
 // currently holds g.ActiveId, eliminating the two-click penalty while preserving editor focus).
 inline bool DemoToolbarToggle(const char* label, bool* v) {
-#if defined(IMGUI_INTERNAL_H)
+#if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
     ImGuiContext& g = *GImGui;
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     const ImGuiID id = window->GetID(label);
@@ -746,7 +765,7 @@ inline bool DemoToolbarToggle(const char* label, bool* v) {
 
 // 1-Click Active-ID Toolbar Button (fires on the 1st click even when an InputTextMultiline holds g.ActiveId).
 inline bool DemoToolbarButton(const char* label, const ImVec2& size = ImVec2(0.0f, 0.0f)) {
-#if defined(IMGUI_INTERNAL_H)
+#if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
     ImGuiContext& g = *GImGui;
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     const ImGuiID id = window->GetID(label);
@@ -1784,7 +1803,7 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const float pane_h  = (std::max)(180.0f, ImGui::GetContentRegionAvail().y - 4.0f);
 
-#if defined(IMGUI_INTERNAL_H) && defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19270)
+#if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL) && defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19270)
     // Seamless 1-click active retention for pane header toggles while editing in ##md_src:
     {
         ImGuiContext& g_pre = *GImGui;
@@ -1827,7 +1846,7 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
         pane_right_w = (std::max)(80.0f, total_pane_w - pane_left_w);
     }
 
-#if defined(IMGUI_INTERNAL_H)
+#if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
     ImGuiWindow* editor_win  = nullptr;
     ImGuiWindow* preview_win = nullptr;
 #endif
@@ -1874,10 +1893,11 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
             st.md_editor_id = ImGui::GetID("##md_src");
             ImGui::InputTextMultiline("##md_src", st.md_editor_buf, sizeof(st.md_editor_buf),
                                       ImVec2(-FLT_MIN, -FLT_MIN), editor_flags, cursorCallback, &st);
-#if defined(IMGUI_INTERNAL_H)
+#if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
             ImGuiWindow* input_child_win = ImGui::GetCurrentWindow();
             if (input_child_win && !input_child_win->DC.ChildWindows.empty()) {
                 editor_win = input_child_win->DC.ChildWindows.back();
+                st.md_editor_child_win_id = editor_win->ID;
             }
 #endif
         }
@@ -1948,8 +1968,9 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
         ImGui::Separator();
 
         if (BeginChildCompat("##md_preview_scroll", ImVec2(-FLT_MIN, -FLT_MIN), false, ImGuiWindowFlags_HorizontalScrollbar)) {
-#if defined(IMGUI_INTERNAL_H)
+#if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
             preview_win = ImGui::GetCurrentWindow();
+            st.md_preview_scroll_win_id = preview_win ? preview_win->ID : 0;
 #endif
             const ImGui::MarkdownConfig* base_md = ImGui::GetDefaultMarkdownConfig();
             ImGui::MarkdownConfig md_cfg = base_md ? *base_md : ImGui::MarkdownConfig();
@@ -1971,7 +1992,7 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
     }
     ImGui::EndChild();
 
-#if defined(IMGUI_INTERNAL_H)
+#if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
     // 4. Single-Driver Two-Way Sync Scroll Arbitration (active only when BOTH panes are scrollable)
     const bool both_scrollable = (st.md_show_source && st.md_sync_scroll &&
                                   editor_win != nullptr && preview_win != nullptr &&
@@ -1980,57 +2001,80 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
     st.md_last_both_scrollable = both_scrollable;
 
     if (both_scrollable) {
+        auto applySyncedScroll = [](ImGuiWindow* dst_win, float raw_target_y) {
+            const float max_y = dst_win->ScrollMax.y;
+            float clamped_y = (raw_target_y >= max_y)
+                ? max_y
+                : ((raw_target_y <= 0.0f) ? 0.0f : std::floor(raw_target_y));
+            clamped_y = (std::max)(0.0f, (std::min)(max_y, clamped_y));
+            ImGui::SetScrollY(dst_win, clamped_y);
+            dst_win->Scroll.y = clamped_y;
+        };
+
         if (sync_resumed) {
             const float r = (std::max)(0.0f, (std::min)(1.0f, editor_win->Scroll.y / editor_win->ScrollMax.y));
-            const float target_y = r * preview_win->ScrollMax.y;
-            ImGui::SetScrollY(preview_win, target_y);
-            preview_win->Scroll.y = target_y;
-        }
-        ImGuiContext& g = *GImGui;
-        const float wheel = ImGui::GetIO().MouseWheel;
-        const bool editor_hovered  = ImGui::IsMouseHoveringRect(editor_win->Rect().Min, editor_win->Rect().Max);
-        const bool preview_hovered = ImGui::IsMouseHoveringRect(preview_win->Rect().Min, preview_win->Rect().Max);
-        const ImGuiID sb_editor    = ImGui::GetWindowScrollbarID(editor_win, ImGuiAxis_Y);
-        const ImGuiID sb_preview   = ImGui::GetWindowScrollbarID(preview_win, ImGuiAxis_Y);
+            applySyncedScroll(preview_win, r * preview_win->ScrollMax.y);
+            st.md_prev_editor_scroll_y  = editor_win->Scroll.y;
+            st.md_prev_preview_scroll_y = preview_win->Scroll.y;
+        } else {
+            ImGuiContext& g = *GImGui;
+            const float wheel = ImGui::GetIO().MouseWheel;
+            const bool editor_hovered  = ImGui::IsMouseHoveringRect(editor_win->Rect().Min, editor_win->Rect().Max);
+            const bool preview_hovered = ImGui::IsMouseHoveringRect(preview_win->Rect().Min, preview_win->Rect().Max);
+            const ImGuiID sb_editor    = ImGui::GetWindowScrollbarID(editor_win, ImGuiAxis_Y);
+            const ImGuiID sb_preview   = ImGui::GetWindowScrollbarID(preview_win, ImGuiAxis_Y);
 
-        const bool editor_focused  = (g.InputTextState.ID != 0 &&
-                                      (g.ActiveId == st.md_editor_id || g.InputTextState.ID == st.md_editor_id));
-        const bool preview_driving = (g.ActiveId == sb_preview) || (preview_hovered && wheel != 0.0f);
-        const bool editor_driving  = (g.ActiveId == sb_editor)  || (editor_hovered && wheel != 0.0f) ||
-                                     (editor_focused && !preview_driving);
+            const bool editor_scroll_changed  = (st.md_prev_editor_scroll_y  >= 0.0f) &&
+                                                (std::fabs(editor_win->Scroll.y  - st.md_prev_editor_scroll_y)  > 1.0f);
+            const bool preview_scroll_changed = (st.md_prev_preview_scroll_y >= 0.0f) &&
+                                                (std::fabs(preview_win->Scroll.y - st.md_prev_preview_scroll_y) > 1.0f);
 
-        if (editor_driving && !preview_driving) {
-            float target_y = 0.0f;
-            bool at_bottom = (editor_win->Scroll.y >= editor_win->ScrollMax.y - 12.0f);
-            if (!at_bottom && editor_focused && st.md_cached_cursor_pos >= 0 && st.md_editor_buf[0] != '\0') {
-                const char* last_nl = std::strrchr(st.md_editor_buf, '\n');
-                if (!last_nl || st.md_cached_cursor_pos >= static_cast<int>(last_nl - st.md_editor_buf)) {
-                    at_bottom = true;
+            const bool editor_focused   = (g.InputTextState.ID != 0 &&
+                                           (g.ActiveId == st.md_editor_id || g.InputTextState.ID == st.md_editor_id));
+            const bool preview_explicit = (g.ActiveId == sb_preview) || (preview_hovered && wheel != 0.0f);
+            const bool editor_explicit  = (g.ActiveId == sb_editor)  || (editor_hovered && wheel != 0.0f);
+            const bool preview_driving  = preview_explicit ||
+                                          (preview_scroll_changed && !editor_explicit && !editor_scroll_changed);
+            const bool editor_driving   = editor_explicit ||
+                                          (editor_scroll_changed && !preview_explicit) ||
+                                          (editor_focused && !preview_driving);
+
+            if (editor_driving && !preview_driving) {
+                float target_y = 0.0f;
+                bool at_bottom = (editor_win->Scroll.y >= editor_win->ScrollMax.y - 12.0f);
+                if (!at_bottom && editor_focused && st.md_cached_cursor_pos >= 0 && st.md_editor_buf[0] != '\0') {
+                    const char* last_nl = std::strrchr(st.md_editor_buf, '\n');
+                    if (!last_nl || st.md_cached_cursor_pos >= static_cast<int>(last_nl - st.md_editor_buf)) {
+                        at_bottom = true;
+                    }
                 }
+                if (at_bottom) {
+                    target_y = preview_win->ScrollMax.y;
+                } else if (editor_win->Scroll.y <= 4.0f) {
+                    target_y = 0.0f;
+                } else {
+                    const float r = (std::max)(0.0f, (std::min)(1.0f, editor_win->Scroll.y / editor_win->ScrollMax.y));
+                    target_y = r * preview_win->ScrollMax.y;
+                }
+                applySyncedScroll(preview_win, target_y);
+            } else if (preview_driving) {
+                float target_y = 0.0f;
+                if (preview_win->Scroll.y >= preview_win->ScrollMax.y - 4.0f) {
+                    target_y = editor_win->ScrollMax.y;
+                } else if (preview_win->Scroll.y <= 4.0f) {
+                    target_y = 0.0f;
+                } else {
+                    const float r = (std::max)(0.0f, (std::min)(1.0f, preview_win->Scroll.y / preview_win->ScrollMax.y));
+                    target_y = r * editor_win->ScrollMax.y;
+                }
+                applySyncedScroll(editor_win, target_y);
             }
-            if (at_bottom) {
-                target_y = preview_win->ScrollMax.y;
-            } else if (editor_win->Scroll.y <= 4.0f) {
-                target_y = 0.0f;
-            } else {
-                const float r = (std::max)(0.0f, (std::min)(1.0f, editor_win->Scroll.y / editor_win->ScrollMax.y));
-                target_y = r * preview_win->ScrollMax.y;
-            }
-            ImGui::SetScrollY(preview_win, target_y);
-            preview_win->Scroll.y = target_y;
-        } else if (preview_driving) {
-            float target_y = 0.0f;
-            if (preview_win->Scroll.y >= preview_win->ScrollMax.y - 4.0f) {
-                target_y = editor_win->ScrollMax.y;
-            } else if (preview_win->Scroll.y <= 4.0f) {
-                target_y = 0.0f;
-            } else {
-                const float r = (std::max)(0.0f, (std::min)(1.0f, preview_win->Scroll.y / preview_win->ScrollMax.y));
-                target_y = r * editor_win->ScrollMax.y;
-            }
-            ImGui::SetScrollY(editor_win, target_y);
-            editor_win->Scroll.y = target_y;
+            st.md_prev_editor_scroll_y  = editor_win->Scroll.y;
+            st.md_prev_preview_scroll_y = preview_win->Scroll.y;
         }
+    } else {
+        st.md_prev_editor_scroll_y  = -1.0f;
+        st.md_prev_preview_scroll_y = -1.0f;
     }
 #endif
 #else

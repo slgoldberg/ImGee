@@ -6516,7 +6516,103 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(st.md_cached_cursor_pos == -1);
                         });
 
-                    // 5. Tab 7 DocumentViewer renders cleanly and inherits default enableSearchShortcut == false:
+                    // 5. Behavioral Two-Way Sync Scroll Verification (guarantees imgui_internal.h sync engine is active!):
+                    {
+#if !defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
+#error "IMGEE_DEMO_HAS_IMGUI_INTERNAL must be defined in smoke suite when imgui_internal.h is present!"
+#endif
+                        std::string tallMd = "# Sync Scroll Behavioral Test\n\n";
+                        for (int ln = 1; ln <= 55; ++ln) {
+                            char lineBuf[96];
+                            std::snprintf(lineBuf, sizeof(lineBuf), "## Section %02d\n\nParagraph content line %02d for vertical scrolling.\n\n", ln, ln);
+                            tallMd += lineBuf;
+                        }
+                        ImGuiID edWinId = 0;
+                        ImGuiID prWinId = 0;
+                        runTab8Frame(7,
+                            [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                std::snprintf(st.md_editor_buf, sizeof(st.md_editor_buf), "%s", tallMd.c_str());
+                                st.md_show_source = true;
+                                st.md_word_wrap   = true;
+                                st.md_sync_scroll = true;
+                                st.md_split_ratio = 0.45f;
+                            },
+                            [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                edWinId = st.md_editor_child_win_id;
+                                prWinId = st.md_preview_scroll_win_id;
+                            });
+                        // Settle layout so both panes report real ScrollMax.y > 0 and sync activates:
+                        runTab8Frame(7,
+                            [](ImGeeDemoDetail::ImGeeDemoState&) {},
+                            [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                edWinId = st.md_editor_child_win_id;
+                                prWinId = st.md_preview_scroll_win_id;
+                                IMGEE_TEST_CHECK(edWinId != 0);
+                                IMGEE_TEST_CHECK(prWinId != 0);
+                                IMGEE_TEST_CHECK(st.md_last_both_scrollable == true);
+                            });
+
+                        ImGuiWindow* edWin = ImGui::FindWindowByID(edWinId);
+                        ImGuiWindow* prWin = ImGui::FindWindowByID(prWinId);
+                        IMGEE_TEST_CHECK(edWin != nullptr && prWin != nullptr);
+                        IMGEE_TEST_CHECK(edWin->ScrollMax.y > 80.0f);
+                        IMGEE_TEST_CHECK(prWin->ScrollMax.y > 80.0f);
+
+                        // 5a. Forward sync (Editor -> Preview): scroll editor to ~65%, preview MUST follow proportionally:
+                        const float edTargetY = edWin->ScrollMax.y * 0.65f;
+                        runTab8Frame(7,
+                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
+                                ImGui::SetScrollY(edWin, edTargetY);
+                            },
+                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
+                                IMGEE_TEST_CHECK(edWin->Scroll.y > edWin->ScrollMax.y * 0.50f);
+                                IMGEE_TEST_CHECK(prWin->Scroll.y > prWin->ScrollMax.y * 0.45f);
+                            });
+
+                        // 5b. Stability check (zero oscillation on idle frames):
+                        const float settledEdY = edWin->Scroll.y;
+                        const float settledPrY = prWin->Scroll.y;
+                        for (int idle = 0; idle < 2; ++idle) {
+                            runTab8Frame(7,
+                                [](ImGeeDemoDetail::ImGeeDemoState&) {},
+                                [&](ImGeeDemoDetail::ImGeeDemoState&) {
+                                    IMGEE_TEST_CHECK(std::fabs(edWin->Scroll.y - settledEdY) <= 1.5f);
+                                    IMGEE_TEST_CHECK(std::fabs(prWin->Scroll.y - settledPrY) <= 1.5f);
+                                });
+                        }
+
+                        // 5c. Reverse sync (Preview -> Editor): scroll preview back to top, editor MUST follow back to top:
+                        runTab8Frame(7,
+                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
+                                ImGui::SetScrollY(prWin, 0.0f);
+                            },
+                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
+                                IMGEE_TEST_CHECK(prWin->Scroll.y <= 1.0f);
+                                IMGEE_TEST_CHECK(edWin->Scroll.y <= 4.0f);
+                            });
+
+                        // 5d. Sync OFF isolation + Sync Resume alignment:
+                        runTab8Frame(7,
+                            [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                st.md_sync_scroll = false;
+                                ImGui::SetScrollY(edWin, edWin->ScrollMax.y * 0.75f);
+                            },
+                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
+                                IMGEE_TEST_CHECK(edWin->Scroll.y > edWin->ScrollMax.y * 0.50f);
+                                IMGEE_TEST_CHECK(prWin->Scroll.y <= 4.0f);
+                            });
+                        runTab8Frame(7,
+                            [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                st.md_sync_scroll = true;
+                            },
+                            [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                IMGEE_TEST_CHECK(st.md_last_both_scrollable == true);
+                                IMGEE_TEST_CHECK(prWin->Scroll.y > prWin->ScrollMax.y * 0.50f);
+                                st.ResetDemoValues(true);
+                            });
+                    }
+
+                    // 6. Tab 7 DocumentViewer renders cleanly and inherits default enableSearchShortcut == false:
                     {
                         ImGui::DocumentViewerConfig defaultDvCfg;
                         IMGEE_TEST_CHECK(defaultDvCfg.enableSearchShortcut == false);
