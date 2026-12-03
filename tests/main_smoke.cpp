@@ -6341,6 +6341,101 @@ int main(int argc, char** argv) {
                     ImGui::GetCustomMarkdownTags().erase("wrap_probe");
                     ImGui::ClearFontRoles();
                 }
+
+                // 7zf. Fenced ```markdown / ```md Default Live Preview, Tri-State Storage & Nesting Safety:
+                {
+                    struct MdPreviewProbeState {
+                        int outerHits  = 0;
+                        int nestedHits = 0;
+                    };
+                    static MdPreviewProbeState s_MdPrevProbe;
+                    ImGui::RegisterMarkdownTag("md_prev_probe", [](const std::string& inner, const std::string&) {
+                        if (inner == "nested") ++s_MdPrevProbe.nestedHits;
+                        else                   ++s_MdPrevProbe.outerHits;
+                        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+                    });
+
+                    ImGui::NewFrame();
+                    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(640.0f, 640.0f), ImGuiCond_Always);
+                    ImGui::Begin("V156CodePreviewWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                    StackSnapshot cpSnap = StackSnapshot::Capture();
+
+                    // 1. Default MarkdownConfig renders ```markdown in live Preview mode
+                    ImGui::MarkdownConfig defPrevCfg;
+                    IMGEE_TEST_CHECK(defPrevCfg.defaultMarkdownCodeBlockPreview == true);
+                    defPrevCfg.wrapWidth = 580.0f;
+
+                    const char* simpleMdFence =
+                        "```markdown\n"
+                        "**Preview Live** <md_prev_probe>outer</md_prev_probe>\n"
+                        "```\n";
+                    s_MdPrevProbe = MdPreviewProbeState();
+                    ImGui::PushID("prev_default_on");
+                    ImGui::MarkdownExt(simpleMdFence, std::strlen(simpleMdFence), &defPrevCfg, true);
+                    ImGui::PopID();
+                    IMGEE_TEST_CHECK(s_MdPrevProbe.outerHits == 1);
+
+                    // 2. Setting defaultMarkdownCodeBlockPreview = false defaults to Raw mode
+                    ImGui::MarkdownConfig rawDefaultCfg = defPrevCfg;
+                    rawDefaultCfg.defaultMarkdownCodeBlockPreview = false;
+                    s_MdPrevProbe = MdPreviewProbeState();
+                    ImGui::PushID("prev_default_off");
+                    ImGui::MarkdownExt(simpleMdFence, std::strlen(simpleMdFence), &rawDefaultCfg, true);
+                    ImGui::PopID();
+                    IMGEE_TEST_CHECK(s_MdPrevProbe.outerHits == 0);
+
+                    // 3. Explicit Raw (0) stored in ImGuiStorage sticks reliably even when default is true
+                    const char* rawStickBody = "**Stick Raw** <md_prev_probe>outer</md_prev_probe>";
+                    const std::string rawStickFence = std::string("```md\n") + rawStickBody + "\n```\n";
+                    ImGui::PushID("prev_stick_raw");
+                    {
+                        ImGuiStorage* cbStorage = ImGui::GetStateStorage();
+                        const ImU32 contentHash = ImHashData(rawStickBody, std::strlen(rawStickBody));
+                        char stickIdBuf[48];
+                        std::snprintf(stickIdBuf, sizeof(stickIdBuf), "##cb_%08X_%zu", contentHash, static_cast<size_t>(0));
+                        const ImGuiID stickCodeId = ImGui::GetID(stickIdBuf);
+                        ImGui::PushID(static_cast<int>(stickCodeId));
+                        const ImGuiID stickPrevId = ImGui::GetID("##cb_prev_0");
+                        ImGui::PopID();
+                        cbStorage->SetInt(stickCodeId, 0);
+                        cbStorage->SetInt(stickPrevId, 0);
+                    }
+                    s_MdPrevProbe = MdPreviewProbeState();
+                    ImGui::MarkdownExt(rawStickFence.c_str(), rawStickFence.size(), &defPrevCfg, true);
+                    ImGui::PopID();
+                    IMGEE_TEST_CHECK(s_MdPrevProbe.outerHits == 0);
+
+                    // 4. Quad-backtick ````markdown containing nested ```cpp, nested ```markdown,
+                    //    and a GFM table renders in Preview mode with zero ImDrawListSplitter crash,
+                    //    and nested ```markdown defaults to Raw (preview_depth > 0)!
+                    const char* nestedFenceDoc =
+                        "````markdown\n"
+                        "**Outer Preview** <md_prev_probe>outer</md_prev_probe>\n\n"
+                        "```cpp\n"
+                        "int x = 42;\n"
+                        "```\n\n"
+                        "```markdown\n"
+                        "Inner Raw <md_prev_probe>nested</md_prev_probe>\n"
+                        "```\n\n"
+                        "| Key | Action |\n"
+                        "| :--- | :--- |\n"
+                        "| <key>Esc</key> | Close |\n"
+                        "````\n";
+                    s_MdPrevProbe = MdPreviewProbeState();
+                    ImGui::PushID("prev_nested_safe");
+                    ImGui::MarkdownExt(nestedFenceDoc, std::strlen(nestedFenceDoc), &defPrevCfg, true);
+                    ImGui::PopID();
+                    IMGEE_TEST_CHECK(s_MdPrevProbe.outerHits == 1);
+                    IMGEE_TEST_CHECK(s_MdPrevProbe.nestedHits == 0);
+                    IMGEE_TEST_CHECK(ImGui::MarkdownDetail::GetCodeBlockPreviewDepth() == 0);
+
+                    cpSnap.VerifyBalanced("V156CodePreviewWin");
+                    ImGui::End();
+                    ImGui::Render();
+                    CompleteHeadlessRenderTextures();
+                    ImGui::GetCustomMarkdownTags().erase("md_prev_probe");
+                }
             }
         }
     }

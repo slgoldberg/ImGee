@@ -665,6 +665,7 @@ namespace ImGui
         const char*             baseDir = nullptr;                  // Optional base directory for resolving relative Markdown image paths
         bool                    showImageCaptions = false;          // If true, renders [alt] text as a centered figure caption beneath images by default
         bool                    enableImageLightbox = false;        // If true, clicking rendered images opens an in-context zoom lightbox overlay by default
+        bool                    defaultMarkdownCodeBlockPreview = true; // If true, fenced ```markdown / ```md code blocks start in live Preview mode
     };
 
 #ifndef IMGUI_MARKDOWN_CONFIG_REGISTRY_DEFINED
@@ -2196,6 +2197,15 @@ namespace ImGui
             }
         };
 
+        inline int& GetCodeBlockPreviewDepth() {
+            static int s_Depth = 0;
+            return s_Depth;
+        }
+        struct ScopedCodeBlockPreviewDepth {
+            ScopedCodeBlockPreviewDepth()  { ++GetCodeBlockPreviewDepth(); }
+            ~ScopedCodeBlockPreviewDepth() { --GetCodeBlockPreviewDepth(); }
+        };
+
         struct LightboxCaptionCacheEntry {
             ImGuiID popupId = 0;
             ImGuiID textHash = 0;
@@ -2485,9 +2495,19 @@ namespace ImGui
         ImGuiID preview_id = ImGui::GetID( prev_id_buf );
 
         bool is_preview = false;
-        if( is_markdown && storage )
+        if( is_markdown )
         {
-            is_preview = storage->GetBool( code_id, false ) || storage->GetBool( preview_id, false );
+            const bool effective_default = mdConfig_.defaultMarkdownCodeBlockPreview && ( MarkdownDetail::GetCodeBlockPreviewDepth() == 0 );
+            int stored_state = -1;
+            if( storage )
+            {
+                stored_state = storage->GetInt( code_id, -1 );
+                if( stored_state == -1 )
+                {
+                    stored_state = storage->GetInt( preview_id, -1 );
+                }
+            }
+            is_preview = ( stored_state != -1 ) ? ( stored_state != 0 ) : effective_default;
         }
 
         float font_sz = ImGui::GetFontSize();
@@ -2500,9 +2520,7 @@ namespace ImGui
         float control_y = start_pos.y + ( header_h - control_h ) * 0.5f + 0.5f * scale;
 
         ImDrawList* dl = window->DrawList;
-        ImDrawListSplitter splitter;
-        splitter.Split( dl, 2 );
-        splitter.SetCurrentChannel( dl, 1 ); // Foreground text channel
+        ImGui::MarkdownDetail::ImDrawListUnderlayScope underlay( dl );
 
         ImVec2 content_clip_min = ImVec2( start_pos.x, start_pos.y + header_h );
         ImVec2 content_clip_max = ImVec2( start_pos.x + avail_width, window->ClipRect.Max.y );
@@ -2513,6 +2531,7 @@ namespace ImGui
 
         if( is_markdown && is_preview )
         {
+            MarkdownDetail::ScopedCodeBlockPreviewDepth preview_depth_guard;
             if( mono_font ) ImGui::PopFont();
             MarkdownConfig preview_config = mdConfig_;
             preview_config.wrapWidth = avail_width - 2.0f * pad_x;
@@ -2639,7 +2658,7 @@ namespace ImGui
         ImVec2 box_min = start_pos;
         ImVec2 box_max = ImVec2( start_pos.x + block_width, start_pos.y + block_height );
 
-        splitter.SetCurrentChannel( dl, 0 ); // Background channel
+        underlay.BeginBackground();
         ImU32 bg_col = IM_COL32( 22, 22, 26, 240 );
         ImU32 border_col = IM_COL32( 60, 60, 70, 180 );
         dl->AddRectFilled( box_min, box_max, bg_col, rounding );
@@ -2660,7 +2679,7 @@ namespace ImGui
 
         ImGui::MarkdownDetail::AddRectCompat( dl, box_min, box_max, border_col, rounding, 0, 1.0f * scale );
 
-        splitter.SetCurrentChannel( dl, 1 ); // Foreground channel
+        underlay.EndUnderlay();
 
         if( header_h > 0.0f )
         {
@@ -2950,8 +2969,8 @@ namespace ImGui
                     is_preview = !is_preview;
                     if( storage )
                     {
-                        storage->SetBool( code_id, is_preview );
-                        storage->SetBool( preview_id, is_preview );
+                        storage->SetInt( code_id, is_preview ? 1 : 0 );
+                        storage->SetInt( preview_id, is_preview ? 1 : 0 );
                     }
                     MarkdownDetail::ClearActiveTooltip();
                 }
@@ -2967,8 +2986,8 @@ namespace ImGui
                     is_preview = !is_preview;
                     if( storage )
                     {
-                        storage->SetBool( code_id, is_preview );
-                        storage->SetBool( preview_id, is_preview );
+                        storage->SetInt( code_id, is_preview ? 1 : 0 );
+                        storage->SetInt( preview_id, is_preview ? 1 : 0 );
                     }
                     MarkdownDetail::ClearActiveTooltip();
                 }
@@ -2985,8 +3004,8 @@ namespace ImGui
                             is_preview = true;
                             if( storage )
                             {
-                                storage->SetBool( code_id, true );
-                                storage->SetBool( preview_id, true );
+                                storage->SetInt( code_id, 1 );
+                                storage->SetInt( preview_id, 1 );
                             }
                             io.MouseWheel = 0.0f;
                             io.MouseWheelH = 0.0f;
@@ -2997,8 +3016,8 @@ namespace ImGui
                             is_preview = false;
                             if( storage )
                             {
-                                storage->SetBool( code_id, false );
-                                storage->SetBool( preview_id, false );
+                                storage->SetInt( code_id, 0 );
+                                storage->SetInt( preview_id, 0 );
                             }
                             io.MouseWheel = 0.0f;
                             io.MouseWheelH = 0.0f;
@@ -3016,8 +3035,8 @@ namespace ImGui
                     is_preview = !is_preview;
                     if( storage )
                     {
-                        storage->SetBool( code_id, is_preview );
-                        storage->SetBool( preview_id, is_preview );
+                        storage->SetInt( code_id, is_preview ? 1 : 0 );
+                        storage->SetInt( preview_id, is_preview ? 1 : 0 );
                     }
                     MarkdownDetail::ClearActiveTooltip();
                 }
@@ -3094,8 +3113,6 @@ namespace ImGui
                 ImGui::PopID();
             }
         }
-
-        splitter.Merge( dl );
 
         if( mono_font )
         {
