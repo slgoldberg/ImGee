@@ -6164,6 +6164,182 @@ int main(int argc, char** argv) {
                     ImGui::Render();
                     CompleteHeadlessRenderTextures();
                 }
+
+                // 7ze. Recursive Multi-Line Block Scoping & Backdrop Context Inheritance:
+                {
+                    ImGui::StyleColorsCharcoal();
+                    ImGui::SetFontRole(ImGui::ImFontRole::Regular,   atlasFonts.regular16);
+                    ImGui::SetFontRole(ImGui::ImFontRole::Bold,      atlasFonts.bold16);
+                    ImGui::SetFontRole(ImGui::ImFontRole::Small,     atlasFonts.compact12);
+                    ImGui::SetFontRole(ImGui::ImFontRole::BoldLarge, atlasFonts.wideBold24);
+
+                    // Temporary probe tag to observe live ImGui font size, WindowBg, and Text color inside wrappers
+                    struct WrapperProbeState {
+                        int    hits       = 0;
+                        float  fontSz     = 0.0f;
+                        ImVec4 winBg      = ImVec4(0, 0, 0, 0);
+                        ImVec4 textCol    = ImVec4(0, 0, 0, 0);
+                    };
+                    static WrapperProbeState s_WrapProbe;
+                    ImGui::RegisterMarkdownTag("wrap_probe", [](const std::string&, const std::string&) {
+                        ++s_WrapProbe.hits;
+                        s_WrapProbe.fontSz  = ImGui::GetFontSize();
+                        s_WrapProbe.winBg   = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+                        s_WrapProbe.textCol = ImGui::GetStyle().Colors[ImGuiCol_Text];
+                    });
+
+                    ImGui::NewFrame();
+                    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(640.0f, 700.0f), ImGuiCond_Always);
+                    ImGui::Begin("V156BlockScopeWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                    StackSnapshot bsSnap = StackSnapshot::Capture();
+
+                    ImGui::MarkdownConfig bsMdCfg;
+                    bsMdCfg.wrapWidth = 580.0f;
+
+                    // 1. Multi-line <huge> wrapping a GFM table parses as a real ImGui table
+                    //    and preserves BoldLarge (24px) inside cells without clobbering back to Regular (16px).
+                    {
+                        const char* regTableMd =
+                            "| Col 1 | Col 2 |\n"
+                            "| --- | --- |\n"
+                            "| <key>Shift+:up-arrow:</key> | OK |\n";
+                        ImGui::PushID("bs_reg_tbl");
+                        const float regY0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::MarkdownExt(regTableMd, std::strlen(regTableMd), &bsMdCfg, true);
+                        const float regTableH = ImGui::GetCursorScreenPos().y - regY0;
+                        ImGui::PopID();
+
+                        const int tablesBeforeHuge = ImGui::GetCurrentContext()->Tables.GetBufSize();
+                        s_WrapProbe = WrapperProbeState();
+                        const char* hugeTableMd =
+                            "<huge>\n"
+                            "| Col 1 | Col 2 |\n"
+                            "| --- | --- |\n"
+                            "| <key>Shift+:up-arrow:</key> | OK <wrap_probe>x</wrap_probe> |\n"
+                            "</huge>";
+                        ImGui::PushID("bs_huge_tbl");
+                        const float hugeY0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::MarkdownExt(hugeTableMd, std::strlen(hugeTableMd), &bsMdCfg, true);
+                        const float hugeTableH = ImGui::GetCursorScreenPos().y - hugeY0;
+                        ImGui::PopID();
+                        const int tablesAfterHuge = ImGui::GetCurrentContext()->Tables.GetBufSize();
+
+                        IMGEE_TEST_CHECK(tablesAfterHuge > tablesBeforeHuge);
+                        IMGEE_TEST_CHECK(s_WrapProbe.hits == 1);
+                        IMGEE_TEST_CHECK(s_WrapProbe.fontSz >= 22.0f);
+                        IMGEE_TEST_CHECK(hugeTableH > regTableH + 6.0f);
+                    }
+
+                    // 2. Multi-line <small>Line 1\nLine 2</small> renders as 2 lines while
+                    //    single-line <small> + inline code stays compact.
+                    {
+                        const char* small1Line = "<small>Line 1</small>";
+                        const float s1Y0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::MarkdownExt(small1Line, std::strlen(small1Line), &bsMdCfg, true);
+                        const float small1H = ImGui::GetCursorScreenPos().y - s1Y0;
+
+                        const char* small2Line = "<small>Line 1\nLine 2</small>";
+                        const float s2Y0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::MarkdownExt(small2Line, std::strlen(small2Line), &bsMdCfg, true);
+                        const float small2H = ImGui::GetCursorScreenPos().y - s2Y0;
+                        IMGEE_TEST_CHECK(small2H > small1H + 8.0f);
+
+                        ImGui::MarkdownConfig smallInlineCfg = bsMdCfg;
+                        smallInlineCfg.wrapWidth = 340.0f;
+                        const char* smallCode =
+                            "<small>In C++/Lua, passing `< 0` (e.g. `-1`) selects click-only mode; "
+                            "`0..5` clamps to `6`.</small>";
+                        const float scY0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::MarkdownExt(smallCode, std::strlen(smallCode), &smallInlineCfg, true);
+                        const float scH = ImGui::GetCursorScreenPos().y - scY0;
+                        IMGEE_TEST_CHECK(scH > 10.0f && scH < 68.0f);
+                    }
+
+                    // 3. Single-line AND multi-line <bg #FFF199> push composited light WindowBg,
+                    //    auto-contrast dark ink when fg is omitted, render nested <key> with light-mode
+                    //    matte face color, and render nested GFM tables with zero splitter assertions.
+                    {
+                        ImDrawList* bsDl = ImGui::GetWindowDrawList();
+                        const int vtxBeforeBg1 = bsDl->VtxBuffer.Size;
+                        s_WrapProbe = WrapperProbeState();
+                        const char* singleBgMd = "<bg #FFF199>Press <key>Shift+A</key> <wrap_probe>p</wrap_probe></bg>";
+                        ImGui::MarkdownExt(singleBgMd, std::strlen(singleBgMd), &bsMdCfg, true);
+
+                        IMGEE_TEST_CHECK(s_WrapProbe.hits == 1);
+                        const float probeBgLum = s_WrapProbe.winBg.x * 0.299f + s_WrapProbe.winBg.y * 0.587f + s_WrapProbe.winBg.z * 0.114f;
+                        const float probeFgLum = s_WrapProbe.textCol.x * 0.299f + s_WrapProbe.textCol.y * 0.587f + s_WrapProbe.textCol.z * 0.114f;
+                        IMGEE_TEST_CHECK(probeBgLum > 0.80f);
+                        IMGEE_TEST_CHECK(probeFgLum < 0.25f);
+
+                        // Verify light-mode keycap face color (~0.92, 0.93, 0.95) was emitted for <key>Shift+A</key>
+                        const ImU32 expectedLightFace = ImGui::GetColorU32(ImVec4(0.92f, 0.93f, 0.95f, 1.0f));
+                        bool sawLightKeycapFace = false;
+                        for (int vi = vtxBeforeBg1; vi < bsDl->VtxBuffer.Size; ++vi) {
+                            if (bsDl->VtxBuffer[vi].col == expectedLightFace) {
+                                sawLightKeycapFace = true;
+                                break;
+                            }
+                        }
+                        IMGEE_TEST_CHECK(sawLightKeycapFace);
+
+                        // Multi-line <bg #FFF199 black> with nested heading & GFM table + light keycap
+                        const int tablesBeforeBgBlock = ImGui::GetCurrentContext()->Tables.GetBufSize();
+                        const int vtxBeforeBgBlock = bsDl->VtxBuffer.Size;
+                        s_WrapProbe = WrapperProbeState();
+                        const char* multiBgMd =
+                            "<bg #FFF199 black>\n"
+                            "**Quick Reference** <wrap_probe>b</wrap_probe>\n\n"
+                            "| Gesture | Action |\n"
+                            "| :--- | :--- |\n"
+                            "| <key>Shift+:up-arrow:</key> | Step up |\n"
+                            "</bg>";
+                        ImGui::PushID("bs_bg_tbl");
+                        const float bgBlkY0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::MarkdownExt(multiBgMd, std::strlen(multiBgMd), &bsMdCfg, true);
+                        const float bgBlkH = ImGui::GetCursorScreenPos().y - bgBlkY0;
+                        ImGui::PopID();
+                        const int tablesAfterBgBlock = ImGui::GetCurrentContext()->Tables.GetBufSize();
+
+                        IMGEE_TEST_CHECK(tablesAfterBgBlock > tablesBeforeBgBlock);
+                        IMGEE_TEST_CHECK(bgBlkH > 50.0f);
+                        IMGEE_TEST_CHECK(s_WrapProbe.hits == 1);
+                        const float blkBgLum = s_WrapProbe.winBg.x * 0.299f + s_WrapProbe.winBg.y * 0.587f + s_WrapProbe.winBg.z * 0.114f;
+                        IMGEE_TEST_CHECK(blkBgLum > 0.80f);
+                        bool sawLightKeycapInBlock = false;
+                        for (int vi = vtxBeforeBgBlock; vi < bsDl->VtxBuffer.Size; ++vi) {
+                            if (bsDl->VtxBuffer[vi].col == expectedLightFace) {
+                                sawLightKeycapInBlock = true;
+                                break;
+                            }
+                        }
+                        IMGEE_TEST_CHECK(sawLightKeycapInBlock);
+                    }
+
+                    // 4. Multi-line <color=cyan> wrapping a bullet list renders as a real multi-line list in cyan
+                    {
+                        s_WrapProbe = WrapperProbeState();
+                        const char* cyanListMd =
+                            "<color=cyan>\n"
+                            "- Item 1 <wrap_probe>c</wrap_probe>\n"
+                            "- Item 2\n"
+                            "</color>";
+                        const float clY0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::MarkdownExt(cyanListMd, std::strlen(cyanListMd), &bsMdCfg, true);
+                        const float clH = ImGui::GetCursorScreenPos().y - clY0;
+
+                        IMGEE_TEST_CHECK(s_WrapProbe.hits == 1);
+                        IMGEE_TEST_CHECK(s_WrapProbe.textCol.x < 0.25f && s_WrapProbe.textCol.y > 0.65f && s_WrapProbe.textCol.z > 0.65f);
+                        IMGEE_TEST_CHECK(clH >= 28.0f);
+                    }
+
+                    bsSnap.VerifyBalanced("V156BlockScopeWin");
+                    ImGui::End();
+                    ImGui::Render();
+                    CompleteHeadlessRenderTextures();
+                    ImGui::GetCustomMarkdownTags().erase("wrap_probe");
+                    ImGui::ClearFontRoles();
+                }
             }
         }
     }

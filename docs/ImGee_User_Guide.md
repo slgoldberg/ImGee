@@ -443,6 +443,22 @@ When evaluated, `<opt>Circle view</opt>` expands into `<pill #444444 fg=#ffffff>
   * `bold` → Slot 3 (`Bold`) with fallback to Slot 4 (`BoldLarge`)
   * `italic` → Slot 6 (`Italic`) with fallback to Slot 8 (`BoldItalic`)
 
+#### 4. Single-Line vs. Multi-Line Wrapper Scoping
+Size wrappers (`<tiny>`, `<small>`, `<regular>`/`<prop>`/`<sans>`, `<big>`, `<large>`, `<huge>`), color/style wrappers (`<color>`, `<col>`, `<style>`), and backdrop wrappers (`<bg>`, `<backdrop>`, `<highlight>`) automatically adapt between inline and block scope based on whether their content spans multiple lines:
+
+* **Single-Line (no newline):** Renders inline within the current paragraph flow. `<bg>` / `<backdrop>` / `<highlight>` draw a tight rounded pill, auto-contrast dark or white ink when no foreground color is specified, and push the composited `ImGuiCol_WindowBg` so nested `<key>` caps automatically match light or dark backdrops.
+* **Multi-Line (contains `\n`):** Trims at most one outer leading and trailing newline and dispatches recursively through full block Markdown (`MarkdownExt`) -- so GFM tables, headings, bullet lists, and multi-paragraph sections work directly inside `<huge>...</huge>`, `<color=cyan>...</color>`, or `<bg #FFF199 black>...</bg>`. Size wrappers preserve their pushed font role inside tables and bold spans without reverting to `Regular`, and multi-line `<bg>` blocks render a nesting-safe rounded underlay card with matching `WindowBg` and table-color contrast isolation.
+
+```markdown
+<bg #FFF199 black>
+**Quick Reference**
+
+| Gesture | Action |
+| :--- | :--- |
+| <key>Shift+:up-arrow:</key> | Step up |
+</bg>
+```
+
 ---
 
 ## 9. Foundation Extension: Semantic Typography & Font Roles (`imgui_font_roles.h` & `imgui_styled_text.h`)

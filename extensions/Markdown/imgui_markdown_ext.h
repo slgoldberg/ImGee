@@ -1962,6 +1962,7 @@ namespace ImGui {
     }
 
     // Forward declarations
+    inline void ResolveMarkdownConfigFonts(MarkdownConfig& cfg);
     inline void MarkdownExt(const char* markdown_text, size_t markdown_len, const MarkdownConfig* config_override = nullptr, bool create_float_scope = true);
     inline void MarkdownExt(const std::string& markdown_text, const MarkdownConfig* config_override = nullptr, bool create_float_scope = true);
     inline void RenderInlineTaggedText(const std::string& text, const MarkdownConfig* config);
@@ -1972,24 +1973,233 @@ namespace ImGui {
         if (!s_InitializedDefaults) {
             s_InitializedDefaults = true;
 #ifndef IMGUI_DISABLE_MARKDOWN_DEFAULT_TAGS
+            // Shared multi-line block helpers for wrapper tags (<color>/<col>/<style>,
+            // <bg>/<backdrop>/<highlight>, and <tiny>/<small>/<regular>/<big>/<large>/<huge>):
+            auto trimSingleOuterNewlines = [](const std::string& s) -> std::string {
+                size_t start = 0;
+                size_t end   = s.size();
+                if (start < end && s[start] == '\r') {
+                    ++start;
+                    if (start < end && s[start] == '\n') ++start;
+                } else if (start < end && s[start] == '\n') {
+                    ++start;
+                }
+                size_t scan_end = end;
+                while (scan_end > start && (s[scan_end - 1] == ' ' || s[scan_end - 1] == '\t')) --scan_end;
+                if (scan_end > start && s[scan_end - 1] == '\n') {
+                    --scan_end;
+                    if (scan_end > start && s[scan_end - 1] == '\r') --scan_end;
+                    end = scan_end;
+                } else if (scan_end > start && s[scan_end - 1] == '\r') {
+                    --scan_end;
+                    end = scan_end;
+                }
+                return (end > start) ? s.substr(start, end - start) : std::string();
+            };
+
+            auto compositeOverWindowBg = [](const ImVec4& bg_col) -> ImVec4 {
+                const ImVec4 cur_win_bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+                return ImVec4(
+                    bg_col.x * bg_col.w + cur_win_bg.x * (1.0f - bg_col.w),
+                    bg_col.y * bg_col.w + cur_win_bg.y * (1.0f - bg_col.w),
+                    bg_col.z * bg_col.w + cur_win_bg.z * (1.0f - bg_col.w),
+                    1.0f);
+            };
+
+            auto renderUnderlayBackdropBlock = [trimSingleOuterNewlines, compositeOverWindowBg](
+                                                   const std::string& raw_body,
+                                                   const MarkdownConfig* active_cfg,
+                                                   const ImVec4& bg_col,
+                                                   bool has_explicit_fg,
+                                                   const ImVec4& explicit_fg,
+                                                   ImFont* scoped_font) {
+                ImGuiWindow* win = ImGui::GetCurrentWindow();
+                if (!win) return;
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                if (win->DC.IsSameLine) {
+                    ImGui::NewLine();
+                }
+#endif
+                MarkdownConfig inner_cfg = active_cfg ? *active_cfg : MarkdownConfig{};
+                if (scoped_font) {
+                    inner_cfg.regularFont = scoped_font;
+                }
+
+                float scale = ImGui::GetVisualScale();
+                if (scale <= 0.0f) scale = 1.0f;
+
+                const ImVec4 eff_bg = compositeOverWindowBg(bg_col);
+                const float eff_lum = eff_bg.x * 0.299f + eff_bg.y * 0.587f + eff_bg.z * 0.114f;
+
+                ImVec4 eff_fg = ImGui::GetStyle().Colors[ImGuiCol_Text];
+                bool push_fg = false;
+                if (has_explicit_fg) {
+                    eff_fg = explicit_fg;
+                    push_fg = true;
+                } else if (eff_lum > 0.60f) {
+                    eff_fg = ImVec4(0.10f, 0.12f, 0.15f, 1.0f);
+                    push_fg = true;
+                } else if (eff_lum < 0.35f) {
+                    eff_fg = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+                    push_fg = true;
+                }
+
+                auto lerpCol = [](const ImVec4& a, const ImVec4& b, float t, float alpha) -> ImVec4 {
+                    auto clamp01 = [](float v) { return (v < 0.0f) ? 0.0f : (v > 1.0f ? 1.0f : v); };
+                    return ImVec4(
+                        clamp01(a.x + (b.x - a.x) * t),
+                        clamp01(a.y + (b.y - a.y) * t),
+                        clamp01(a.z + (b.z - a.z) * t),
+                        alpha);
+                };
+
+                const ImU32 border_u32 = (eff_lum > 0.55f)
+                    ? ImGui::GetColorU32(ImVec4(eff_bg.x * 0.72f, eff_bg.y * 0.72f, eff_bg.z * 0.70f, 0.65f))
+                    : ImGui::GetColorU32(lerpCol(eff_bg, eff_fg, 0.24f, 0.48f));
+
+                const float pad_x    = std::round(10.0f * scale);
+                const float pad_y    = std::round(7.0f * scale);
+                const float inset_x  = std::round(1.0f * scale);
+                const float rounding = std::round(5.0f * scale);
+
+                float raw_avail_w = (active_cfg && active_cfg->wrapWidth > 0.0f)
+                                        ? active_cfg->wrapWidth
+                                        : MarkdownDetail::ResolveFullLineAvailWidth(active_cfg);
+                {
+                    MarkdownDetail::FloatLayoutScope* fl_scope = MarkdownDetail::GetActiveFloatScope();
+                    const float cur_y = ImGui::GetCursorScreenPos().y;
+                    if (fl_scope && !fl_scope->boxes.empty() && fl_scope->deepestMaxY > cur_y + 0.5f) {
+                        const float remaining_span = ImMax(ImGui::GetTextLineHeight() * 2.0f, fl_scope->deepestMaxY - cur_y);
+                        float fl_left = 0.0f, fl_right = 0.0f;
+                        if (MarkdownDetail::QueryFloatBandAtY(cur_y, remaining_span, fl_left, fl_right)) {
+                            if ((raw_avail_w - fl_left - fl_right) < 220.0f * scale) {
+                                MarkdownDetail::ClearActiveFloats();
+                            } else {
+                                fl_scope->justPlacedFloat = false;
+                                const float natural_start_x = MarkdownDetail::GetWindowNaturalLineStartX(win);
+                                const float semantic_indent = ImMax(0.0f, natural_start_x - fl_scope->containerLeftX);
+                                const float target_start_x = fl_scope->containerLeftX + fl_left + semantic_indent;
+                                if (ImGui::GetCursorScreenPos().x < target_start_x - 0.5f) {
+                                    ImGui::SetCursorScreenPos(ImVec2(target_start_x, cur_y));
+                                }
+                                raw_avail_w -= (fl_left + fl_right);
+                            }
+                        }
+                    }
+                }
+                const bool shrink_to_content = (active_cfg && active_cfg->wrapWidth < 0.0f && ImGui::GetContentRegionAvail().x > 16384.0f);
+                const float outer_w = ImMax(60.0f * scale, raw_avail_w - inset_x * 2.0f);
+                const float inner_avail_w = ImMax(40.0f * scale, outer_w - pad_x * 2.0f);
+                inner_cfg.wrapWidth = shrink_to_content ? -1.0f : inner_avail_w;
+
+                const std::string clean_body = trimSingleOuterNewlines(raw_body);
+
+                ImGui::BeginGroup();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                Detail::ImDrawListUnderlayScope underlay(dl);
+
+                ImVec2 box_start = ImGui::GetCursorScreenPos();
+                box_start.x += inset_x;
+
+                ImGui::SetCursorScreenPos(ImVec2(box_start.x + pad_x, box_start.y + pad_y));
+                ImGui::BeginGroup();
+
+                int pushed_cols = 0;
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, eff_bg); ++pushed_cols;
+                if (push_fg) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, eff_fg); ++pushed_cols;
+                }
+                ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(eff_fg.x, eff_fg.y, eff_fg.z, eff_fg.w * 0.62f)); ++pushed_cols;
+                ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(eff_fg.x, eff_fg.y, eff_fg.z, eff_fg.w * 0.45f)); ++pushed_cols;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18000)
+                ImGui::PushStyleColor(ImGuiCol_TableHeaderBg,     lerpCol(eff_bg, eff_fg, 0.14f, 1.0f)); ++pushed_cols;
+                ImGui::PushStyleColor(ImGuiCol_TableRowBg,        ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); ++pushed_cols;
+                ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt,     ImVec4(eff_fg.x, eff_fg.y, eff_fg.z, 0.05f)); ++pushed_cols;
+                ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(eff_fg.x, eff_fg.y, eff_fg.z, 0.38f)); ++pushed_cols;
+                ImGui::PushStyleColor(ImGuiCol_TableBorderLight,  ImVec4(eff_fg.x, eff_fg.y, eff_fg.z, 0.20f)); ++pushed_cols;
+#endif
+
+                if (!clean_body.empty()) {
+                    MarkdownExt(clean_body.c_str(), clean_body.size(), &inner_cfg, false);
+                } else {
+                    ImGui::Dummy(ImVec2(1.0f, ImMax(8.0f, ImGui::GetTextLineHeight() * 0.6f)));
+                }
+
+                ImGui::PopStyleColor(pushed_cols);
+                ImGui::EndGroup();
+                ImVec2 inner_max = ImGui::GetItemRectMax();
+
+                const float content_w = (inner_max.x - box_start.x) + pad_x;
+                const float final_w = shrink_to_content ? ImMax(content_w, 60.0f * scale) : outer_w;
+                const ImVec2 box_min = box_start;
+                const ImVec2 box_max(box_start.x + final_w, inner_max.y + pad_y);
+
+                ImGui::SetCursorScreenPos(ImVec2(box_start.x - inset_x, inner_max.y));
+                ImGui::Dummy(ImVec2(final_w + inset_x, pad_y));
+
+                underlay.BeginBackground();
+                dl->AddRectFilled(box_min, box_max, ImGui::GetColorU32(bg_col), rounding);
+                ImGui::MarkdownDetail::AddRectCompat(dl, box_min, box_max, border_u32, rounding, 0, ImMax(1.0f, std::round(1.0f * scale)));
+                underlay.EndUnderlay();
+
+                ImGui::EndGroup();
+            };
+
             // Built-in Tag 1: <color=...>, <col=...>, <style=...>
-            auto colorHandler = [](const std::string& inner_text, const std::string& param) {
-                auto style = ParseMarkdownTagStyle(inner_text, param, false);
+            auto colorHandler = [trimSingleOuterNewlines, compositeOverWindowBg, renderUnderlayBackdropBlock](const std::string& inner_text, const std::string& param) {
+                const bool is_multiline = (inner_text.find('\n') != std::string::npos);
+                auto style = ParseMarkdownTagStyle(inner_text, param, false, !is_multiline);
                 const MarkdownConfig* config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
                 PushMarkdownTagFont(config, style);
+
+                bool has_bg = false;
+                ImVec4 bg_col(0.0f, 0.0f, 0.0f, 1.0f);
+                if (!style.bg_color.empty() && ParseMarkdownColor(style.bg_color, bg_col)) {
+                    has_bg = true;
+                }
+
+                ImVec4 col(1.0f, 1.0f, 1.0f, 1.0f);
+                bool has_col = false;
+                if (!style.fg_color.empty()) {
+                    has_col = ParseMarkdownColor(style.fg_color, col);
+                } else if (!has_bg && !style.color_param.empty()) {
+                    has_col = ParseMarkdownColor(style.color_param, col);
+                }
+
+                if (is_multiline) {
+                    ImFont* scoped_font = (style.is_bold || style.is_italic || style.is_mono) ? ImGui::GetFont() : nullptr;
+                    if (has_bg) {
+                        renderUnderlayBackdropBlock(style.clean_text, config, bg_col, has_col, col, scoped_font);
+                    } else {
+                        ImGuiWindow* win = ImGui::GetCurrentWindow();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                        if (win && win->DC.IsSameLine) {
+                            ImGui::NewLine();
+                        }
+#else
+                        (void)win;
+#endif
+                        MarkdownConfig inner_cfg = config ? *config : MarkdownConfig{};
+                        if (scoped_font) {
+                            inner_cfg.regularFont = scoped_font;
+                        }
+                        if (has_col) ImGui::PushStyleColor(ImGuiCol_Text, col);
+                        const std::string trimmed = trimSingleOuterNewlines(style.clean_text);
+                        if (!trimmed.empty()) {
+                            MarkdownExt(trimmed.c_str(), trimmed.size(), &inner_cfg, false);
+                        }
+                        if (has_col) ImGui::PopStyleColor();
+                    }
+                    PopMarkdownTagFont(config, style);
+                    return;
+                }
 
                 ImVec2 text_size = ImGui::CalcTextSize(style.clean_text.c_str());
                 const float rendered_w = MeasureMarkdownLineWidth(style.clean_text.c_str(), style.clean_text.length(), config);
                 const float font_size = ImGui::GetFontSize();
                 const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
-
-                bool has_bg = false;
-                ImVec4 bg_col(0.0f, 0.0f, 0.0f, 1.0f);
-                float pad_x = 0.0f;
-                if (!style.bg_color.empty() && ParseMarkdownColor(style.bg_color, bg_col)) {
-                    has_bg = true;
-                    pad_x = 3.0f * scale;
-                }
+                const float pad_x = has_bg ? (3.0f * scale) : 0.0f;
 
                 const float req_w = (std::max)(text_size.x, rendered_w) + (has_bg ? pad_x * 2.0f : 0.0f);
                 EnsureTagFitsOnLine(req_w);
@@ -2004,25 +2214,18 @@ namespace ImGui {
                         ImVec2(text_pos.x - pad_x, text_pos.y - pad_y),
                         ImVec2(text_pos.x + rendered_w + pad_x, text_pos.y + font_size + pad_y),
                         u_bg, rounding);
-                }
-
-                ImVec4 col(1.0f, 1.0f, 1.0f, 1.0f);
-                bool has_col = false;
-                if (!style.fg_color.empty()) {
-                    has_col = ParseMarkdownColor(style.fg_color, col);
-                } else if (!has_bg && !style.color_param.empty()) {
-                    has_col = ParseMarkdownColor(style.color_param, col);
-                } else if (has_bg) {
-                    // When a background is explicitly drawn but no foreground is specified,
-                    // calculate auto-contrast text so text is always clearly legible!
-                    float lum = bg_col.x * 0.299f + bg_col.y * 0.587f + bg_col.z * 0.114f;
-                    if (lum > 0.65f) {
-                        col = ImVec4(0.0f, 0.0f, 0.0f, 1.0f); // Dark text on bright background
-                        has_col = true;
-                    } else if (lum < 0.35f) {
-                        col = ImVec4(1.0f, 1.0f, 1.0f, 1.0f); // White text on dark background
-                        has_col = true;
+                    if (!has_col) {
+                        const ImVec4 eff_bg = compositeOverWindowBg(bg_col);
+                        const float eff_lum = eff_bg.x * 0.299f + eff_bg.y * 0.587f + eff_bg.z * 0.114f;
+                        if (eff_lum > 0.60f) {
+                            col = ImVec4(0.10f, 0.12f, 0.15f, 1.0f);
+                            has_col = true;
+                        } else if (eff_lum < 0.35f) {
+                            col = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+                            has_col = true;
+                        }
                     }
+                    ImGui::PushStyleColor(ImGuiCol_WindowBg, compositeOverWindowBg(bg_col));
                 }
                 if (has_col) ImGui::PushStyleColor(ImGuiCol_Text, col);
 
@@ -2045,6 +2248,7 @@ namespace ImGui {
                 }
 
                 if (has_col) ImGui::PopStyleColor();
+                if (has_bg) ImGui::PopStyleColor();
 
                 PopMarkdownTagFont(config, style);
             };
@@ -2053,15 +2257,27 @@ namespace ImGui {
             s_CustomTags["style"] = colorHandler;
 
             // Built-in Tag 2: <backdrop=...>, <bg=...>, <highlight=...>
-            // Draws an exact filled rectangular pill behind the text bounding box with rounded corners
-            auto backdropHandler = [](const std::string& inner_text, const std::string& param) {
-                auto style = ParseMarkdownTagStyle(inner_text, param, true);
+            // Single-line: inline rounded pill with composited WindowBg inheritance + auto-contrast.
+            // Multi-line: nesting-safe Underlay block card supporting nested tables, lists, headings, and keycaps.
+            auto backdropHandler = [compositeOverWindowBg, renderUnderlayBackdropBlock](const std::string& inner_text, const std::string& param) {
+                const bool is_multiline = (inner_text.find('\n') != std::string::npos);
+                auto style = ParseMarkdownTagStyle(inner_text, param, true, !is_multiline);
                 const MarkdownConfig* config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
                 PushMarkdownTagFont(config, style);
 
                 ImVec4 bg_col(1.0f, 0.90f, 0.20f, 0.65f); // default soft yellow highlight
                 std::string bg_str = !style.bg_color.empty() ? style.bg_color : style.color_param;
                 ParseMarkdownColor(bg_str, bg_col);
+
+                ImVec4 fg_col(1.0f, 1.0f, 1.0f, 1.0f);
+                const bool has_explicit_fg = !style.fg_color.empty() && ParseMarkdownColor(style.fg_color, fg_col);
+
+                if (is_multiline) {
+                    ImFont* scoped_font = (style.is_bold || style.is_italic || style.is_mono) ? ImGui::GetFont() : nullptr;
+                    renderUnderlayBackdropBlock(style.clean_text, config, bg_col, has_explicit_fg, fg_col, scoped_font);
+                    PopMarkdownTagFont(config, style);
+                    return;
+                }
 
                 float rendered_w = MeasureMarkdownLineWidth(style.clean_text.c_str(), style.clean_text.length(), config);
                 float font_size = ImGui::GetFontSize();
@@ -2083,26 +2299,26 @@ namespace ImGui {
                     col_u32, rounding
                 );
 
-                if (!style.fg_color.empty()) {
-                    ImVec4 fg_col;
-                    if (ParseMarkdownColor(style.fg_color, fg_col)) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, fg_col);
-                        RenderInlineTaggedText(style.clean_text, config);
-                        ImGui::PopStyleColor();
-                    } else {
-                        RenderInlineTaggedText(style.clean_text, config);
-                    }
-                } else {
-                    // Auto-contrast text color if background is dark
-                    float lum = bg_col.x * 0.299f + bg_col.y * 0.587f + bg_col.z * 0.114f;
-                    if (lum < 0.35f) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-                        RenderInlineTaggedText(style.clean_text, config);
-                        ImGui::PopStyleColor();
-                    } else {
-                        RenderInlineTaggedText(style.clean_text, config);
-                    }
+                const ImVec4 eff_bg = compositeOverWindowBg(bg_col);
+                const float eff_lum = eff_bg.x * 0.299f + eff_bg.y * 0.587f + eff_bg.z * 0.114f;
+
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, eff_bg);
+                bool pushed_fg = false;
+                if (has_explicit_fg) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, fg_col);
+                    pushed_fg = true;
+                } else if (eff_lum > 0.60f) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.12f, 0.15f, 1.0f));
+                    pushed_fg = true;
+                } else if (eff_lum < 0.35f) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                    pushed_fg = true;
                 }
+
+                RenderInlineTaggedText(style.clean_text, config);
+
+                if (pushed_fg) ImGui::PopStyleColor();
+                ImGui::PopStyleColor(); // WindowBg
 
                 PopMarkdownTagFont(config, style);
             };
@@ -2883,8 +3099,9 @@ namespace ImGui {
 #endif
 
 #if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
-            auto sizedTextHandler = [](const std::string& inner_text, const std::string& param, ImFontRole role) {
-                auto style = ParseMarkdownTagStyle(inner_text, param);
+            auto sizedTextHandler = [trimSingleOuterNewlines](const std::string& inner_text, const std::string& param, ImFontRole role) {
+                const bool is_multiline = (inner_text.find('\n') != std::string::npos);
+                auto style = ParseMarkdownTagStyle(inner_text, param, false, !is_multiline);
                 const MarkdownConfig* config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
 
                 ImGui::PushFontRole(role);
@@ -2897,24 +3114,63 @@ namespace ImGui {
                     if (has_col) ImGui::PushStyleColor(ImGuiCol_Text, col);
                 }
 
-                // Only force a pre-wrap break for a single unbreakable token (no spaces / nested tags);
-                // multi-word or mixed inline-capsule runs wrap cleanly word-by-word inside RenderInlineTaggedText.
-                const bool is_unbreakable = (style.clean_text.find(' ') == std::string::npos &&
-                                             style.clean_text.find('\t') == std::string::npos &&
-                                             style.clean_text.find('<') == std::string::npos &&
-                                             style.clean_text.find('`') == std::string::npos);
-                if (is_unbreakable) {
-                    ImVec2 text_size = ImGui::CalcTextSize(style.clean_text.c_str());
-                    EnsureTagFitsOnLine(text_size.x);
-                }
+                if (is_multiline) {
+                    ImGuiWindow* win = ImGui::GetCurrentWindow();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                    if (win && win->DC.IsSameLine) {
+                        ImGui::NewLine();
+                    }
+#else
+                    (void)win;
+#endif
+                    ImFont* pushed_font = ImGui::GetFont();
+                    MarkdownConfig inner_cfg = config ? *config : MarkdownConfig{};
+                    ResolveMarkdownConfigFonts(inner_cfg);
+                    if (pushed_font) {
+                        inner_cfg.regularFont = pushed_font;
+                        if (role != ImFontRole::Regular) {
+                            const float target_sz = MarkdownDetail::GetNativeFontPixelSize(pushed_font);
+                            auto alignVariantFont = [&](ImFont*& slot) {
+                                if (!slot) {
+                                    slot = pushed_font;
+                                    return;
+                                }
+                                const float slot_sz = MarkdownDetail::GetNativeFontPixelSize(slot);
+                                if (target_sz > 0.0f && slot_sz > 0.0f && std::fabs(slot_sz - target_sz) > 1.5f) {
+                                    slot = pushed_font;
+                                }
+                            };
+                            alignVariantFont(inner_cfg.boldFont);
+                            alignVariantFont(inner_cfg.italicFont);
+                            alignVariantFont(inner_cfg.boldItalicFont);
+                        }
+                    }
 
-                RenderInlineTaggedText(style.clean_text, config);
+                    const std::string trimmed = trimSingleOuterNewlines(style.clean_text);
+                    if (!trimmed.empty()) {
+                        MarkdownExt(trimmed.c_str(), trimmed.size(), &inner_cfg, false);
+                    }
+                } else {
+                    // Single-line inline path (unchanged):
+                    // Only force a pre-wrap break for a single unbreakable token (no spaces / nested tags);
+                    // multi-word or mixed inline-capsule runs wrap cleanly word-by-word inside RenderInlineTaggedText.
+                    const bool is_unbreakable = (style.clean_text.find(' ') == std::string::npos &&
+                                                 style.clean_text.find('\t') == std::string::npos &&
+                                                 style.clean_text.find('<') == std::string::npos &&
+                                                 style.clean_text.find('`') == std::string::npos);
+                    if (is_unbreakable) {
+                        ImVec2 text_size = ImGui::CalcTextSize(style.clean_text.c_str());
+                        EnsureTagFitsOnLine(text_size.x);
+                    }
 
-                if (style.is_strike) {
-                    DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), true);
-                }
-                if (style.is_underline) {
-                    DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), false);
+                    RenderInlineTaggedText(style.clean_text, config);
+
+                    if (style.is_strike) {
+                        DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), true);
+                    }
+                    if (style.is_underline) {
+                        DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), false);
+                    }
                 }
 
                 if (has_col) ImGui::PopStyleColor();
