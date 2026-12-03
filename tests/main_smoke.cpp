@@ -6186,6 +6186,7 @@ int main(int argc, char** argv) {
                         s_WrapProbe.fontSz  = ImGui::GetFontSize();
                         s_WrapProbe.winBg   = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
                         s_WrapProbe.textCol = ImGui::GetStyle().Colors[ImGuiCol_Text];
+                        ImGui::Dummy(ImVec2(0.0f, 0.0f));
                     });
 
                     ImGui::NewFrame();
@@ -6330,7 +6331,7 @@ int main(int argc, char** argv) {
 
                         IMGEE_TEST_CHECK(s_WrapProbe.hits == 1);
                         IMGEE_TEST_CHECK(s_WrapProbe.textCol.x < 0.25f && s_WrapProbe.textCol.y > 0.65f && s_WrapProbe.textCol.z > 0.65f);
-                        IMGEE_TEST_CHECK(clH >= 28.0f);
+                        IMGEE_TEST_CHECK(clH >= ImGui::GetTextLineHeight() * 1.8f);
                     }
 
                     bsSnap.VerifyBalanced("V156BlockScopeWin");
