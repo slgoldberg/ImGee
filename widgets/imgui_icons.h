@@ -844,6 +844,49 @@ namespace ImGui {
         return false;
     }
 
+    /// Returns the actual inked horizontal span [out_min_frac, out_max_frac]
+    /// (fractions of `size`, relative to pos.x in [0..1], including stroke/miter)
+    /// for any recognized vector icon name or alias. Defaults to [0.10f, 0.90f].
+    inline IMGUI_API void GetVectorIconHorizontalBounds(const char* name,
+                                                        float& out_min_frac,
+                                                        float& out_max_frac) {
+        out_min_frac = 0.10f;
+        out_max_frac = 0.90f;
+        if (!name || !*name) return;
+
+        const std::string id = NormalizeIconName(name);
+        if (id.empty()) return;
+
+        if      (id == "undo")          { out_min_frac = 0.256f; out_max_frac = 0.817f; }
+        else if (id == "redo")          { out_min_frac = 0.183f; out_max_frac = 0.744f; }
+        else if (id == "external-link") { out_min_frac = 0.072f; out_max_frac = 0.928f; }
+        else if (id == "caret-up")      { out_min_frac = 0.120f; out_max_frac = 0.880f; }
+        else if (id == "caret-down")    { out_min_frac = 0.120f; out_max_frac = 0.880f; }
+        else if (id == "caret-left")    { out_min_frac = 0.160f; out_max_frac = 0.800f; }
+        else if (id == "caret-right")   { out_min_frac = 0.200f; out_max_frac = 0.840f; }
+        else if (id == "arrow-up")      { out_min_frac = 0.223f; out_max_frac = 0.777f; }
+        else if (id == "arrow-down")    { out_min_frac = 0.223f; out_max_frac = 0.777f; }
+        else if (id == "arrow-left")    { out_min_frac = 0.197f; out_max_frac = 0.840f; }
+        else if (id == "arrow-right")   { out_min_frac = 0.160f; out_max_frac = 0.803f; }
+        else if (id == "check")         { out_min_frac = 0.190f; out_max_frac = 0.844f; }
+        else if (id == "cross")         { out_min_frac = 0.178f; out_max_frac = 0.822f; }
+        else if (id == "plus")          { out_min_frac = 0.180f; out_max_frac = 0.820f; }
+        else if (id == "minus")         { out_min_frac = 0.180f; out_max_frac = 0.820f; }
+        else if (id == "gear")          { out_min_frac = 0.115f; out_max_frac = 0.885f; }
+        else if (id == "info")          { out_min_frac = 0.097f; out_max_frac = 0.903f; }
+        else if (id == "lightbulb")     { out_min_frac = 0.167f; out_max_frac = 0.833f; }
+        else if (id == "important")     { out_min_frac = 0.097f; out_max_frac = 0.903f; }
+        else if (id == "warning")       { out_min_frac = 0.041f; out_max_frac = 0.959f; }
+        else if (id == "caution")       { out_min_frac = 0.095f; out_max_frac = 0.905f; }
+        else if (id == "star")          { out_min_frac = 0.101f; out_max_frac = 0.899f; }
+        else if (id == "search")        { out_min_frac = 0.197f; out_max_frac = 0.925f; }
+        else if (id == "plane")         { out_min_frac = 0.086f; out_max_frac = 0.914f; }
+        else if (id == "circle")        { out_min_frac = 0.200f; out_max_frac = 0.800f; }
+        else if (id == "square")        { out_min_frac = 0.200f; out_max_frac = 0.800f; }
+        else if (id == "ouroboros")     { out_min_frac = 0.062f; out_max_frac = 0.936f; }
+        else if (id == "ouroboros-alt") { out_min_frac = 0.141f; out_max_frac = 0.938f; }
+    }
+
     // -------------------------------------------------------------------------
     // 3. Immediate-Mode Inline Icon Widget
     // -------------------------------------------------------------------------

@@ -6076,6 +6076,94 @@ int main(int argc, char** argv) {
                     ImGui::Render();
                     CompleteHeadlessRenderTextures();
                 }
+
+                // 7zd. Geometry-Driven Vector Icon Bounds Self-Verification (All 28 Canonical Icons):
+                {
+                    static const char* const kAll28Icons[28] = {
+                        "undo", "redo", "external-link",
+                        "caret-up", "caret-down", "caret-left", "caret-right",
+                        "arrow-up", "arrow-down", "arrow-left", "arrow-right",
+                        "check", "cross", "plus", "minus",
+                        "gear", "info", "lightbulb", "important",
+                        "warning", "caution", "star",
+                        "search", "plane", "circle", "square",
+                        "ouroboros", "ouroboros-alt"
+                    };
+
+                    // Alias normalization & default fallback check
+                    float aliasMin = 0.0f, aliasMax = 0.0f, canonMin = 0.0f, canonMax = 0.0f;
+                    ImGui::GetVectorIconHorizontalBounds("up-arrow", aliasMin, aliasMax);
+                    ImGui::GetVectorIconHorizontalBounds("arrow-up", canonMin, canonMax);
+                    IMGEE_TEST_CHECK(std::fabs(aliasMin - canonMin) < 0.0001f);
+                    IMGEE_TEST_CHECK(std::fabs(aliasMax - canonMax) < 0.0001f);
+
+                    float unkMin = 0.0f, unkMax = 0.0f;
+                    ImGui::GetVectorIconHorizontalBounds("nonexistent-icon", unkMin, unkMax);
+                    IMGEE_TEST_CHECK(std::fabs(unkMin - 0.10f) < 0.0001f);
+                    IMGEE_TEST_CHECK(std::fabs(unkMax - 0.90f) < 0.0001f);
+
+                    // Draw every canonical icon at 24px into a real window draw list with AA flags
+                    // cleared and assert GetVectorIconHorizontalBounds + CalcInlineIconAdvance match
+                    // the real rendered VtxBuffer inked [min_x, max_x] for all 28 icons.
+                    ImGui::NewFrame();
+                    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(320.0f, 200.0f), ImGuiCond_Always);
+                    ImGui::Begin("V156IconBoundsWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                    StackSnapshot ibSnap = StackSnapshot::Capture();
+
+                    ImDrawList* ibDl = ImGui::GetWindowDrawList();
+                    const ImDrawListFlags savedIbFlags = ibDl->Flags;
+                    ibDl->Flags &= ~(ImDrawListFlags_AntiAliasedLines | ImDrawListFlags_AntiAliasedFill);
+
+                    const float probeSize = 24.0f;
+                    const ImVec2 probeOrigin(64.0f, 64.0f);
+                    for (int iconIdx = 0; iconIdx < 28; ++iconIdx) {
+                        const char* iconName = kAll28Icons[iconIdx];
+                        const int vtxStart = ibDl->VtxBuffer.Size;
+                        const bool drawn = ImGui::DrawVectorIcon(ibDl, probeOrigin, probeSize, IM_COL32(255, 255, 255, 255), iconName);
+                        IMGEE_TEST_CHECK(drawn);
+                        IMGEE_TEST_CHECK(ibDl->VtxBuffer.Size > vtxStart);
+
+                        float realMinX = FLT_MAX;
+                        float realMaxX = -FLT_MAX;
+                        for (int vi = vtxStart; vi < ibDl->VtxBuffer.Size; ++vi) {
+                            const ImDrawVert& vtx = ibDl->VtxBuffer[vi];
+                            if ((vtx.col >> 24) == 0) continue;
+                            if (vtx.pos.x < realMinX) realMinX = vtx.pos.x;
+                            if (vtx.pos.x > realMaxX) realMaxX = vtx.pos.x;
+                        }
+                        const float realMinF = (realMinX - probeOrigin.x) / probeSize;
+                        const float realMaxF = (realMaxX - probeOrigin.x) / probeSize;
+                        const float realW    = realMaxF - realMinF;
+                        IMGEE_TEST_CHECK(realW > 0.30f && realW < 1.05f);
+
+                        float declMinF = 0.0f, declMaxF = 0.0f;
+                        ImGui::GetVectorIconHorizontalBounds(iconName, declMinF, declMaxF);
+                        IMGEE_TEST_CHECK(std::fabs(declMinF - realMinF) <= 0.025f);
+                        IMGEE_TEST_CHECK(std::fabs(declMaxF - realMaxF) <= 0.025f);
+
+                        const float adv = ImGui::Detail::CalcInlineIconAdvance(iconName, probeSize, true);
+                        const float realInkPx = realW * probeSize;
+                        // Strictly wider than inked pixels (zero overflow into adjacent text)
+                        // and tightly bounded (no bloated phantom gap)
+                        IMGEE_TEST_CHECK(adv >= realInkPx + probeSize * 0.10f);
+                        IMGEE_TEST_CHECK(adv <= realInkPx + probeSize * 0.18f);
+
+                        // Inked midpoint alignment produces balanced left/right gaps inside [0..adv]
+                        const float inkMidPx = (declMinF + declMaxF) * 0.5f * probeSize;
+                        const float placedOriginX = adv * 0.5f - inkMidPx;
+                        const float leftGap  = placedOriginX + realMinF * probeSize;
+                        const float rightGap = adv - (placedOriginX + realMaxF * probeSize);
+                        IMGEE_TEST_CHECK(leftGap > 0.5f && rightGap > 0.5f);
+                        IMGEE_TEST_CHECK(std::fabs(leftGap - rightGap) <= probeSize * 0.03f);
+                    }
+
+                    ibDl->Flags = savedIbFlags;
+                    ibSnap.VerifyBalanced("V156IconBoundsWin");
+                    ImGui::End();
+                    ImGui::Render();
+                    CompleteHeadlessRenderTextures();
+                }
             }
         }
     }

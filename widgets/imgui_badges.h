@@ -467,23 +467,21 @@ namespace ImGui {
             return plain;
         }
 
-        // Tight optical horizontal advance for narrow vector icons when mixed alongside
-        // text or other segments (eliminates phantom spacing next to '+' in e.g. Shift+:up-arrow:),
-        // while keeping standalone icon-only capsules at uniform full icon_sz width.
+        // Geometry-driven horizontal advance for vector icons inside capsules:
+        //   - Standalone icon-only capsules (!is_mixed): uniform full icon_sz width
+        //     so arrow keycaps ([↑]/[→]/[↓]/[←]) match identically.
+        //   - Mixed capsules (is_mixed): query the icon's true inked span [min_f, max_f]
+        //     and add a uniform 0.07*icon_sz optical sidebearing on both sides.
         inline float CalcInlineIconAdvance(const std::string& canonical_icon, float icon_sz, bool is_mixed) {
             if (!is_mixed) return icon_sz;
-            if (canonical_icon == "arrow-up" || canonical_icon == "arrow-down") {
-                return icon_sz * 0.68f;
-            }
-            if (canonical_icon == "arrow-left" || canonical_icon == "arrow-right") {
-                return icon_sz * 0.80f;
-            }
-            if (canonical_icon == "caret-up" || canonical_icon == "caret-down" ||
-                canonical_icon == "caret-left" || canonical_icon == "caret-right" ||
-                canonical_icon == "info" || canonical_icon == "important") {
-                return icon_sz * 0.76f;
-            }
-            return icon_sz * 0.96f;
+#if defined(CONTRIB_BADGES_HAS_ICONS)
+            float min_f = 0.10f, max_f = 0.90f;
+            GetVectorIconHorizontalBounds(canonical_icon.c_str(), min_f, max_f);
+            return (max_f - min_f) * icon_sz + icon_sz * 0.14f;
+#else
+            (void)canonical_icon;
+            return icon_sz;
+#endif
         }
 
         // Shared ordered-run width measurement (used by Badge, Pill, Kbd, Markdown, and StyledText).
@@ -521,7 +519,13 @@ namespace ImGui {
 #if defined(CONTRIB_BADGES_HAS_ICONS)
                 if (seg.is_icon) {
                     const float adv = CalcInlineIconAdvance(seg.text, icon_sz, is_mixed);
-                    const float icon_x = cur_x + (adv - icon_sz) * 0.5f;
+                    float icon_x = cur_x;
+                    if (is_mixed) {
+                        float min_f = 0.10f, max_f = 0.90f;
+                        GetVectorIconHorizontalBounds(seg.text.c_str(), min_f, max_f);
+                        const float ink_mid = (min_f + max_f) * 0.5f * icon_sz;
+                        icon_x = cur_x + adv * 0.5f - ink_mid;
+                    }
                     const float icon_y = face_min_y + (face_h - icon_sz) * 0.5f;
                     DrawVectorIcon(dl, ImVec2(icon_x, icon_y), icon_sz, fg_u32, seg.text.c_str());
                     cur_x += adv;
