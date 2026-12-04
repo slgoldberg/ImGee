@@ -93,6 +93,47 @@ html, body {
 .pg-link:hover {
   background: var(--btn-hover);
 }
+.pg-zoom {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--bar-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--btn-bg);
+}
+.pg-zoom-btn, .pg-zoom-pct {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--bar-text);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  min-height: 28px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+.pg-zoom-btn {
+  min-width: 28px;
+  padding: 0 8px;
+  font-size: 14px;
+  line-height: 1;
+}
+.pg-zoom-pct {
+  min-width: 48px;
+  padding: 0 7px;
+  border-left: 1px solid var(--bar-border);
+  border-right: 1px solid var(--bar-border);
+}
+.pg-zoom-btn:hover:not(:disabled), .pg-zoom-pct:hover {
+  background: var(--btn-hover);
+}
+.pg-zoom-btn:disabled {
+  opacity: 0.40;
+  cursor: default;
+}
 .pg-stage {
   position: relative;
   flex: 1;
@@ -155,6 +196,9 @@ html, body {
 }
 @media (max-width: 700px) {
   .pg-hide-sm { display: none; }
+  .pg-bar { height: 44px; padding: 0 8px; gap: 6px; }
+  .pg-zoom-btn, .pg-zoom-pct { min-height: 32px; }
+  .pg-zoom-btn { min-width: 32px; font-size: 16px; }
 }
 </style>
 </head>
@@ -163,10 +207,15 @@ html, body {
   <header class="pg-bar">
     <div class="pg-left">
       <a class="pg-link" href="../" title="Return to ImGee Visual Dashboard">&larr; Dashboard</a>
-      <span class="pg-title">ImGee Live Playground</span>
-      <span class="pg-pill">WebAssembly &middot; 60fps C++</span>
+      <span class="pg-title pg-hide-sm">ImGee Live Playground</span>
+      <span class="pg-pill pg-hide-sm">WebAssembly &middot; 60fps C++</span>
     </div>
     <div class="pg-right">
+      <div class="pg-zoom" role="group" aria-label="Showcase Zoom">
+        <button type="button" id="pgZoomOut" class="pg-zoom-btn" title="Zoom out (-10%)">&minus;</button>
+        <button type="button" id="pgZoomPct" class="pg-zoom-pct" title="Reset to 100% (click again to restore)">100%</button>
+        <button type="button" id="pgZoomIn" class="pg-zoom-btn" title="Zoom in (+10%)">+</button>
+      </div>
       <a class="pg-link pg-hide-sm" href="../ImGee_User_Guide.pdf" target="_blank" rel="noopener">User Guide PDF</a>
       <a class="pg-link pg-hide-sm" href="../ImGee_UX_Design_Manifesto.pdf" target="_blank" rel="noopener">UX Manifesto</a>
       <a class="pg-link" href="https://github.com/slgoldberg/ImGee" target="_blank" rel="noopener">GitHub</a>
@@ -200,6 +249,39 @@ html, body {
     var el = document.getElementById("loader");
     if (el) el.classList.add("hidden");
   };
+
+  var zoomOutBtn = document.getElementById("pgZoomOut");
+  var zoomPctBtn = document.getElementById("pgZoomPct");
+  var zoomInBtn  = document.getElementById("pgZoomIn");
+
+  window.imgeeSyncShellZoom = function(pct) {
+    var clamped = Math.max(75, Math.min(200, Math.round(pct || 100)));
+    if (zoomPctBtn) zoomPctBtn.textContent = clamped + "%";
+    if (zoomOutBtn) zoomOutBtn.disabled = (clamped <= 75);
+    if (zoomInBtn)  zoomInBtn.disabled  = (clamped >= 200);
+  };
+
+  if (zoomOutBtn) {
+    zoomOutBtn.addEventListener("click", function() {
+      if (window.Module && typeof window.Module._ImGeeDemo_StepContentZoom === "function") {
+        window.Module._ImGeeDemo_StepContentZoom(-0.10);
+      }
+    });
+  }
+  if (zoomInBtn) {
+    zoomInBtn.addEventListener("click", function() {
+      if (window.Module && typeof window.Module._ImGeeDemo_StepContentZoom === "function") {
+        window.Module._ImGeeDemo_StepContentZoom(0.10);
+      }
+    });
+  }
+  if (zoomPctBtn) {
+    zoomPctBtn.addEventListener("click", function() {
+      if (window.Module && typeof window.Module._ImGeeDemo_ToggleResetZoom === "function") {
+        window.Module._ImGeeDemo_ToggleResetZoom();
+      }
+    });
+  }
 
   var canvas = document.getElementById("canvas");
 

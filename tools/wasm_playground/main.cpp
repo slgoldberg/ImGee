@@ -84,6 +84,29 @@ EM_JS(void, js_sync_shell_theme, (int isLight), {
     } catch (e) {}
 });
 
+EM_JS(void, js_sync_shell_zoom, (int zoomPct), {
+    try {
+        if (window.imgeeSyncShellZoom) {
+            window.imgeeSyncShellZoom(zoomPct);
+        }
+    } catch (e) {}
+});
+
+EM_JS(float, js_get_initial_zoom, (), {
+    try {
+        var params = new URLSearchParams(window.location.search);
+        var raw = params.get("zoom");
+        if (!raw) return -1.0;
+        var v = parseFloat(raw);
+        if (!isFinite(v) || v <= 0) return -1.0;
+        if (v > 10.0) v = v / 100.0; // Allow ?zoom=125 or ?zoom=1.25
+        if (v < 0.75) v = 0.75;
+        if (v > 2.00) v = 2.00;
+        return v;
+    } catch (e) {}
+    return -1.0;
+});
+
 EM_JS(void, js_hide_loader, (), {
     try {
         if (window.imgeeHideLoader) {
@@ -225,8 +248,9 @@ struct WasmAppState {
     int           fbW          = 1280;
     int           fbH          = 760;
     float         dpr          = 1.0f;
-    int           lastShellLt  = -1;
-    bool          loaderHidden = false;
+    int           lastShellLt      = -1;
+    int           lastShellZoomPct = -1;
+    bool          loaderHidden     = false;
 };
 
 static WasmAppState g_App;
@@ -325,6 +349,13 @@ static void MainLoopTick() {
         js_sync_shell_theme(isLightNow);
     }
 
+    // Keep the outer HTML zoom bar bidirectionally synced with the in-canvas Showcase Zoom slider
+    const int curZoomPct = static_cast<int>(std::round(ImGui::GetImGeeDemoZoom() * 100.0f));
+    if (curZoomPct != g_App.lastShellZoomPct) {
+        g_App.lastShellZoomPct = curZoomPct;
+        js_sync_shell_zoom(curZoomPct);
+    }
+
     ImGui::Render();
 
     glViewport(0, 0, g_App.fbW, g_App.fbH);
@@ -341,6 +372,27 @@ static void MainLoopTick() {
 }
 
 } // namespace
+
+// Exported C/JS bridge for native HTML zoom buttons in shell.html
+extern "C" {
+
+EMSCRIPTEN_KEEPALIVE void ImGeeDemo_SetContentZoom(float zoom) {
+    ImGui::SetImGeeDemoZoom(zoom);
+}
+
+EMSCRIPTEN_KEEPALIVE float ImGeeDemo_GetContentZoom() {
+    return ImGui::GetImGeeDemoZoom();
+}
+
+EMSCRIPTEN_KEEPALIVE void ImGeeDemo_StepContentZoom(float delta) {
+    ImGui::SetImGeeDemoZoom(ImGui::GetImGeeDemoZoom() + delta);
+}
+
+EMSCRIPTEN_KEEPALIVE void ImGeeDemo_ToggleResetZoom() {
+    ImGui::ToggleResetImGeeDemoZoom();
+}
+
+} // extern "C"
 
 int main(int, char**) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
@@ -423,14 +475,18 @@ int main(int, char**) {
     ImGee::SetHostBackend(hostBackend);
     ImGui::SetDefaultMarkdownLinkCallback(&WasmMarkdownLinkCallback);
 
-    // Honor ?tab=1..8 and ?theme=dark|light query parameters on load
-    const int initialTab   = js_get_initial_tab();
-    const int initialTheme = js_get_initial_theme();
+    // Honor ?tab=1..8, ?theme=dark|light, and ?zoom=75..200 query parameters on load
+    const int initialTab     = js_get_initial_tab();
+    const int initialTheme   = js_get_initial_theme();
+    const float initialZoom  = js_get_initial_zoom();
     if (initialTab >= 0) {
         ImGui::SetImGeeDemoTab(initialTab);
     }
     if (initialTheme >= 0) {
         ImGui::SetImGeeDemoTheme(initialTheme);
+    }
+    if (initialZoom > 0.0f) {
+        ImGui::SetImGeeDemoZoom(initialZoom);
     }
 
     emscripten_set_main_loop(&MainLoopTick, 0, true);

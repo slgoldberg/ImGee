@@ -33,8 +33,8 @@ FEATURE_CATALOG = [
         "title": "Interactive Showcase Window",
         "category": "Showcase",
         "demoTab": 1,
-        "summary": "Opt-in single-header interactive playground mirroring ImGui::ShowDemoWindow with 8 live tabs, mouse-wheel tab cycling, auto-detected Host Style sync, global dynamic cursor switch, and 1-click Restore Host Style.",
-        "apis": ["ShowImGeeDemoWindow", "ShowImGeeDemoContent", "SetImGeeDemoTab", "SetImGeeDemoTheme", "SetDynamicCursorsEnabled", "IMGEE_INCLUDE_DEMO"],
+        "summary": "Opt-in single-header interactive playground mirroring ImGui::ShowDemoWindow with 8 live tabs, whole-window proportional zoom (ImGeeDemoHostHooks), mouse-wheel tab cycling, auto-detected Host Style sync, global dynamic cursor switch, and 1-click Restore Host Style.",
+        "apis": ["ShowImGeeDemoWindow", "ShowImGeeDemoContent", "ImGeeDemoHostHooks", "SetImGeeDemoZoom", "GetImGeeDemoZoom", "SetImGeeDemoTab", "SetImGeeDemoTheme", "SetDynamicCursorsEnabled", "IMGEE_INCLUDE_DEMO"],
         "figures": [
             {"label": "1: Overview", "short": "1", "file": "fig_demo_tab1.png"},
             {"label": "2: Sliders & Knobs", "short": "2", "file": "fig_demo_tab2.png"},

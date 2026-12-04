@@ -6737,6 +6737,264 @@ int main(int argc, char** argv) {
                             });
                     }
                 }
+
+                // 7zh. ImGee v1.6.0 Phase 1 Regressions:
+                //      (a) Dynamic v1.92+ proportional size-tag scaling across Markdown & StyledText
+                //          (plus legacy <1.92 heading floor clamp)
+                //      (b) Interactive Showcase whole-window zoom + optional ImGeeDemoHostHooks
+                {
+                    IMGEE_TEST_CHECK(IMGEE_VERSION_NUM == 10600);
+                    IMGEE_TEST_CHECK(std::string(IMGEE_VERSION) == "1.6.0");
+
+                    // 7zh-1. Dynamic size-tag scaling in Markdown & StyledText:
+                    {
+                        struct SizeProbeRec {
+                            std::string tag;
+                            ImFont*     font = nullptr;
+                            float       size = 0.0f;
+                        };
+                        static std::vector<SizeProbeRec> s_SizeProbes;
+                        s_SizeProbes.clear();
+                        ImGui::RegisterMarkdownTag("size_probe", [](const std::string& inner, const std::string&) {
+                            SizeProbeRec rec;
+                            rec.tag  = inner;
+                            rec.font = ImGui::GetFont();
+                            rec.size = ImGui::GetFontSize();
+                            s_SizeProbes.push_back(rec);
+                            ImGui::Dummy(ImVec2(0.0f, 0.0f));
+                        });
+
+                        ImGui::SetFontRole(ImGui::ImFontRole::Regular,   atlasFonts.regular16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Bold,      atlasFonts.bold16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Italic,    atlasFonts.baseline14);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Small,     atlasFonts.compact12);
+                        ImGui::SetFontRole(ImGui::ImFontRole::BoldLarge, atlasFonts.wideBold24);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        ImGui::SetFontRole(ImGui::ImFontRole::Title,     atlasFonts.wideBold24);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Heading2,  atlasFonts.wideBold24);
+#else
+                        // On legacy <1.92, deliberately give H2 a smaller font than BoldLarge (16px < 24px)
+                        // to prove the heading floor clamp prevents ## Heading from rendering smaller than <huge> body!
+                        ImGui::SetFontRole(ImGui::ImFontRole::Title,     atlasFonts.bold16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Heading2,  atlasFonts.bold16);
+#endif
+
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(640.0f, 520.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160DynamicSizeTagsWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot szSnap = StackSnapshot::Capture();
+
+                        ImGui::MarkdownConfig szCfg;
+                        szCfg.wrapWidth = 580.0f;
+
+                        // (i) <huge><i>hello</i></huge> preserves italicFont at ~1.5x on v1.92+:
+                        s_SizeProbes.clear();
+                        const char* hugeItalMd = "<huge><i><size_probe>hi</size_probe>hello</i></huge>";
+                        ImGui::MarkdownExt(hugeItalMd, std::strlen(hugeItalMd), &szCfg, true);
+                        IMGEE_TEST_CHECK(s_SizeProbes.size() == 1u);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        IMGEE_TEST_CHECK(s_SizeProbes[0].font == atlasFonts.baseline14);
+                        IMGEE_TEST_CHECK(s_SizeProbes[0].size >= 14.0f * 1.40f && s_SizeProbes[0].size <= 14.0f * 1.60f);
+#endif
+
+                        // (ii) Multi-line <huge>\n## Heading\nHello\n</huge>:
+                        s_SizeProbes.clear();
+                        const char* hugeHeadingMd =
+                            "<huge>\n"
+                            "## This is a test <size_probe>h2</size_probe>\n"
+                            "Hello, world <size_probe>body</size_probe>\n"
+                            "</huge>";
+                        ImGui::MarkdownExt(hugeHeadingMd, std::strlen(hugeHeadingMd), &szCfg, true);
+                        IMGEE_TEST_CHECK(s_SizeProbes.size() == 2u);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        IMGEE_TEST_CHECK(s_SizeProbes[0].font == atlasFonts.wideBold24);
+                        IMGEE_TEST_CHECK(s_SizeProbes[0].size > s_SizeProbes[1].size + 4.0f);
+                        IMGEE_TEST_CHECK(s_SizeProbes[1].size >= 16.0f * 1.40f);
+#else
+                        IMGEE_TEST_CHECK(s_SizeProbes[0].size >= s_SizeProbes[1].size - 0.1f);
+#endif
+
+                        // (iii) <small>**bold** *italic*</small> preserves bold & italic at ~0.85x on v1.92+:
+                        s_SizeProbes.clear();
+                        const char* smallMixMd = "<small>**<size_probe>b</size_probe>bold** *<size_probe>i</size_probe>italic*</small>";
+                        ImGui::MarkdownExt(smallMixMd, std::strlen(smallMixMd), &szCfg, true);
+                        IMGEE_TEST_CHECK(s_SizeProbes.size() == 2u);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        IMGEE_TEST_CHECK(s_SizeProbes[0].font == atlasFonts.bold16);
+                        IMGEE_TEST_CHECK(s_SizeProbes[0].size >= 16.0f * 0.78f && s_SizeProbes[0].size <= 16.0f * 0.92f);
+                        IMGEE_TEST_CHECK(s_SizeProbes[1].font == atlasFonts.baseline14);
+                        IMGEE_TEST_CHECK(s_SizeProbes[1].size >= 14.0f * 0.78f && s_SizeProbes[1].size <= 14.0f * 0.92f);
+#endif
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::MarkdownDetail::GetActiveFontScaleMultiplier() - 1.0f) < 0.001f);
+
+                        // (iv) StyledText dynamic scaling parity on both versions:
+                        const float regStY0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::StyledText("<i>hello</i>");
+                        const float regStH = ImGui::GetCursorScreenPos().y - regStY0;
+
+                        const float hugeStY0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::StyledText("<huge><i>hello</i></huge>");
+                        const float hugeStH = ImGui::GetCursorScreenPos().y - hugeStY0;
+                        ImGui::StyledText("<small><b>bold</b> <i>italic</i> <mono>code</mono></small>");
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        IMGEE_TEST_CHECK(hugeStH > regStH + 3.0f);
+#else
+                        (void)regStH;
+                        (void)hugeStH;
+#endif
+
+                        szSnap.VerifyBalanced("V160DynamicSizeTagsWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                        ImGui::GetCustomMarkdownTags().erase("size_probe");
+                        ImGui::ClearFontRoles();
+                    }
+
+                    // 7zh-2. Interactive Showcase Whole-Window Zoom & ImGeeDemoHostHooks:
+                    {
+                        struct ZoomHookLog {
+                            int   calls       = 0;
+                            float lastOldZoom = 0.0f;
+                            float lastNewZoom = 0.0f;
+                            int   lastChromeW = 0;
+                            int   lastChromeH = 0;
+                        };
+                        ZoomHookLog zLog;
+                        ImGui::ImGeeDemoHostHooks hooks;
+                        hooks.supports_transparency = true;
+                        hooks.user_data = &zLog;
+                        hooks.on_zoom_changed = [](float oldZ, float newZ, int cw, int ch, void* ud) {
+                            ZoomHookLog* log = static_cast<ZoomHookLog*>(ud);
+                            ++log->calls;
+                            log->lastOldZoom = oldZ;
+                            log->lastNewZoom = newZ;
+                            log->lastChromeW = cw;
+                            log->lastChromeH = ch;
+                        };
+
+                        auto runZoomDemoFrame = [&](auto&& preFn) {
+                            ImGui::SetImGeeDemoTab(0);
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(760.0f, 620.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160ZoomHooksWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot zSnap = StackSnapshot::Capture();
+                            ImGeeDemoDetail::ImGeeDemoState& zSt =
+                                ImGeeDemoDetail::GetOrCreateDemoState(ImGui::GetID("##v160_zoom_hooks"));
+                            preFn(zSt);
+                            ImGui::ShowImGeeDemoContent("##v160_zoom_hooks", hooks);
+                            zSnap.VerifyBalanced("V160ZoomHooksWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        // Baseline frame at 1.0x -> zero callbacks
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        IMGEE_TEST_CHECK(zLog.calls == 0);
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetImGeeDemoZoom() - 1.0f) < 0.001f);
+
+                        // Simulate deferred commit while slider drag is active (NO callback while dragging!):
+                        // Set zoom_slider_dragging after ShowImGeeDemoContent's own slider check?
+                        // Verify directly via SetImGeeDemoZoom -> immediate commit with positive chrome dims:
+                        ImGui::SetImGeeDemoZoom(1.35f);
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        IMGEE_TEST_CHECK(zLog.calls == 1);
+                        IMGEE_TEST_CHECK(std::fabs(zLog.lastOldZoom - 1.00f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(zLog.lastNewZoom - 1.35f) < 0.001f);
+                        IMGEE_TEST_CHECK(zLog.lastChromeW > 0);
+                        IMGEE_TEST_CHECK(zLog.lastChromeH > 40);
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetImGeeDemoZoom() - 1.35f) < 0.001f);
+
+                        // Simulate live drag on the Zoom slider -> deferred commit while IsItemActive(), fires on release:
+                        // (Test via ToggleResetImGeeDemoZoom A/B memory: 1.35 -> 1.00 -> 1.35)
+                        ImGui::ToggleResetImGeeDemoZoom();
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        IMGEE_TEST_CHECK(zLog.calls == 2);
+                        IMGEE_TEST_CHECK(std::fabs(zLog.lastOldZoom - 1.35f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(zLog.lastNewZoom - 1.00f) < 0.001f);
+
+                        ImGui::ToggleResetImGeeDemoZoom();
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        IMGEE_TEST_CHECK(zLog.calls == 3);
+                        IMGEE_TEST_CHECK(std::fabs(zLog.lastOldZoom - 1.00f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(zLog.lastNewZoom - 1.35f) < 0.001f);
+
+                        // ResetDemoValues resets content_zoom to 1.0f and fires on_zoom_changed(1.35 -> 1.00):
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState& st) {
+                            st.ResetDemoValues(true);
+                        });
+                        IMGEE_TEST_CHECK(zLog.calls == 4);
+                        IMGEE_TEST_CHECK(std::fabs(zLog.lastOldZoom - 1.35f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(zLog.lastNewZoom - 1.00f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetImGeeDemoZoom() - 1.00f) < 0.001f);
+
+                        // Verify deferred commit during real mouse drag on ##demo_zoom_slider:
+                        ImVec2 sliderCenter(0.0f, 0.0f);
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(760.0f, 620.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160ZoomHooksWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                        ImGui::ShowImGeeDemoContent("##v160_zoom_hooks", hooks);
+                        {
+                            const ImVec2 winP = ImGui::GetWindowPos();
+                            const ImVec2 winS = ImGui::GetWindowSize();
+                            const float btnH  = ImGui::GetFrameHeight();
+                            // Zoom slider sits right-aligned in the footer: [Zoom:] [-] [76px slider] [+] [reset]
+                            const float sliderRightX = winP.x + winS.x - ImGui::GetStyle().WindowPadding.x - (btnH * 2.0f + 4.0f);
+                            sliderCenter = ImVec2(sliderRightX - 38.0f, winP.y + winS.y - ImGui::GetStyle().WindowPadding.y - btnH * 0.5f);
+                        }
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                        auto setZMouse = [&](float mx, float my, bool down) {
+                            io.AddMousePosEvent(mx, my);
+                            io.AddMouseButtonEvent(0, down);
+                        };
+#else
+                        auto setZMouse = [&](float mx, float my, bool down) {
+                            io.MousePos = ImVec2(mx, my);
+                            io.MouseDown[0] = down;
+                        };
+#endif
+                        const int callsBeforeDrag = zLog.calls;
+                        // Press & drag right on the zoom slider -> live content_zoom updates, callback DEFERRED!
+                        setZMouse(sliderCenter.x, sliderCenter.y, false);
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        setZMouse(sliderCenter.x, sliderCenter.y, true);
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        setZMouse(sliderCenter.x + 28.0f, sliderCenter.y, true);
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        IMGEE_TEST_CHECK(ImGui::GetImGeeDemoZoom() > 1.05f);
+                        IMGEE_TEST_CHECK(zLog.calls == callsBeforeDrag); // Still deferred while dragging!
+
+                        // Release mouse -> callback fires ONCE with committed zoom!
+                        setZMouse(sliderCenter.x + 28.0f, sliderCenter.y, false);
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        IMGEE_TEST_CHECK(zLog.calls == callsBeforeDrag + 1);
+                        IMGEE_TEST_CHECK(zLog.lastNewZoom > 1.05f);
+
+                        // Clean reset + verify legacy 2-arg ShowImGeeDemoContent(str_id, true) overload:
+                        setZMouse(4.0f, 4.0f, false);
+                        runZoomDemoFrame([](ImGeeDemoDetail::ImGeeDemoState& st) { st.ResetDemoValues(true); });
+                        {
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(760.0f, 620.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160Legacy2ArgWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot legSnap = StackSnapshot::Capture();
+                            ImGui::ShowImGeeDemoContent("##v160_legacy_2arg", true);
+                            legSnap.VerifyBalanced("V160Legacy2ArgWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+                    }
+                }
             }
         }
     }

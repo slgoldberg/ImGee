@@ -2561,7 +2561,7 @@ namespace ImGui {
 
                 ImFont* mono_font = (config && config->monoFont) ? config->monoFont : nullptr;
                 if (mono_font) {
-                    ImGui::ImGeeCompat::PushFont(mono_font);
+                    MarkdownDetail::PushMarkdownFont(mono_font);
                 } else {
                     PushMarkdownTagFont(config, style);
                 }
@@ -2913,7 +2913,7 @@ namespace ImGui {
 #if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
                     if (!hdr_bold) hdr_bold = ImGui::GetFont(ImFontRole::Bold);
 #endif
-                    if (hdr_bold) ImGui::ImGeeCompat::PushFont(hdr_bold);
+                    if (hdr_bold) MarkdownDetail::PushMarkdownFont(hdr_bold);
 
                     float hdr_font_sz = ImGui::GetFontSize();
                     if (hdr_font_sz <= 0.0f) hdr_font_sz = 14.0f * scale;
@@ -3101,10 +3101,32 @@ namespace ImGui {
 #if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
             auto sizedTextHandler = [trimSingleOuterNewlines](const std::string& inner_text, const std::string& param, ImFontRole role) {
                 const bool is_multiline = (inner_text.find('\n') != std::string::npos);
-                auto style = ParseMarkdownTagStyle(inner_text, param, false, !is_multiline);
+                // Keep inner Markdown emphasis intact for both multi-line MarkdownExt and single-line
+                // RenderInlineTaggedText (which runs ExpandInlineMarkdownEmphasisToTags properly per span
+                // without stripping outer '*' across mixed "**bold** *italic*" runs).
+                auto style = ParseMarkdownTagStyle(inner_text, param, false, false);
                 const MarkdownConfig* config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
 
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                float scale_factor = 1.0f;
+                switch (role) {
+                    case ImFontRole::Tiny:      scale_factor = 0.72f; break;
+                    case ImFontRole::Small:     scale_factor = 0.85f; break;
+                    case ImFontRole::Title:     scale_factor = 1.25f; break;
+                    case ImFontRole::BoldLarge: scale_factor = 1.50f; break;
+                    default:                    scale_factor = 1.00f; break;
+                }
+                MarkdownDetail::ScopedMarkdownFontScale font_scale_scope(scale_factor);
+                ImFont* base_font = (role == ImFontRole::Regular && config && config->regularFont)
+                    ? config->regularFont
+                    : ImGui::GetFont();
+                const float cur_base_sz = (base_font && base_font->LegacySize > 0.0f)
+                    ? base_font->LegacySize
+                    : ImGui::GetStyle().FontSizeBase;
+                ImGui::PushFont(base_font, cur_base_sz * scale_factor);
+#else
                 ImGui::PushFontRole(role);
+#endif
 
                 ImVec4 col = ImGui::GetStyle().Colors[ImGuiCol_Text];
                 bool has_col = false;
@@ -3123,9 +3145,10 @@ namespace ImGui {
 #else
                     (void)win;
 #endif
-                    ImFont* pushed_font = ImGui::GetFont();
                     MarkdownConfig inner_cfg = config ? *config : MarkdownConfig{};
                     ResolveMarkdownConfigFonts(inner_cfg);
+#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 19200)
+                    ImFont* pushed_font = ImGui::GetFont();
                     if (pushed_font) {
                         inner_cfg.regularFont = pushed_font;
                         if (role != ImFontRole::Regular) {
@@ -3143,15 +3166,36 @@ namespace ImGui {
                             alignVariantFont(inner_cfg.boldFont);
                             alignVariantFont(inner_cfg.italicFont);
                             alignVariantFont(inner_cfg.boldItalicFont);
+
+                            // Clamp headings inside <huge>/<large> so ## Heading never renders smaller than body text
+                            if (role == ImFontRole::BoldLarge || role == ImFontRole::Title) {
+                                auto clampHeadingFloor = [&](ImFont*& slot) {
+                                    if (!slot) {
+                                        slot = pushed_font;
+                                        return;
+                                    }
+                                    const float slot_sz = MarkdownDetail::GetNativeFontPixelSize(slot);
+                                    if (target_sz > 0.0f && slot_sz > 0.0f && slot_sz < target_sz - 0.5f) {
+                                        slot = pushed_font;
+                                    }
+                                };
+                                for (int hi = 0; hi < MarkdownConfig::NUMHEADINGS; ++hi) {
+                                    clampHeadingFloor(inner_cfg.headingFormats[hi].font);
+                                }
+                                clampHeadingFloor(inner_cfg.h1Font);
+                                clampHeadingFloor(inner_cfg.h2Font);
+                                clampHeadingFloor(inner_cfg.h3Font);
+                            }
                         }
                     }
+#endif
 
                     const std::string trimmed = trimSingleOuterNewlines(style.clean_text);
                     if (!trimmed.empty()) {
                         MarkdownExt(trimmed.c_str(), trimmed.size(), &inner_cfg, false);
                     }
                 } else {
-                    // Single-line inline path (unchanged):
+                    // Single-line inline path:
                     // Only force a pre-wrap break for a single unbreakable token (no spaces / nested tags);
                     // multi-word or mixed inline-capsule runs wrap cleanly word-by-word inside RenderInlineTaggedText.
                     const bool is_unbreakable = (style.clean_text.find(' ') == std::string::npos &&
@@ -3174,7 +3218,11 @@ namespace ImGui {
                 }
 
                 if (has_col) ImGui::PopStyleColor();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                ImGui::PopFont();
+#else
                 ImGui::PopFontRole();
+#endif
             };
 
             s_CustomTags["small"]   = [sizedTextHandler](const std::string& inner, const std::string& param) { sizedTextHandler(inner, param, ImFontRole::Small); };

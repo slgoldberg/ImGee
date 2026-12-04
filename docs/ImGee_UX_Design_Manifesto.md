@@ -2,7 +2,7 @@
 ## Ergonomics, Cognitive Affordances, and Human Factors for Simulation User Interfaces
 
 **Authors & Architecture:** Steven L. Goldberg (@slgoldberg) & the Antigravity Engineering Team  
-**Custodian:** ImGee Platform (ImGee / ImgWindow / LuiGee / PyGee) • **Version:** v1.5.6 (Living Standard • Dec 2026)
+**Custodian:** ImGee Platform (ImGee / ImgWindow / LuiGee / PyGee) • **Version:** v1.6.0 (Living Standard • Dec 2026)
 
 ---
 

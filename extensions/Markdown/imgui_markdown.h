@@ -220,11 +220,30 @@ namespace MarkdownDetail {
         return s_Override;
     }
 
+    inline float& GetActiveFontScaleMultiplier() {
+        static float s_ScaleMult = 1.0f;
+        return s_ScaleMult;
+    }
+
+    struct ScopedMarkdownFontScale {
+        float prev_mult = 1.0f;
+        explicit ScopedMarkdownFontScale(float new_mult) : prev_mult(GetActiveFontScaleMultiplier()) {
+            GetActiveFontScaleMultiplier() = (new_mult > 0.0f) ? new_mult : 1.0f;
+        }
+        ~ScopedMarkdownFontScale() {
+            GetActiveFontScaleMultiplier() = prev_mult;
+        }
+    };
+
     inline void PushMarkdownFont(ImFont* font) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
         const float ovr = GetActiveCaptionFontSizeOverride();
-        const float target_sz = (ovr > 0.0f) ? ovr : (font ? font->LegacySize : 0.0f);
-        ImGui::PushFont(font, target_sz);
+        const float mult = GetActiveFontScaleMultiplier();
+        ImFont* resolved = font ? font : ImGui::GetFont();
+        const float base_sz = (ovr > 0.0f)
+            ? ovr
+            : ((resolved && resolved->LegacySize > 0.0f) ? resolved->LegacySize : ImGui::GetStyle().FontSizeBase);
+        ImGui::PushFont(font, base_sz * mult);
 #else
         ImGui::PushFont(font);
 #endif
@@ -2460,7 +2479,7 @@ namespace ImGui
         ImFont* mono_font = mdConfig_.monoFont;
         if( mono_font )
         {
-            ImGui::ImGeeCompat::PushFont( mono_font );
+            MarkdownDetail::PushMarkdownFont( mono_font );
         }
 
         ImGui::Dummy( ImVec2( 0.0f, 2.0f * scale ) );
@@ -2561,7 +2580,7 @@ namespace ImGui
             {
                 ImGui::Markdown::Render( code_, codeLength_, preview_config );
             }
-            if( mono_font ) ImGui::ImGeeCompat::PushFont( mono_font );
+            if( mono_font ) MarkdownDetail::PushMarkdownFont( mono_font );
         }
         else if( mdConfig_.codeBlockCallback )
         {
@@ -4345,12 +4364,12 @@ namespace ImGui
         {
             if( mdConfig_.boldFont )
             {
-                ImGui::ImGeeCompat::PushFont( mdConfig_.boldFont );
+                MarkdownDetail::PushMarkdownFont( mdConfig_.boldFont );
                 pushed_font = true;
             }
             else if( mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font )
             {
-                ImGui::ImGeeCompat::PushFont( mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font );
+                MarkdownDetail::PushMarkdownFont( mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font );
                 pushed_font = true;
             }
         }
@@ -7993,7 +8012,7 @@ namespace ImGui
             {
                 if( fmt.font  )
                 {
-                    ImGui::ImGeeCompat::PushFont( fmt.font );
+                    MarkdownDetail::PushMarkdownFont( fmt.font );
                 }
                 if( !markdownFormatInfo_.isStartOfDoc &&
                     !markdownFormatInfo_.isPrecededBySeparator &&

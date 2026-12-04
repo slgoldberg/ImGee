@@ -101,6 +101,26 @@ inline bool BeginChildCompat(const char* str_id, const ImVec2& size, bool border
 #endif
 }
 
+inline void SetWindowFontScaleCompat(float scale) {
+#if defined(IMGEE_INTERNAL_COMPAT_DEFINED)
+    ImGui::ImGeeCompat::SetWindowFontScale(scale);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200) && defined(IMGUI_DISABLE_OBSOLETE_FUNCTIONS) && defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if (window) {
+        window->FontWindowScale = scale;
+        ImGui::UpdateCurrentFontSize(0.0f);
+    }
+#else
+    ImGui::SetWindowFontScale(scale);
+#endif
+}
+
+inline float ClampShowcaseZoom(float z) {
+    if (z < 0.75f) z = 0.75f;
+    if (z > 2.00f) z = 2.00f;
+    return std::round(z * 20.0f) / 20.0f; // Exact 5% steps
+}
+
 inline int& GetForcedTabIndex() {
     static int s_ForcedTab = -1;
     return s_ForcedTab;
@@ -114,6 +134,21 @@ inline int& GetPendingTabIndex() {
 inline int& GetPendingThemeIndex() {
     static int s_PendingTheme = -1;
     return s_PendingTheme;
+}
+
+inline float& GetPendingZoomValue() {
+    static float s_PendingZoom = -1.0f;
+    return s_PendingZoom;
+}
+
+inline bool& GetPendingZoomToggleReset() {
+    static bool s_PendingToggleReset = false;
+    return s_PendingToggleReset;
+}
+
+inline float& GetLastActiveDemoZoom() {
+    static float s_LastZoom = 1.0f;
+    return s_LastZoom;
 }
 
 inline const char* DefaultMarkdownPlaygroundText() {
@@ -319,6 +354,16 @@ struct ImGeeDemoState {
     std::string file_preview_path;
     std::string file_preview_content;
 
+    // Whole-Window Proportional Zoom (75%..200%, 5% steps)
+    float       content_zoom           = 1.0f;
+    float       committed_zoom         = 1.0f;
+    float       prior_non_default_zoom = 1.25f;
+    bool        has_prior_zoom         = false;
+    bool        zoom_slider_dragging   = false;
+    double      last_zoom_repeat_time  = -1.0;
+    int         measured_chrome_w      = 24;
+    int         measured_chrome_h      = 112;
+
     void ApplyGlassOpacityToStyle() const {
         ImGuiStyle& style = ImGui::GetStyle();
         const float a = (std::max)(0.10f, (std::min)(1.0f, slider_opacity));
@@ -359,10 +404,16 @@ struct ImGeeDemoState {
         float saved_child_a   = base_child_alpha;
         int cur_frame         = last_frame_seen;
         int cur_tab           = active_tab;
+        float saved_committed = committed_zoom;
+        int saved_chrome_w    = measured_chrome_w;
+        int saved_chrome_h    = measured_chrome_h;
 
         *this = ImGeeDemoState{};
-        last_frame_seen = cur_frame;
-        active_tab      = cur_tab;
+        last_frame_seen   = cur_frame;
+        active_tab        = cur_tab;
+        committed_zoom    = saved_committed;
+        measured_chrome_w = saved_chrome_w;
+        measured_chrome_h = saved_chrome_h;
         if (preserve_host_snapshot && had_host) {
             host_style_snapshot     = saved_host;
             has_host_style_snapshot = true;
@@ -828,10 +879,11 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
     // 0. Crisp Hero Header + Interactive Float-Right Emblem Card + Structured Intro Copy
     {
         const ImGuiStyle& style = ImGui::GetStyle();
+        const float z = st.content_zoom;
         const float avail_w = ImGui::GetContentRegionAvail().x;
-        const bool show_card = (avail_w >= 620.0f);
-        const float card_w   = show_card ? 214.0f : 0.0f;
-        const float left_w   = show_card ? (avail_w - card_w - 14.0f) : avail_w;
+        const bool show_card = (avail_w >= 620.0f * z);
+        const float card_w   = show_card ? (214.0f * z) : 0.0f;
+        const float left_w   = show_card ? (avail_w - card_w - 14.0f * z) : avail_w;
 
         const ImVec2 hero_start = ImGui::GetCursorScreenPos();
         ImGui::BeginGroup();
@@ -863,9 +915,9 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
         const ImVec2 after_left = ImGui::GetCursorScreenPos();
         if (show_card) {
             const float fs = ImGui::GetFontSize();
-            const float min_card_h = 26.0f + 12.0f + 8.0f + fs * 2.95f + 14.0f;
-            const float card_h = (std::min)(left_h, (std::max)(min_card_h, 102.0f));
-            const ImVec2 c_min(hero_start.x + left_w + 14.0f, hero_start.y);
+            const float min_card_h = (26.0f + 12.0f + 8.0f + 14.0f) * z + fs * 2.95f;
+            const float card_h = (std::min)(left_h, (std::max)(min_card_h, 102.0f * z));
+            const ImVec2 c_min(hero_start.x + left_w + 14.0f * z, hero_start.y);
             const ImVec2 c_max(c_min.x + card_w, c_min.y + card_h);
 
             // Interactive hit-box so hovering the card shows Hand cursor & rich summary TimedTooltip
@@ -902,15 +954,15 @@ inline void RenderTabOverviewAndThemes(ImGeeDemoState& st) {
 
             const float cx = (c_min.x + c_max.x) * 0.5f;
 #if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
-            const float main_sz = 26.0f;
-            const float side_sz = 16.0f;
-            const float icon_y  = c_min.y + 12.0f;
+            const float main_sz = 26.0f * z;
+            const float side_sz = 16.0f * z;
+            const float icon_y  = c_min.y + 12.0f * z;
             ImGui::DrawVectorIcon(dl, ImVec2(cx - main_sz * 0.5f, icon_y), main_sz, accent, "plane");
-            ImGui::DrawVectorIcon(dl, ImVec2(cx - main_sz * 0.5f - side_sz - 12.0f, icon_y + 5.0f), side_sz, muted_col, "gear");
-            ImGui::DrawVectorIcon(dl, ImVec2(cx + main_sz * 0.5f + 12.0f, icon_y + 5.0f), side_sz, muted_col, "search");
-            const float cap_y = icon_y + main_sz + 8.0f;
+            ImGui::DrawVectorIcon(dl, ImVec2(cx - main_sz * 0.5f - side_sz - 12.0f * z, icon_y + 5.0f * z), side_sz, muted_col, "gear");
+            ImGui::DrawVectorIcon(dl, ImVec2(cx + main_sz * 0.5f + 12.0f * z, icon_y + 5.0f * z), side_sz, muted_col, "search");
+            const float cap_y = icon_y + main_sz + 8.0f * z;
 #else
-            const float cap_y = c_min.y + 16.0f;
+            const float cap_y = c_min.y + 16.0f * z;
 #endif
             const char* line1 = "C++ Header-Only";
             const char* line2 = "28 Icons  |  5 Themes  |  0 Deps";
@@ -1100,7 +1152,8 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st, bool host_supports_
     };
     DemoSectionHeader(st, "Mouse-Wheel Sliders & 1-Click Reset-with-Undo", kSliderTags, 3);
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS)
-    ImGui::SetNextItemWidth(220.0f);
+    const float tab2_slider_w = 220.0f * st.content_zoom;
+    ImGui::SetNextItemWidth(tab2_slider_w);
     ImGui::SliderWithReset("Display Gamma", &st.slider_gamma, 2.20f, 1.00f, 3.00f, "%.2f");
     MaybeNotifyAutoDefeat(st);
     DemoTooltip(st,
@@ -1115,7 +1168,7 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st, bool host_supports_
         "<small>*Auto-Defeat:* automatically yields wheel input to panel scrolling if the window becomes scrollable.</small>",
         KeyFineName(), KeyCoarseName());
 
-    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SetNextItemWidth(tab2_slider_w);
     const char* tab2_opacity_label = effective_glass
         ? "HUD Opacity###demo_hud_opacity"
         : "Saturation###demo_hud_opacity";
@@ -1150,7 +1203,7 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st, bool host_supports_
             st.slider_opacity * 100.0f, KeyFineName(), KeyCoarseName());
     }
 
-    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SetNextItemWidth(tab2_slider_w);
     ImGui::SliderWithReset("Grid Divisions", &st.slider_steps, 12, 2, 32);
     MaybeNotifyAutoDefeat(st);
     DemoTooltip(st,
@@ -1327,6 +1380,7 @@ inline void RenderTabMenusPulldownsLinks(ImGeeDemoState& st) {
         if (BeginChildCompat("##demo_strip_container", ImVec2(0.0f, strip_box_h), true,
                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
         {
+            SetWindowFontScaleCompat(st.content_zoom);
             // Compact inset header: Anchor segmented ToggleButtons on the left, live status on the right
             // (placed ABOVE the strip triggers so BelowItem popups never cover the status readout)
             ImGui::AlignTextToFramePadding();
@@ -1738,7 +1792,9 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
         filt[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(filt[i])));
     }
 
-    const float cell_w = 128.0f;
+    const float z = st.content_zoom;
+    const float draw_icon_sz = st.icon_size * z;
+    const float cell_w = 128.0f * z;
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const int cols = (std::max)(1, static_cast<int>(avail_w / cell_w));
     int shown = 0;
@@ -1748,10 +1804,10 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
             continue;
         }
         if (shown > 0 && (shown % cols) != 0) {
-            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::SameLine(0.0f, 8.0f * z);
         }
         ImGui::PushID(static_cast<int>(i));
-        const ImVec2 btn_sz(cell_w - 8.0f, (std::max)(34.0f, st.icon_size + 14.0f));
+        const ImVec2 btn_sz(cell_w - 8.0f * z, (std::max)(34.0f * z, draw_icon_sz + 14.0f * z));
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
         if (DemoButton("##tile", btn_sz)) {
             std::string snippet = std::string(":") + nm + ":";
@@ -1762,9 +1818,9 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
         DemoTooltip(st, "**`:%s:`**\nClick to copy `:%s:` to your clipboard for Markdown or `StyledText`.", nm, nm);
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImU32 icon_col = st.icon_use_tint ? ImGui::GetColorU32(st.icon_tint) : ImGui::GetColorU32(ImGuiCol_Text);
-        const ImVec2 icon_pos(p0.x + 8.0f, p0.y + (btn_sz.y - st.icon_size) * 0.5f);
-        ImGui::DrawVectorIcon(dl, icon_pos, st.icon_size, icon_col, nm);
-        const float text_x = p0.x + 14.0f + st.icon_size;
+        const ImVec2 icon_pos(p0.x + 8.0f * z, p0.y + (btn_sz.y - draw_icon_sz) * 0.5f);
+        ImGui::DrawVectorIcon(dl, icon_pos, draw_icon_sz, icon_col, nm);
+        const float text_x = p0.x + 14.0f * z + draw_icon_sz;
         const float text_y = p0.y + (btn_sz.y - ImGui::GetTextLineHeight()) * 0.5f;
         const ImVec4 clip(text_x, p0.y, p0.x + btn_sz.x - 4.0f, p0.y + btn_sz.y);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(text_x, text_y),
@@ -1862,6 +1918,7 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
     if (st.md_show_source) {
         if (BeginChildCompat("##md_src_pane", ImVec2(pane_left_w, pane_h), true,
                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            SetWindowFontScaleCompat(st.content_zoom);
             ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("Markdown Source:");
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19250)
@@ -1954,6 +2011,7 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
     // 3. Right Pane: Live Rendered Output (bordered child with parallel Sync Scroll toggle)
     if (BeginChildCompat("##md_preview_pane", ImVec2(pane_right_w, pane_h), true,
                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        SetWindowFontScaleCompat(st.content_zoom);
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("Live Rendered Output:");
         if (st.md_show_source) {
@@ -1978,6 +2036,7 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
         ImGui::Separator();
 
         if (BeginChildCompat("##md_preview_scroll", ImVec2(-FLT_MIN, -FLT_MIN), false, ImGuiWindowFlags_HorizontalScrollbar)) {
+            SetWindowFontScaleCompat(st.content_zoom);
 #if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
             preview_win = ImGui::GetCurrentWindow();
             st.md_preview_scroll_win_id = preview_win ? preview_win->ID : 0;
@@ -2246,7 +2305,8 @@ inline void RenderTabFileDialogAndDiagnostics(ImGeeDemoState& st) {
     } else {
         ImGui::TextDisabled("Live File Preview: %s", st.file_preview_path.c_str());
     }
-    if (BeginChildCompat("##demo_file_preview", ImVec2(0.0f, 96.0f), true)) {
+    if (BeginChildCompat("##demo_file_preview", ImVec2(0.0f, 96.0f * st.content_zoom), true)) {
+        SetWindowFontScaleCompat(st.content_zoom);
         if (st.file_preview_content.empty()) {
             ImGui::TextDisabled("No file loaded yet.");
         } else {
@@ -2305,9 +2365,190 @@ inline void RenderTabFileDialogAndDiagnostics(ImGeeDemoState& st) {
     );
 }
 
+inline float CalcDemoZoomSuiteWidth() {
+    const float btn_h    = ImGui::GetFrameHeight();
+    const float label_w  = ImGui::CalcTextSize("Zoom:").x;
+    const float slider_w = 76.0f;
+    return label_w + 4.0f + btn_h + 2.0f + slider_w + 2.0f + btn_h + 2.0f + btn_h;
+}
+
+inline void RenderDemoZoomSuite(ImGeeDemoState& st) {
+    ImGui::PushID("##demo_zoom_suite");
+    const float btn_h    = ImGui::GetFrameHeight();
+    const ImVec2 step_sz(btn_h, btn_h);
+    const float slider_w = 76.0f;
+
+    const bool at_min = (st.content_zoom <= 0.751f);
+    const bool at_max = (st.content_zoom >= 1.999f);
+    const bool at_100 = (std::fabs(st.content_zoom - 1.0f) <= 0.005f);
+
+    auto applyZoomStep = [&](float delta) {
+        const double now = ImGui::GetTime();
+        const bool initial_click = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        if (!initial_click && st.last_zoom_repeat_time >= 0.0 && (now - st.last_zoom_repeat_time) < 0.095) {
+            return;
+        }
+        st.last_zoom_repeat_time = now;
+        const float next_z = ClampShowcaseZoom(st.content_zoom + delta);
+        if (std::fabs(next_z - st.content_zoom) > 0.001f) {
+            if (std::fabs(next_z - 1.0f) > 0.005f) {
+                st.prior_non_default_zoom = next_z;
+                st.has_prior_zoom         = true;
+            }
+            st.content_zoom = next_z;
+            char note[64];
+            std::snprintf(note, sizeof(note), "Showcase zoom: %d%%", static_cast<int>(std::round(next_z * 100.0f)));
+            st.last_action_note = note;
+        }
+    };
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Zoom:");
+    ImGui::SameLine(0.0f, 4.0f);
+
+    // 1. [-] Repeat-throttled zoom-out stepper (~10 Hz, 5% step)
+    if (at_min) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.45f);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19070)
+    ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+#else
+    ImGui::PushButtonRepeat(true);
+#endif
+    bool minus_clicked = false;
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
+    minus_clicked = ImGui::IconButton("##zoom_minus", "minus", step_sz, nullptr);
+#else
+    minus_clicked = DemoButton("-##zoom_minus", step_sz);
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19070)
+    ImGui::PopItemFlag();
+#else
+    ImGui::PopButtonRepeat();
+#endif
+    if (minus_clicked && !at_min) {
+        applyZoomStep(-0.05f);
+    }
+    if (at_min) ImGui::PopStyleVar();
+    DemoTooltip(st, "**Zoom Out (`-5%%`)**\nDecreases Showcase content zoom in `5%%` steps (`75%%..200%%`). Hold to repeat.");
+
+    ImGui::SameLine(0.0f, 2.0f);
+
+    // 2. MouseWheelSlider (75%..200%, 5% steps, deferred host-resize commit while dragging)
+    int zoom_pct = static_cast<int>(std::round(st.content_zoom * 100.0f));
+    ImGui::SetNextItemWidth(slider_w);
+    bool slider_changed = false;
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS)
+    slider_changed = ImGui::MouseWheelSlider("##demo_zoom_slider", &zoom_pct, 75, 200, "%d%%", 0, 5.0f);
+#else
+    slider_changed = ImGui::SliderInt("##demo_zoom_slider", &zoom_pct, 75, 200, "%d%%");
+    if (ImGui::IsItemHovered()) {
+        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+#endif
+    const bool slider_active = ImGui::IsItemActive();
+    if (slider_changed) {
+        const int snapped = (std::max)(75, (std::min)(200, static_cast<int>(std::round(static_cast<float>(zoom_pct) / 5.0f)) * 5));
+        const float next_z = static_cast<float>(snapped) / 100.0f;
+        if (std::fabs(next_z - 1.0f) > 0.005f) {
+            st.prior_non_default_zoom = next_z;
+            st.has_prior_zoom         = true;
+        }
+        st.content_zoom = next_z;
+        char note[64];
+        std::snprintf(note, sizeof(note), "Showcase zoom: %d%%", snapped);
+        st.last_action_note = note;
+    }
+    st.zoom_slider_dragging = slider_active;
+    MaybeNotifyAutoDefeat(st);
+    DemoTooltip(st,
+        "**Showcase Zoom (`%d%%`)** <pill=primary>MouseWheelSlider</pill>\n\n"
+        "Scales tab content proportionally (`75%%..200%%` in `5%%` steps) while keeping the chrome crisp at `1.0x`.\n\n"
+        "| Gesture | Action |\n"
+        "| :--- | :--- |\n"
+        "| <key>Drag</key> | Live content preview (window resizes on release) |\n"
+        "| <key>Wheel</key> | Immediate `±5%%` step |",
+        static_cast<int>(std::round(st.content_zoom * 100.0f)));
+
+    ImGui::SameLine(0.0f, 2.0f);
+
+    // 3. [+] Repeat-throttled zoom-in stepper (~10 Hz, 5% step)
+    if (at_max) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.45f);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19070)
+    ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+#else
+    ImGui::PushButtonRepeat(true);
+#endif
+    bool plus_clicked = false;
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
+    plus_clicked = ImGui::IconButton("##zoom_plus", "plus", step_sz, nullptr);
+#else
+    plus_clicked = DemoButton("+##zoom_plus", step_sz);
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19070)
+    ImGui::PopItemFlag();
+#else
+    ImGui::PopButtonRepeat();
+#endif
+    if (plus_clicked && !at_max) {
+        applyZoomStep(+0.05f);
+    }
+    if (at_max) ImGui::PopStyleVar();
+    DemoTooltip(st, "**Zoom In (`+5%%`)**\nIncreases Showcase content zoom in `5%%` steps (`75%%..200%%`). Hold to repeat.");
+
+    ImGui::SameLine(0.0f, 2.0f);
+
+    // 4. 1-Click Reset / A-B Restore Button (100% <-> prior custom zoom)
+    const bool can_restore = (at_100 && st.has_prior_zoom && std::fabs(st.prior_non_default_zoom - 1.0f) > 0.005f);
+    const bool reset_inert = (at_100 && !can_restore);
+    if (reset_inert) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.45f);
+    bool reset_clicked = false;
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
+    reset_clicked = ImGui::IconButton("##zoom_reset", "undo", step_sz, nullptr);
+#else
+    reset_clicked = DemoButton("1:1##zoom_reset", step_sz);
+#endif
+    if (reset_clicked && !reset_inert) {
+        if (!at_100) {
+            st.prior_non_default_zoom = st.content_zoom;
+            st.has_prior_zoom         = true;
+            st.content_zoom           = 1.0f;
+            st.last_action_note       = "Reset Showcase zoom to 100% (click again to restore).";
+        } else if (can_restore) {
+            st.content_zoom = ClampShowcaseZoom(st.prior_non_default_zoom);
+            char note[64];
+            std::snprintf(note, sizeof(note), "Restored Showcase zoom to %d%%.", static_cast<int>(std::round(st.content_zoom * 100.0f)));
+            st.last_action_note = note;
+        }
+    }
+    if (reset_inert) ImGui::PopStyleVar();
+    if (!at_100) {
+        DemoTooltip(st, "**Reset Zoom to `100%%`**\nClick to return to `100%%` (click again to restore `%d%%`).",
+                    static_cast<int>(std::round(st.content_zoom * 100.0f)));
+    } else if (can_restore) {
+        DemoTooltip(st, "**Restore Prior Zoom (`%d%%`)**\n1-click A/B undo back to your previous custom zoom level.",
+                    static_cast<int>(std::round(st.prior_non_default_zoom * 100.0f)));
+    } else {
+        DemoTooltip(st, "**Reset Zoom (`100%%`)**\nShowcase zoom is currently at its default `100%%`.");
+    }
+
+    ImGui::PopID();
+}
+
 } // namespace ImGeeDemoDetail
 
 namespace ImGui {
+
+/// Optional host-integration hooks for ShowImGeeDemoContent (zero coupling to ImgWindow / X-Plane).
+struct ImGeeDemoHostHooks {
+    bool  supports_transparency = true;
+    // Fired whenever Showcase zoom commits (slider release, wheel notch, +/- click, Reset/Restore).
+    // unscaled_chrome_w / unscaled_chrome_h report the Showcase's own fixed 1.0x chrome overhead
+    // (top strip + tab bar + footer + internal margins) so hosts (like ImgWindow / FlyWithLua)
+    // can combine it with outer chrome before calling ScaleWindowGeometry(old_zoom, new_zoom).
+    void (*on_zoom_changed)(float old_zoom, float new_zoom,
+                            int unscaled_chrome_w, int unscaled_chrome_h,
+                            void* user_data) = nullptr;
+    void* user_data = nullptr;
+};
 
 /// Programmatically selects a 0-based tab (0..7) on the next ShowImGeeDemoWindow/Content frame
 /// without locking out subsequent manual tab clicks. Ideal for deep-links (e.g. ?tab=1..8).
@@ -2325,10 +2566,28 @@ inline void SetImGeeDemoTheme(int theme_index) {
     }
 }
 
-/// Renders the interactive ImGee showcase body directly inside the caller's active window.
-/// Ideal for hosts that already own ImGui::Begin()/End() (e.g. X-Plane ImgWindow / FlyWithLua).
-/// Set host_supports_transparency = false when hosted inside an opaque OS window (e.g. popped out).
-inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_supports_transparency = true) {
+/// Programmatically sets and commits Showcase content zoom [0.75f..2.00f] (5% steps) on the next frame
+/// (ideal for WASM HTML zoom controls or host toolbar sync).
+inline void SetImGeeDemoZoom(float zoom) {
+    ImGeeDemoDetail::GetPendingZoomValue()       = ImGeeDemoDetail::ClampShowcaseZoom(zoom);
+    ImGeeDemoDetail::GetPendingZoomToggleReset() = false;
+}
+
+/// Programmatically toggles Showcase zoom between 1.0x (100%) and the previous custom zoom on the next frame.
+inline void ToggleResetImGeeDemoZoom() {
+    ImGeeDemoDetail::GetPendingZoomToggleReset() = true;
+    ImGeeDemoDetail::GetPendingZoomValue()       = -1.0f;
+}
+
+/// Returns the latest active Showcase content zoom factor (default 1.0f).
+inline float GetImGeeDemoZoom() {
+    return ImGeeDemoDetail::GetLastActiveDemoZoom();
+}
+
+/// Renders the interactive ImGee showcase body directly inside the caller's active window
+/// with optional host hooks (transparency capability + whole-window zoom commit callback).
+inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& hooks) {
+    const bool host_supports_transparency = hooks.supports_transparency;
     const char* safe_id = (str_id && str_id[0] != '\0') ? str_id : "##ImGeeDemo";
     const ImGuiID demo_id = ImGui::GetID(safe_id);
     ImGui::PushID(static_cast<int>(demo_id));
@@ -2339,6 +2598,29 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
         ImGeeDemoDetail::GetPendingThemeIndex() = -1;
         ImGeeDemoDetail::ApplyDemoTheme(st, target_theme);
     }
+    if (ImGeeDemoDetail::GetPendingZoomValue() > 0.0f) {
+        const float target_zoom = ImGeeDemoDetail::ClampShowcaseZoom(ImGeeDemoDetail::GetPendingZoomValue());
+        ImGeeDemoDetail::GetPendingZoomValue() = -1.0f;
+        if (std::fabs(target_zoom - 1.0f) > 0.005f) {
+            st.prior_non_default_zoom = target_zoom;
+            st.has_prior_zoom         = true;
+        }
+        st.content_zoom         = target_zoom;
+        st.zoom_slider_dragging = false;
+    } else if (ImGeeDemoDetail::GetPendingZoomToggleReset()) {
+        ImGeeDemoDetail::GetPendingZoomToggleReset() = false;
+        const bool at_100 = (std::fabs(st.content_zoom - 1.0f) <= 0.005f);
+        if (!at_100) {
+            st.prior_non_default_zoom = st.content_zoom;
+            st.has_prior_zoom         = true;
+            st.content_zoom           = 1.0f;
+        } else if (st.has_prior_zoom && std::fabs(st.prior_non_default_zoom - 1.0f) > 0.005f) {
+            st.content_zoom = ImGeeDemoDetail::ClampShowcaseZoom(st.prior_non_default_zoom);
+        }
+        st.zoom_slider_dragging = false;
+    }
+
+    const ImVec2 outer_win_size = ImGui::GetWindowSize();
 
     // ABC-style Opaque Neutral Backdrop vs. True Glass Mode:
     // When Glass is OFF or the host window does not support transparency (e.g. popped-out OS window),
@@ -2515,8 +2797,8 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
 
     ImGui::Separator();
 
-    // 2. Main 8-Tab Showcase Area
-    const float footer_h = ImGui::GetTextLineHeightWithSpacing() + 6.0f;
+    // 2. Main 8-Tab Showcase Area (fixed 1.0x TabBar + proportionally zoomed tab body)
+    const float footer_h = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y + 4.0f;
     const float tabs_h   = (std::max)(200.0f, ImGui::GetContentRegionAvail().y - footer_h);
     const int forced_tab = ImGeeDemoDetail::GetForcedTabIndex();
     const int pending_tab = ImGeeDemoDetail::GetPendingTabIndex();
@@ -2528,7 +2810,8 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
     }
     st.wheel_select_tab = -1;
 
-    if (ImGeeDemoDetail::BeginChildCompat("##imgee_demo_tabs_region", ImVec2(0.0f, tabs_h), false)) {
+    if (ImGeeDemoDetail::BeginChildCompat("##imgee_demo_tabs_region", ImVec2(0.0f, tabs_h), false,
+                                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         const ImGuiTabBarFlags tabBarFlags =
             ImGuiTabBarFlags_TabListPopupButton | ImGuiTabBarFlags_FittingPolicyScroll;
 
@@ -2543,6 +2826,27 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
             tabBase.z + (tabHov.z - tabBase.z) * 0.55f,
             tabBase.w + (tabHov.w - tabBase.w) * 0.55f);
         ImGui::PushStyleColor(ImGuiCol_TabHovered, mutedTabHov);
+
+        auto measureChrome = [&]() {
+            const ImVec2 body_avail = ImGui::GetContentRegionAvail();
+            if (outer_win_size.x > 0.0f && outer_win_size.y > 0.0f) {
+                st.measured_chrome_w = (std::max)(8, static_cast<int>(std::round(outer_win_size.x - body_avail.x)));
+                st.measured_chrome_h = (std::max)(48, static_cast<int>(std::round(outer_win_size.y - body_avail.y)));
+            }
+        };
+
+        auto renderZoomedTabBody = [&](bool disable_scroll, auto&& render_fn) {
+            measureChrome();
+            const ImGuiWindowFlags body_flags = disable_scroll
+                ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+                : ImGuiWindowFlags_None;
+            if (ImGeeDemoDetail::BeginChildCompat("##imgee_demo_tab_body", ImVec2(0.0f, 0.0f), false, body_flags)) {
+                ImGeeDemoDetail::SetWindowFontScaleCompat(st.content_zoom);
+                render_fn();
+                ImGeeDemoDetail::SetWindowFontScaleCompat(1.0f);
+            }
+            ImGui::EndChild();
+        };
 
         if (ImGui::BeginTabBar("##imgee_demo_tabbar", tabBarFlags)) {
             bool any_tab_hovered = false;
@@ -2581,42 +2885,44 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
 
             if (beginDemoTab("Overview", 0,
                              "**Overview & Themes**\nSwitch curated palettes, inspect live color swatches, preview inline `StyledText`, and toggle global UX controls.")) {
-                ImGeeDemoDetail::RenderTabOverviewAndThemes(st);
+                renderZoomedTabBody(false, [&]() { ImGeeDemoDetail::RenderTabOverviewAndThemes(st); });
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Sliders & Knobs", 1,
                              "**Sliders, Toggles & Knobs**\nMouse-wheel sliders with 1-click undo reset, wrapping combos, spring toggles, live Glass Opacity / Opaque Saturation, and 270-degree avionics knobs.")) {
-                ImGeeDemoDetail::RenderTabSlidersTogglesKnobs(st, host_supports_transparency);
+                renderZoomedTabBody(false, [&]() { ImGeeDemoDetail::RenderTabSlidersTogglesKnobs(st, host_supports_transparency); });
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Menus & Links", 2,
                              "**Menus, Pulldowns & Links**\nLens UI `SelectPulldown`, hover-latching Menu Strip, Clickable Links, and Clipboard Copy buttons.")) {
-                ImGeeDemoDetail::RenderTabMenusPulldownsLinks(st);
+                renderZoomedTabBody(false, [&]() { ImGeeDemoDetail::RenderTabMenusPulldownsLinks(st); });
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Tooltips & Badges", 3,
                              "**Tooltips, Badges & Spinners**\nLive `TimedTooltip` dwell/duration controls, semantic badges, pills, keycaps (including vector arrows), spinners, and countdown dials.")) {
-                ImGeeDemoDetail::RenderTabTooltipsBadgesSpinners(st);
+                renderZoomedTabBody(false, [&]() { ImGeeDemoDetail::RenderTabTooltipsBadgesSpinners(st); });
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Icons", 4,
                              "**Procedural Vector Icons**\nSearch, scale, tint, and copy shortcodes for all 28 built-in vector icons.")) {
-                ImGeeDemoDetail::RenderTabVectorIcons(st);
+                renderZoomedTabBody(false, [&]() { ImGeeDemoDetail::RenderTabVectorIcons(st); });
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Files & Diag", 5,
                              "**File Dialogs & Diagnostics**\nNon-blocking `FilePickerCombo`, in-viewport Open/Save dialogs with live preview, and subsystem build status.")) {
-                ImGeeDemoDetail::RenderTabFileDialogAndDiagnostics(st);
+                renderZoomedTabBody(false, [&]() { ImGeeDemoDetail::RenderTabFileDialogAndDiagnostics(st); });
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("DocViewer", 6,
                              "**DocumentViewer & Find**\nEmbedded zoomed Markdown manual with TOC jump menu, live **Find in Doc** search, and theme synchronization.")) {
+                // Keep DocumentViewer's own 1.0x toolbar crisp while letting its container grow smoothly with the Showcase window
+                measureChrome();
                 ImGeeDemoDetail::RenderTabDocumentViewer(st);
                 ImGui::EndTabItem();
             }
             if (beginDemoTab("Markdown", 7,
                              "**Markdown & GFM Tables**\nLive side-by-side CommonMark editor with callouts, sortable/resizable GFM tables, and custom header tooltips.")) {
-                ImGeeDemoDetail::RenderTabMarkdownAndTables(st);
+                renderZoomedTabBody(true, [&]() { ImGeeDemoDetail::RenderTabMarkdownAndTables(st); });
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
@@ -2648,11 +2954,51 @@ inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_s
     }
     ImGui::EndChild();
 
-    // 3. Compact Status Footer
+    // 3. Fixed 1.0x Status Footer (clipped status readout on left + right-aligned Zoom suite)
     ImGui::Separator();
-    ImGui::TextDisabled("%s", st.last_action_note.c_str());
+    {
+        const ImGuiStyle& fstyle = ImGui::GetStyle();
+        const float zoom_w       = ImGeeDemoDetail::CalcDemoZoomSuiteWidth();
+        const float avail_w      = ImGui::GetContentRegionAvail().x;
+        const float status_w     = (std::max)(40.0f, avail_w - zoom_w - 12.0f);
+        const ImVec2 status_p0   = ImGui::GetCursorScreenPos();
+        const float row_h        = ImGui::GetFrameHeight();
+        const float text_y       = status_p0.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f;
+        const ImVec4 clip_rect(status_p0.x, status_p0.y, status_p0.x + status_w, status_p0.y + row_h);
+        ImGui::GetWindowDrawList()->AddText(
+            ImGui::GetFont(), ImGui::GetFontSize(),
+            ImVec2(status_p0.x, text_y),
+            ImGui::GetColorU32(ImGuiCol_TextDisabled),
+            st.last_action_note.c_str(), nullptr, 0.0f, &clip_rect);
+        ImGui::Dummy(ImVec2(status_w, row_h));
+
+        const float target_zoom_x = ImGui::GetWindowWidth() - zoom_w - fstyle.WindowPadding.x;
+        const float min_zoom_x    = ImGui::GetCursorPosX() + status_w + 8.0f;
+        ImGui::SameLine((std::max)(min_zoom_x, target_zoom_x));
+        ImGeeDemoDetail::RenderDemoZoomSuite(st);
+    }
+
+    // 4. Reconcile committed Showcase zoom -> fire optional host window-resize callback
+    ImGeeDemoDetail::GetLastActiveDemoZoom() = st.content_zoom;
+    if (!st.zoom_slider_dragging && std::fabs(st.content_zoom - st.committed_zoom) > 0.001f) {
+        const float old_z = st.committed_zoom;
+        const float new_z = st.content_zoom;
+        st.committed_zoom = new_z;
+        if (hooks.on_zoom_changed) {
+            hooks.on_zoom_changed(old_z, new_z, st.measured_chrome_w, st.measured_chrome_h, hooks.user_data);
+        }
+    }
 
     ImGui::PopID();
+}
+
+/// Renders the interactive ImGee showcase body directly inside the caller's active window.
+/// Ideal for hosts that already own ImGui::Begin()/End() (e.g. X-Plane ImgWindow / FlyWithLua).
+/// Set host_supports_transparency = false when hosted inside an opaque OS window (e.g. popped out).
+inline void ShowImGeeDemoContent(const char* str_id = "##ImGeeDemo", bool host_supports_transparency = true) {
+    ImGeeDemoHostHooks hooks;
+    hooks.supports_transparency = host_supports_transparency;
+    ShowImGeeDemoContent(str_id, hooks);
 }
 
 /// Opens a standalone top-level interactive ImGee showcase window (1:1 mirror of ImGui::ShowDemoWindow).
@@ -2662,7 +3008,29 @@ inline void ShowImGeeDemoWindow(bool* p_open = nullptr) {
     }
     ImGui::SetNextWindowSize(ImVec2(900.0f, 660.0f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("ImGee Interactive Showcase (v" IMGEE_VERSION ")", p_open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ShowImGeeDemoContent("##ImGeeDemoWindowBody");
+        ImGeeDemoHostHooks hooks;
+        hooks.supports_transparency = true;
+        hooks.on_zoom_changed = [](float old_zoom, float new_zoom, int chrome_w, int chrome_h, void*) {
+            if (old_zoom <= 0.05f || new_zoom <= 0.05f) {
+                return;
+            }
+            const ImVec2 cur_sz = ImGui::GetWindowSize();
+            const float ratio   = new_zoom / old_zoom;
+            const float cw      = static_cast<float>((std::max)(0, chrome_w));
+            const float ch      = static_cast<float>((std::max)(0, chrome_h));
+            const float body_w  = (std::max)(240.0f, cur_sz.x - cw);
+            const float body_h  = (std::max)(180.0f, cur_sz.y - ch);
+            float next_w        = std::round(cw + body_w * ratio);
+            float next_h        = std::round(ch + body_h * ratio);
+
+            const ImVec2 disp = ImGui::GetIO().DisplaySize;
+            const float max_w = (disp.x > 680.0f) ? (disp.x - 24.0f) : 1600.0f;
+            const float max_h = (disp.y > 480.0f) ? (disp.y - 24.0f) : 1080.0f;
+            next_w = (std::max)(640.0f, (std::min)(max_w, next_w));
+            next_h = (std::max)(440.0f, (std::min)(max_h, next_h));
+            ImGui::SetWindowSize(ImVec2(next_w, next_h), ImGuiCond_Always);
+        };
+        ShowImGeeDemoContent("##ImGeeDemoWindowBody", hooks);
     }
     ImGui::End();
 }

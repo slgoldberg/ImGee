@@ -600,8 +600,45 @@ namespace ImGui {
 
             const char* cur = text;
 
-            std::vector<bool> fontStack;
+            struct StyledFontFrame {
+                bool  pushed_inline_color = false;
+                float prev_scale_mult     = 1.0f;
+            };
+            std::vector<StyledFontFrame> fontStack;
             std::vector<bool> colorStack;
+            float curScaleMult = 1.0f;
+
+            auto pushScaledRole = [&](ImFontRole role) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                ImFont* f = ImGui::GetFont(role);
+                if (!f && ImGui::GetCurrentContext()) {
+                    f = ImGui::GetFont();
+                }
+                const float base_sz = (f && f->LegacySize > 0.0f) ? f->LegacySize : ImGui::GetStyle().FontSizeBase;
+                ImGui::PushFont(f, base_sz * curScaleMult);
+#else
+                ImGui::PushFontRole(role);
+#endif
+            };
+
+            auto pushSizeTag = [&](float factor, ImFontRole legacyRole, bool resetRegularFamily = false) {
+                const float prevScale = curScaleMult;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                (void)legacyRole;
+                ImFont* f = resetRegularFamily ? ImGui::GetFont(ImFontRole::Regular) : ImGui::GetFont();
+                if (!f && ImGui::GetCurrentContext()) {
+                    f = ImGui::GetFont();
+                }
+                const float base_sz = (f && f->LegacySize > 0.0f) ? f->LegacySize : ImGui::GetStyle().FontSizeBase;
+                curScaleMult = factor;
+                ImGui::PushFont(f, base_sz * curScaleMult);
+#else
+                (void)factor;
+                (void)resetRegularFamily;
+                ImGui::PushFontRole(legacyRole);
+#endif
+                return prevScale;
+            };
 
             while (cur < text_end) {
                 // 1. Literal escape: "\<" or "\>"
@@ -707,10 +744,11 @@ namespace ImGui {
                         closeName == "huge" ||
                         closeName == "regular" || closeName == "prop" || closeName == "sans") {
                         if (!fontStack.empty()) {
-                            const bool pushedInlineColor = fontStack.back();
+                            const StyledFontFrame frame = fontStack.back();
+                            curScaleMult = frame.prev_scale_mult;
                             ImGui::PopFontRole();
                             fontStack.pop_back();
-                            if (pushedInlineColor && !colorStack.empty()) {
+                            if (frame.pushed_inline_color && !colorStack.empty()) {
                                 ImGui::PopStyleColor();
                                 colorStack.pop_back();
                             }
@@ -737,7 +775,8 @@ namespace ImGui {
 
                 // <small> / <tiny>
                 if (tagName == "small" || tagName == "tiny") {
-                    ImGui::PushFontRole((tagName == "tiny") ? ImFontRole::Tiny : ImFontRole::Small);
+                    const float prevScale = pushSizeTag((tagName == "tiny") ? 0.72f : 0.85f,
+                                                        (tagName == "tiny") ? ImFontRole::Tiny : ImFontRole::Small);
                     bool pushedCol = false;
                     std::string colVal;
                     if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
@@ -748,14 +787,14 @@ namespace ImGui {
                             pushedCol = true;
                         }
                     }
-                    fontStack.push_back(pushedCol);
+                    fontStack.push_back({ pushedCol, prevScale });
                     cur = tag_end;
                     continue;
                 }
 
                 // <big> / <large>
                 if (tagName == "big" || tagName == "large") {
-                    ImGui::PushFontRole(ImFontRole::Title);
+                    const float prevScale = pushSizeTag(1.25f, ImFontRole::Title);
                     bool pushedCol = false;
                     std::string colVal;
                     if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
@@ -766,14 +805,14 @@ namespace ImGui {
                             pushedCol = true;
                         }
                     }
-                    fontStack.push_back(pushedCol);
+                    fontStack.push_back({ pushedCol, prevScale });
                     cur = tag_end;
                     continue;
                 }
 
                 // <huge>
                 if (tagName == "huge") {
-                    ImGui::PushFontRole(ImFontRole::BoldLarge);
+                    const float prevScale = pushSizeTag(1.50f, ImFontRole::BoldLarge);
                     bool pushedCol = false;
                     std::string colVal;
                     if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
@@ -784,14 +823,14 @@ namespace ImGui {
                             pushedCol = true;
                         }
                     }
-                    fontStack.push_back(pushedCol);
+                    fontStack.push_back({ pushedCol, prevScale });
                     cur = tag_end;
                     continue;
                 }
 
                 // <regular> / <prop> / <sans>
                 if (tagName == "regular" || tagName == "prop" || tagName == "sans") {
-                    ImGui::PushFontRole(ImFontRole::Regular);
+                    const float prevScale = pushSizeTag(1.00f, ImFontRole::Regular, true);
                     bool pushedCol = false;
                     std::string colVal;
                     if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
@@ -802,14 +841,14 @@ namespace ImGui {
                             pushedCol = true;
                         }
                     }
-                    fontStack.push_back(pushedCol);
+                    fontStack.push_back({ pushedCol, prevScale });
                     cur = tag_end;
                     continue;
                 }
 
                 // <b> / <strong>
                 if (tagName == "b" || tagName == "strong") {
-                    ImGui::PushFontRole(ImFontRole::Bold);
+                    pushScaledRole(ImFontRole::Bold);
                     bool pushedCol = false;
                     std::string colVal;
                     if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
@@ -820,14 +859,14 @@ namespace ImGui {
                             pushedCol = true;
                         }
                     }
-                    fontStack.push_back(pushedCol);
+                    fontStack.push_back({ pushedCol, curScaleMult });
                     cur = tag_end;
                     continue;
                 }
 
                 // <i> / <em>
                 if (tagName == "i" || tagName == "em") {
-                    ImGui::PushFontRole(ImFontRole::Italic);
+                    pushScaledRole(ImFontRole::Italic);
                     bool pushedCol = false;
                     std::string colVal;
                     if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
@@ -838,14 +877,14 @@ namespace ImGui {
                             pushedCol = true;
                         }
                     }
-                    fontStack.push_back(pushedCol);
+                    fontStack.push_back({ pushedCol, curScaleMult });
                     cur = tag_end;
                     continue;
                 }
 
                 // <mono> / <code>
                 if (tagName == "mono" || tagName == "code") {
-                    ImGui::PushFontRole(ImFontRole::Monospace);
+                    pushScaledRole(ImFontRole::Monospace);
                     bool pushedCol = false;
                     std::string colVal;
                     if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
@@ -856,7 +895,7 @@ namespace ImGui {
                             pushedCol = true;
                         }
                     }
-                    fontStack.push_back(pushedCol);
+                    fontStack.push_back({ pushedCol, curScaleMult });
                     cur = tag_end;
                     continue;
                 }
@@ -865,8 +904,8 @@ namespace ImGui {
                 if (tagName == "h1" || tagName == "h2" || tagName == "h3") {
                     ImFontRole role = (tagName == "h1") ? ImFontRole::Heading1 :
                                       ((tagName == "h2") ? ImFontRole::Heading2 : ImFontRole::Heading3);
-                    ImGui::PushFontRole(role);
-                    fontStack.push_back(false);
+                    pushScaledRole(role);
+                    fontStack.push_back({ false, curScaleMult });
                     cur = tag_end;
                     continue;
                 }
@@ -924,16 +963,16 @@ namespace ImGui {
                     if (nextCur) {
                         bool pushedRole = false;
                         if (spec.is_mono) {
-                            ImGui::PushFontRole(ImFontRole::Monospace);
+                            pushScaledRole(ImFontRole::Monospace);
                             pushedRole = true;
                         } else if (spec.is_bold && spec.is_italic) {
-                            ImGui::PushFontRole(ImFontRole::BoldItalic);
+                            pushScaledRole(ImFontRole::BoldItalic);
                             pushedRole = true;
                         } else if (spec.is_bold) {
-                            ImGui::PushFontRole(ImFontRole::Bold);
+                            pushScaledRole(ImFontRole::Bold);
                             pushedRole = true;
                         } else if (spec.is_italic) {
-                            ImGui::PushFontRole(ImFontRole::Italic);
+                            pushScaledRole(ImFontRole::Italic);
                             pushedRole = true;
                         }
 

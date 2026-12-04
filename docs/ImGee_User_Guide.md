@@ -1,5 +1,5 @@
 # ImGee: Modern Ergonomic UI Toolkit for ImGui
-## Comprehensive Developer & User Manual (v1.5.6)
+## Comprehensive Developer & User Manual (v1.6.0)
 
 ---
 
@@ -204,28 +204,42 @@ To keep production plugins lean, `imgee_demo.h` is **strictly opt-in** -- zero d
 #include "imgee.h"
 ```
 
-Once enabled, call the standalone window helper in normal Dear ImGui apps, or embed the inner content directly inside a host-owned window (such as `ImgWindow`, `FlyWithLua` / `LuiGee`, or `XPPython3` / `PyGee`):
+Once enabled, call the standalone window helper in normal ImGui apps, or embed the inner content directly inside a host-owned window (such as `ImgWindow`, `FlyWithLua` / `LuiGee`, or `XPPython3` / `PyGee`):
 
 ```cpp
-// 1. Standalone Dear ImGui window (mirrors ImGui::ShowDemoWindow):
+// 1. Standalone ImGui window (mirrors ImGui::ShowDemoWindow):
 static bool s_ShowImGeeDemo = true;
 if (s_ShowImGeeDemo) {
     ImGui::ShowImGeeDemoWindow(&s_ShowImGeeDemo);
 }
 
-// 2. Host-owned / embedded window (caller owns ImGui::Begin/End or ImgWindow frame):
+// 2. Host-owned / embedded window (legacy 2-arg call, 100% source-compatible):
 if (ImGui::Begin("ImGee Interactive Gallery")) {
     // Pass host_supports_transparency = false when popped out to opaque OS chrome:
     ImGui::ShowImGeeDemoContent("##Demo", /*host_supports_transparency=*/true);
 }
 ImGui::End();
+
+// 3. Host-owned window with optional whole-window proportional zoom hook (v1.6.0):
+ImGui::ImGeeDemoHostHooks hooks;
+hooks.supports_transparency = true;
+hooks.user_data = my_window_ptr;
+hooks.on_zoom_changed = [](float old_zoom, float new_zoom,
+                           int unscaled_chrome_w, int unscaled_chrome_h,
+                           void* ud) {
+    // Combine unscaled_chrome_w/h with host outer chrome and scale window geometry cleanly
+    (void)old_zoom; (void)new_zoom; (void)unscaled_chrome_w; (void)unscaled_chrome_h; (void)ud;
+};
+ImGui::ShowImGeeDemoContent("##Demo", hooks);
 ```
+
+**Whole-Window Proportional Zoom & `ImGeeDemoHostHooks` (`v1.6.0`):** The fixed `1.0x` status footer includes a compact `Zoom:` suite (`75%..200%`, `5%` steps) with repeat-throttled `[-]`/`[+]` buttons, a `MouseWheelSlider`, and a 1-click Reset / A-B Restore button. Dragging the slider previews tab content live and defers firing `ImGeeDemoHostHooks::on_zoom_changed` until mouse release so host window resizing never pulls the slider out from under a held button; wheel notches, `[-]`/`[+]`, Reset/Restore, and programmatic `ImGui::SetImGeeDemoZoom(float)` / `ImGui::ToggleResetImGeeDemoZoom()` commit immediately. Top chrome, tabs, status footer, and Tab 7's `DocumentViewer` toolbar remain crisp at `1.0x` while tab bodies scale proportionally. `ShowImGeeDemoWindow` automatically wires a default proportional resize handler clamped cleanly inside the viewport.
 
 **Non-Destructive Theme, Glass Opacity & Opaque Saturation (`Restore Host Style`):** When the showcase first opens in an `ImGuiContext*`, it captures a snapshot of your host application's current `ImGuiStyle` and auto-detects whether it matches one of the 5 built-in presets or a custom `"Host Style"`. Hover and spin the mouse wheel directly over the top-bar `Theme:` `MouseWheelCombo` to preview palettes without opening a menu. The adjacent **Glass** toggle and always-visible percentage slider (synced 1:1 with Tab 2's **Transparent HUD** toggle and slider) never reset your slider value when switching modes: when **Glass** is ON on a transparent-capable host, **Opacity** adjusts live `ImGuiCol_WindowBg` translucency; when **Glass** is OFF or `host_supports_transparency` is `false` (e.g., popped out to an opaque OS window), ImGee draws a 100% opaque neutral backdrop behind the window so **Saturation** smoothly tunes theme tint intensity with 0% see-through. Click **`Demo -> Restore Host Style`** (or the **Restore Host Style** button on Tab 1) at any time to put your application's original palette, alpha, and metrics back untouched.
 
 **Global Dynamic Cursor Switch (`v1.5.5`):** Call `ImGui::SetDynamicCursorsEnabled(bool enabled)` (default `true`) and `ImGui::GetDynamicCursorsEnabled()` at any time to globally enable or suppress ImGee's `Hand`, `ResizeNS`, and `ResizeEW` hover cursor overrides across every widget and extension (useful when users prefer the native OS pointer or notice software-cursor latency under heavy GPU load).
 
-**Programmatic Tab & Theme Helpers (`v1.5.0`) & Live Browser Playground:** Call `ImGui::SetImGeeDemoTab(int tab_index_0_based)` or `ImGui::SetImGeeDemoTheme(int theme_index)` to jump straight to a specific tab (`0..7`) or palette (`0..4`) on the next frame without locking out manual tab switching. Hovering the 8 tab headers also supports Natural List Order mouse-wheel cycling (`wheel down` -> next tab, clamped `0..7`, respecting `GetMouseWheelAutoDefeat()`). You can test-drive the exact C++ showcase at 60fps right in your web browser (WebAssembly + WebGL2, zero install) at [`https://slgoldberg.github.io/ImGee/playground/`](https://slgoldberg.github.io/ImGee/playground/) (supporting `?tab=1..8` and `?theme=dark|light` deep links).
+**Programmatic Tab, Theme & Zoom Helpers (`v1.5.0`, `v1.6.0`) & Live Browser Playground:** Call `ImGui::SetImGeeDemoTab(int tab_index_0_based)`, `ImGui::SetImGeeDemoTheme(int theme_index)`, or `ImGui::SetImGeeDemoZoom(float zoom)` / `ImGui::GetImGeeDemoZoom()` to jump straight to a specific tab (`0..7`), palette (`0..4`), or zoom level (`0.75..2.00`) without locking out manual controls. Hovering the 8 tab headers also supports Natural List Order mouse-wheel cycling (`wheel down` -> next tab, clamped `0..7`, respecting `GetMouseWheelAutoDefeat()`). You can test-drive the exact C++ showcase at 60fps right in your web browser (WebAssembly + WebGL2, zero install, with thumb-friendly native HTML `[-]` `100%` `[+]` zoom controls) at [`https://slgoldberg.github.io/ImGee/playground/`](https://slgoldberg.github.io/ImGee/playground/) (supporting `?tab=1..8`, `?theme=dark|light`, and `?zoom=75..200` deep links).
 
 #### Visual Tour of All 8 Interactive Tabs
 
@@ -447,7 +461,8 @@ When evaluated, `<opt>Circle view</opt>` expands into `<pill #444444 fg=#ffffff>
 Size wrappers (`<tiny>`, `<small>`, `<regular>`/`<prop>`/`<sans>`, `<big>`, `<large>`, `<huge>`), color/style wrappers (`<color>`, `<col>`, `<style>`), and backdrop wrappers (`<bg>`, `<backdrop>`, `<highlight>`) automatically adapt between inline and block scope based on whether their content spans multiple lines:
 
 * **Single-Line (no newline):** Renders inline within the current paragraph flow. `<bg>` / `<backdrop>` / `<highlight>` draw a tight rounded pill, auto-contrast dark or white ink when no foreground color is specified, and push the composited `ImGuiCol_WindowBg` so nested `<key>` caps automatically match light or dark backdrops.
-* **Multi-Line (contains `\n`):** Trims at most one outer leading and trailing newline and dispatches recursively through full block Markdown (`MarkdownExt`) -- so GFM tables, headings, bullet lists, and multi-paragraph sections work directly inside `<huge>...</huge>`, `<color=cyan>...</color>`, or `<bg #FFF199 black>...</bg>`. Size wrappers preserve their pushed font role inside tables and bold spans without reverting to `Regular`, and multi-line `<bg>` blocks render a nesting-safe rounded underlay card with matching `WindowBg` and table-color contrast isolation.
+* **Multi-Line (contains `\n`):** Trims at most one outer leading and trailing newline and dispatches recursively through full block Markdown (`MarkdownExt`) -- so GFM tables, headings, bullet lists, and multi-paragraph sections work directly inside `<huge>...</huge>`, `<color=cyan>...</color>`, or `<bg #FFF199 black>...</bg>`. Multi-line `<bg>` blocks render a nesting-safe rounded underlay card with matching `WindowBg` and table-color contrast isolation.
+* **Dynamic Proportional Font Scaling on ImGui `v1.92+` (`v1.6.0`):** On ImGui `v1.92+`, size tags (`<tiny>` `0.72x`, `<small>` `0.85x`, `<regular>`/`<prop>`/`<sans>` `1.0x`, `<big>`/`<large>` `1.25x`, `<huge>` `1.50x`) apply a scoped proportional font multiplier across both Markdown and `StyledText` instead of overwriting font slots. That keeps every font family intact (`<huge><i>hello</i></huge>` renders crisp `1.5x` italics, `<small>**bold** *italic* `code`</small>` scales all three families cleanly, and `## Heading` inside `<huge>` renders at `1.5x` H2 -- visibly bold and larger than `1.5x` body text). On legacy ImGui (`< 1.92`, such as `v1.84.2`), ImGee preserves the baked `ImFontRole` fallback and clamps headings inside `<huge>`/`<large>` so headings never render smaller than body text.
 
 ```markdown
 <bg #FFF199 black>
