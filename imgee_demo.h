@@ -284,20 +284,23 @@ struct ImGeeDemoState {
     std::string last_icon_copied;
 
     // Tab 8: Markdown
-    char        md_editor_buf[4096]     = {};
+    char        md_editor_buf[16384]    = {};
     bool        md_show_source          = true;
     float       md_split_ratio          = 0.45f; // Clamped [0.15f .. 0.85f]
     bool        md_word_wrap            = true;
     bool        md_sync_scroll          = true;
     bool        md_last_both_scrollable = false;
     int         md_cached_cursor_pos    = -1;
+    int         md_prev_cursor_pos      = -1;
+    size_t      md_prev_text_len        = 0;
+    ImU32       md_prev_text_hash       = 0;
+    bool        md_text_tracking_init   = false;
+    int         md_edit_sync_frames     = 0;
     ImGuiID     md_editor_id            = 0;
     ImVec2      md_wrap_rect_min         = ImVec2(0.0f, 0.0f);
     ImVec2      md_wrap_rect_max         = ImVec2(0.0f, 0.0f);
     ImVec2      md_sync_rect_min         = ImVec2(0.0f, 0.0f);
     ImVec2      md_sync_rect_max         = ImVec2(0.0f, 0.0f);
-    float       md_prev_editor_scroll_y  = -1.0f;
-    float       md_prev_preview_scroll_y = -1.0f;
     ImGuiID     md_editor_child_win_id   = 0;
     ImGuiID     md_preview_scroll_win_id = 0;
     std::string md_last_table_state      = "(interact with the table header or borders to inspect live state)";
@@ -1792,7 +1795,10 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
     ImGui::SameLine(0.0f, 12.0f);
     if (DemoToolbarButton("Reset Sample Markdown")) {
         std::snprintf(st.md_editor_buf, sizeof(st.md_editor_buf), "%s", DefaultMarkdownPlaygroundText());
-        st.md_cached_cursor_pos = -1;
+        st.md_cached_cursor_pos  = -1;
+        st.md_prev_cursor_pos    = -1;
+        st.md_text_tracking_init = false;
+        st.md_edit_sync_frames   = 0;
         st.last_action_note = "Restored default Markdown + GFM table playground document.";
     }
     DemoTooltip(st, "**Reset Sample Markdown**\nRestores the built-in CommonMark + sortable GFM table example.");
@@ -1847,8 +1853,9 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
     }
 
 #if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
-    ImGuiWindow* editor_win  = nullptr;
-    ImGuiWindow* preview_win = nullptr;
+    ImGuiWindow* editor_win      = nullptr;
+    ImGuiWindow* preview_win     = nullptr;
+    bool         editor_modified = false;
 #endif
 
     // 1. Left Pane: Markdown Source Editor (bordered child with Word Wrap toggle)
@@ -1891,14 +1898,17 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
                 return 0;
             };
             st.md_editor_id = ImGui::GetID("##md_src");
-            ImGui::InputTextMultiline("##md_src", st.md_editor_buf, sizeof(st.md_editor_buf),
-                                      ImVec2(-FLT_MIN, -FLT_MIN), editor_flags, cursorCallback, &st);
+            const bool input_changed = ImGui::InputTextMultiline("##md_src", st.md_editor_buf, sizeof(st.md_editor_buf),
+                                                                 ImVec2(-FLT_MIN, -FLT_MIN), editor_flags, cursorCallback, &st);
 #if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
+            editor_modified = input_changed;
             ImGuiWindow* input_child_win = ImGui::GetCurrentWindow();
             if (input_child_win && !input_child_win->DC.ChildWindows.empty()) {
                 editor_win = input_child_win->DC.ChildWindows.back();
                 st.md_editor_child_win_id = editor_win->ID;
             }
+#else
+            (void)input_changed;
 #endif
         }
         ImGui::EndChild();
@@ -1993,7 +2003,20 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
     ImGui::EndChild();
 
 #if defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
-    // 4. Single-Driver Two-Way Sync Scroll Arbitration (active only when BOTH panes are scrollable)
+    // 4. Event-Driven Single-Driver Two-Way Sync Scroll Arbitration (active only when BOTH panes are scrollable)
+    const size_t cur_text_len  = std::strlen(st.md_editor_buf);
+    const ImU32  cur_text_hash = ImHashStr(st.md_editor_buf, cur_text_len);
+    const bool   text_changed  = editor_modified ||
+                                 (st.md_text_tracking_init &&
+                                  (cur_text_len != st.md_prev_text_len || cur_text_hash != st.md_prev_text_hash));
+    if (text_changed) {
+        // Run sync on BOTH the edit frame and the next frame once preview_win->ScrollMax.y reflects the new height.
+        st.md_edit_sync_frames = 2;
+    }
+    st.md_prev_text_len      = cur_text_len;
+    st.md_prev_text_hash     = cur_text_hash;
+    st.md_text_tracking_init = true;
+
     const bool both_scrollable = (st.md_show_source && st.md_sync_scroll &&
                                   editor_win != nullptr && preview_win != nullptr &&
                                   editor_win->ScrollMax.y > 0.0f && preview_win->ScrollMax.y > 0.0f);
@@ -2011,11 +2034,24 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
             dst_win->Scroll.y = clamped_y;
         };
 
+        auto cursorOnLastLine = [&]() -> bool {
+            if (st.md_cached_cursor_pos < 0 || st.md_editor_buf[0] == '\0') {
+                return false;
+            }
+            const char* last_nl = std::strrchr(st.md_editor_buf, '\n');
+            return (!last_nl || st.md_cached_cursor_pos >= static_cast<int>(last_nl - st.md_editor_buf));
+        };
+
         if (sync_resumed) {
-            const float r = (std::max)(0.0f, (std::min)(1.0f, editor_win->Scroll.y / editor_win->ScrollMax.y));
-            applySyncedScroll(preview_win, r * preview_win->ScrollMax.y);
-            st.md_prev_editor_scroll_y  = editor_win->Scroll.y;
-            st.md_prev_preview_scroll_y = preview_win->Scroll.y;
+            if (st.md_edit_sync_frames > 0 && cursorOnLastLine()) {
+                applySyncedScroll(preview_win, preview_win->ScrollMax.y);
+            } else {
+                const float r = (std::max)(0.0f, (std::min)(1.0f, editor_win->Scroll.y / editor_win->ScrollMax.y));
+                applySyncedScroll(preview_win, r * preview_win->ScrollMax.y);
+            }
+            if (st.md_edit_sync_frames > 0) {
+                --st.md_edit_sync_frames;
+            }
         } else {
             ImGuiContext& g = *GImGui;
             const float wheel = ImGui::GetIO().MouseWheel;
@@ -2024,29 +2060,22 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
             const ImGuiID sb_editor    = ImGui::GetWindowScrollbarID(editor_win, ImGuiAxis_Y);
             const ImGuiID sb_preview   = ImGui::GetWindowScrollbarID(preview_win, ImGuiAxis_Y);
 
-            const bool editor_scroll_changed  = (st.md_prev_editor_scroll_y  >= 0.0f) &&
-                                                (std::fabs(editor_win->Scroll.y  - st.md_prev_editor_scroll_y)  > 1.0f);
-            const bool preview_scroll_changed = (st.md_prev_preview_scroll_y >= 0.0f) &&
-                                                (std::fabs(preview_win->Scroll.y - st.md_prev_preview_scroll_y) > 1.0f);
-
             const bool editor_focused   = (g.InputTextState.ID != 0 &&
                                            (g.ActiveId == st.md_editor_id || g.InputTextState.ID == st.md_editor_id));
-            const bool preview_explicit = (g.ActiveId == sb_preview) || (preview_hovered && wheel != 0.0f);
-            const bool editor_explicit  = (g.ActiveId == sb_editor)  || (editor_hovered && wheel != 0.0f);
-            const bool preview_driving  = preview_explicit ||
-                                          (preview_scroll_changed && !editor_explicit && !editor_scroll_changed);
-            const bool editor_driving   = editor_explicit ||
-                                          (editor_scroll_changed && !preview_explicit) ||
-                                          (editor_focused && !preview_driving);
+            const bool cursor_moved     = editor_focused &&
+                                          (st.md_prev_cursor_pos >= 0) &&
+                                          (st.md_cached_cursor_pos >= 0) &&
+                                          (st.md_cached_cursor_pos != st.md_prev_cursor_pos);
+            const bool preview_driving  = (g.ActiveId == sb_preview) || (preview_hovered && wheel != 0.0f);
+            const bool editor_scrolling = (g.ActiveId == sb_editor)  || (editor_hovered && wheel != 0.0f);
+            const bool editor_editing   = (text_changed || st.md_edit_sync_frames > 0 || cursor_moved) && !preview_driving;
+            const bool editor_driving   = editor_scrolling || editor_editing;
 
             if (editor_driving && !preview_driving) {
                 float target_y = 0.0f;
                 bool at_bottom = (editor_win->Scroll.y >= editor_win->ScrollMax.y - 12.0f);
-                if (!at_bottom && editor_focused && st.md_cached_cursor_pos >= 0 && st.md_editor_buf[0] != '\0') {
-                    const char* last_nl = std::strrchr(st.md_editor_buf, '\n');
-                    if (!last_nl || st.md_cached_cursor_pos >= static_cast<int>(last_nl - st.md_editor_buf)) {
-                        at_bottom = true;
-                    }
+                if (!at_bottom && editor_editing && !editor_scrolling && cursorOnLastLine()) {
+                    at_bottom = true;
                 }
                 if (at_bottom) {
                     target_y = preview_win->ScrollMax.y;
@@ -2069,13 +2098,17 @@ inline void RenderTabMarkdownAndTables(ImGeeDemoState& st) {
                 }
                 applySyncedScroll(editor_win, target_y);
             }
-            st.md_prev_editor_scroll_y  = editor_win->Scroll.y;
-            st.md_prev_preview_scroll_y = preview_win->Scroll.y;
+
+            if (preview_driving || editor_scrolling) {
+                st.md_edit_sync_frames = 0;
+            } else if (st.md_edit_sync_frames > 0) {
+                --st.md_edit_sync_frames;
+            }
         }
-    } else {
-        st.md_prev_editor_scroll_y  = -1.0f;
-        st.md_prev_preview_scroll_y = -1.0f;
+    } else if (st.md_edit_sync_frames > 0) {
+        --st.md_edit_sync_frames;
     }
+    st.md_prev_cursor_pos = st.md_cached_cursor_pos;
 #endif
 #else
     (void)st;

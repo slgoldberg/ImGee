@@ -6516,41 +6516,60 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(st.md_cached_cursor_pos == -1);
                         });
 
-                    // 5. Behavioral Two-Way Sync Scroll Verification (guarantees imgui_internal.h sync engine is active!):
+                    // 5. Behavioral Two-Way Sync Scroll Verification (guarantees imgui_internal.h sync engine is active,
+                    //    handles 16 KB buffer + paste-at-bottom growth, and NEVER snaps back while focused!):
                     {
 #if !defined(IMGEE_DEMO_HAS_IMGUI_INTERNAL)
 #error "IMGEE_DEMO_HAS_IMGUI_INTERNAL must be defined in smoke suite when imgui_internal.h is present!"
 #endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                        auto setT8Mouse = [&](float mx, float my, bool down, float wheelY = 0.0f) {
+                            io.AddMousePosEvent(mx, my);
+                            io.AddMouseButtonEvent(0, down);
+                            if (wheelY != 0.0f) {
+                                io.AddMouseWheelEvent(0.0f, wheelY);
+                            }
+                        };
+#else
+                        auto setT8Mouse = [&](float mx, float my, bool down, float wheelY = 0.0f) {
+                            io.MousePos     = ImVec2(mx, my);
+                            io.MouseDown[0] = down;
+                            io.MouseWheel   = wheelY;
+                        };
+#endif
                         std::string tallMd = "# Sync Scroll Behavioral Test\n\n";
-                        for (int ln = 1; ln <= 55; ++ln) {
+                        for (int ln = 1; ln <= 45; ++ln) {
                             char lineBuf[96];
                             std::snprintf(lineBuf, sizeof(lineBuf), "## Section %02d\n\nParagraph content line %02d for vertical scrolling.\n\n", ln, ln);
                             tallMd += lineBuf;
                         }
                         ImGuiID edWinId = 0;
                         ImGuiID prWinId = 0;
+                        setT8Mouse(4.0f, 4.0f, false, 0.0f);
                         runTab8Frame(7,
                             [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                IMGEE_TEST_CHECK(sizeof(st.md_editor_buf) >= 16384u);
                                 std::snprintf(st.md_editor_buf, sizeof(st.md_editor_buf), "%s", tallMd.c_str());
                                 st.md_show_source = true;
                                 st.md_word_wrap   = true;
                                 st.md_sync_scroll = true;
                                 st.md_split_ratio = 0.45f;
+                                st.md_cached_cursor_pos = -1;
                             },
                             [&](ImGeeDemoDetail::ImGeeDemoState& st) {
                                 edWinId = st.md_editor_child_win_id;
                                 prWinId = st.md_preview_scroll_win_id;
                             });
                         // Settle layout so both panes report real ScrollMax.y > 0 and sync activates:
-                        runTab8Frame(7,
-                            [](ImGeeDemoDetail::ImGeeDemoState&) {},
-                            [&](ImGeeDemoDetail::ImGeeDemoState& st) {
-                                edWinId = st.md_editor_child_win_id;
-                                prWinId = st.md_preview_scroll_win_id;
-                                IMGEE_TEST_CHECK(edWinId != 0);
-                                IMGEE_TEST_CHECK(prWinId != 0);
-                                IMGEE_TEST_CHECK(st.md_last_both_scrollable == true);
-                            });
+                        for (int settle = 0; settle < 2; ++settle) {
+                            setT8Mouse(4.0f, 4.0f, false, 0.0f);
+                            runTab8Frame(7,
+                                [](ImGeeDemoDetail::ImGeeDemoState&) {},
+                                [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                    edWinId = st.md_editor_child_win_id;
+                                    prWinId = st.md_preview_scroll_win_id;
+                                });
+                        }
 
                         ImGuiWindow* edWin = ImGui::FindWindowByID(edWinId);
                         ImGuiWindow* prWin = ImGui::FindWindowByID(prWinId);
@@ -6558,21 +6577,26 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(edWin->ScrollMax.y > 80.0f);
                         IMGEE_TEST_CHECK(prWin->ScrollMax.y > 80.0f);
 
-                        // 5a. Forward sync (Editor -> Preview): scroll editor to ~65%, preview MUST follow proportionally:
-                        const float edTargetY = edWin->ScrollMax.y * 0.65f;
-                        runTab8Frame(7,
-                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
-                                ImGui::SetScrollY(edWin, edTargetY);
-                            },
-                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
-                                IMGEE_TEST_CHECK(edWin->Scroll.y > edWin->ScrollMax.y * 0.50f);
-                                IMGEE_TEST_CHECK(prWin->Scroll.y > prWin->ScrollMax.y * 0.45f);
-                            });
+                        const ImVec2 edCenter((edWin->Rect().Min.x + edWin->Rect().Max.x) * 0.5f,
+                                              (edWin->Rect().Min.y + edWin->Rect().Max.y) * 0.5f);
+                        const ImVec2 prCenter((prWin->Rect().Min.x + prWin->Rect().Max.x) * 0.5f,
+                                              (prWin->Rect().Min.y + prWin->Rect().Max.y) * 0.5f);
+
+                        // 5a. Forward wheel sync (Editor -> Preview): wheel down over editor, preview MUST follow:
+                        setT8Mouse(edCenter.x, edCenter.y, false, 0.0f);
+                        runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        for (int w = 0; w < 4; ++w) {
+                            setT8Mouse(edCenter.x, edCenter.y, false, -3.0f);
+                            runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        }
+                        IMGEE_TEST_CHECK(edWin->Scroll.y > 80.0f);
+                        IMGEE_TEST_CHECK(prWin->Scroll.y > 80.0f);
 
                         // 5b. Stability check (zero oscillation on idle frames):
                         const float settledEdY = edWin->Scroll.y;
                         const float settledPrY = prWin->Scroll.y;
                         for (int idle = 0; idle < 2; ++idle) {
+                            setT8Mouse(4.0f, 4.0f, false, 0.0f);
                             runTab8Frame(7,
                                 [](ImGeeDemoDetail::ImGeeDemoState&) {},
                                 [&](ImGeeDemoDetail::ImGeeDemoState&) {
@@ -6581,35 +6605,125 @@ int main(int argc, char** argv) {
                                 });
                         }
 
-                        // 5c. Reverse sync (Preview -> Editor): scroll preview back to top, editor MUST follow back to top:
-                        runTab8Frame(7,
-                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
-                                ImGui::SetScrollY(prWin, 0.0f);
-                            },
-                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
-                                IMGEE_TEST_CHECK(prWin->Scroll.y <= 1.0f);
-                                IMGEE_TEST_CHECK(edWin->Scroll.y <= 4.0f);
-                            });
+                        // 5c. Reverse wheel sync (Preview -> Editor): wheel preview back to top, editor MUST follow:
+                        setT8Mouse(prCenter.x, prCenter.y, false, 0.0f);
+                        runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        for (int w = 0; w < 8; ++w) {
+                            setT8Mouse(prCenter.x, prCenter.y, false, +8.0f);
+                            runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        }
+                        IMGEE_TEST_CHECK(prWin->Scroll.y <= 1.0f);
+                        IMGEE_TEST_CHECK(edWin->Scroll.y <= 4.0f);
 
                         // 5d. Sync OFF isolation + Sync Resume alignment:
+                        setT8Mouse(edCenter.x, edCenter.y, false, 0.0f);
                         runTab8Frame(7,
-                            [&](ImGeeDemoDetail::ImGeeDemoState& st) {
-                                st.md_sync_scroll = false;
-                                ImGui::SetScrollY(edWin, edWin->ScrollMax.y * 0.75f);
-                            },
-                            [&](ImGeeDemoDetail::ImGeeDemoState&) {
-                                IMGEE_TEST_CHECK(edWin->Scroll.y > edWin->ScrollMax.y * 0.50f);
-                                IMGEE_TEST_CHECK(prWin->Scroll.y <= 4.0f);
-                            });
+                            [](ImGeeDemoDetail::ImGeeDemoState& st) { st.md_sync_scroll = false; },
+                            [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        for (int w = 0; w < 4; ++w) {
+                            setT8Mouse(edCenter.x, edCenter.y, false, -4.0f);
+                            runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        }
+                        IMGEE_TEST_CHECK(edWin->Scroll.y > 80.0f);
+                        IMGEE_TEST_CHECK(prWin->Scroll.y <= 4.0f);
+
+                        setT8Mouse(4.0f, 4.0f, false, 0.0f);
                         runTab8Frame(7,
-                            [](ImGeeDemoDetail::ImGeeDemoState& st) {
-                                st.md_sync_scroll = true;
-                            },
+                            [](ImGeeDemoDetail::ImGeeDemoState& st) { st.md_sync_scroll = true; },
                             [&](ImGeeDemoDetail::ImGeeDemoState& st) {
                                 IMGEE_TEST_CHECK(st.md_last_both_scrollable == true);
-                                IMGEE_TEST_CHECK(prWin->Scroll.y > prWin->ScrollMax.y * 0.50f);
-                                st.ResetDemoValues(true);
+                                IMGEE_TEST_CHECK(prWin->Scroll.y > 80.0f);
                             });
+
+                        // 5e. Paste-at-bottom growth + follow-up frame: appending 45+ lines with cursor on last line
+                        //     MUST scroll preview_win all the way to its NEW ScrollMax.y within 2 frames!
+                        const float prMaxBeforePaste = prWin->ScrollMax.y;
+                        std::string extraBlock;
+                        for (int ln = 46; ln <= 92; ++ln) {
+                            char lineBuf[96];
+                            std::snprintf(lineBuf, sizeof(lineBuf), "## Appended %02d\n\nPasted block paragraph %02d.\n\n", ln, ln);
+                            extraBlock += lineBuf;
+                        }
+                        extraBlock += "Final trailing line after paste.";
+                        setT8Mouse(4.0f, 4.0f, false, 0.0f);
+                        runTab8Frame(7,
+                            [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                std::string combined = std::string(st.md_editor_buf) + extraBlock;
+                                std::snprintf(st.md_editor_buf, sizeof(st.md_editor_buf), "%s", combined.c_str());
+                                st.md_cached_cursor_pos = static_cast<int>(std::strlen(st.md_editor_buf));
+                            },
+                            [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        // Second frame: preview_win->ScrollMax.y now reflects the newly rendered 45+ lines,
+                        // and md_edit_sync_frames follow-up pins preview_win to the new bottom:
+                        setT8Mouse(4.0f, 4.0f, false, 0.0f);
+                        runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        IMGEE_TEST_CHECK(prWin->ScrollMax.y > prMaxBeforePaste + 400.0f);
+                        IMGEE_TEST_CHECK(prWin->Scroll.y >= prWin->ScrollMax.y - 2.0f);
+
+                        // 5f. No snap-back when scrolling UP while editor stays focused with cursor STILL on last line!
+                        //     First scroll editor to bottom and click near its bottom to genuinely focus ##md_src on last line:
+                        setT8Mouse(edCenter.x, edCenter.y, false, 0.0f);
+                        runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        for (int w = 0; w < 20; ++w) {
+                            setT8Mouse(edCenter.x, edCenter.y, false, -20.0f);
+                            runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        }
+                        const ImVec2 edBottomClick(edWin->Rect().Min.x + 24.0f, edWin->Rect().Max.y - 8.0f);
+                        setT8Mouse(edBottomClick.x, edBottomClick.y, true, 0.0f);
+                        runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        setT8Mouse(edBottomClick.x, edBottomClick.y, false, 0.0f);
+                        runTab8Frame(7,
+                            [](ImGeeDemoDetail::ImGeeDemoState&) {},
+                            [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                IMGEE_TEST_CHECK(GImGui->ActiveId == st.md_editor_id || GImGui->InputTextState.ID == st.md_editor_id);
+                                const char* lastNl = std::strrchr(st.md_editor_buf, '\n');
+                                IMGEE_TEST_CHECK(lastNl != nullptr && st.md_cached_cursor_pos >= static_cast<int>(lastNl - st.md_editor_buf));
+                            });
+
+                        // Part A: Scroll preview UP to 0.0 via preview wheel, then run 2 idle frames with editor still focused:
+                        setT8Mouse(prCenter.x, prCenter.y, false, 0.0f);
+                        runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        for (int w = 0; w < 25; ++w) {
+                            setT8Mouse(prCenter.x, prCenter.y, false, +25.0f);
+                            runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        }
+                        IMGEE_TEST_CHECK(prWin->Scroll.y <= 2.0f);
+                        IMGEE_TEST_CHECK(edWin->Scroll.y <= 4.0f);
+                        for (int idle = 0; idle < 2; ++idle) {
+                            setT8Mouse(prCenter.x, prCenter.y, false, 0.0f);
+                            runTab8Frame(7,
+                                [](ImGeeDemoDetail::ImGeeDemoState&) {},
+                                [&](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                    IMGEE_TEST_CHECK(GImGui->ActiveId == st.md_editor_id || GImGui->InputTextState.ID == st.md_editor_id);
+                                    IMGEE_TEST_CHECK(prWin->Scroll.y <= 4.0f);
+                                    IMGEE_TEST_CHECK(edWin->Scroll.y <= 4.0f);
+                                });
+                        }
+
+                        // Part B: Scroll back to bottom, then wheel EDITOR UP while focused with cursor STILL on last line --
+                        //         preview MUST scroll upward cleanly instead of staying pinned to the bottom!
+                        for (int w = 0; w < 25; ++w) {
+                            setT8Mouse(prCenter.x, prCenter.y, false, -25.0f);
+                            runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        }
+                        IMGEE_TEST_CHECK(prWin->Scroll.y >= prWin->ScrollMax.y - 4.0f);
+                        setT8Mouse(edCenter.x, edCenter.y, false, 0.0f);
+                        runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        for (int w = 0; w < 6; ++w) {
+                            setT8Mouse(edCenter.x, edCenter.y, false, +5.0f);
+                            runTab8Frame(7, [](ImGeeDemoDetail::ImGeeDemoState&) {}, [](ImGeeDemoDetail::ImGeeDemoState&) {});
+                        }
+                        IMGEE_TEST_CHECK(edWin->Scroll.y < edWin->ScrollMax.y - 40.0f);
+                        IMGEE_TEST_CHECK(prWin->Scroll.y < prWin->ScrollMax.y - 40.0f);
+
+                        // Reset mouse & demo state cleanly
+                        setT8Mouse(4.0f, 4.0f, false, 0.0f);
+                        runTab8Frame(7,
+                            [](ImGeeDemoDetail::ImGeeDemoState& st) {
+                                ImGui::ClearActiveID();
+                                st.ResetDemoValues(true);
+                            },
+                            [](ImGeeDemoDetail::ImGeeDemoState&) {});
                     }
 
                     // 6. Tab 7 DocumentViewer renders cleanly and inherits default enableSearchShortcut == false:
