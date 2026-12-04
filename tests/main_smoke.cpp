@@ -6931,24 +6931,63 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(std::fabs(zLog.lastNewZoom - 1.00f) < 0.001f);
                         IMGEE_TEST_CHECK(std::fabs(ImGui::GetImGeeDemoZoom() - 1.00f) < 0.001f);
 
-                        // Verify deferred commit during real mouse drag on ##demo_zoom_slider:
+                        // Verify top-right placement on the Top Strip, zero clipping at 760px, hooks.top_right_inset shifting,
+                        // and deferred commit during real mouse drag on ##demo_zoom_slider:
                         ImVec2 sliderCenter(0.0f, 0.0f);
-                        ImGui::NewFrame();
-                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
-                        ImGui::SetNextWindowSize(ImVec2(760.0f, 620.0f), ImGuiCond_Always);
-                        ImGui::Begin("V160ZoomHooksWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-                        ImGui::ShowImGeeDemoContent("##v160_zoom_hooks", hooks);
+                        float zoomSuiteRightNoInset = 0.0f;
                         {
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(760.0f, 620.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160ZoomHooksWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImGeeDemoDetail::ImGeeDemoState& zSt =
+                                ImGeeDemoDetail::GetOrCreateDemoState(ImGui::GetID("##v160_zoom_hooks"));
+                            ImGui::ShowImGeeDemoContent("##v160_zoom_hooks", hooks);
                             const ImVec2 winP = ImGui::GetWindowPos();
                             const ImVec2 winS = ImGui::GetWindowSize();
-                            const float btnH  = ImGui::GetFrameHeight();
-                            // Zoom slider sits right-aligned in the footer: [Zoom:] [-] [76px slider] [+] [reset]
-                            const float sliderRightX = winP.x + winS.x - ImGui::GetStyle().WindowPadding.x - (btnH * 2.0f + 4.0f);
-                            sliderCenter = ImVec2(sliderRightX - 38.0f, winP.y + winS.y - ImGui::GetStyle().WindowPadding.y - btnH * 0.5f);
+                            // Must sit on the TOP strip (well above window vertical midpoint) and fit cleanly inside 760px:
+                            IMGEE_TEST_CHECK(zSt.zoom_suite_rect_min.y < winP.y + 90.0f);
+                            IMGEE_TEST_CHECK(zSt.zoom_suite_rect_max.x > winP.x + 500.0f);
+                            IMGEE_TEST_CHECK(zSt.zoom_suite_rect_max.x <= winP.x + winS.x + 1.0f);
+                            IMGEE_TEST_CHECK(zSt.zoom_slider_rect_max.x > zSt.zoom_slider_rect_min.x + 20.0f);
+                            sliderCenter = ImVec2(
+                                (zSt.zoom_slider_rect_min.x + zSt.zoom_slider_rect_max.x) * 0.5f,
+                                (zSt.zoom_slider_rect_min.y + zSt.zoom_slider_rect_max.y) * 0.5f);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
                         }
-                        ImGui::End();
-                        ImGui::Render();
-                        CompleteHeadlessRenderTextures();
+
+                        // Verify hooks.top_right_inset reserves trailing pixels on the top-right strip at 900x660:
+                        {
+                            ImGui::ImGeeDemoHostHooks insetHooks = hooks;
+                            insetHooks.top_right_inset = 0.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(900.0f, 660.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160ZoomInsetWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImGeeDemoDetail::ImGeeDemoState& iSt =
+                                ImGeeDemoDetail::GetOrCreateDemoState(ImGui::GetID("##v160_zoom_inset"));
+                            ImGui::ShowImGeeDemoContent("##v160_zoom_inset", insetHooks);
+                            zoomSuiteRightNoInset = iSt.zoom_suite_rect_max.x;
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+
+                            insetHooks.top_right_inset = 36.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(900.0f, 660.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160ZoomInsetWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImGeeDemoDetail::ImGeeDemoState& iSt2 =
+                                ImGeeDemoDetail::GetOrCreateDemoState(ImGui::GetID("##v160_zoom_inset"));
+                            ImGui::ShowImGeeDemoContent("##v160_zoom_inset", insetHooks);
+                            IMGEE_TEST_CHECK(iSt2.zoom_suite_rect_max.x <= zoomSuiteRightNoInset - 30.0f);
+                            IMGEE_TEST_CHECK(iSt2.zoom_suite_rect_max.x >= zoomSuiteRightNoInset - 42.0f);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
 
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
                         auto setZMouse = [&](float mx, float my, bool down) {

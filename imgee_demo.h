@@ -363,6 +363,10 @@ struct ImGeeDemoState {
     double      last_zoom_repeat_time  = -1.0;
     int         measured_chrome_w      = 24;
     int         measured_chrome_h      = 112;
+    ImVec2      zoom_suite_rect_min    = ImVec2(0.0f, 0.0f);
+    ImVec2      zoom_suite_rect_max    = ImVec2(0.0f, 0.0f);
+    ImVec2      zoom_slider_rect_min   = ImVec2(0.0f, 0.0f);
+    ImVec2      zoom_slider_rect_max   = ImVec2(0.0f, 0.0f);
 
     void ApplyGlassOpacityToStyle() const {
         ImGuiStyle& style = ImGui::GetStyle();
@@ -2368,7 +2372,7 @@ inline void RenderTabFileDialogAndDiagnostics(ImGeeDemoState& st) {
 inline float CalcDemoZoomSuiteWidth() {
     const float btn_h    = ImGui::GetFrameHeight();
     const float label_w  = ImGui::CalcTextSize("Zoom:").x;
-    const float slider_w = 76.0f;
+    const float slider_w = 72.0f;
     return label_w + 4.0f + btn_h + 2.0f + slider_w + 2.0f + btn_h + 2.0f + btn_h;
 }
 
@@ -2376,7 +2380,8 @@ inline void RenderDemoZoomSuite(ImGeeDemoState& st) {
     ImGui::PushID("##demo_zoom_suite");
     const float btn_h    = ImGui::GetFrameHeight();
     const ImVec2 step_sz(btn_h, btn_h);
-    const float slider_w = 76.0f;
+    const float slider_w = 72.0f;
+    st.zoom_suite_rect_min = ImGui::GetCursorScreenPos();
 
     const bool at_min = (st.content_zoom <= 0.751f);
     const bool at_max = (st.content_zoom >= 1.999f);
@@ -2445,6 +2450,8 @@ inline void RenderDemoZoomSuite(ImGeeDemoState& st) {
     }
 #endif
     const bool slider_active = ImGui::IsItemActive();
+    st.zoom_slider_rect_min  = ImGui::GetItemRectMin();
+    st.zoom_slider_rect_max  = ImGui::GetItemRectMax();
     if (slider_changed) {
         const int snapped = (std::max)(75, (std::min)(200, static_cast<int>(std::round(static_cast<float>(zoom_pct) / 5.0f)) * 5));
         const float next_z = static_cast<float>(snapped) / 100.0f;
@@ -2529,6 +2536,7 @@ inline void RenderDemoZoomSuite(ImGeeDemoState& st) {
     } else {
         DemoTooltip(st, "**Reset Zoom (`100%%`)**\nShowcase zoom is currently at its default `100%%`.");
     }
+    st.zoom_suite_rect_max = ImGui::GetItemRectMax();
 
     ImGui::PopID();
 }
@@ -2540,6 +2548,10 @@ namespace ImGui {
 /// Optional host-integration hooks for ShowImGeeDemoContent (zero coupling to ImgWindow / X-Plane).
 struct ImGeeDemoHostHooks {
     bool  supports_transparency = true;
+    // Optional trailing horizontal pixels reserved on the right end of the top strip (default 0.0f)
+    // so hosts with an overlaid top-right control (e.g. a popped-out window's [Pop-In / Dock] button)
+    // never collide with the Showcase's top-right Zoom suite.
+    float top_right_inset = 0.0f;
     // Fired whenever Showcase zoom commits (slider release, wheel notch, +/- click, Reset/Restore).
     // unscaled_chrome_w / unscaled_chrome_h report the Showcase's own fixed 1.0x chrome overhead
     // (top strip + tab bar + footer + internal margins) so hosts (like ImgWindow / FlyWithLua)
@@ -2642,7 +2654,7 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
         }
     }
 
-    // 1. Top Strip: Hover-Latching Menu Strip (Demo / UX) + Hover-and-Wheel Theme Combo + Live Glass + Version Pill
+    // 1. Top Strip: Hover-Latching Menu Strip (Demo / UX) + Theme Combo + Live Glass + Top-Right Zoom Suite
 #if defined(IMGUI_POPUP_MENUS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_POPUP_MENUS)
     {
         ImGui::MenuStripConfig topStripCfg;
@@ -2676,7 +2688,7 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
             }
             ImGui::EndMenuStrip();
         }
-        ImGui::SameLine(0.0f, 12.0f);
+        ImGui::SameLine(0.0f, 10.0f);
     }
 #endif
 
@@ -2697,8 +2709,8 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
 
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("Theme:");
-        ImGui::SameLine(0.0f, 5.0f);
-        ImGui::SetNextItemWidth(116.0f);
+        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::SetNextItemWidth(106.0f);
         bool theme_changed = false;
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_COMBO)
         theme_changed = ImGui::MouseWheelCombo("##demo_theme_combo", &combo_idx, kComboThemes, combo_count, -1, true);
@@ -2725,7 +2737,7 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
     }
 
     // Live Glass Toggle + Always-Visible Opacity / Saturation Slider (1:1 synced with Tab 2)
-    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::SameLine(0.0f, 10.0f);
     const bool was_hud_top = st.toggle_hud;
     if (ImGeeDemoDetail::DemoToggle("Glass", &st.toggle_hud)) {
         st.OnGlassToggled(was_hud_top, host_supports_transparency);
@@ -2751,8 +2763,8 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
             st.slider_opacity * 100.0f);
     }
 
-    ImGui::SameLine(0.0f, 8.0f);
-    ImGui::SetNextItemWidth(86.0f);
+    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::SetNextItemWidth(76.0f);
     const char* top_slider_label = live_glass
         ? "Opacity###top_glass_opacity"
         : "Saturation###top_glass_opacity";
@@ -2785,20 +2797,23 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
             st.slider_opacity * 100.0f, ImGeeDemoDetail::KeyFineName());
     }
 
-    // Version Pill & ImGui Version
-    ImGui::SameLine(0.0f, 12.0f);
-#if defined(IMGUI_BADGES_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_BADGES)
-    ImGui::Pill("v" IMGEE_VERSION, ImGui::ImGuiBadgeVariant_Primary);
-    ImGeeDemoDetail::DemoTooltip(st, "**ImGee v%s** (`IMGEE_VERSION_NUM = %d`)\nHeader-only ergonomic widget & documentation toolkit for ImGui.", IMGEE_VERSION, IMGEE_VERSION_NUM);
-    ImGui::SameLine(0.0f, 8.0f);
-#endif
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("ImGui %s", IMGUI_VERSION);
+    // Top-Right Zoom Suite (consistent with ImgDocWindow / Dev Console / Macros / CockpitNotes;
+    // respects optional hooks.top_right_inset so overlaid host buttons never collide)
+    {
+        const ImGuiStyle& top_style = ImGui::GetStyle();
+        const float zoom_w          = ImGeeDemoDetail::CalcDemoZoomSuiteWidth();
+        const float inset_r         = (hooks.top_right_inset > 0.0f) ? hooks.top_right_inset : 0.0f;
+        const float prev_right_x    = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+        const float min_zoom_x      = prev_right_x + 10.0f;
+        const float target_zoom_x   = ImGui::GetWindowWidth() - zoom_w - top_style.WindowPadding.x - inset_r;
+        ImGui::SameLine((std::max)(min_zoom_x, target_zoom_x));
+        ImGeeDemoDetail::RenderDemoZoomSuite(st);
+    }
 
     ImGui::Separator();
 
     // 2. Main 8-Tab Showcase Area (fixed 1.0x TabBar + proportionally zoomed tab body)
-    const float footer_h = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y + 4.0f;
+    const float footer_h = ImGui::GetTextLineHeightWithSpacing() + 6.0f;
     const float tabs_h   = (std::max)(200.0f, ImGui::GetContentRegionAvail().y - footer_h);
     const int forced_tab = ImGeeDemoDetail::GetForcedTabIndex();
     const int pending_tab = ImGeeDemoDetail::GetPendingTabIndex();
@@ -2954,28 +2969,40 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
     }
     ImGui::EndChild();
 
-    // 3. Fixed 1.0x Status Footer (clipped status readout on left + right-aligned Zoom suite)
+    // 3. Fixed 1.0x Status Footer (clipped status readout on left + right-aligned Version Pill & ImGui version)
     ImGui::Separator();
     {
         const ImGuiStyle& fstyle = ImGui::GetStyle();
-        const float zoom_w       = ImGeeDemoDetail::CalcDemoZoomSuiteWidth();
+        char imgui_ver_buf[48];
+        std::snprintf(imgui_ver_buf, sizeof(imgui_ver_buf), "ImGui %s", IMGUI_VERSION);
+        const float imgui_ver_w = ImGui::CalcTextSize(imgui_ver_buf).x;
+#if defined(IMGUI_BADGES_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_BADGES)
+        const float pill_w      = ImGui::Detail::CalcCapsuleWidth("v" IMGEE_VERSION, true);
+        const float right_meta_w = pill_w + 8.0f + imgui_ver_w;
+#else
+        const float right_meta_w = imgui_ver_w;
+#endif
         const float avail_w      = ImGui::GetContentRegionAvail().x;
-        const float status_w     = (std::max)(40.0f, avail_w - zoom_w - 12.0f);
+        const float status_w     = (std::max)(40.0f, avail_w - right_meta_w - 12.0f);
         const ImVec2 status_p0   = ImGui::GetCursorScreenPos();
-        const float row_h        = ImGui::GetFrameHeight();
-        const float text_y       = status_p0.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f;
-        const ImVec4 clip_rect(status_p0.x, status_p0.y, status_p0.x + status_w, status_p0.y + row_h);
+        const float row_h        = ImGui::GetTextLineHeight();
+        const ImVec4 clip_rect(status_p0.x, status_p0.y, status_p0.x + status_w, status_p0.y + row_h + 4.0f);
         ImGui::GetWindowDrawList()->AddText(
             ImGui::GetFont(), ImGui::GetFontSize(),
-            ImVec2(status_p0.x, text_y),
+            ImVec2(status_p0.x, status_p0.y),
             ImGui::GetColorU32(ImGuiCol_TextDisabled),
             st.last_action_note.c_str(), nullptr, 0.0f, &clip_rect);
         ImGui::Dummy(ImVec2(status_w, row_h));
 
-        const float target_zoom_x = ImGui::GetWindowWidth() - zoom_w - fstyle.WindowPadding.x;
-        const float min_zoom_x    = ImGui::GetCursorPosX() + status_w + 8.0f;
-        ImGui::SameLine((std::max)(min_zoom_x, target_zoom_x));
-        ImGeeDemoDetail::RenderDemoZoomSuite(st);
+        const float target_meta_x = ImGui::GetWindowWidth() - right_meta_w - fstyle.WindowPadding.x;
+        const float min_meta_x    = ImGui::GetCursorPosX() + status_w + 8.0f;
+        ImGui::SameLine((std::max)(min_meta_x, target_meta_x));
+#if defined(IMGUI_BADGES_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_BADGES)
+        ImGui::Pill("v" IMGEE_VERSION, ImGui::ImGuiBadgeVariant_Primary);
+        ImGeeDemoDetail::DemoTooltip(st, "**ImGee v%s** (`IMGEE_VERSION_NUM = %d`)\nHeader-only ergonomic widget & documentation toolkit for ImGui.", IMGEE_VERSION, IMGEE_VERSION_NUM);
+        ImGui::SameLine(0.0f, 8.0f);
+#endif
+        ImGui::TextDisabled("%s", imgui_ver_buf);
     }
 
     // 4. Reconcile committed Showcase zoom -> fire optional host window-resize callback
