@@ -7152,6 +7152,133 @@ int main(int argc, char** argv) {
                     ImGui::Render();
                     CompleteHeadlessRenderTextures();
                 }
+
+                // 7zj. Knob Post-Double-Click Drag Creep Lock & 3px Drag Deadzone:
+                {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                    auto setKMouse = [&](float mx, float my, bool down) {
+                        io.AddMousePosEvent(mx, my);
+                        io.AddMouseButtonEvent(0, down);
+                    };
+#else
+                    auto setKMouse = [&](float mx, float my, bool down) {
+                        io.MousePos     = ImVec2(mx, my);
+                        io.MouseDown[0] = down;
+                    };
+#endif
+                    float kRegVal = 0.25f;
+                    float kDimVal = 0.80f; // Starts at v_default=0.80 so double-click toggles to v_off=0.0f
+                    ImVec2 regCenter(0.0f, 0.0f);
+                    ImVec2 dimCenter(0.0f, 0.0f);
+
+                    auto runKnobFrame = [&](bool captureCenters) {
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(320.0f, 220.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160KnobDblClickLockWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot kdSnap = StackSnapshot::Capture();
+
+                        ImGui::KnobEx("##kd_reg", &kRegVal, 0.0f, 1.0f, 0.75f, "%.0f%%", 18.0f, 0.05f, false, 0.0f, ImGuiKnobFlags_NoValueText);
+                        if (captureCenters) {
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            regCenter = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        }
+
+                        ImGui::DimmerKnob("##kd_dim", &kDimVal, 0.05f, 1.0f, 0.80f, "%.0f%%", 18.0f, 0.05f, true, 0.0f, ImGuiKnobFlags_NoValueText);
+                        if (captureCenters) {
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            dimCenter = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        }
+
+                        kdSnap.VerifyBalanced("V160KnobDblClickLockWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    };
+
+                    // Measure centers cleanly
+                    setKMouse(4.0f, 4.0f, false);
+                    runKnobFrame(true);
+
+                    // 1a. Double-click reset on regular KnobEx -> snaps to v_default (0.75f)
+                    //     and dragging +25px while button 0 stays held MUST NOT creep away from 0.75f!
+                    setKMouse(regCenter.x, regCenter.y, false);
+                    runKnobFrame(false);
+                    setKMouse(regCenter.x, regCenter.y, true);   // Click #1 down
+                    runKnobFrame(false);
+                    setKMouse(regCenter.x, regCenter.y, false);  // Click #1 up
+                    runKnobFrame(false);
+                    setKMouse(regCenter.x, regCenter.y, true);   // Click #2 down -> double-click reset!
+                    runKnobFrame(false);
+                    IMGEE_TEST_CHECK(std::fabs(kRegVal - 0.75f) < 0.001f);
+
+                    // Slide mouse +25px while button 0 remains held after click #2:
+                    setKMouse(regCenter.x + 12.0f, regCenter.y, true);
+                    runKnobFrame(false);
+                    setKMouse(regCenter.x + 25.0f, regCenter.y, true);
+                    runKnobFrame(false);
+                    IMGEE_TEST_CHECK(std::fabs(kRegVal - 0.75f) < 0.001f);
+
+                    // Lift button 0:
+                    setKMouse(regCenter.x + 25.0f, regCenter.y, false);
+                    runKnobFrame(false);
+
+                    // 1b. Double-click toggle to v_off (0.0f) on DimmerKnob + slide while held MUST NOT creep off 0.0f!
+                    //     Advance time past MouseDoubleClickTime first so click #1 starts a fresh sequence:
+                    for (int gap = 0; gap < 25; ++gap) {
+                        setKMouse(dimCenter.x, dimCenter.y, false);
+                        runKnobFrame(false);
+                    }
+                    setKMouse(dimCenter.x, dimCenter.y, true);   // Click #1 down
+                    runKnobFrame(false);
+                    setKMouse(dimCenter.x, dimCenter.y, false);  // Click #1 up
+                    runKnobFrame(false);
+                    setKMouse(dimCenter.x, dimCenter.y, true);   // Click #2 down -> toggle to OFF (0.0f)!
+                    runKnobFrame(false);
+                    IMGEE_TEST_CHECK(std::fabs(kDimVal - 0.0f) < 0.001f);
+
+                    setKMouse(dimCenter.x + 15.0f, dimCenter.y, true);
+                    runKnobFrame(false);
+                    setKMouse(dimCenter.x + 30.0f, dimCenter.y, true);
+                    runKnobFrame(false);
+                    IMGEE_TEST_CHECK(std::fabs(kDimVal - 0.0f) < 0.001f);
+
+                    setKMouse(dimCenter.x + 30.0f, dimCenter.y, false);
+                    runKnobFrame(false);
+
+                    // 2. Sub-3px micro-jitter on a single click MUST NOT nudge *p_value:
+                    for (int gap = 0; gap < 25; ++gap) {
+                        setKMouse(regCenter.x, regCenter.y, false);
+                        runKnobFrame(false);
+                    }
+                    const float valBeforeJitter = kRegVal;
+                    setKMouse(regCenter.x, regCenter.y, true);
+                    runKnobFrame(false);
+                    setKMouse(regCenter.x + 2.0f, regCenter.y, true); // 2px < 3px deadzone
+                    runKnobFrame(false);
+                    IMGEE_TEST_CHECK(std::fabs(kRegVal - valBeforeJitter) < 0.0001f);
+                    setKMouse(regCenter.x + 2.0f, regCenter.y, false);
+                    runKnobFrame(false);
+
+                    // 3. Subsequent single-click drag past 3px scrubs *p_value normally:
+                    for (int gap = 0; gap < 25; ++gap) {
+                        setKMouse(regCenter.x, regCenter.y, false);
+                        runKnobFrame(false);
+                    }
+                    const float valBeforeDrag = kRegVal;
+                    setKMouse(regCenter.x, regCenter.y, true);
+                    runKnobFrame(false);
+                    setKMouse(regCenter.x + 6.0f, regCenter.y, true);  // Crosses 3px deadzone
+                    runKnobFrame(false);
+                    setKMouse(regCenter.x + 24.0f, regCenter.y, true); // Continues scrubbing
+                    runKnobFrame(false);
+                    IMGEE_TEST_CHECK(kRegVal > valBeforeDrag + 0.10f);
+
+                    setKMouse(4.0f, 4.0f, false);
+                    runKnobFrame(false);
+                }
             }
         }
     }

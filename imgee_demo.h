@@ -2708,7 +2708,7 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
         int        combo_idx       = (st.theme_index >= 0) ? st.theme_index : (show_host_entry ? 5 : 0);
 
         ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Theme:");
+        ImGui::TextUnformatted("Theme:");
         ImGui::SameLine(0.0f, 4.0f);
         ImGui::SetNextItemWidth(106.0f);
         bool theme_changed = false;

@@ -335,8 +335,9 @@ namespace Detail {
         ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_None);
 
         ImGuiStorage* storage = window->DC.StateStorage;
-        const ImGuiID storage_key_was_min     = id + 0x1000;
-        const ImGuiID storage_key_label_press = id + 0x1001;
+        const ImGuiID storage_key_was_min       = id + 0x1000;
+        const ImGuiID storage_key_label_press   = id + 0x1001;
+        const ImGuiID storage_key_dblclick_lock = id + 0x1002;
 
         const bool label_hovered = hovered && has_label && label_rect.Contains(g.IO.MousePos);
         if (hovered && IsMouseClicked(0)) {
@@ -344,8 +345,13 @@ namespace Detail {
         } else if (!held) {
             storage->SetBool(storage_key_label_press, false);
         }
+        if (!held) {
+            storage->SetBool(storage_key_dblclick_lock, false);
+        }
         const bool press_started_on_label = held && storage->GetBool(storage_key_label_press, false);
-        const bool dragging_dial = held && !press_started_on_label;
+        const bool dial_held              = held && !press_started_on_label;
+        const bool dblclick_locked        = storage->GetBool(storage_key_dblclick_lock, false);
+        const bool dragging_dial          = dial_held && !dblclick_locked && IsMouseDragging(0, 3.0f);
 
         // Center coordinates of the circular knob dial
         ImVec2 center;
@@ -358,7 +364,7 @@ namespace Detail {
         }
 
         // Mouse cursor affordance: Hand over label text (tooltip toggle), ResizeEW (<-->) over dial
-        if (label_hovered && !dragging_dial) {
+        if (label_hovered && !dial_held) {
             ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
         } else if (hovered && !(flags & ImGuiKnobFlags_NoInput)) {
             if (flags & ImGuiKnobFlags_CursorHand) {
@@ -416,6 +422,7 @@ namespace Detail {
             // 3. Double-Click to Reset / Toggle Detente (dial/value area only)
             if (hovered && !label_hovered && IsMouseDoubleClicked(0)) {
                 input_interacted = true;
+                storage->SetBool(storage_key_dblclick_lock, true);
                 if (has_off_detente) {
                     if (*p_value <= v_off) {
                         *p_value = v_default; // Snap to calibrated default from OFF
@@ -638,18 +645,18 @@ namespace Detail {
             }
         }
 
-        if (label_hovered && !dragging_dial && !input_interacted) {
+        if (label_hovered && !dial_held && !input_interacted) {
 #if defined(IMGUI_LINK_CLICK_RESULT_DEFINED)
             Detail::RegisterItemTooltipToggle(true);
 #endif
         }
 
-        if (out_is_active)    *out_is_active = dragging_dial;
+        if (out_is_active)    *out_is_active = dial_held;
         if (out_is_hovered)   *out_is_hovered = hovered;
         if (out_is_scrolling) *out_is_scrolling = wheel_interacted;
 
         // Active interaction suppresses tooltips and isolates hover
-        if (input_interacted || dragging_dial) {
+        if (input_interacted || dial_held) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
 #endif
