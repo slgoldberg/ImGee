@@ -187,6 +187,12 @@ namespace Detail {
 #endif
     }
 
+    // ImGui 1.91+ renamed ImGuiNextItemData::Flags to HasFlags; SFINAE keeps all versions warning-free.
+    template <typename T>
+    inline auto GetNextItemDataFlags(const T& d, int) -> decltype(d.HasFlags) { return d.HasFlags; }
+    template <typename T>
+    inline auto GetNextItemDataFlags(const T& d, long) -> decltype(d.Flags) { return d.Flags; }
+
 } // namespace Detail
 
     // -------------------------------------------------------------------------
@@ -241,15 +247,13 @@ namespace Detail {
 
         // Format value readout text (with automatic 100x scaling for percentage formats)
         char val_buf[64] = "";
+        const bool scale_pct_fmt = (format && format[0] && v_max <= 1.0f && v_min >= 0.0f && std::strstr(format, "%%") != nullptr);
         const bool is_in_off_detente = has_off_detente && (*p_value <= v_off);
         if (!(flags & ImGuiKnobFlags_NoValueText)) {
             if (is_in_off_detente) {
                 ImFormatString(val_buf, sizeof(val_buf), "OFF");
             } else if (format && format[0]) {
-                float display_val = *p_value;
-                if (v_max <= 1.0f && v_min >= 0.0f && std::strstr(format, "%%") != nullptr) {
-                    display_val *= 100.0f;
-                }
+                float display_val = scale_pct_fmt ? (*p_value * 100.0f) : *p_value;
                 ImFormatString(val_buf, sizeof(val_buf), format, display_val);
             }
         }
@@ -264,7 +268,38 @@ namespace Detail {
         ImVec2 pos = window->DC.CursorPos;
 
         if (is_stacked) {
-            total_w = ImMax(diameter, ImMax(val_size.x, label_size.x));
+            // Stabilize stacked width across full [v_min..v_max] and optional "OFF" text so
+            // dial center X never jitters as *p_value transitions (e.g. "OFF" -> "9%" -> "100%").
+            float max_val_w = val_size.x;
+            if (!(flags & ImGuiKnobFlags_NoValueText)) {
+                if (format && format[0]) {
+                    char bound_buf[64];
+                    const float disp_min = scale_pct_fmt ? (v_min * 100.0f) : v_min;
+                    ImFormatString(bound_buf, sizeof(bound_buf), format, disp_min);
+                    max_val_w = ImMax(max_val_w, CalcTextSize(bound_buf, nullptr, true).x);
+
+                    const float disp_max = scale_pct_fmt ? (v_max * 100.0f) : v_max;
+                    ImFormatString(bound_buf, sizeof(bound_buf), format, disp_max);
+                    max_val_w = ImMax(max_val_w, CalcTextSize(bound_buf, nullptr, true).x);
+                }
+                if (has_off_detente) {
+                    max_val_w = ImMax(max_val_w, CalcTextSize("OFF", nullptr, true).x);
+                }
+            }
+
+            total_w = ImMax(diameter, ImMax(max_val_w, label_size.x));
+
+            // Honor explicit SetNextItemWidth() / PushItemWidth() (including negative fill widths in tables)
+            // while preserving auto-width behavior when no explicit width is active.
+            const bool has_next_w   = (Detail::GetNextItemDataFlags(g.NextItemData, 0) & ImGuiNextItemDataFlags_HasWidth) != 0;
+            const bool has_pushed_w = (window->DC.ItemWidthStack.Size > 0);
+            if (has_next_w || has_pushed_w) {
+                const float req_w = CalcItemWidth();
+                if (req_w > 0.0f) {
+                    total_w = ImMax(total_w, req_w);
+                }
+            }
+
             total_h = diameter;
             if (has_label) total_h += label_size.y + style.ItemInnerSpacing.y;
             if (has_val_text) total_h += val_size.y + style.ItemInnerSpacing.y;

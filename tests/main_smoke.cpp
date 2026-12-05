@@ -7034,6 +7034,124 @@ int main(int argc, char** argv) {
                         }
                     }
                 }
+
+                // 7zi. Stacked Knobs: Explicit PushItemWidth / SetNextItemWidth Alignment & Zero Value-Width Jitter:
+                {
+                    ImGui::NewFrame();
+                    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(480.0f, 520.0f), ImGuiCond_Always);
+                    ImGui::Begin("V160StackedKnobsAlignWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                    StackSnapshot skSnap = StackSnapshot::Capture();
+
+                    const ImGuiKnobFlags stackedFlags = ImGuiKnobFlags_ValueBelow;
+
+                    // 1. PushItemWidth(80.0f) aligns "MSTR" and "COPILOT" stacked knobs identically (width == 80, same center X):
+                    float vMstr = 0.50f;
+                    float vCopilot = 0.75f;
+                    ImGui::PushItemWidth(80.0f);
+                    ImGui::Knob("MSTR##sk_push1", &vMstr, 0.0f, 1.0f, "%.0f%%", 14.0f, 0.05f, stackedFlags);
+                    const ImVec2 mstrMin = ImGui::GetItemRectMin();
+                    const ImVec2 mstrMax = ImGui::GetItemRectMax();
+                    ImGui::Knob("COPILOT##sk_push2", &vCopilot, 0.0f, 1.0f, "%.0f%%", 14.0f, 0.05f, stackedFlags);
+                    const ImVec2 copMin = ImGui::GetItemRectMin();
+                    const ImVec2 copMax = ImGui::GetItemRectMax();
+                    ImGui::PopItemWidth();
+
+                    const float mstrW  = mstrMax.x - mstrMin.x;
+                    const float copW   = copMax.x  - copMin.x;
+                    const float mstrCx = (mstrMin.x + mstrMax.x) * 0.5f;
+                    const float copCx  = (copMin.x  + copMax.x)  * 0.5f;
+                    IMGEE_TEST_CHECK(std::fabs(mstrW - 80.0f) < 0.01f);
+                    IMGEE_TEST_CHECK(std::fabs(copW  - 80.0f) < 0.01f);
+                    IMGEE_TEST_CHECK(std::fabs(mstrCx - copCx) < 0.01f);
+
+                    // 2. SetNextItemWidth(80.0f) applies ONLY to the immediately following knob and NEVER leaks:
+                    float vNext1 = 0.50f;
+                    float vNext2 = 0.50f;
+                    ImGui::SetNextItemWidth(80.0f);
+                    ImGui::Knob("MSTR##sk_next1", &vNext1, 0.0f, 1.0f, "%.0f%%", 14.0f, 0.05f, stackedFlags);
+                    const ImVec2 next1Min = ImGui::GetItemRectMin();
+                    const ImVec2 next1Max = ImGui::GetItemRectMax();
+                    ImGui::Knob("UI##sk_next_noleak", &vNext2, 0.0f, 1.0f, "%.0f%%", 14.0f, 0.05f, stackedFlags);
+                    const ImVec2 next2Min = ImGui::GetItemRectMin();
+                    const ImVec2 next2Max = ImGui::GetItemRectMax();
+
+                    IMGEE_TEST_CHECK(std::fabs((next1Max.x - next1Min.x) - 80.0f) < 0.01f);
+                    IMGEE_TEST_CHECK((next2Max.x - next2Min.x) < 70.0f);
+
+                    // 3. Auto-width stacked Knob("UI") stays 100% constant across 0.09f ("9%") and 1.0f ("100%") (zero jitter!):
+                    float vUiLow  = 0.09f;
+                    float vUiHigh = 1.00f;
+                    ImGui::Knob("UI##sk_jit_low", &vUiLow, 0.0f, 1.0f, "%.0f%%", 14.0f, 0.05f, stackedFlags);
+                    const ImVec2 uiLowMin = ImGui::GetItemRectMin();
+                    const ImVec2 uiLowMax = ImGui::GetItemRectMax();
+                    ImGui::Knob("UI##sk_jit_high", &vUiHigh, 0.0f, 1.0f, "%.0f%%", 14.0f, 0.05f, stackedFlags);
+                    const ImVec2 uiHighMin = ImGui::GetItemRectMin();
+                    const ImVec2 uiHighMax = ImGui::GetItemRectMax();
+
+                    const float uiLowW   = uiLowMax.x  - uiLowMin.x;
+                    const float uiHighW  = uiHighMax.x - uiHighMin.x;
+                    const float uiLowCx  = (uiLowMin.x  + uiLowMax.x)  * 0.5f;
+                    const float uiHighCx = (uiHighMin.x + uiHighMax.x) * 0.5f;
+                    IMGEE_TEST_CHECK(std::fabs(uiLowW  - uiHighW)  < 0.01f);
+                    IMGEE_TEST_CHECK(std::fabs(uiLowCx - uiHighCx) < 0.01f);
+
+                    // 4. Auto-width stacked DimmerKnob stays 100% constant across "OFF" (0.0f), "9%" (0.09f), and "100%" (1.0f):
+                    float vDimOff  = 0.0f;
+                    float vDimLow  = 0.09f;
+                    float vDimHigh = 1.00f;
+                    ImGui::DimmerKnob("UI##sk_dim_off",  &vDimOff,  0.05f, 1.0f, 0.5f, "%.0f%%", 14.0f, 0.05f, true, 0.0f, stackedFlags);
+                    const ImVec2 dimOffMin = ImGui::GetItemRectMin();
+                    const ImVec2 dimOffMax = ImGui::GetItemRectMax();
+                    ImGui::DimmerKnob("UI##sk_dim_low",  &vDimLow,  0.05f, 1.0f, 0.5f, "%.0f%%", 14.0f, 0.05f, true, 0.0f, stackedFlags);
+                    const ImVec2 dimLowMin = ImGui::GetItemRectMin();
+                    const ImVec2 dimLowMax = ImGui::GetItemRectMax();
+                    ImGui::DimmerKnob("UI##sk_dim_high", &vDimHigh, 0.05f, 1.0f, 0.5f, "%.0f%%", 14.0f, 0.05f, true, 0.0f, stackedFlags);
+                    const ImVec2 dimHighMin = ImGui::GetItemRectMin();
+                    const ImVec2 dimHighMax = ImGui::GetItemRectMax();
+
+                    const float dimOffW   = dimOffMax.x  - dimOffMin.x;
+                    const float dimLowW   = dimLowMax.x  - dimLowMin.x;
+                    const float dimHighW  = dimHighMax.x - dimHighMin.x;
+                    const float dimOffCx  = (dimOffMin.x  + dimOffMax.x)  * 0.5f;
+                    const float dimLowCx  = (dimLowMin.x  + dimLowMax.x)  * 0.5f;
+                    const float dimHighCx = (dimHighMin.x + dimHighMax.x) * 0.5f;
+                    IMGEE_TEST_CHECK(std::fabs(dimOffW  - dimLowW)   < 0.01f);
+                    IMGEE_TEST_CHECK(std::fabs(dimOffW  - dimHighW)  < 0.01f);
+                    IMGEE_TEST_CHECK(std::fabs(dimOffCx - dimLowCx)  < 0.01f);
+                    IMGEE_TEST_CHECK(std::fabs(dimOffCx - dimHighCx) < 0.01f);
+
+                    // 5. Negative SetNextItemWidth(-1.0f) inside BeginTable column aligns stacked knobs cleanly:
+                    if (ImGui::BeginTable("##sk_tbl", 2, ImGuiTableFlags_SizingStretchSame)) {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        float vTblA = 0.25f;
+                        ImGui::SetNextItemWidth(-1.0f);
+                        ImGui::Knob("MSTR##sk_tbl_a", &vTblA, 0.0f, 1.0f, "%.0f%%", 14.0f, 0.05f, stackedFlags);
+                        const ImVec2 tblAMin = ImGui::GetItemRectMin();
+                        const ImVec2 tblAMax = ImGui::GetItemRectMax();
+
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        float vTblB = 0.80f;
+                        ImGui::SetNextItemWidth(-1.0f);
+                        ImGui::Knob("COPILOT##sk_tbl_b", &vTblB, 0.0f, 1.0f, "%.0f%%", 14.0f, 0.05f, stackedFlags);
+                        const ImVec2 tblBMin = ImGui::GetItemRectMin();
+                        const ImVec2 tblBMax = ImGui::GetItemRectMax();
+
+                        const float tblACx = (tblAMin.x + tblAMax.x) * 0.5f;
+                        const float tblBCx = (tblBMin.x + tblBMax.x) * 0.5f;
+                        IMGEE_TEST_CHECK((tblAMax.x - tblAMin.x) > 120.0f);
+                        IMGEE_TEST_CHECK(std::fabs((tblAMax.x - tblAMin.x) - (tblBMax.x - tblBMin.x)) < 0.01f);
+                        IMGEE_TEST_CHECK(std::fabs(tblACx - tblBCx) < 0.01f);
+                        ImGui::EndTable();
+                    }
+
+                    skSnap.VerifyBalanced("V160StackedKnobsAlignWin");
+                    ImGui::End();
+                    ImGui::Render();
+                    CompleteHeadlessRenderTextures();
+                }
             }
         }
     }
