@@ -7283,6 +7283,173 @@ int main(int argc, char** argv) {
                     setKMouse(4.0f, 4.0f, false);
                     runKnobFrame(false);
                 }
+
+                // 7zk. ToggleButton Unified Single-Rect Hitbox (Pill + Gap + Label, Zero Dead Zone):
+                {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                    auto setTbInput = [&](float mx, float my, bool down, float wheelY) {
+                        io.AddMousePosEvent(mx, my);
+                        io.AddMouseButtonEvent(0, down);
+                        if (wheelY != 0.0f) io.AddMouseWheelEvent(0.0f, wheelY);
+                    };
+#else
+                    auto setTbInput = [&](float mx, float my, bool down, float wheelY) {
+                        io.MousePos     = ImVec2(mx, my);
+                        io.MouseDown[0] = down;
+                        io.MouseWheel   = wheelY;
+                    };
+#endif
+                    bool vGlass  = false;
+                    bool vHidden = false;
+                    bool vEmpty  = false;
+
+                    ImVec2 glassMin(0.0f, 0.0f), glassMax(0.0f, 0.0f);
+                    ImVec2 hiddenMin(0.0f, 0.0f), hiddenMax(0.0f, 0.0f);
+                    ImVec2 emptyMin(0.0f, 0.0f), emptyMax(0.0f, 0.0f);
+                    ImGuiID glassItemId = 0, glassExpectedId = 0;
+                    ImGuiID hiddenItemId = 0, hiddenExpectedId = 0;
+                    float expectedPillW = 0.0f;
+                    float innerGap = 0.0f;
+                    float glassLabelW = 0.0f;
+                    bool glassHovered = false;
+                    bool glassChanged = false;
+                    ImGuiMouseCursor glassCursor = ImGuiMouseCursor_Arrow;
+
+                    auto runTbFrame = [&](bool captureGeom) {
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(320.0f, 220.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160ToggleUniHitboxWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                        StackSnapshot tbSnap = StackSnapshot::Capture();
+
+                        if (captureGeom) {
+                            const float fontSz = ImGui::GetFontSize();
+                            const float pillH  = std::floor(fontSz * ImGui::ToggleButtonDetail::GetToggleConfig().scale + 0.5f);
+                            expectedPillW      = std::floor(pillH * 1.90f + 0.5f);
+                            innerGap           = ImGui::GetStyle().ItemInnerSpacing.x;
+                            glassLabelW        = ImGui::CalcTextSize("Glass").x;
+                            glassExpectedId    = ImGui::GetID("Glass##tb_uni");
+                            hiddenExpectedId   = ImGui::GetID("##tb_hidden");
+                        }
+
+                        glassChanged = ImGui::ToggleButton("Glass##tb_uni", &vGlass);
+                        glassHovered = ImGui::IsItemHovered();
+                        glassCursor  = ImGui::GetMouseCursor();
+                        if (captureGeom) {
+                            glassMin    = ImGui::GetItemRectMin();
+                            glassMax    = ImGui::GetItemRectMax();
+                            glassItemId = ImGui::GetItemID();
+                        }
+
+                        (void)ImGui::ToggleButton("##tb_hidden", &vHidden);
+                        if (captureGeom) {
+                            hiddenMin    = ImGui::GetItemRectMin();
+                            hiddenMax    = ImGui::GetItemRectMax();
+                            hiddenItemId = ImGui::GetItemID();
+                        }
+
+                        (void)ImGui::ToggleButton("", &vEmpty);
+                        if (captureGeom) {
+                            emptyMin = ImGui::GetItemRectMin();
+                            emptyMax = ImGui::GetItemRectMax();
+                        }
+
+                        tbSnap.VerifyBalanced("V160ToggleUniHitboxWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    };
+
+                    // 1. Measure unified rects & verify GetItemID() == GetID(label) for non-empty labels:
+                    setTbInput(4.0f, 4.0f, false, 0.0f);
+                    runTbFrame(true);
+
+                    const float glassW  = glassMax.x - glassMin.x;
+                    const float hiddenW = hiddenMax.x - hiddenMin.x;
+                    const float emptyW  = emptyMax.x - emptyMin.x;
+                    IMGEE_TEST_CHECK(innerGap > 0.5f);
+                    IMGEE_TEST_CHECK(std::fabs(glassW  - (expectedPillW + innerGap + glassLabelW)) < 0.5f);
+                    IMGEE_TEST_CHECK(std::fabs(hiddenW - expectedPillW) < 0.5f);
+                    IMGEE_TEST_CHECK(std::fabs(emptyW  - expectedPillW) < 0.5f);
+                    IMGEE_TEST_CHECK(glassItemId == glassExpectedId);
+                    IMGEE_TEST_CHECK(hiddenItemId == hiddenExpectedId);
+
+                    const float midY = (glassMin.y + glassMax.y) * 0.5f;
+                    const ImVec2 pillPt(glassMin.x + expectedPillW * 0.5f, midY);
+                    const ImVec2 gapPt(glassMin.x + expectedPillW + innerGap * 0.5f, midY);
+                    const ImVec2 labelPt(glassMin.x + expectedPillW + innerGap + glassLabelW * 0.5f, midY);
+
+                    // 2. Continuous hover & active Hand cursor across pill, gap midpoint, and label:
+                    setTbInput(pillPt.x, pillPt.y, false, 0.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(glassHovered);
+                    IMGEE_TEST_CHECK(glassCursor == ImGuiMouseCursor_Hand);
+
+                    setTbInput(gapPt.x, gapPt.y, false, 0.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(glassHovered);
+                    IMGEE_TEST_CHECK(glassCursor == ImGuiMouseCursor_Hand);
+
+                    setTbInput(labelPt.x, labelPt.y, false, 0.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(glassHovered);
+                    IMGEE_TEST_CHECK(glassCursor == ImGuiMouseCursor_Hand);
+
+                    // 3. Press-and-release click right at the gap midpoint toggles vGlass (false -> true):
+                    setTbInput(gapPt.x, gapPt.y, true, 0.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(!vGlass); // Press alone must not toggle prematurely
+                    setTbInput(gapPt.x, gapPt.y, false, 0.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(vGlass);
+                    IMGEE_TEST_CHECK(glassChanged);
+
+                    // 4. Press-and-release click over the label text toggles vGlass (true -> false):
+                    setTbInput(labelPt.x, labelPt.y, true, 0.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(vGlass); // Press alone must not toggle prematurely
+                    setTbInput(labelPt.x, labelPt.y, false, 0.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(!vGlass);
+                    IMGEE_TEST_CHECK(glassChanged);
+
+                    // 5. Drag-off cancel (press on label, release outside rect) does NOT toggle:
+                    setTbInput(labelPt.x, labelPt.y, true, 0.0f);
+                    runTbFrame(false);
+                    setTbInput(4.0f, 4.0f, false, 0.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(!vGlass);
+                    IMGEE_TEST_CHECK(!glassChanged);
+
+                    // 6. Mouse wheel UP/DOWN works right at the gap midpoint AND over the label:
+                    setTbInput(gapPt.x, gapPt.y, false, 0.0f);
+                    runTbFrame(false);
+                    setTbInput(gapPt.x, gapPt.y, false, 1.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(vGlass);
+                    IMGEE_TEST_CHECK(glassChanged);
+
+                    setTbInput(gapPt.x, gapPt.y, false, -1.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(!vGlass);
+                    IMGEE_TEST_CHECK(glassChanged);
+
+                    setTbInput(labelPt.x, labelPt.y, false, 0.0f);
+                    runTbFrame(false);
+                    setTbInput(labelPt.x, labelPt.y, false, 1.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(vGlass);
+                    IMGEE_TEST_CHECK(glassChanged);
+
+                    setTbInput(labelPt.x, labelPt.y, false, -1.0f);
+                    runTbFrame(false);
+                    IMGEE_TEST_CHECK(!vGlass);
+                    IMGEE_TEST_CHECK(glassChanged);
+
+                    // Reset input state cleanly:
+                    setTbInput(4.0f, 4.0f, false, 0.0f);
+                    runTbFrame(false);
+                }
             }
         }
     }

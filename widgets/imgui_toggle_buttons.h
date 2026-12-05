@@ -272,10 +272,11 @@ namespace ImGui {
     // -------------------------------------------------------------------------
     // Renders a smooth, resolution-independent toggle pill.
     // If 'label' contains visible text before '##', the label is drawn to the
-    // right of the toggle switch, matching standard ImGui::Checkbox semantics.
-    // Clicking either the switch or label toggles the state and returns true.
-    // Spinning the mouse wheel over the pill switch clamps cleanly between
-    // Off (wheel down/left) and On (wheel up/right) without wrapping.
+    // right of the toggle switch inside one unified hitbox (pill + gap + label),
+    // matching standard ImGui::Checkbox semantics with zero dead zone between
+    // the pill and its label. Clicking or spinning the mouse wheel anywhere
+    // over the control toggles/clamps cleanly between Off (wheel down/left)
+    // and On (wheel up/right) without wrapping.
     // Optional 'item_tooltips' (2-element array: { off_tooltip, on_tooltip })
     // automatically displays the tooltip for the active state.
     inline IMGUI_API bool ToggleButton(const char* label,
@@ -287,7 +288,6 @@ namespace ImGui {
     {
         if (!v || !label) return false;
 
-        BeginGroup();
         ImVec2 p = GetCursorScreenPos();
         ImDrawList* draw_list = GetWindowDrawList();
         const ImGuiStyle& style = GetStyle();
@@ -307,15 +307,24 @@ namespace ImGui {
         float line_h = (size_arg.y > 0.0f) ? (std::max)(size_arg.y, frame_h) : frame_h;
         float y_offset = std::floor((line_h - height) * 0.5f + 0.5f);
 
+        const char* id_pos = std::strstr(label, "##");
+        const bool has_visible_text = (id_pos != label) && (label[0] != '\0');
+        const ImVec2 label_size = has_visible_text ? CalcTextSize(label, id_pos) : ImVec2(0.0f, 0.0f);
+        const float total_w = has_visible_text ? (width + style.ItemInnerSpacing.x + label_size.x) : width;
+
         ImVec2 pill_min = ImVec2(p.x, p.y + y_offset);
         ImVec2 pill_max = ImVec2(p.x + width, pill_min.y + height);
 
+        // Single unified InvisibleButton covering pill + gap + label (matching ImGui::Checkbox
+        // single-rect hitbox semantics, eliminating the dead gap and keeping GetItemID() == GetID(label)):
+        const char* btn_id = (label[0] != '\0') ? label : "##toggle_switch";
+        bool changed = InvisibleButton(btn_id, ImVec2(total_w, line_h));
+        const bool hovered = IsItemHovered();
+        const bool held    = IsItemActive();
+
         PushID(label);
-        bool changed = InvisibleButton("##toggle_switch", ImVec2(width, line_h));
-        bool switch_hovered = IsItemHovered();
-        bool held           = IsItemActive();
-        ImGuiID off_tt_id   = GetID("##tt_off");
-        ImGuiID on_tt_id    = GetID("##tt_on");
+        ImGuiID off_tt_id = GetID("##tt_off");
+        ImGuiID on_tt_id  = GetID("##tt_on");
         PopID();
 
         if (changed) {
@@ -325,7 +334,7 @@ namespace ImGui {
         const bool scroll_defeated = ToggleButtonDetail::IsCurrentWindowScrollableY();
 
         bool is_scrolling = false;
-        if (switch_hovered) {
+        if (hovered) {
             if (!scroll_defeated && hover_cursor != ImGuiMouseCursor_None) {
                 ImGui::Detail::SetActiveMouseCursor(hover_cursor);
             }
@@ -426,31 +435,13 @@ namespace ImGui {
         draw_list->AddCircleFilled(ImVec2(thumb_x, thumb_y), thumb_radius, thumb_col);
         draw_list->AddCircle(ImVec2(thumb_x, thumb_y), thumb_radius, IM_COL32(0, 0, 0, 50), 0, 1.0f);
 
-        // Render Optional Label Text (Matches ImGui::Checkbox semantics)
-        bool label_hovered = false;
-        const char* id_pos = std::strstr(label, "##");
-        bool has_visible_text = (id_pos != label) && (label[0] != '\0');
+        // Render Optional Label Text directly inside the unified hitbox (matching ImGui::Checkbox)
         if (has_visible_text) {
-            SameLine(0.0f, style.ItemInnerSpacing.x);
-            AlignTextToFramePadding();
-            if (id_pos) {
-                TextUnformatted(label, id_pos);
-            } else {
-                TextUnformatted(label);
-            }
-            label_hovered = IsItemHovered();
-            if (label_hovered) {
-                if (!scroll_defeated) {
-                    ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
-                }
-                if (IsItemClicked()) {
-                    *v = !(*v);
-                    changed = true;
-                }
-            }
+            ImVec2 label_pos(
+                std::floor(p.x + width + style.ItemInnerSpacing.x),
+                std::floor(p.y + (line_h - label_size.y) * 0.5f + 0.5f));
+            draw_list->AddText(label_pos, GetColorU32(ImGuiCol_Text), label, id_pos);
         }
-
-        EndGroup();
 
 #if defined(IMGUI_TOOLTIP_EXT_H)
         if (changed || is_scrolling) {
@@ -463,7 +454,7 @@ namespace ImGui {
         }
 
         if (item_tooltips) {
-            bool any_hovered = (switch_hovered || label_hovered) && !changed && !is_scrolling;
+            bool any_hovered = hovered && !changed && !is_scrolling;
             if (item_tooltips[0] && item_tooltips[0][0] != '\0') {
                 ToggleButtonDetail::AttachTooltipProxy(off_tt_id, item_tooltips[0], any_hovered && !(*v));
             }
