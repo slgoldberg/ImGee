@@ -7198,9 +7198,13 @@ int main(int argc, char** argv) {
                         CompleteHeadlessRenderTextures();
                     };
 
-                    // Measure centers cleanly
+                    // Measure centers cleanly and age past MouseDoubleClickTime from prior test sections
                     setKMouse(4.0f, 4.0f, false);
                     runKnobFrame(true);
+                    for (int gap = 0; gap < 25; ++gap) {
+                        setKMouse(4.0f, 4.0f, false);
+                        runKnobFrame(false);
+                    }
 
                     // 1a. Double-click reset on regular KnobEx -> snaps to v_default (0.75f)
                     //     and dragging +25px while button 0 stays held MUST NOT creep away from 0.75f!
