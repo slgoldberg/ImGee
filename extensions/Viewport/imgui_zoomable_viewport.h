@@ -234,25 +234,35 @@ inline bool ResetViewportZoom(ZoomableViewportState& state, bool allow_undo_togg
     return allow_undo_toggle ? state.ToggleResetZoom() : state.ResetZoom();
 }
 
-// Begins a scrollable inner child viewport whose content is scaled by state.zoom,
-// while leaving all surrounding parent window chrome at its native 1.0x scale.
+// Begins a scrollable inner child viewport whose content is scaled by state.zoom
+// (composed multiplicatively with optional parent_scale when embedded inside a zoomed host),
+// while leaving all surrounding parent window chrome at its own scale.
 // Always pair with ImGui::EndZoomedViewport() (unconditionally, matching ImGui::BeginChild).
 inline bool BeginZoomedViewport(
     const char* str_id,
     ZoomableViewportState& state,
     const ImVec2& size = ImVec2(0.0f, 0.0f),
-    ImGuiWindowFlags window_flags = ImGuiWindowFlags_HorizontalScrollbar)
+    ImGuiWindowFlags window_flags = ImGuiWindowFlags_HorizontalScrollbar,
+    float parent_scale = 1.0f)
 {
     state.zoom = state.Clamp(state.zoom);
     state._pushed_style_vars = 0;
     state._zoom_changed_this_frame = false;
+
+    const float safe_parent_scale = (parent_scale > 0.05f)
+        ? ((std::fabs(parent_scale - 1.0f) < 0.0005f) ? 1.0f : ImClamp(parent_scale, 0.35f, 3.00f))
+        : 1.0f;
 
     ImGuiWindow* parent_win = ImGui::GetCurrentWindow();
     state._saved_parent_font_scale = parent_win ? parent_win->FontWindowScale : 1.0f;
 
     const bool has_custom_padding = (state.content_padding.x >= 0.0f && state.content_padding.y >= 0.0f);
     if (has_custom_padding) {
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, state.content_padding);
+        const ImVec2 eff_pad = (safe_parent_scale == 1.0f)
+            ? state.content_padding
+            : ImVec2(std::floor(state.content_padding.x * safe_parent_scale + 0.5f),
+                     std::floor(state.content_padding.y * safe_parent_scale + 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, eff_pad);
         state._pushed_style_vars++;
     }
 
@@ -290,7 +300,10 @@ inline bool BeginZoomedViewport(
         }
     }
 
-    ImGui::ImGeeCompat::SetWindowFontScale(state.zoom);
+    const float effective_zoom = (safe_parent_scale == 1.0f)
+        ? state.zoom
+        : ImClamp(state.zoom * safe_parent_scale, 0.35f, 3.50f);
+    ImGui::ImGeeCompat::SetWindowFontScale(effective_zoom);
     return visible;
 }
 

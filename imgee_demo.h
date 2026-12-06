@@ -2192,6 +2192,7 @@ inline void RenderTabDocumentViewer(ImGeeDemoState& st) {
 
     ImGui::DocumentViewerConfig doc_cfg;
     doc_cfg.title                = "ImGee Quick Reference";
+    doc_cfg.parentZoom           = st.content_zoom;
     doc_cfg.showOpacityControls  = false;
     doc_cfg.showSearchButton     = true;
     doc_cfg.userData             = &st;
@@ -2208,7 +2209,8 @@ inline void RenderTabDocumentViewer(ImGeeDemoState& st) {
     };
 
     const char* manual = DefaultDocViewerManualText();
-    const float h = (std::max)(220.0f, ImGui::GetContentRegionAvail().y - 2.0f);
+    const float min_h  = (std::min)(220.0f, std::floor(220.0f * st.content_zoom + 0.5f));
+    const float h      = (std::max)(min_h, ImGui::GetContentRegionAvail().y - 2.0f);
     (void)ImGui::DocumentViewer("##demo_doc_viewer", manual, std::strlen(manual), st.doc_state, &doc_cfg, ImVec2(0.0f, h));
 #else
     (void)st;
@@ -2930,7 +2932,7 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
             }
             if (beginDemoTab("DocViewer", 6,
                              "**DocumentViewer & Find**\nEmbedded zoomed Markdown manual with TOC jump menu, live **Find in Doc** search, and theme synchronization.")) {
-                // Keep DocumentViewer's own 1.0x toolbar crisp while letting its container grow smoothly with the Showcase window
+                // Compose DocumentViewer chrome & body multiplicatively with st.content_zoom via doc_cfg.parentZoom
                 measureChrome();
                 ImGeeDemoDetail::RenderTabDocumentViewer(st);
                 ImGui::EndTabItem();

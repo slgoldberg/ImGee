@@ -236,7 +236,8 @@ struct DocumentViewerConfig {
     bool   enableTableTooltips   = true;    // Delayed tristate sort & resize tooltips on GFM tables
     int    maxTocHeadingLevel    = 3;       // Maximum ATX heading depth included in TOC (1..3)
     float  tocWidth              = 220.0f;  // Target width for Row 2 Section Jump SelectPulldown
-    bool   scaleRow2WithZoom     = false;   // Keep Row 2 at 1.0x chrome scale by default (true = scale with zoom)
+    float  parentZoom            = 0.0f;    // Outer/parent zoom multiplier (<= 0: auto-detect when embedded via size != 0, 1.0f standalone; > 0: explicit)
+    bool   scaleRow2WithZoom     = false;   // Keep Row 2 at parent zoom scale by default (true = also scale with inner document zoom)
     bool   showHeaderRow1          = true;    // Title + Zoom suite + optional host window buttons
     bool   showHeaderRow2          = true;    // TOC Section Jump + Opacity/Transparent + Theme picker
     bool   showScrollResetButton   = true;    // [Reset / Restore] 1-click jump-to-top / return-to-reading-spot button beside TOC
@@ -1194,6 +1195,12 @@ inline bool DocumentViewer(
 
     ImGui::PushID(str_id ? str_id : "##imgee_doc_viewer");
 
+    // Capture ambient outer font scale BEFORE BeginChild resets the child's FontWindowScale to 1.0f:
+    ImGuiWindow* outer_win = ImGui::GetCurrentWindow();
+    const float outer_font_scale = (outer_win && outer_win->FontWindowScale > 0.05f)
+        ? outer_win->FontWindowScale
+        : 1.0f;
+
     const bool use_outer_child = (size.x != 0.0f || size.y != 0.0f);
     if (use_outer_child) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
@@ -1206,6 +1213,18 @@ inline bool DocumentViewer(
     ImGuiWindow* host_win = ImGui::GetCurrentWindow();
     const float saved_host_scale = host_win ? host_win->FontWindowScale : 1.0f;
 
+    // Effective parent zoom multiplier:
+    // - Explicit cfg.parentZoom > 0.0f takes precedence.
+    // - When <= 0.0f and embedded (use_outer_child), inherit outer_font_scale captured before BeginChild.
+    // - When <= 0.0f and standalone top-level (!use_outer_child), remain at exact 1.0f.
+    const float raw_parent_zoom = (cfg.parentZoom > 0.0f)
+        ? cfg.parentZoom
+        : (use_outer_child ? outer_font_scale : 1.0f);
+    const float effective_parent_zoom = (std::fabs(raw_parent_zoom - 1.0f) < 0.0005f)
+        ? 1.0f
+        : ImClamp(raw_parent_zoom, 0.35f, 3.00f);
+    const float pz = effective_parent_zoom;
+
     // Optional Ctrl+F / Cmd+F keyboard shortcut to open & focus Find bar
     if (cfg.enableSearchShortcut &&
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
@@ -1215,9 +1234,9 @@ inline bool DocumentViewer(
     }
 
     // ========================================================================
-    // A. HEADER CHROME ROW 1 (Fixed 1.0x Scale: Title + Zoom Suite + Host Hooks)
+    // A. HEADER CHROME ROW 1 (Parent-Zoom-Scaled Title + Zoom Suite + Host Hooks)
     // ========================================================================
-    ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+    ImGui::ImGeeCompat::SetWindowFontScale(pz);
 
     const ImGuiStyle& style = ImGui::GetStyle();
     const float win_w = ImGui::GetContentRegionAvail().x + style.WindowPadding.x * 2.0f;
@@ -1241,7 +1260,7 @@ inline bool DocumentViewer(
             ? std::string(cfg.compact_title)
             : DocViewerDetail::AutoShortenTitle(med_title, 12);
 
-        const std::string& chosen_title = (win_w > 540.0f) ? base_title : ((win_w > 400.0f) ? med_title : cmp_title);
+        const std::string& chosen_title = (win_w > 540.0f * pz) ? base_title : ((win_w > 400.0f * pz) ? med_title : cmp_title);
 
         ImGui::AlignTextToFramePadding();
         const float row1_start_x = ImGui::GetCursorPosX();
@@ -1255,7 +1274,7 @@ inline bool DocumentViewer(
                 icon_sz,
                 ImGui::GetColorU32(ImGuiCol_Text),
                 DocViewerDetail::ToolbarGlyph_Book);
-            ImGui::Dummy(ImVec2(icon_sz + 5.0f, frame_h));
+            ImGui::Dummy(ImVec2(icon_sz + 5.0f * pz, frame_h));
             ImGui::SameLine(0.0f, 0.0f);
             ImGui::AlignTextToFramePadding();
         }
@@ -1281,27 +1300,39 @@ inline bool DocumentViewer(
         ImGui::SameLine();
         const float min_r1_offset = ImGui::GetCursorPosX();
 
-        // Compute exact fixed width of Row 1 zoom + optional host buttons
+        // Compute exact fixed width of Row 1 zoom + optional host buttons (scaled cleanly with pz)
         const bool has_pdf_btn   = (cfg.externalPdfPath && cfg.externalPdfPath[0] != '\0');
         const bool has_vr_btn    = (cfg.showVrButton && !cfg.isInVr);
         const float reset_btn_w  = ImGui::GetFrameHeight();
-        float fixed_r1_w = 22.0f + 3.0f + 3.0f + 22.0f + 3.0f + reset_btn_w;
-        if (cfg.showFitButton)    fixed_r1_w += 3.0f + 32.0f;
-        if (has_pdf_btn)          fixed_r1_w += 6.0f + 38.0f;
-        if (cfg.showCursorToggle) fixed_r1_w += 8.0f + 24.0f;
-        if (cfg.showPopOutButton) fixed_r1_w += 4.0f + 24.0f;
-        if (has_vr_btn)           fixed_r1_w += 4.0f + 28.0f;
-        if (cfg.showCloseButton)  fixed_r1_w += 6.0f + 24.0f;
+        const float r1_step_w    = std::floor(22.0f * pz + 0.5f);
+        const float r1_gap_sm    = std::floor(3.0f * pz + 0.5f);
+        const float r1_gap_md    = std::floor(4.0f * pz + 0.5f);
+        const float r1_gap_lg    = std::floor(6.0f * pz + 0.5f);
+        const float r1_gap_xl    = std::floor(8.0f * pz + 0.5f);
+        const float r1_icon_w    = std::floor(24.0f * pz + 0.5f);
+        const float r1_fit_w     = std::floor(32.0f * pz + 0.5f);
+        const float r1_pdf_w     = std::floor(38.0f * pz + 0.5f);
+        const float r1_vr_w      = std::floor(28.0f * pz + 0.5f);
+        const float r1_slider_lo = std::floor(76.0f * pz + 0.5f);
+        const float r1_slider_hi = std::floor(126.0f * pz + 0.5f);
 
-        const float avail_r1 = (std::max)(fixed_r1_w + 76.0f, ImGui::GetWindowWidth() - min_r1_offset - right_margin);
-        const float zoom_slider_w = ImClamp(avail_r1 - fixed_r1_w, 76.0f, 126.0f);
+        float fixed_r1_w = r1_step_w + r1_gap_sm + r1_gap_sm + r1_step_w + r1_gap_sm + reset_btn_w;
+        if (cfg.showFitButton)    fixed_r1_w += r1_gap_sm + r1_fit_w;
+        if (has_pdf_btn)          fixed_r1_w += r1_gap_lg + r1_pdf_w;
+        if (cfg.showCursorToggle) fixed_r1_w += r1_gap_xl + r1_icon_w;
+        if (cfg.showPopOutButton) fixed_r1_w += r1_gap_md + r1_icon_w;
+        if (has_vr_btn)           fixed_r1_w += r1_gap_md + r1_vr_w;
+        if (cfg.showCloseButton)  fixed_r1_w += r1_gap_lg + r1_icon_w;
+
+        const float avail_r1 = (std::max)(fixed_r1_w + r1_slider_lo, ImGui::GetWindowWidth() - min_r1_offset - right_margin);
+        const float zoom_slider_w = ImClamp(avail_r1 - fixed_r1_w, r1_slider_lo, r1_slider_hi);
         const float r1_suite_w = fixed_r1_w + zoom_slider_w;
         const float r1_target_x = ImGui::GetWindowWidth() - r1_suite_w - right_margin;
         ImGui::SameLine((std::max)(min_r1_offset, r1_target_x));
 
         // 1. [-] Repeating Zoom-Out Stepper
         DocViewerDetail::PushButtonRepeatCompat(true);
-        bool dec_clicked = ImGui::Button("-##dv_zoom_dec", ImVec2(22.0f, 0.0f));
+        bool dec_clicked = ImGui::Button("-##dv_zoom_dec", ImVec2(r1_step_w, 0.0f));
         DocViewerDetail::PopButtonRepeatCompat();
         bool dec_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (dec_hovered) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
@@ -1324,7 +1355,7 @@ inline bool DocumentViewer(
         DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), dec_hovered,
             "Zoom Out (-5%)\n\n*Click or hold down to step smoothly*");
 
-        ImGui::SameLine(0.0f, 3.0f);
+        ImGui::SameLine(0.0f, r1_gap_sm);
 
         // 2. Zoom Slider (50% .. 250%) + 2% Mouse-Wheel Stepping
         const float pre_slider_z = state.viewport.zoom;
@@ -1358,11 +1389,11 @@ inline bool DocumentViewer(
         DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), ImGui::IsItemHovered(),
             "**Document Content Zoom**\n\nRoll mouse wheel (`2%`) or drag slider (`50%` to `250%`).\n*Toolbar chrome stays crisp at `1.0x`.*");
 
-        ImGui::SameLine(0.0f, 3.0f);
+        ImGui::SameLine(0.0f, r1_gap_sm);
 
         // 3. [+] Repeating Zoom-In Stepper
         DocViewerDetail::PushButtonRepeatCompat(true);
-        bool inc_clicked = ImGui::Button("+##dv_zoom_inc", ImVec2(22.0f, 0.0f));
+        bool inc_clicked = ImGui::Button("+##dv_zoom_inc", ImVec2(r1_step_w, 0.0f));
         DocViewerDetail::PopButtonRepeatCompat();
         bool inc_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (inc_hovered) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
@@ -1385,7 +1416,7 @@ inline bool DocumentViewer(
         DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), inc_hovered,
             "Zoom In (+5%)\n\n*Click or hold down to step smoothly*");
 
-        ImGui::SameLine(0.0f, 3.0f);
+        ImGui::SameLine(0.0f, r1_gap_sm);
 
         // 4. [Reset / Restore] Vector Button with 1-Click A/B Undo Memory
         const float base_z = state.viewport.Clamp(state.viewport.default_zoom);
@@ -1423,8 +1454,8 @@ inline bool DocumentViewer(
 
         // 5. Optional Host Window Chrome Hooks
         if (cfg.showFitButton) {
-            ImGui::SameLine(0.0f, 3.0f);
-            if (ImGui::Button("Fit##dv_fit", ImVec2(32.0f, 0.0f))) {
+            ImGui::SameLine(0.0f, r1_gap_sm);
+            if (ImGui::Button("Fit##dv_fit", ImVec2(r1_fit_w, 0.0f))) {
                 if (cfg.onFitRequested) cfg.onFitRequested(state.viewport.zoom, cfg.userData);
             }
             bool fit_hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
@@ -1437,8 +1468,8 @@ inline bool DocumentViewer(
         }
 
         if (has_pdf_btn) {
-            ImGui::SameLine(0.0f, 6.0f);
-            if (ImGui::Button("PDF##dv_pdf", ImVec2(38.0f, 0.0f))) {
+            ImGui::SameLine(0.0f, r1_gap_lg);
+            if (ImGui::Button("PDF##dv_pdf", ImVec2(r1_pdf_w, 0.0f))) {
 #if defined(IMGUI_MARKDOWN_H)
                 if (cfg.externalLinkCallback) {
                     MarkdownLinkCallbackData ld = {};
@@ -1464,14 +1495,14 @@ inline bool DocumentViewer(
         }
 
         if (cfg.showCursorToggle) {
-            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::SameLine(0.0f, r1_gap_xl);
             const char* cur_tip = state.dynamic_cursors_enabled
                 ? "**Dynamic Cursors:** <pill color=#2ecc71>ACTIVE</pill>\n\nClick to switch to standard OS arrow cursor."
                 : "**Dynamic Cursors:** <pill color=#7f8c8d>DISABLED</pill>\n\nClick to enable contextual hand & resize cursors.";
             if (DocViewerDetail::ToolbarGlyphButton(
                     "##dv_cursor_toggle",
                     state.dynamic_cursors_enabled ? DocViewerDetail::ToolbarGlyph_CursorOn : DocViewerDetail::ToolbarGlyph_CursorOff,
-                    state, cur_tip, ImVec2(24.0f, 0.0f), !state.dynamic_cursors_enabled))
+                    state, cur_tip, ImVec2(r1_icon_w, 0.0f), !state.dynamic_cursors_enabled))
             {
                 state.dynamic_cursors_enabled = !state.dynamic_cursors_enabled;
                 if (cfg.onCursorToggled) cfg.onCursorToggled(state.dynamic_cursors_enabled, cfg.userData);
@@ -1479,7 +1510,7 @@ inline bool DocumentViewer(
         }
 
         if (cfg.showPopOutButton) {
-            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::SameLine(0.0f, r1_gap_md);
             const bool is_out = (cfg.isPoppedOut || cfg.isInVr);
             const char* pop_tip = is_out
                 ? "**Move Back Into Application**\n\nDocks this manual back inside the main viewport."
@@ -1487,15 +1518,15 @@ inline bool DocumentViewer(
             if (DocViewerDetail::ToolbarGlyphButton(
                     "##dv_popout",
                     is_out ? DocViewerDetail::ToolbarGlyph_PopIn : DocViewerDetail::ToolbarGlyph_PopOut,
-                    state, pop_tip, ImVec2(24.0f, 0.0f)))
+                    state, pop_tip, ImVec2(r1_icon_w, 0.0f)))
             {
                 if (cfg.onPopOutToggled) cfg.onPopOutToggled(!is_out, cfg.userData);
             }
         }
 
         if (has_vr_btn) {
-            ImGui::SameLine(0.0f, 4.0f);
-            if (ImGui::Button("VR##dv_vr", ImVec2(28.0f, 0.0f))) {
+            ImGui::SameLine(0.0f, r1_gap_md);
+            if (ImGui::Button("VR##dv_vr", ImVec2(r1_vr_w, 0.0f))) {
                 if (cfg.onVrRequested) cfg.onVrRequested(cfg.userData);
             }
             bool vr_hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
@@ -1505,9 +1536,9 @@ inline bool DocumentViewer(
         }
 
         if (cfg.showCloseButton) {
-            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::SameLine(0.0f, r1_gap_lg);
             if (DocViewerDetail::ToolbarGlyphButton("##dv_close", DocViewerDetail::ToolbarGlyph_Close, state,
-                                                    "**Close Manual**", ImVec2(24.0f, 0.0f))) {
+                                                    "**Close Manual**", ImVec2(r1_icon_w, 0.0f))) {
                 state.is_open = false;
                 if (cfg.onCloseRequested) cfg.onCloseRequested(cfg.userData);
             }
@@ -1518,7 +1549,9 @@ inline bool DocumentViewer(
     // B. HEADER CHROME ROW 2 (TOC Section Jump + Invariant Opacity & Theme)
     // ========================================================================
     if (cfg.showHeaderRow2) {
-        const float r2_scale = cfg.scaleRow2WithZoom ? state.viewport.zoom : 1.0f;
+        const float r2_scale = cfg.scaleRow2WithZoom
+            ? ((pz == 1.0f) ? state.viewport.zoom : ImClamp(pz * state.viewport.zoom, 0.35f, 3.50f))
+            : pz;
         ImGui::ImGeeCompat::SetWindowFontScale(r2_scale);
 
         const char* toggle_label = cfg.isPoppedOut ? "Custom##dv_trans" : "Transparent##dv_trans";
@@ -1544,17 +1577,21 @@ inline bool DocumentViewer(
 
         // 1. Left: Section Jump TOC SelectPulldown (+ 1-click Scroll Reset + optional Reload button)
         ImGui::AlignTextToFramePadding();
-        const bool show_sec_lbl = (win_w > 620.0f);
+        const bool show_sec_lbl = (win_w > 620.0f * r2_scale);
         if (show_sec_lbl) {
             ImGui::TextDisabled("Section:");
             ImGui::SameLine(0.0f, 4.0f * r2_scale);
         }
 
-        const float scroll_rst_reserve = cfg.showScrollResetButton ? (ImGui::GetFrameHeight() + 3.0f) : 0.0f;
-        const float search_reserve     = cfg.showSearchButton ? (24.0f + 4.0f) : 0.0f;
-        const float reload_reserve     = cfg.showReloadButton ? (24.0f + 4.0f) : 0.0f;
-        const float max_toc_avail = ImGui::GetWindowWidth() - ImGui::GetCursorPosX() - right_r2_w - right_margin - scroll_rst_reserve - search_reserve - reload_reserve - 12.0f;
-        const float toc_w = ImClamp(cfg.tocWidth * r2_scale, 95.0f, (std::max)(95.0f, max_toc_avail));
+        const float r2_icon_w          = std::floor(24.0f * r2_scale + 0.5f);
+        const float r2_gap_sm          = std::floor(3.0f * r2_scale + 0.5f);
+        const float r2_gap_md          = std::floor(4.0f * r2_scale + 0.5f);
+        const float scroll_rst_reserve = cfg.showScrollResetButton ? (ImGui::GetFrameHeight() + r2_gap_sm) : 0.0f;
+        const float search_reserve     = cfg.showSearchButton ? (r2_icon_w + r2_gap_md) : 0.0f;
+        const float reload_reserve     = cfg.showReloadButton ? (r2_icon_w + r2_gap_md) : 0.0f;
+        const float max_toc_avail = ImGui::GetWindowWidth() - ImGui::GetCursorPosX() - right_r2_w - right_margin - scroll_rst_reserve - search_reserve - reload_reserve - 12.0f * r2_scale;
+        const float toc_min_w = 95.0f * r2_scale;
+        const float toc_w = ImClamp(cfg.tocWidth * r2_scale, toc_min_w, (std::max)(toc_min_w, max_toc_avail));
 
         if (!state.toc.empty()) {
             std::vector<std::string> toc_labels;
@@ -1583,7 +1620,7 @@ inline bool DocumentViewer(
         }
 
         if (cfg.showScrollResetButton) {
-            ImGui::SameLine(0.0f, 3.0f);
+            ImGui::SameLine(0.0f, r2_gap_sm);
             const bool is_scrolled = (state.last_scroll_y > 4.0f);
             const bool can_restore = !is_scrolled && (state.saved_scroll_y > 4.0f);
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_RESET_BUTTON) && !defined(CONTRIB_DISABLE_RESET_BUTTON)
@@ -1611,14 +1648,14 @@ inline bool DocumentViewer(
         }
 
         if (cfg.showSearchButton) {
-            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::SameLine(0.0f, r2_gap_md);
             const char* find_tip = state.search_open
                 ? "**Close Find Bar**\n\nHides search bar and clears highlights (preserves query text)."
                 : (cfg.enableSearchShortcut
                     ? "**Find in Document** (`Ctrl+F` / `Cmd+F`)\n\nSearch headings, prose, code blocks, tables, and styled tags."
                     : "**Find in Document**\n\nSearch headings, prose, code blocks, tables, and styled tags.");
             if (DocViewerDetail::ToolbarGlyphButton("##dv_search_toggle", DocViewerDetail::ToolbarGlyph_Search, state,
-                                                    find_tip, ImVec2(24.0f, 0.0f), false, state.search_open)) {
+                                                    find_tip, ImVec2(r2_icon_w, 0.0f), false, state.search_open)) {
                 if (state.search_open) {
                     CloseDocumentSearch(state);
                 } else {
@@ -1628,10 +1665,10 @@ inline bool DocumentViewer(
         }
 
         if (cfg.showReloadButton) {
-            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::SameLine(0.0f, r2_gap_md);
             if (DocViewerDetail::ToolbarGlyphButton("##dv_reload", DocViewerDetail::ToolbarGlyph_Reload, state,
                                                     "**Reload Document**\n\nRe-reads Markdown source and refreshes images.",
-                                                    ImVec2(24.0f, 0.0f))) {
+                                                    ImVec2(r2_icon_w, 0.0f))) {
                 state.InvalidateTocCache();
                 if (cfg.onReloadRequested) cfg.onReloadRequested(cfg.userData);
             }
@@ -1763,17 +1800,21 @@ inline bool DocumentViewer(
     }
 
     // ========================================================================
-    // B2. COLLAPSIBLE 1.0x FIND-IN-DOCUMENT BAR (v1.2.0)
+    // B2. COLLAPSIBLE FIND-IN-DOCUMENT BAR (v1.2.0, Scaled With Parent Zoom)
     // ========================================================================
     if (state.search_open) {
-        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+        ImGui::ImGeeCompat::SetWindowFontScale(pz);
         const float bar_avail_w = ImGui::GetContentRegionAvail().x;
-        const float counter_w   = (std::max)(58.0f, ImGui::CalcTextSize("999 / 999").x + 10.0f);
-        const float step_btn_w  = 24.0f;
-        const float case_btn_w  = (std::max)(28.0f, ImGui::CalcTextSize("Aa").x + 10.0f);
-        const float close_btn_w = 24.0f;
-        const float controls_w  = counter_w + 4.0f + step_btn_w + 2.0f + step_btn_w + 6.0f + case_btn_w + 4.0f + close_btn_w;
-        const float input_w     = ImClamp(bar_avail_w - controls_w - 8.0f, 96.0f, 340.0f);
+        const float counter_w   = (std::max)(58.0f * pz, ImGui::CalcTextSize("999 / 999").x + 10.0f * pz);
+        const float step_btn_w  = std::floor(24.0f * pz + 0.5f);
+        const float case_btn_w  = (std::max)(28.0f * pz, ImGui::CalcTextSize("Aa").x + 10.0f * pz);
+        const float close_btn_w = std::floor(24.0f * pz + 0.5f);
+        const float f_gap_2     = std::floor(2.0f * pz + 0.5f);
+        const float f_gap_4     = std::floor(4.0f * pz + 0.5f);
+        const float f_gap_6     = std::floor(6.0f * pz + 0.5f);
+        const float f_gap_8     = std::floor(8.0f * pz + 0.5f);
+        const float controls_w  = counter_w + f_gap_6 + f_gap_4 + step_btn_w + f_gap_2 + step_btn_w + f_gap_6 + case_btn_w + f_gap_4 + close_btn_w;
+        const float input_w     = ImClamp(bar_avail_w - controls_w - f_gap_8, 96.0f * pz, 340.0f * pz);
 
         const bool just_opened_focus = state.search_focus_requested;
         if (just_opened_focus) {
@@ -1821,7 +1862,7 @@ inline bool DocumentViewer(
         };
 
         // Match counter readout [ 3 / 12 ] with Natural List Order wheel stepping
-        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SameLine(0.0f, f_gap_6);
         {
             char count_buf[32];
             const bool has_query = (state.search_query[0] != '\0');
@@ -1865,7 +1906,7 @@ inline bool DocumentViewer(
 
         // Previous Match [caret-up] & Next Match [caret-down] repeating steppers
         const bool has_matches = (state.search_match_count > 0);
-        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::SameLine(0.0f, f_gap_4);
         DocViewerDetail::PushButtonRepeatCompat(true);
         if (DocViewerDetail::ToolbarGlyphButton("##dv_search_prev", DocViewerDetail::ToolbarGlyph_CaretUp, state,
                                                 "**Previous Match** (`Shift+Enter`)\n\nClick or roll mouse wheel to step through matches.",
@@ -1880,7 +1921,7 @@ inline bool DocumentViewer(
             handleSearchWheel(prev_hov);
         }
 
-        ImGui::SameLine(0.0f, 2.0f);
+        ImGui::SameLine(0.0f, f_gap_2);
         if (DocViewerDetail::ToolbarGlyphButton("##dv_search_next", DocViewerDetail::ToolbarGlyph_CaretDown, state,
                                                 "**Next Match** (`Enter`)\n\nClick or roll mouse wheel to step through matches.",
                                                 ImVec2(step_btn_w, 0.0f), !has_matches)) {
@@ -1896,7 +1937,7 @@ inline bool DocumentViewer(
         DocViewerDetail::PopButtonRepeatCompat();
 
         // [Aa] Case-sensitivity toggle
-        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SameLine(0.0f, f_gap_6);
         // Push and pop from one snapshot: the click flips search_case_sensitive between them, so testing it
         // again for the pop would pop one too many (OFF -> ON) or leak the push (ON -> OFF).
         const bool case_highlighted = state.search_case_sensitive;
@@ -1924,7 +1965,7 @@ inline bool DocumentViewer(
         }
 
         // [X] Close Find bar (preserves query text, clears highlights)
-        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::SameLine(0.0f, f_gap_4);
         if (DocViewerDetail::ToolbarGlyphButton("##dv_search_close", DocViewerDetail::ToolbarGlyph_Close, state,
                                                 "**Close Find Bar**\n\nHides search bar and clears highlights (preserves query text).",
                                                 ImVec2(close_btn_w, 0.0f))) {
@@ -1933,18 +1974,18 @@ inline bool DocumentViewer(
     }
 
     if (cfg.showHeaderRow1 || cfg.showHeaderRow2 || state.search_open) {
-        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+        ImGui::ImGeeCompat::SetWindowFontScale(pz);
         ImGui::Separator();
     }
 
     // ========================================================================
-    // C. Nx ZOOMED MARKDOWN VIEWPORT BODY
+    // C. Nx ZOOMED MARKDOWN VIEWPORT BODY (Composed With Parent Zoom)
     // ========================================================================
     float footer_reserve_h = 0.0f;
-    const float footer_gap_y = 4.0f;
+    const float footer_gap_y = std::floor(4.0f * pz + 0.5f);
     float footer_content_h = 0.0f;
     if (cfg.showFooter) {
-        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+        ImGui::ImGeeCompat::SetWindowFontScale(pz);
         float footer_text_h = ImGui::GetTextLineHeight();
 #if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
         if (ImFont* sm = ImGui::GetFont(ImGui::ImFontRole::Small)) {
@@ -1962,12 +2003,16 @@ inline bool DocumentViewer(
 
 #if defined(IMGUI_ZOOMABLE_VIEWPORT_H) && !defined(IMGEE_DISABLE_ZOOMABLE_VIEWPORT) && !defined(CONTRIB_DISABLE_ZOOMABLE_VIEWPORT) && !defined(IMGUI_DISABLE_ZOOMABLE_VIEWPORT)
     const bool body_visible = ImGui::BeginZoomedViewport(
-        "##dv_markdown_body", state.viewport, body_size, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+        "##dv_markdown_body", state.viewport, body_size, ImGuiWindowFlags_AlwaysVerticalScrollbar, pz);
     if (state.viewport._zoom_changed_this_frame) {
         notifyZoomChange(pre_vp_zoom, state.viewport.zoom);
     }
 #else
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, state.viewport.content_padding);
+    const ImVec2 eff_body_pad = (pz == 1.0f)
+        ? state.viewport.content_padding
+        : ImVec2(std::floor(state.viewport.content_padding.x * pz + 0.5f),
+                 std::floor(state.viewport.content_padding.y * pz + 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, eff_body_pad);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
     const bool body_visible = ImGui::BeginChild(
         "##dv_markdown_body", body_size, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_AlwaysVerticalScrollbar);
@@ -1975,7 +2020,10 @@ inline bool DocumentViewer(
     const bool body_visible = ImGui::BeginChild(
         "##dv_markdown_body", body_size, false, ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_AlwaysVerticalScrollbar);
 #endif
-    ImGui::ImGeeCompat::SetWindowFontScale(state.viewport.zoom);
+    const float fallback_body_zoom = (pz == 1.0f)
+        ? state.viewport.zoom
+        : ImClamp(pz * state.viewport.zoom, 0.35f, 3.50f);
+    ImGui::ImGeeCompat::SetWindowFontScale(fallback_body_zoom);
     (void)pre_vp_zoom;
 #endif
 
@@ -2163,7 +2211,8 @@ inline bool DocumentViewer(
                 if (max_scroll > 4.0f && state.last_scroll_y >= max_scroll - 4.0f) {
                     state.active_toc_index = static_cast<int>(state.toc.size()) - 1;
                 } else {
-                    const float probe_y = state.last_scroll_y + top_pad_y + 12.0f;
+                    const float eff_body_z = (vp_win && vp_win->FontWindowScale > 0.05f) ? vp_win->FontWindowScale : state.viewport.zoom;
+                    const float probe_y = state.last_scroll_y + top_pad_y + 12.0f * eff_body_z;
                     int current_sec = 0;
                     for (size_t i = 0; i < state.toc.size(); ++i) {
                         if (state.toc[i].content_y >= 0.0f && state.toc[i].content_y <= probe_y) {
@@ -2185,10 +2234,10 @@ inline bool DocumentViewer(
     const float child_bottom_y = ImGui::GetItemRectMax().y;
 
     // ========================================================================
-    // D. OPTIONAL 1.0x FOOTER CHROME (Base-Font Isolated from TimedTooltip)
+    // D. OPTIONAL FOOTER CHROME (Parent-Zoom-Scaled, Base-Font Isolated)
     // ========================================================================
     if (cfg.showFooter) {
-        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+        ImGui::ImGeeCompat::SetWindowFontScale(pz);
         const float footer_left_x = ImGui::GetCursorScreenPos().x;
         ImGui::SetCursorScreenPos(ImVec2(footer_left_x, child_bottom_y + footer_gap_y));
         ImGui::Separator();
@@ -2220,9 +2269,9 @@ inline bool DocumentViewer(
         }
 
         if (cfg.showFooterCloseButton) {
-            const float close_w = 64.0f;
+            const float close_w = std::floor(64.0f * pz + 0.5f);
             const float close_x = ImGui::GetWindowWidth() - close_w - right_margin;
-            ImGui::SameLine((std::max)(ImGui::GetCursorPosX() + 8.0f, close_x));
+            ImGui::SameLine((std::max)(ImGui::GetCursorPosX() + 8.0f * pz, close_x));
             if (ImGui::Button("Close##dv_footer_close", ImVec2(close_w, footer_content_h))) {
                 state.is_open = false;
                 if (cfg.onCloseRequested) cfg.onCloseRequested(cfg.userData);

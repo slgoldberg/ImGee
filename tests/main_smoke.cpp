@@ -7607,6 +7607,260 @@ int main(int argc, char** argv) {
                     setMvInput(4.0f, 4.0f, false, false);
                     runMvFrame(false);
                 }
+
+                // 7zm. Parent-Zoom Composition for ZoomableViewport, DocumentViewer, & Showcase Tab 7:
+                {
+                    // 1. BeginZoomedViewport(..., parent_scale) multiplicative composition + relative state.zoom preservation:
+                    {
+                        ImGui::ZoomableViewportState zvSt;
+                        zvSt.zoom = 1.25f;
+
+                        float scaleDefault = 0.0f;
+                        float scaleComposed = 0.0f;
+                        float scaleClampedHi = 0.0f;
+                        float scaleClampedLo = 0.0f;
+                        float outerAfter = 0.0f;
+
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(480.0f, 360.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160ZoomVpParentScaleWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot zvSnap = StackSnapshot::Capture();
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.40f);
+
+                        if (ImGui::BeginZoomedViewport("##zv_def", zvSt, ImVec2(0.0f, 60.0f))) {
+                            scaleDefault = ImGui::GetCurrentWindow()->FontWindowScale;
+                        }
+                        ImGui::EndZoomedViewport();
+                        IMGEE_TEST_CHECK(std::fabs(zvSt.zoom - 1.25f) < 0.001f);
+
+                        if (ImGui::BeginZoomedViewport("##zv_comp", zvSt, ImVec2(0.0f, 60.0f), ImGuiWindowFlags_HorizontalScrollbar, 1.50f)) {
+                            scaleComposed = ImGui::GetCurrentWindow()->FontWindowScale;
+                        }
+                        ImGui::EndZoomedViewport();
+                        IMGEE_TEST_CHECK(std::fabs(zvSt.zoom - 1.25f) < 0.001f);
+
+                        zvSt.zoom = 2.50f;
+                        if (ImGui::BeginZoomedViewport("##zv_hi", zvSt, ImVec2(0.0f, 40.0f), ImGuiWindowFlags_HorizontalScrollbar, 2.00f)) {
+                            scaleClampedHi = ImGui::GetCurrentWindow()->FontWindowScale;
+                        }
+                        ImGui::EndZoomedViewport();
+
+                        zvSt.zoom = 0.50f;
+                        if (ImGui::BeginZoomedViewport("##zv_lo", zvSt, ImVec2(0.0f, 40.0f), ImGuiWindowFlags_HorizontalScrollbar, 0.50f)) {
+                            scaleClampedLo = ImGui::GetCurrentWindow()->FontWindowScale;
+                        }
+                        ImGui::EndZoomedViewport();
+
+                        outerAfter = ImGui::GetCurrentWindow()->FontWindowScale;
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                        zvSnap.VerifyBalanced("V160ZoomVpParentScaleWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+
+                        IMGEE_TEST_CHECK(std::fabs(scaleDefault   - 1.25f)  < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(scaleComposed  - 1.875f) < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(scaleClampedHi - 3.50f)  < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(scaleClampedLo - 0.35f)  < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(outerAfter     - 1.40f)  < 0.002f);
+                    }
+
+                    // Helper to find the ##dv_markdown_body child window belonging to a given root window name prefix
+                    auto findBodyWindowFor = [](const char* winPrefix) -> ImGuiWindow* {
+                        ImGuiContext* g = ImGui::GetCurrentContext();
+                        if (!g) return nullptr;
+                        const size_t pLen = std::strlen(winPrefix);
+                        for (int i = 0; i < g->Windows.Size; ++i) {
+                            ImGuiWindow* w = g->Windows[i];
+                            if (w && w->Name &&
+                                std::strncmp(w->Name, winPrefix, pLen) == 0 &&
+                                std::strstr(w->Name, "##dv_markdown_body") != nullptr)
+                            {
+                                return w;
+                            }
+                        }
+                        return nullptr;
+                    };
+
+                    const std::string pzDoc =
+                        "# Parent Zoom Heading\n\n"
+                        "Sample paragraph for verifying **parentZoom** composition across chrome and body.\n\n"
+                        "## Second Section\n\n"
+                        "Additional body text with `inline code`.\n";
+
+                    // 2. Standalone top-level DocumentViewer (parentZoom == 0.0f, size == (0,0)):
+                    //    must remain at exact 1.0x chrome and state.viewport.zoom body (zero regression for ImgDocWindow),
+                    //    even if the outer top-level window had a non-1.0 FontWindowScale set beforehand!
+                    {
+                        ImGui::DocumentViewerState dvStand;
+                        dvStand.viewport.SetZoom(1.25f);
+                        ImGui::DocumentViewerConfig dvStandCfg;
+                        dvStandCfg.title = "Standalone Manual";
+                        dvStandCfg.parentZoom = 0.0f;
+
+                        static float s_CapturedBodyScale = 0.0f;
+                        s_CapturedBodyScale = 0.0f;
+                        ImGui::MarkdownConfig mdCap;
+                        mdCap.formatCallback = [](const ImGui::MarkdownFormatInfo& info, bool start) {
+                            ImGui::defaultMarkdownFormatCallback(info, start);
+                            if (start && info.type == ImGui::MarkdownFormatType::HEADING && info.level == 1) {
+                                s_CapturedBodyScale = ImGui::GetCurrentWindow()->FontWindowScale;
+                            }
+                        };
+                        dvStandCfg.markdownConfig = &mdCap;
+
+                        float restoredTopScale = 0.0f;
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(680.0f, 360.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160DvStandaloneWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot dvStandSnap = StackSnapshot::Capture();
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.50f); // Should NOT leak into standalone top-level viewer
+                        (void)ImGui::DocumentViewer("##dv_stand", pzDoc, dvStand, &dvStandCfg, ImVec2(0.0f, 0.0f));
+                        restoredTopScale = ImGui::GetCurrentWindow()->FontWindowScale;
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                        dvStandSnap.VerifyBalanced("V160DvStandaloneWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+
+                        IMGEE_TEST_CHECK(std::fabs(s_CapturedBodyScale - 1.25f) < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(dvStand.viewport.zoom - 1.25f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(restoredTopScale - 1.50f) < 0.002f);
+                    }
+
+                    // 3. Embedded DocumentViewer with explicit parentZoom (0.70f, 1.00f, 1.75f) + open Find bar:
+                    //    verifies chrome height scales monotonically with parentZoom, body scales by parentZoom * viewport.zoom,
+                    //    and viewport.zoom remains relative (1.0f / 1.25f).
+                    {
+                        auto measureEmbedded = [&](const char* winName, float explicitParentZoom, float innerZoom,
+                                                   bool openSearch, float& outChromeH, float& outBodyScale, float& outRelZoom) {
+                            ImGui::DocumentViewerState dvEmb;
+                            dvEmb.viewport.SetZoom(innerZoom);
+                            if (openSearch) {
+                                ImGui::OpenDocumentSearch(dvEmb);
+                                std::snprintf(dvEmb.search_query, sizeof(dvEmb.search_query), "%s", "Zoom");
+                            }
+                            ImGui::DocumentViewerConfig dvEmbCfg;
+                            dvEmbCfg.title      = "Embedded Manual";
+                            dvEmbCfg.parentZoom = explicitParentZoom;
+                            dvEmbCfg.showFooterCloseButton = true;
+
+                            float frameTopY = 0.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(900.0f, 520.0f), ImGuiCond_Always);
+                            ImGui::Begin(winName, nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            StackSnapshot embSnap = StackSnapshot::Capture();
+                            frameTopY = ImGui::GetCursorScreenPos().y;
+                            (void)ImGui::DocumentViewer("##dv_emb", pzDoc, dvEmb, &dvEmbCfg, ImVec2(0.0f, 440.0f));
+                            embSnap.VerifyBalanced(winName);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+
+                            ImGuiWindow* bodyWin = findBodyWindowFor(winName);
+                            IMGEE_TEST_CHECK(bodyWin != nullptr);
+                            outChromeH   = bodyWin ? (bodyWin->Pos.y - frameTopY) : 0.0f;
+                            outBodyScale = bodyWin ? bodyWin->FontWindowScale : 0.0f;
+                            outRelZoom   = dvEmb.viewport.zoom;
+                        };
+
+                        float ch070 = 0.0f, bs070 = 0.0f, rz070 = 0.0f;
+                        float ch100 = 0.0f, bs100 = 0.0f, rz100 = 0.0f;
+                        float ch175 = 0.0f, bs175 = 0.0f, rz175 = 0.0f;
+                        float chComp = 0.0f, bsComp = 0.0f, rzComp = 0.0f;
+
+                        measureEmbedded("V160DvEmb070",  0.70f, 1.00f, true,  ch070,  bs070,  rz070);
+                        measureEmbedded("V160DvEmb100",  1.00f, 1.00f, true,  ch100,  bs100,  rz100);
+                        measureEmbedded("V160DvEmb175",  1.75f, 1.00f, true,  ch175,  bs175,  rz175);
+                        measureEmbedded("V160DvEmbComp", 1.75f, 1.25f, false, chComp, bsComp, rzComp);
+
+                        IMGEE_TEST_CHECK(ch070 > 20.0f && ch070 < ch100);
+                        IMGEE_TEST_CHECK(ch175 > ch100);
+                        IMGEE_TEST_CHECK(std::fabs(bs070  - 0.70f)   < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(bs100  - 1.00f)   < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(bs175  - 1.75f)   < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(bsComp - 2.1875f) < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(rz070  - 1.00f)   < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(rz175  - 1.00f)   < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(rzComp - 1.25f)   < 0.001f);
+                    }
+
+                    // 4. Embedded DocumentViewer auto-detecting ambient outer BeginChild FontWindowScale (1.50f) when parentZoom == 0.0f:
+                    {
+                        ImGui::DocumentViewerState dvAuto;
+                        dvAuto.viewport.SetZoom(1.25f);
+                        ImGui::DocumentViewerConfig dvAutoCfg;
+                        dvAutoCfg.title      = "Auto Parent Zoom";
+                        dvAutoCfg.parentZoom = 0.0f;
+
+                        float outerChildScaleAfter = 0.0f;
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(820.0f, 440.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160DvAutoWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot autoSnap = StackSnapshot::Capture();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
+                        ImGui::BeginChild("##outer_zoom_host", ImVec2(0.0f, 380.0f), ImGuiChildFlags_None);
+#else
+                        ImGui::BeginChild("##outer_zoom_host", ImVec2(0.0f, 380.0f), false);
+#endif
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.50f);
+                        (void)ImGui::DocumentViewer("##dv_auto", pzDoc, dvAuto, &dvAutoCfg, ImVec2(0.0f, 340.0f));
+                        outerChildScaleAfter = ImGui::GetCurrentWindow()->FontWindowScale;
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                        ImGui::EndChild();
+                        autoSnap.VerifyBalanced("V160DvAutoWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+
+                        ImGuiWindow* autoBody = findBodyWindowFor("V160DvAutoWin");
+                        IMGEE_TEST_CHECK(autoBody != nullptr);
+                        IMGEE_TEST_CHECK(autoBody && std::fabs(autoBody->FontWindowScale - 1.875f) < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(dvAuto.viewport.zoom - 1.25f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(outerChildScaleAfter - 1.50f) < 0.002f);
+                    }
+
+                    // 5. Showcase Tab 7 (DocViewer) propagates master st.content_zoom across 75%, 100%, and 175%:
+                    {
+                        auto runShowcaseTab7At = [&](float targetZoom, float winW, float winH, float& outBodyScale) {
+                            ImGui::SetImGeeDemoTab(6);
+                            ImGui::SetImGeeDemoZoom(targetZoom);
+                            ImGui::ImGeeDemoHostHooks demoHooks;
+                            for (int f = 0; f < 2; ++f) {
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(winW, winH), ImGuiCond_Always);
+                                ImGui::Begin("V160ShowcaseTab7ZoomWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                StackSnapshot tab7Snap = StackSnapshot::Capture();
+                                ImGui::ShowImGeeDemoContent("##v160_tab7_zoom_demo", demoHooks);
+                                tab7Snap.VerifyBalanced("V160ShowcaseTab7ZoomWin");
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+                            ImGuiWindow* bodyWin = findBodyWindowFor("V160ShowcaseTab7ZoomWin");
+                            IMGEE_TEST_CHECK(bodyWin != nullptr);
+                            outBodyScale = bodyWin ? bodyWin->FontWindowScale : 0.0f;
+                        };
+
+                        float t7Low = 0.0f, t7Mid = 0.0f, t7High = 0.0f;
+                        runShowcaseTab7At(0.75f,  720.0f, 520.0f, t7Low);
+                        runShowcaseTab7At(1.00f,  920.0f, 620.0f, t7Mid);
+                        runShowcaseTab7At(1.75f, 1280.0f, 780.0f, t7High);
+
+                        IMGEE_TEST_CHECK(std::fabs(t7Low  - 0.75f) < 0.01f);
+                        IMGEE_TEST_CHECK(std::fabs(t7Mid  - 1.00f) < 0.01f);
+                        IMGEE_TEST_CHECK(std::fabs(t7High - 1.75f) < 0.01f);
+
+                        // Restore default demo zoom & tab cleanly:
+                        ImGui::SetImGeeDemoZoom(1.0f);
+                        ImGui::SetImGeeDemoTab(0);
+                    }
+                }
             }
         }
     }
