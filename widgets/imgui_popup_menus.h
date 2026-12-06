@@ -178,6 +178,112 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_DYNAMIC_CURSORS_DEFINED
 
+#ifndef IMGEE_WHEEL_GESTURE_LOCK_DEFINED
+#define IMGEE_WHEEL_GESTURE_LOCK_DEFINED
+#include <unordered_map>
+namespace ImGui {
+    namespace Detail {
+        struct WheelGestureLockState {
+            ImGuiID owner_id        = 0;
+            double  last_wheel_time = -10.0;
+        };
+
+        inline std::unordered_map<ImGuiContext*, WheelGestureLockState>& GetWheelGestureLockMap() {
+            static std::unordered_map<ImGuiContext*, WheelGestureLockState> s_Map;
+            return s_Map;
+        }
+
+        inline float& GetWheelGestureLockCooldownStorage() {
+            static float s_CooldownSec = 0.45f;
+            return s_CooldownSec;
+        }
+
+        // Consumes vertical or horizontal mouse wheel for 'widget_id' under a per-context
+        // scroll-gesture ownership lock. Callers must check IsCurrentWindowScrollableY()
+        // BEFORE calling this helper so scrollable parent windows are never intercepted.
+        // Passing cooldown_sec < 0.0f uses the configured global cooldown (default 0.45s);
+        // an effective cooldown <= 0.0f disables locking cleanly.
+        inline float ConsumeLockedMouseWheel(ImGuiID widget_id, float cooldown_sec = -1.0f, bool consume = true) {
+            ImGuiContext* ctx = ImGui::GetCurrentContext();
+            ImGuiIO& io = ImGui::GetIO();
+            const float eff_cooldown = (cooldown_sec >= 0.0f) ? cooldown_sec : GetWheelGestureLockCooldownStorage();
+
+            const float wheel_v = io.MouseWheel;
+            const float wheel_h = io.MouseWheelH;
+            const float wheel   = (wheel_v != 0.0f) ? wheel_v : wheel_h;
+
+            if (!ctx || eff_cooldown <= 0.0f) {
+                if (consume && wheel != 0.0f) {
+                    if (wheel_v != 0.0f) io.MouseWheel = 0.0f;
+                    if (wheel_h != 0.0f) io.MouseWheelH = 0.0f;
+                }
+                return wheel;
+            }
+
+            WheelGestureLockState& st = GetWheelGestureLockMap()[ctx];
+            const double now = ImGui::GetTime();
+
+            if (st.owner_id != 0) {
+                const bool clicked_since_lock =
+                    ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2) ||
+                    (io.MouseClickedTime[0] > st.last_wheel_time) ||
+                    (io.MouseClickedTime[1] > st.last_wheel_time) ||
+                    (io.MouseClickedTime[2] > st.last_wheel_time);
+                if (clicked_since_lock || now < st.last_wheel_time || (now - st.last_wheel_time) >= static_cast<double>(eff_cooldown)) {
+                    st.owner_id = 0;
+                }
+            }
+
+            if (wheel == 0.0f) {
+                return 0.0f;
+            }
+
+            if (widget_id == 0) {
+                const ImVec2 mn = ImGui::GetItemRectMin();
+                const unsigned int ux = static_cast<unsigned int>(static_cast<int>(mn.x));
+                const unsigned int uy = static_cast<unsigned int>(static_cast<int>(mn.y));
+                const ImGuiID fallback = static_cast<ImGuiID>((ux * 73856093u) ^ (uy * 19349663u) ^ 0x51A7u);
+                widget_id = (fallback != 0) ? fallback : static_cast<ImGuiID>(0x51A7u);
+            }
+
+            if (st.owner_id == 0 || st.owner_id == widget_id) {
+                st.owner_id        = widget_id;
+                st.last_wheel_time = now;
+                if (consume) {
+                    if (wheel_v != 0.0f) io.MouseWheel = 0.0f;
+                    if (wheel_h != 0.0f) io.MouseWheelH = 0.0f;
+                }
+                return wheel;
+            }
+
+            // Another widget owns this unbroken scroll gesture: refresh last_wheel_time so a
+            // continuous hold stays sealed on Widget B, and consume io.MouseWheel to prevent
+            // leaking into parent containers.
+            st.last_wheel_time = now;
+            if (wheel_v != 0.0f) io.MouseWheel = 0.0f;
+            if (wheel_h != 0.0f) io.MouseWheelH = 0.0f;
+            return 0.0f;
+        }
+    } // namespace Detail
+
+    inline void ClearWheelGestureLock() {
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+            Detail::WheelGestureLockState& st = Detail::GetWheelGestureLockMap()[ctx];
+            st.owner_id        = 0;
+            st.last_wheel_time = -10.0;
+        }
+    }
+
+    inline void SetWheelGestureLockCooldown(float cooldown_sec) {
+        Detail::GetWheelGestureLockCooldownStorage() = (cooldown_sec > 0.0f) ? cooldown_sec : 0.0f;
+    }
+
+    inline float GetWheelGestureLockCooldown() {
+        return Detail::GetWheelGestureLockCooldownStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_WHEEL_GESTURE_LOCK_DEFINED
+
 #ifndef IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
 #define IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
 namespace ImGui {
@@ -299,22 +405,11 @@ namespace ImGui {
             return s_Up;
         }
 
-        inline float GetPopupMouseWheel(bool consume = true) {
-#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_GET_MOUSE_WHEEL) && !defined(CONTRIB_DISABLE_GET_MOUSE_WHEEL)
-            return WheelSliderDetail::GetMouseWheelEither(consume);
-#else
-            ImGuiIO& io = ImGui::GetIO();
-            float wheel = io.MouseWheel;
-            if (wheel == 0.0f) {
-                wheel = io.MouseWheelH;
-                if (consume && wheel != 0.0f) {
-                    io.MouseWheelH = 0.0f;
-                }
-            } else if (consume) {
-                io.MouseWheel = 0.0f;
-            }
-            return wheel;
+        inline float GetPopupMouseWheel(ImGuiID widget_id = 0, bool consume = true) {
+#if defined(IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED)
+            if (ImGui::Contrib::IsCurrentWindowScrollableY()) return 0.0f;
 #endif
+            return ImGui::Detail::ConsumeLockedMouseWheel(widget_id, -1.0f, consume);
         }
 
         inline bool CycleIndex(int* current_idx,
@@ -1061,7 +1156,7 @@ namespace ImGui {
                 if (cfg.dynamicCursors && st->_wheel_nav_index >= 0) {
                     ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeNS);
                 }
-                const float clicks = Detail::GetPopupMouseWheel(true);
+                const float clicks = Detail::GetPopupMouseWheel(menu_id, true);
                 if (clicks != 0.0f) {
                     const int max_idx = (st->_wheel_nav_item_count > 0) ? (st->_wheel_nav_item_count - 1) : 0;
                     if (st->_wheel_nav_index < 0) {
@@ -1343,7 +1438,7 @@ namespace ImGui {
             // In-menu wheel cycling: allow spinning while hovering popup items OR the opener button!
             if (popup_hovered || btn_hovered) {
                 ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeNS);
-                float clicks = Detail::GetPopupMouseWheel(true);
+                float clicks = Detail::GetPopupMouseWheel(id, true);
                 if (clicks != 0.0f) {
                     s_WheelLatchPulldownID = id;
                     s_WheelLatchMousePos = io.MousePos;

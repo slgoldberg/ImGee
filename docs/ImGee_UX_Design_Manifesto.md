@@ -185,6 +185,13 @@ In dense configuration windows, dataref inspectors, and checklists, multiple pul
 * **When Closed:** 1-line pulldowns (`SelectPulldown`) **must never capture the mouse-wheel**. Wheel gestures must pass cleanly through to the parent scrollable container. This guarantees pilots can scroll through a 50-row checklist or dataref inspector without accidentally altering operational settings.
 * **When Open:** Once the menu is actively opened by the user, the popup claims modal focus. Inside the open popup window, mouse-wheel gestures are captured to cycle selection options dynamically.
 
+### Scroll-Gesture Ownership (Preventing Mid-Gesture Drift)
+When a user begins a continuous wheel, trackpad, or VR-thumbstick scroll on **Widget A** (for example, a Zoom slider) and the pointer drifts onto **Widget B** (for example, a Theme combo or toggle directly beneath it) due to hand drift, VR laser jitter, or window resizing, **Widget B must never hijack the continuing scroll stream**:
+
+* **Per-Context Gesture Owner:** The first wheel-capable widget that receives a tick claims ownership for that `ImGuiContext` and holds it until the user pauses wheel input for at least `0.45s` (`SetWheelGestureLockCooldown`) or clicks any mouse button (`ClearWheelGestureLock`).
+* **Continuous-Hold Seal:** While another widget owns an unbroken stream, any tick arriving over Widget B refreshes the gesture timestamp and consumes `io.MouseWheel` without mutating Widget B -- so holding a VR thumbstick for several seconds after drifting off Widget A never expires mid-hold into an accidental setting change.
+* **Scroll-Defeat First:** Controls always check container scrollability (`IsCurrentWindowScrollableY()`) before touching the gesture lock, keeping parent scrolling untouched.
+
 ---
 
 ## 7. The Law of Stationary, Polite Assistance: Why Stock Tooltips Fail and TimedTooltips Prevail

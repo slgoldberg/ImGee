@@ -4077,6 +4077,7 @@ int main(int argc, char** argv) {
                     IMGEE_TEST_CHECK(std::fabs(modSliderF - 0.66f) < 0.001f);
 
                     // 5. Int MouseWheelSlider (step=4): normal (+4), Shift (+1), Ctrl (+16), Super (+16)
+                    ImGui::ClearWheelGestureLock();
                     modSliderI4 = 50;
                     renderModFrame(sliderInt4Center, 0.0f, false, false, false);
                     renderModFrame(sliderInt4Center, 1.0f, false, false, false);
@@ -4095,6 +4096,7 @@ int main(int argc, char** argv) {
                     IMGEE_TEST_CHECK(modSliderI4 == 66);
 
                     // 6. Int MouseWheelSlider (step=1): Shift still steps by +1 (no stall), Super steps by +4
+                    ImGui::ClearWheelGestureLock();
                     modSliderI1 = 50;
                     renderModFrame(sliderInt1Center, 0.0f, false, false, false);
                     renderModFrame(sliderInt1Center, 1.0f, true, false, false);
@@ -7860,6 +7862,254 @@ int main(int argc, char** argv) {
                         ImGui::SetImGeeDemoZoom(1.0f);
                         ImGui::SetImGeeDemoTab(0);
                     }
+                }
+
+                // 7zn. Universal Per-Context Wheel-Gesture Ownership Lock (2D & VR Anti-Hijack):
+                {
+#if !defined(IMGEE_WHEEL_GESTURE_LOCK_DEFINED)
+#error "IMGEE_WHEEL_GESTURE_LOCK_DEFINED must be defined by wheel widget headers"
+#endif
+                    IMGEE_TEST_CHECK(std::fabs(ImGui::GetWheelGestureLockCooldown() - 0.45f) < 0.001f);
+                    ImGui::ClearWheelGestureLock();
+
+                    auto setWglInput = [&](ImGuiIO& targetIo, float mx, float my, float wheelY, bool lmbDown = false, bool rmbDown = false) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                        targetIo.AddMousePosEvent(mx, my);
+                        targetIo.AddMouseButtonEvent(0, lmbDown);
+                        targetIo.AddMouseButtonEvent(1, rmbDown);
+                        if (wheelY != 0.0f) targetIo.AddMouseWheelEvent(0.0f, wheelY);
+#else
+                        targetIo.MousePos     = ImVec2(mx, my);
+                        targetIo.MouseDown[0] = lmbDown;
+                        targetIo.MouseDown[1] = rmbDown;
+                        targetIo.MouseWheel   = wheelY;
+#endif
+                    };
+
+                    static const char* const kWglThemes[4] = { "Charcoal", "Rusty", "Dark", "Light" };
+                    float wglZoom  = 1.00f;
+                    int   wglTheme = 0;
+                    bool  wglGlass = false;
+                    float wglKnob  = 0.50f;
+                    ImVec2 sliderPt(0.0f, 0.0f), comboPt(0.0f, 0.0f), togglePt(0.0f, 0.0f), knobPt(0.0f, 0.0f);
+                    float wheelResidual = 0.0f;
+
+                    auto runWglFrame = [&](float dt, bool capturePts) {
+                        io.DeltaTime = dt;
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(360.0f, 260.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160WheelGestureLockWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                        StackSnapshot wglSnap = StackSnapshot::Capture();
+
+                        ImGui::SetNextItemWidth(160.0f);
+                        (void)ImGui::MouseWheelSlider("Zoom##wgl_a", &wglZoom, 0.50f, 2.00f, "%.2f", 0, 0.05f);
+                        if (capturePts) {
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            sliderPt = ImVec2(mn.x + 60.0f, (mn.y + mx.y) * 0.5f);
+                        }
+
+                        ImGui::SetNextItemWidth(160.0f);
+                        (void)ImGui::MouseWheelCombo("Theme##wgl_b", &wglTheme, kWglThemes, 4, -1, true);
+                        if (capturePts) {
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            comboPt = ImVec2(mn.x + 50.0f, (mn.y + mx.y) * 0.5f);
+                        }
+
+                        (void)ImGui::ToggleButton("Glass##wgl_c", &wglGlass);
+                        if (capturePts) {
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            togglePt = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        }
+
+                        (void)ImGui::DimmerKnob("##wgl_d", &wglKnob, 0.05f, 1.00f, 0.80f, "%.0f%%", 16.0f, 0.05f, true, 0.0f, ImGuiKnobFlags_NoValueText);
+                        if (capturePts) {
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            knobPt = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        }
+
+                        wheelResidual = io.MouseWheel;
+                        wglSnap.VerifyBalanced("V160WheelGestureLockWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    };
+
+                    setWglInput(io, 4.0f, 4.0f, 0.0f);
+                    runWglFrame(1.0f / 60.0f, true);
+                    setWglInput(io, sliderPt.x, sliderPt.y, 0.0f);
+                    runWglFrame(1.0f / 60.0f, false);
+
+                    // 1. Start wheel gesture on Widget A (MouseWheelSlider), then drift onto Widget B
+                    //    (MouseWheelCombo) and hold a continuous 1.80s stream (12 ticks @ 0.15s each):
+                    //    Widget B MUST stay sealed across the entire unbroken stream & wheel must be consumed!
+                    setWglInput(io, sliderPt.x, sliderPt.y, 1.0f);
+                    runWglFrame(1.0f / 60.0f, false);
+                    IMGEE_TEST_CHECK(std::fabs(wglZoom - 1.05f) < 0.001f);
+
+                    for (int tick = 0; tick < 12; ++tick) {
+                        setWglInput(io, comboPt.x, comboPt.y, -1.0f);
+                        runWglFrame(0.15f, false);
+                        IMGEE_TEST_CHECK(wglTheme == 0);
+                        IMGEE_TEST_CHECK(std::fabs(wheelResidual) < 0.0001f);
+                    }
+
+                    // Drifting onto ToggleButton and DimmerKnob within < 0.45s also stays sealed
+                    // (move pointer first so ImGui's ConfigInputTrickleEventQueue delivers wheel on the exact frame):
+                    setWglInput(io, togglePt.x, togglePt.y, 0.0f);
+                    runWglFrame(1.0f / 60.0f, false);
+                    setWglInput(io, togglePt.x, togglePt.y, 1.0f);
+                    runWglFrame(0.15f, false);
+                    IMGEE_TEST_CHECK(!wglGlass);
+                    IMGEE_TEST_CHECK(std::fabs(wheelResidual) < 0.0001f);
+
+                    setWglInput(io, knobPt.x, knobPt.y, 0.0f);
+                    runWglFrame(1.0f / 60.0f, false);
+                    setWglInput(io, knobPt.x, knobPt.y, 1.0f);
+                    runWglFrame(0.15f, false);
+                    IMGEE_TEST_CHECK(std::fabs(wglKnob - 0.50f) < 0.001f);
+                    IMGEE_TEST_CHECK(std::fabs(wheelResidual) < 0.0001f);
+
+                    // 2. Pausing wheel input for >= 0.45s (4 idle frames @ 0.15s = 0.60s) releases the lock:
+                    for (int idle = 0; idle < 4; ++idle) {
+                        setWglInput(io, comboPt.x, comboPt.y, 0.0f);
+                        runWglFrame(0.15f, false);
+                    }
+                    setWglInput(io, comboPt.x, comboPt.y, -1.0f);
+                    runWglFrame(1.0f / 60.0f, false);
+                    IMGEE_TEST_CHECK(wglTheme == 1);
+
+                    // 3. Clicking ANY mouse button (even on empty background!) immediately clears the lock
+                    //    so scrolling ToggleButton on the very next frame (< 0.05s) works with 0s wait:
+                    setWglInput(io, 4.0f, 4.0f, 0.0f, false, false);
+                    runWglFrame(1.0f / 60.0f, false);
+                    setWglInput(io, 4.0f, 4.0f, 0.0f, true, false);
+                    runWglFrame(1.0f / 60.0f, false);
+                    setWglInput(io, togglePt.x, togglePt.y, 0.0f, false, false);
+                    runWglFrame(1.0f / 60.0f, false);
+                    setWglInput(io, togglePt.x, togglePt.y, 1.0f, false, false);
+                    runWglFrame(1.0f / 60.0f, false);
+                    IMGEE_TEST_CHECK(wglGlass);
+
+                    // Right-click also immediately clears ToggleButton's lock so DimmerKnob turns right away:
+                    setWglInput(io, 4.0f, 4.0f, 0.0f, false, false);
+                    runWglFrame(1.0f / 60.0f, false);
+                    setWglInput(io, 4.0f, 4.0f, 0.0f, false, true);
+                    runWglFrame(1.0f / 60.0f, false);
+                    setWglInput(io, knobPt.x, knobPt.y, 0.0f, false, false);
+                    runWglFrame(1.0f / 60.0f, false);
+                    setWglInput(io, knobPt.x, knobPt.y, 1.0f, false, false);
+                    runWglFrame(1.0f / 60.0f, false);
+                    IMGEE_TEST_CHECK(std::fabs(wglKnob - 0.55f) < 0.001f);
+
+                    // 4. Scroll-defeat (IsCurrentWindowScrollableY()) still lets scrollable parent windows scroll
+                    //    without eating wheel or mutating widgets:
+                    {
+                        ImGui::ClearWheelGestureLock();
+                        float sdSlider = 0.50f;
+                        ImVec2 sdSliderPt(0.0f, 0.0f);
+                        float sdScrollY = 0.0f;
+
+                        auto runScrollDefeatFrame = [&](bool capturePt) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(240.0f, 90.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160WheelScrollDefeatWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            ImGui::SetNextItemWidth(140.0f);
+                            (void)ImGui::MouseWheelSlider("##wgl_sd_slider", &sdSlider, 0.0f, 1.0f, "%.2f", 0, 0.10f);
+                            if (capturePt) {
+                                const ImVec2 mn = ImGui::GetItemRectMin();
+                                const ImVec2 mx = ImGui::GetItemRectMax();
+                                sdSliderPt = ImVec2(mn.x + 60.0f, (mn.y + mx.y) * 0.5f);
+                            }
+                            ImGui::Dummy(ImVec2(10.0f, 260.0f)); // Guarantee ScrollMax.y > 0
+                            sdScrollY = ImGui::GetScrollY();
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        setWglInput(io, 4.0f, 4.0f, 0.0f);
+                        runScrollDefeatFrame(true);
+                        runScrollDefeatFrame(false); // Settle ScrollMax.y > 0
+
+                        setWglInput(io, sdSliderPt.x, sdSliderPt.y, -2.0f);
+                        runScrollDefeatFrame(false);
+                        setWglInput(io, sdSliderPt.x, sdSliderPt.y, 0.0f);
+                        runScrollDefeatFrame(false);
+                        IMGEE_TEST_CHECK(std::fabs(sdSlider - 0.50f) < 0.001f);
+                        IMGEE_TEST_CHECK(sdScrollY > 1.0f);
+                    }
+
+                    // 5. Multi-context isolation: two separate ImGuiContext* instances hold independent locks:
+                    {
+                        ImGui::ClearWheelGestureLock();
+                        // Claim lock on Widget A (Zoom slider) in primary ctx:
+                        setWglInput(io, sliderPt.x, sliderPt.y, 0.0f);
+                        runWglFrame(1.0f / 60.0f, false);
+                        setWglInput(io, sliderPt.x, sliderPt.y, 1.0f);
+                        runWglFrame(1.0f / 60.0f, false);
+                        IMGEE_TEST_CHECK(std::fabs(wglZoom - 1.10f) < 0.001f);
+
+                        // Create isolated second ImGuiContext sharing font atlas:
+                        ImGuiContext* ctx2 = ImGui::CreateContext(io.Fonts);
+                        ImGui::SetCurrentContext(ctx2);
+                        ImGuiIO& io2 = ImGui::GetIO();
+                        io2.DisplaySize = ImVec2(640.0f, 480.0f);
+                        io2.DeltaTime   = 1.0f / 60.0f;
+                        io2.IniFilename = nullptr;
+                        bool ctx2Toggle = false;
+                        ImVec2 ctx2TogglePt(0.0f, 0.0f);
+
+                        auto runCtx2Frame = [&](bool capturePt) {
+                            io2.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(260.0f, 120.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160WheelCtx2Win", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            (void)ImGui::ToggleButton("Ctx2Toggle##wgl_ctx2", &ctx2Toggle);
+                            if (capturePt) {
+                                const ImVec2 mn = ImGui::GetItemRectMin();
+                                const ImVec2 mx = ImGui::GetItemRectMax();
+                                ctx2TogglePt = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                        };
+
+                        setWglInput(io2, 4.0f, 4.0f, 0.0f);
+                        runCtx2Frame(true);
+                        setWglInput(io2, ctx2TogglePt.x, ctx2TogglePt.y, 0.0f);
+                        runCtx2Frame(false);
+                        // Immediately scroll ToggleButton in ctx2 -> MUST work on tick 1 despite primary ctx lock!
+                        setWglInput(io2, ctx2TogglePt.x, ctx2TogglePt.y, 1.0f);
+                        runCtx2Frame(false);
+                        IMGEE_TEST_CHECK(ctx2Toggle);
+
+                        ImGui::ClearWheelGestureLock();
+                        ImGui::DestroyContext(ctx2);
+                        ImGui::SetCurrentContext(ctx);
+
+                        // Back in primary ctx (< 0.45s since Widget A scrolled): Widget B is STILL locked out!
+                        const int themeBefore = wglTheme;
+                        setWglInput(io, comboPt.x, comboPt.y, 0.0f);
+                        runWglFrame(1.0f / 60.0f, false);
+                        setWglInput(io, comboPt.x, comboPt.y, -1.0f);
+                        runWglFrame(1.0f / 60.0f, false);
+                        IMGEE_TEST_CHECK(wglTheme == themeBefore);
+                        IMGEE_TEST_CHECK(std::fabs(wheelResidual) < 0.0001f);
+                    }
+
+                    // Clean up lock & input state cleanly:
+                    ImGui::SetWheelGestureLockCooldown(0.45f);
+                    ImGui::ClearWheelGestureLock();
+                    setWglInput(io, 4.0f, 4.0f, 0.0f, false, false);
+                    runWglFrame(1.0f / 60.0f, false);
                 }
             }
         }

@@ -430,6 +430,112 @@ namespace Contrib {
 } // namespace ImGui
 #endif // IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED
 
+#ifndef IMGEE_WHEEL_GESTURE_LOCK_DEFINED
+#define IMGEE_WHEEL_GESTURE_LOCK_DEFINED
+#include <unordered_map>
+namespace ImGui {
+    namespace Detail {
+        struct WheelGestureLockState {
+            ImGuiID owner_id        = 0;
+            double  last_wheel_time = -10.0;
+        };
+
+        inline std::unordered_map<ImGuiContext*, WheelGestureLockState>& GetWheelGestureLockMap() {
+            static std::unordered_map<ImGuiContext*, WheelGestureLockState> s_Map;
+            return s_Map;
+        }
+
+        inline float& GetWheelGestureLockCooldownStorage() {
+            static float s_CooldownSec = 0.45f;
+            return s_CooldownSec;
+        }
+
+        // Consumes vertical or horizontal mouse wheel for 'widget_id' under a per-context
+        // scroll-gesture ownership lock. Callers must check IsCurrentWindowScrollableY()
+        // BEFORE calling this helper so scrollable parent windows are never intercepted.
+        // Passing cooldown_sec < 0.0f uses the configured global cooldown (default 0.45s);
+        // an effective cooldown <= 0.0f disables locking cleanly.
+        inline float ConsumeLockedMouseWheel(ImGuiID widget_id, float cooldown_sec = -1.0f, bool consume = true) {
+            ImGuiContext* ctx = ImGui::GetCurrentContext();
+            ImGuiIO& io = ImGui::GetIO();
+            const float eff_cooldown = (cooldown_sec >= 0.0f) ? cooldown_sec : GetWheelGestureLockCooldownStorage();
+
+            const float wheel_v = io.MouseWheel;
+            const float wheel_h = io.MouseWheelH;
+            const float wheel   = (wheel_v != 0.0f) ? wheel_v : wheel_h;
+
+            if (!ctx || eff_cooldown <= 0.0f) {
+                if (consume && wheel != 0.0f) {
+                    if (wheel_v != 0.0f) io.MouseWheel = 0.0f;
+                    if (wheel_h != 0.0f) io.MouseWheelH = 0.0f;
+                }
+                return wheel;
+            }
+
+            WheelGestureLockState& st = GetWheelGestureLockMap()[ctx];
+            const double now = ImGui::GetTime();
+
+            if (st.owner_id != 0) {
+                const bool clicked_since_lock =
+                    ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2) ||
+                    (io.MouseClickedTime[0] > st.last_wheel_time) ||
+                    (io.MouseClickedTime[1] > st.last_wheel_time) ||
+                    (io.MouseClickedTime[2] > st.last_wheel_time);
+                if (clicked_since_lock || now < st.last_wheel_time || (now - st.last_wheel_time) >= static_cast<double>(eff_cooldown)) {
+                    st.owner_id = 0;
+                }
+            }
+
+            if (wheel == 0.0f) {
+                return 0.0f;
+            }
+
+            if (widget_id == 0) {
+                const ImVec2 mn = ImGui::GetItemRectMin();
+                const unsigned int ux = static_cast<unsigned int>(static_cast<int>(mn.x));
+                const unsigned int uy = static_cast<unsigned int>(static_cast<int>(mn.y));
+                const ImGuiID fallback = static_cast<ImGuiID>((ux * 73856093u) ^ (uy * 19349663u) ^ 0x51A7u);
+                widget_id = (fallback != 0) ? fallback : static_cast<ImGuiID>(0x51A7u);
+            }
+
+            if (st.owner_id == 0 || st.owner_id == widget_id) {
+                st.owner_id        = widget_id;
+                st.last_wheel_time = now;
+                if (consume) {
+                    if (wheel_v != 0.0f) io.MouseWheel = 0.0f;
+                    if (wheel_h != 0.0f) io.MouseWheelH = 0.0f;
+                }
+                return wheel;
+            }
+
+            // Another widget owns this unbroken scroll gesture: refresh last_wheel_time so a
+            // continuous hold stays sealed on Widget B, and consume io.MouseWheel to prevent
+            // leaking into parent containers.
+            st.last_wheel_time = now;
+            if (wheel_v != 0.0f) io.MouseWheel = 0.0f;
+            if (wheel_h != 0.0f) io.MouseWheelH = 0.0f;
+            return 0.0f;
+        }
+    } // namespace Detail
+
+    inline void ClearWheelGestureLock() {
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+            Detail::WheelGestureLockState& st = Detail::GetWheelGestureLockMap()[ctx];
+            st.owner_id        = 0;
+            st.last_wheel_time = -10.0;
+        }
+    }
+
+    inline void SetWheelGestureLockCooldown(float cooldown_sec) {
+        Detail::GetWheelGestureLockCooldownStorage() = (cooldown_sec > 0.0f) ? cooldown_sec : 0.0f;
+    }
+
+    inline float GetWheelGestureLockCooldown() {
+        return Detail::GetWheelGestureLockCooldownStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_WHEEL_GESTURE_LOCK_DEFINED
+
 namespace ImGui {
 
     // Internal implementation helpers so composite sliders/drags/combos always
@@ -555,7 +661,7 @@ namespace ImGui {
                 return false;
             }
 
-            float clicks = GetMouseWheelEither(true);
+            float clicks = ImGui::Detail::ConsumeLockedMouseWheel(GetItemID());
 
             bool isHandled = false;
             if (clicks != 0.0f) {
@@ -610,7 +716,7 @@ namespace ImGui {
                 return false;
             }
 
-            float clicks = GetMouseWheelEither(true);
+            float clicks = ImGui::Detail::ConsumeLockedMouseWheel(GetItemID());
 
             bool isHandled = false;
             if (clicks != 0.0f) {
@@ -900,7 +1006,7 @@ namespace ImGui {
                     } else if (preview_hovered && hover_cursor != ImGuiMouseCursor_None) {
                         ImGui::Detail::SetActiveMouseCursor(hover_cursor);
                     }
-                    float clicks = GetMouseWheelEither(true);
+                    float clicks = IsCurrentWindowScrollableY() ? 0.0f : ImGui::Detail::ConsumeLockedMouseWheel(combo_id);
                     if (clicks != 0.0f) {
                         if (out_is_scrolling) *out_is_scrolling = true;
                         s_WheelLatchComboID = combo_id;
@@ -962,7 +1068,7 @@ namespace ImGui {
                         if (hover_cursor != ImGuiMouseCursor_None) {
                             ImGui::Detail::SetActiveMouseCursor(hover_cursor);
                         }
-                        float clicks = GetMouseWheelEither(true);
+                        float clicks = ImGui::Detail::ConsumeLockedMouseWheel(combo_id);
                         if (clicks != 0.0f) {
                             if (out_is_scrolling) *out_is_scrolling = true;
                             if (CycleIndex(current_item, 0, items_count - 1, clicks, wrap, natural_list_order)) {
@@ -1119,7 +1225,7 @@ namespace ImGui {
         // (unless the click was already consumed by an `if (ImGui::ButtonLink(...))` handler):
         Detail::RegisterItemTooltipToggle(true);
 
-        float clicks = WheelSliderDetail::GetMouseWheelEither(consume);
+        float clicks = ImGui::Detail::ConsumeLockedMouseWheel(GetItemID(), -1.0f, consume);
         bool cycled = WheelSliderDetail::CycleIndex(current_idx, min_idx, max_idx, clicks, wrap, natural_list_order);
         bool unlatched = Detail::KeepWheelLatchAlive(cycled || clicks != 0.0f);
         if (cycled || clicks != 0.0f || unlatched) {
@@ -1181,7 +1287,7 @@ namespace ImGui {
 
         Detail::RegisterItemTooltipToggle(true);
 
-        float clicks = WheelSliderDetail::GetMouseWheelEither(consume);
+        float clicks = ImGui::Detail::ConsumeLockedMouseWheel(GetItemID(), -1.0f, consume);
         bool changed = false;
         if (clicks != 0.0f) {
             if (wrap) {
