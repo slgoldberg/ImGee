@@ -4844,7 +4844,7 @@ namespace TimedTooltip {
         // BRUTE FORCE CURSOR: If the widget is hovered but the cursor is still Arrow, it means the widget's 
         // internal IsItemHovered() check failed or ran out of order. Since this is an interactive tooltippable 
         // widget, we violently force the Hand cursor!
-        if (is_hovered && previous_cursor == ImGuiMouseCursor_Arrow) {
+        if (is_hovered && !IsHostWindowMoving() && previous_cursor == ImGuiMouseCursor_Arrow) {
             ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             previous_cursor = ImGuiMouseCursor_Hand;
         }

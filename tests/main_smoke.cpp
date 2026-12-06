@@ -7450,6 +7450,163 @@ int main(int argc, char** argv) {
                     setTbInput(4.0f, 4.0f, false, 0.0f);
                     runTbFrame(false);
                 }
+
+                // 7zl. TimedTooltip HostWindowMovingCallback & Right-Drag Suppression:
+                {
+#if !defined(IMGEE_TIMED_TOOLTIP_MOVING_CALLBACK_DEFINED)
+#error "IMGEE_TIMED_TOOLTIP_MOVING_CALLBACK_DEFINED must be defined by imgui_tooltip_ext.h"
+#endif
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                    auto setMvInput = [&](float mx, float my, bool lmbDown, bool rmbDown) {
+                        io.AddMousePosEvent(mx, my);
+                        io.AddMouseButtonEvent(0, lmbDown);
+                        io.AddMouseButtonEvent(1, rmbDown);
+                    };
+#else
+                    auto setMvInput = [&](float mx, float my, bool lmbDown, bool rmbDown) {
+                        io.MousePos     = ImVec2(mx, my);
+                        io.MouseDown[0] = lmbDown;
+                        io.MouseDown[1] = rmbDown;
+                    };
+#endif
+                    IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetHostWindowMovingCallback() == nullptr);
+                    IMGEE_TEST_CHECK(!ImGui::TimedTooltip::IsHostWindowMoving());
+
+                    static bool s_HostWindowMovingFlag = false;
+                    s_HostWindowMovingFlag = false;
+                    ImGui::TimedTooltip::SetHostWindowMovingCallback([]() -> bool {
+                        return s_HostWindowMovingFlag;
+                    });
+                    IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetHostWindowMovingCallback() != nullptr);
+
+                    ImGui::TimedTooltip::TooltipConfig mvCfg = ImGui::TimedTooltip::GetConfig();
+                    mvCfg.hover_delay_cycles = 6;
+                    ImGui::TimedTooltip::ClearActiveTooltip();
+
+                    ImVec2 plainBtnCenter(0.0f, 0.0f);
+                    ImVec2 mdBtnCenter(0.0f, 0.0f);
+                    ImGuiID plainBtnId = 0;
+                    ImGuiID mdBtnId    = 0;
+                    ImGuiID activeTipId = 0;
+                    bool plainShown    = false;
+                    bool mdShown       = false;
+
+                    auto runMvFrame = [&](bool captureGeom, bool useClickLink = false) {
+                        io.DeltaTime = 1.0f / 60.0f;
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(320.0f, 180.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160TooltipMovingHookWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot mvSnap = StackSnapshot::Capture();
+
+                        (void)ImGui::Button("Hover Plain##mv_plain", ImVec2(140.0f, 28.0f));
+                        if (captureGeom) {
+                            plainBtnId = ImGui::GetItemID();
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            plainBtnCenter = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        }
+                        if (useClickLink) {
+                            plainShown = ImGui::TimedTooltip::TextLink(&mvCfg, "Plain moving test tip");
+                        } else {
+                            plainShown = ImGui::TimedTooltip::Text(&mvCfg, "Plain moving test tip");
+                        }
+
+                        (void)ImGui::Button("Hover MD##mv_md", ImVec2(140.0f, 28.0f));
+                        if (captureGeom) {
+                            mdBtnId = ImGui::GetItemID();
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            mdBtnCenter = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        }
+                        mdShown = ImGui::TimedTooltip::TextMD(&mvCfg, "**Markdown** moving test tip");
+                        activeTipId = ImGui::TimedTooltip::GetActiveTooltipID();
+
+                        mvSnap.VerifyBalanced("V160TooltipMovingHookWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    };
+
+                    // Capture centers away from buttons
+                    setMvInput(4.0f, 4.0f, false, false);
+                    runMvFrame(true);
+
+                    // 1. While host reports moving == true with stationary io.MousePos over widget:
+                    //    dwell stays slammed to 0 and neither Text nor TextLink nor TextMD ever triggers!
+                    s_HostWindowMovingFlag = true;
+                    IMGEE_TEST_CHECK(ImGui::TimedTooltip::IsHostWindowMoving());
+                    setMvInput(plainBtnCenter.x, plainBtnCenter.y, false, false);
+                    for (int f = 0; f < 20; ++f) {
+                        runMvFrame(false);
+                        IMGEE_TEST_CHECK(!plainShown);
+                        IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[plainBtnId].hover_cycles == 0);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                    }
+                    // Even a click-to-toggle TextLink must not open while moving:
+                    setMvInput(plainBtnCenter.x, plainBtnCenter.y, true, false);
+                    runMvFrame(false, true);
+                    IMGEE_TEST_CHECK(!plainShown);
+                    setMvInput(plainBtnCenter.x, plainBtnCenter.y, false, false);
+                    runMvFrame(false, true);
+                    IMGEE_TEST_CHECK(!plainShown);
+
+                    // Same stationary-hover suppression on Markdown tooltip:
+                    setMvInput(mdBtnCenter.x, mdBtnCenter.y, false, false);
+                    for (int f = 0; f < 12; ++f) {
+                        runMvFrame(false);
+                        IMGEE_TEST_CHECK(!mdShown);
+                        IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[mdBtnId].hover_cycles == 0);
+                    }
+
+                    // 2. Once moving == false, normal 6-frame dwell triggers tooltip cleanly:
+                    s_HostWindowMovingFlag = false;
+                    setMvInput(plainBtnCenter.x, plainBtnCenter.y, false, false);
+                    for (int f = 0; f < 5; ++f) {
+                        runMvFrame(false);
+                        IMGEE_TEST_CHECK(!plainShown);
+                    }
+                    runMvFrame(false);
+                    IMGEE_TEST_CHECK(plainShown);
+                    IMGEE_TEST_CHECK(activeTipId == plainBtnId);
+
+                    // 3. Flipping moving == true immediately dismisses the active tooltip on frame 0
+                    //    even while io.MousePos stays completely stationary over the widget:
+                    s_HostWindowMovingFlag = true;
+                    runMvFrame(false);
+                    IMGEE_TEST_CHECK(!plainShown);
+                    IMGEE_TEST_CHECK(!ImGui::TimedTooltip::GetTooltipStateMap()[plainBtnId].is_displayed);
+                    IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[plainBtnId].hover_cycles == 0);
+                    IMGEE_TEST_CHECK(activeTipId == 0);
+
+                    // 4. Stopping the move resumes normal fresh 6-frame dwell (no instant re-pop):
+                    s_HostWindowMovingFlag = false;
+                    for (int f = 0; f < 5; ++f) {
+                        runMvFrame(false);
+                        IMGEE_TEST_CHECK(!plainShown);
+                    }
+                    runMvFrame(false);
+                    IMGEE_TEST_CHECK(plainShown);
+
+                    // 5. Fallback: even with nullptr callback, holding RMB (right-drag with zero delta)
+                    //    immediately dismisses an active tooltip and keeps dwell slammed to 0:
+                    ImGui::TimedTooltip::SetHostWindowMovingCallback(nullptr);
+                    IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetHostWindowMovingCallback() == nullptr);
+                    setMvInput(plainBtnCenter.x, plainBtnCenter.y, false, true);
+                    runMvFrame(false);
+                    IMGEE_TEST_CHECK(!plainShown);
+                    IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[plainBtnId].hover_cycles == 0);
+                    for (int f = 0; f < 10; ++f) {
+                        runMvFrame(false);
+                        IMGEE_TEST_CHECK(!plainShown);
+                    }
+
+                    // Clean up state & restore nullptr callback cleanly:
+                    ImGui::TimedTooltip::SetHostWindowMovingCallback(nullptr);
+                    ImGui::TimedTooltip::ClearActiveTooltip();
+                    setMvInput(4.0f, 4.0f, false, false);
+                    runMvFrame(false);
+                }
             }
         }
     }

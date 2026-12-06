@@ -428,6 +428,34 @@ namespace TimedTooltip {
         }
     }
 
+#ifndef IMGEE_TIMED_TOOLTIP_MOVING_CALLBACK_DEFINED
+#define IMGEE_TIMED_TOOLTIP_MOVING_CALLBACK_DEFINED
+#endif
+
+    // Optional host-window moving/resizing query hook (e.g. ImgWindow::IsWindowMoving() -> (bool)dragWhat).
+    // When registered and returning true, TimedTooltip immediately dismisses any active tooltip and keeps
+    // all hover dwell timers slammed to 0 -- even during right-drag or custom drag-bar moves where
+    // window-local io.MousePos has zero delta. Zero ImgWindow/XPLM coupling in standalone ImGee.
+    typedef bool (*HostWindowMovingFn)();
+
+    inline HostWindowMovingFn& GetHostWindowMovingCallbackRef() {
+        static HostWindowMovingFn s_fn = nullptr;
+        return s_fn;
+    }
+
+    inline void SetHostWindowMovingCallback(HostWindowMovingFn fn) {
+        GetHostWindowMovingCallbackRef() = fn;
+    }
+
+    inline HostWindowMovingFn GetHostWindowMovingCallback() {
+        return GetHostWindowMovingCallbackRef();
+    }
+
+    inline bool IsHostWindowMoving() {
+        const HostWindowMovingFn fn = GetHostWindowMovingCallbackRef();
+        return (fn != nullptr && fn());
+    }
+
 
     namespace Detail {
         // Early gate shared by TextProxyV, TextMDProxyV, and BeginStationaryTooltipProxy.
@@ -585,12 +613,30 @@ namespace TimedTooltip {
 
             ImGuiIO& io = GetIO();
             const bool is_mouse_wheel_active = (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f);
-            const bool is_mouse_dragging = ImGui::IsMouseDragging(0) || ImGui::IsMouseDragging(1) || ImGui::IsMouseDragging(2);
+            const bool is_mouse_dragging     = ImGui::IsMouseDragging(0) || ImGui::IsMouseDragging(1) || ImGui::IsMouseDragging(2) ||
+                                               io.MouseDown[1] || io.MouseDown[2];
+            const bool is_host_window_moving = IsHostWindowMoving();
+            const bool is_input_suppressing  = is_mouse_wheel_active || is_mouse_dragging || is_host_window_moving;
+
+            if (is_host_window_moving) {
+                state.hover_cycles = 0;
+                state.unhover_grace_cycles = 0;
+                state.manual_trigger = false;
+                if (state.is_displayed) {
+                    state.is_displayed = false;
+                    if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
+                    state.is_cooldown = false;
+                }
+                if (GetActiveTooltipID() != 0) {
+                    ClearActiveTooltip();
+                }
+                return false;
+            }
 
             // 1. Hover Latch (Low Watermark & Grace Period; tick at most once per frame per hash_id)
             if (!already_ticked_this_frame) {
-                if (is_mouse_wheel_active || is_mouse_dragging) {
-                    // User input active (spinning wheel or dragging) -> slam low-water timer back to 0!
+                if (is_input_suppressing) {
+                    // User input active (spinning wheel, dragging, or host window moving) -> slam low-water timer back to 0!
                     state.hover_cycles = 0;
                     state.unhover_grace_cycles = 0;
                     state.manual_trigger = false;
@@ -647,11 +693,10 @@ namespace TimedTooltip {
             // Trigger Display (With Global Mutex; effective_delay < 0 disables hover auto-trigger for click-only tooltips)
             const bool hover_ready = is_hovered &&
                                      !state.is_cooldown &&
-                                     !is_mouse_wheel_active &&
-                                     !is_mouse_dragging &&
+                                     !is_input_suppressing &&
                                      (effective_delay >= 0) &&
                                      (state.hover_cycles >= effective_delay);
-            if (!state.is_displayed && (state.manual_trigger || hover_ready)) {
+            if (!state.is_displayed && !is_input_suppressing && (state.manual_trigger || hover_ready)) {
                 if (GetActiveTooltipID() == 0 || GetActiveTooltipID() == hash_id) {
                     GetActiveTooltipID() = hash_id; // CLAIM THE MUTEX!
                     state.is_displayed = true;
@@ -1038,6 +1083,10 @@ namespace TimedTooltip {
     // is true (e.g. passive text, slider/drag/combo label, or unconsumed *Link widget),
     // immediately triggers tooltip display on click!
     inline void HandleTooltipClick(ImGuiID hash_id, bool is_clicked, bool toggle_on_click = false) {
+        if (IsHostWindowMoving()) {
+            ClearActiveTooltip();
+            return;
+        }
         if (!is_clicked || hash_id == 0) return;
         TooltipState& state = GetTooltipStateMap()[hash_id];
         if (state.is_displayed) {
@@ -1092,7 +1141,7 @@ namespace TimedTooltip {
 
         ImGuiMouseCursor previous_cursor = ImGui::GetMouseCursor();
 
-        if (is_hovered && previous_cursor == ImGuiMouseCursor_Arrow) {
+        if (is_hovered && !IsHostWindowMoving() && previous_cursor == ImGuiMouseCursor_Arrow) {
             ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             previous_cursor = ImGuiMouseCursor_Hand;
         }
