@@ -8111,6 +8111,245 @@ int main(int argc, char** argv) {
                     setWglInput(io, 4.0f, 4.0f, 0.0f, false, false);
                     runWglFrame(1.0f / 60.0f, false);
                 }
+
+                // 7zo. Click-to-Toggle (*Link) Tooltips Stay Pinned Across Unhover & (-FLT_MAX) Cursor Clear:
+                {
+                    auto setPinInput = [&](float mx, float my, bool lmbDown = false, float wheelY = 0.0f) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                        io.AddMousePosEvent(mx, my);
+                        io.AddMouseButtonEvent(0, lmbDown);
+                        if (wheelY != 0.0f) io.AddMouseWheelEvent(0.0f, wheelY);
+#else
+                        io.MousePos     = ImVec2(mx, my);
+                        io.MouseDown[0] = lmbDown;
+                        io.MouseWheel   = wheelY;
+#endif
+                    };
+
+                    ImGui::TimedTooltip::TooltipConfig pinCfg = ImGui::TimedTooltip::GetConfig();
+                    pinCfg.hover_delay_cycles   = 6;
+                    pinCfg.grace_period_cycles  = 3;
+                    pinCfg.max_display_cycles   = 600;
+                    pinCfg.size_skew_multiplier = 0.0f;
+                    pinCfg.enable_wiggle_latch  = true;
+                    ImGui::TimedTooltip::ClearActiveTooltip();
+
+                    ImVec2 ptA(0.0f, 0.0f), ptB(0.0f, 0.0f), ptC(0.0f, 0.0f);
+                    ImGuiID idA = 0, idB = 0, idC = 0, activeTip = 0;
+                    bool shownA = false, shownB = false, shownC = false;
+
+                    auto runPinFrame = [&](bool captureGeom, const ImGui::TimedTooltip::TooltipConfig* cfgOverride = nullptr) {
+                        const ImGui::TimedTooltip::TooltipConfig* c = cfgOverride ? cfgOverride : &pinCfg;
+                        io.DeltaTime = 1.0f / 60.0f;
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(360.0f, 220.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160ClickPinnedTooltipWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        StackSnapshot pinSnap = StackSnapshot::Capture();
+
+                        (void)ImGui::Button("Link A##pin_a", ImVec2(140.0f, 26.0f));
+                        if (captureGeom) {
+                            idA = ImGui::GetItemID();
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            ptA = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        }
+                        shownA = ImGui::TimedTooltip::TextLink(c, "Pinned plain tooltip A");
+
+                        (void)ImGui::Button("Link B##pin_b", ImVec2(140.0f, 26.0f));
+                        if (captureGeom) {
+                            idB = ImGui::GetItemID();
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            ptB = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        }
+                        shownB = ImGui::TimedTooltip::TextMDLink(c, "**Pinned Markdown** tooltip B");
+
+                        (void)ImGui::Button("Hover C##pin_c", ImVec2(140.0f, 26.0f));
+                        if (captureGeom) {
+                            idC = ImGui::GetItemID();
+                            const ImVec2 mn = ImGui::GetItemRectMin();
+                            const ImVec2 mx = ImGui::GetItemRectMax();
+                            ptC = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        }
+                        shownC = ImGui::TimedTooltip::Text(c, "Normal hover tooltip C");
+
+                        activeTip = ImGui::TimedTooltip::GetActiveTooltipID();
+                        pinSnap.VerifyBalanced("V160ClickPinnedTooltipWin");
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                    };
+
+                    auto clickAt = [&](const ImVec2& pt, const ImGui::TimedTooltip::TooltipConfig* cfgOverride = nullptr) {
+                        setPinInput(pt.x, pt.y, false);
+                        runPinFrame(false, cfgOverride);
+                        setPinInput(pt.x, pt.y, true);
+                        runPinFrame(false, cfgOverride);
+                        setPinInput(pt.x, pt.y, false);
+                        runPinFrame(false, cfgOverride);
+                    };
+
+                    setPinInput(4.0f, 4.0f, false);
+                    runPinFrame(true);
+
+                    // 1. Clicking Link A opens it pinned & survives (-FLT_MAX, -FLT_MAX) cursor invalidation for 25 frames:
+                    clickAt(ptA);
+                    IMGEE_TEST_CHECK(shownA);
+                    IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[idA].pinned_by_click);
+                    IMGEE_TEST_CHECK(activeTip == idA);
+
+                    for (int f = 0; f < 25; ++f) {
+                        setPinInput(-FLT_MAX, -FLT_MAX, false);
+                        runPinFrame(false);
+                        IMGEE_TEST_CHECK(shownA);
+                        IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[idA].pinned_by_click);
+                    }
+
+                    // 2. Clicking Link A again toggles it OFF cleanly:
+                    clickAt(ptA);
+                    IMGEE_TEST_CHECK(!shownA);
+                    IMGEE_TEST_CHECK(!ImGui::TimedTooltip::GetTooltipStateMap()[idA].pinned_by_click);
+                    IMGEE_TEST_CHECK(activeTip == 0);
+
+                    // 3. Clicking elsewhere (!is_hovered, cur_frame > opened_frame) dismisses pinned Link A immediately:
+                    clickAt(ptA);
+                    IMGEE_TEST_CHECK(shownA);
+                    setPinInput(4.0f, 4.0f, false);
+                    runPinFrame(false);
+                    IMGEE_TEST_CHECK(shownA); // Moving off in 2D keeps it pinned!
+                    setPinInput(4.0f, 4.0f, true);
+                    runPinFrame(false);
+                    IMGEE_TEST_CHECK(!shownA);
+                    IMGEE_TEST_CHECK(!ImGui::TimedTooltip::GetTooltipStateMap()[idA].pinned_by_click);
+                    setPinInput(4.0f, 4.0f, false);
+                    runPinFrame(false);
+
+                    // 4. Clicking Link B while Link A is pinned immediately closes Link A & opens Link B pinned
+                    //    (and Link B survives 20 frames of -FLT_MAX); then clicking Link A reverses cleanly:
+                    clickAt(ptA);
+                    IMGEE_TEST_CHECK(shownA);
+                    setPinInput(-FLT_MAX, -FLT_MAX, false);
+                    runPinFrame(false);
+                    IMGEE_TEST_CHECK(shownA);
+
+                    // Click Link B:
+                    setPinInput(ptB.x, ptB.y, false);
+                    runPinFrame(false);
+                    setPinInput(ptB.x, ptB.y, true);
+                    runPinFrame(false);
+                    IMGEE_TEST_CHECK(!shownA);
+                    IMGEE_TEST_CHECK(shownB);
+                    IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[idB].pinned_by_click);
+                    setPinInput(ptB.x, ptB.y, false);
+                    runPinFrame(false);
+                    for (int f = 0; f < 20; ++f) {
+                        setPinInput(-FLT_MAX, -FLT_MAX, false);
+                        runPinFrame(false);
+                        IMGEE_TEST_CHECK(!shownA);
+                        IMGEE_TEST_CHECK(shownB);
+                    }
+
+                    // Reverse order: click Link A while Link B is pinned:
+                    clickAt(ptA);
+                    IMGEE_TEST_CHECK(shownA);
+                    IMGEE_TEST_CHECK(!shownB);
+                    IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[idA].pinned_by_click);
+                    IMGEE_TEST_CHECK(!ImGui::TimedTooltip::GetTooltipStateMap()[idB].pinned_by_click);
+
+                    // 5. Hovering another tooltip target (Hover C) preempts pinned Link A:
+                    setPinInput(ptC.x, ptC.y, false);
+                    runPinFrame(false); // Hover C runs after Link A and preempts active_id
+                    runPinFrame(false); // Next frame Link A is closed
+                    IMGEE_TEST_CHECK(!shownA);
+                    IMGEE_TEST_CHECK(!ImGui::TimedTooltip::GetTooltipStateMap()[idA].pinned_by_click);
+
+                    // 6. Active input (wheel scroll & host window move) dismisses pinned Link A immediately:
+                    clickAt(ptA);
+                    IMGEE_TEST_CHECK(shownA);
+                    setPinInput(4.0f, 4.0f, false, 0.0f);
+                    runPinFrame(false);
+                    setPinInput(4.0f, 4.0f, false, 1.0f);
+                    runPinFrame(false);
+                    IMGEE_TEST_CHECK(!shownA);
+
+                    clickAt(ptA);
+                    IMGEE_TEST_CHECK(shownA);
+                    ImGui::TimedTooltip::SetHostWindowMovingCallback([]() -> bool { return true; });
+                    setPinInput(-FLT_MAX, -FLT_MAX, false);
+                    runPinFrame(false);
+                    IMGEE_TEST_CHECK(!shownA);
+                    IMGEE_TEST_CHECK(!ImGui::TimedTooltip::GetTooltipStateMap()[idA].pinned_by_click);
+                    ImGui::TimedTooltip::SetHostWindowMovingCallback(nullptr);
+
+                    // 7. max_display_cycles naturally auto-expires a pinned tooltip even when mouse wiggles in 2D:
+                    {
+                        ImGui::TimedTooltip::TooltipConfig shortCfg = pinCfg;
+                        shortCfg.max_display_cycles   = 15;
+                        shortCfg.size_skew_multiplier = 0.0f;
+                        shortCfg.enable_wiggle_latch  = true;
+                        clickAt(ptA, &shortCfg);
+                        IMGEE_TEST_CHECK(shownA);
+                        for (int f = 0; f < 25; ++f) {
+                            const float wx = (f % 2 == 0) ? 4.0f : 12.0f;
+                            setPinInput(wx, 4.0f, false);
+                            runPinFrame(false, &shortCfg);
+                        }
+                        IMGEE_TEST_CHECK(!shownA);
+                        IMGEE_TEST_CHECK(!ImGui::TimedTooltip::GetTooltipStateMap()[idA].pinned_by_click);
+                    }
+
+                    // 8. Normal hover tooltip (Hover C, non-click) still dismisses immediately on (-FLT_MAX)
+                    //    and after grace_period_cycles on normal unhover (zero behavior change):
+                    setPinInput(ptC.x, ptC.y, false);
+                    for (int f = 0; f < 6; ++f) runPinFrame(false);
+                    IMGEE_TEST_CHECK(shownC);
+                    IMGEE_TEST_CHECK(!ImGui::TimedTooltip::GetTooltipStateMap()[idC].pinned_by_click);
+
+                    setPinInput(-FLT_MAX, -FLT_MAX, false);
+                    runPinFrame(false);
+                    IMGEE_TEST_CHECK(!shownC);
+
+                    setPinInput(ptC.x, ptC.y, false);
+                    for (int f = 0; f < 6; ++f) runPinFrame(false);
+                    IMGEE_TEST_CHECK(shownC);
+                    setPinInput(4.0f, 4.0f, false);
+                    for (int f = 0; f < pinCfg.grace_period_cycles + 2; ++f) runPinFrame(false);
+                    IMGEE_TEST_CHECK(!shownC);
+
+                    // 9. Click-toggle arriving on an unhovered frame with (-FLT_MAX) still opens pinned
+                    //    and anchors cleanly from ItemRectMax (never -FLT_MAX):
+                    {
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        setPinInput(-FLT_MAX, -FLT_MAX, false);
+                        io.DeltaTime = 1.0f / 60.0f;
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(320.0f, 140.0f), ImGuiCond_Always);
+                        ImGui::Begin("V160UnhoveredClickPinWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                        (void)ImGui::Button("VR Click Target##pin_vr", ImVec2(120.0f, 26.0f));
+                        const ImGuiID vrId = ImGui::GetItemID();
+                        ImGui::TimedTooltip::HandleTooltipClick(vrId, true, true);
+                        const bool vrOpened = ImGui::TimedTooltip::BeginStationaryTooltipProxy(vrId, false, &pinCfg);
+                        if (vrOpened) {
+                            ImGui::TextUnformatted("VR anchored tip");
+                            ImGui::TimedTooltip::EndStationaryTooltip(vrId);
+                        }
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+
+                        IMGEE_TEST_CHECK(vrOpened);
+                        const auto& vrSt = ImGui::TimedTooltip::GetTooltipStateMap()[vrId];
+                        IMGEE_TEST_CHECK(vrSt.pinned_by_click);
+                        IMGEE_TEST_CHECK(vrSt.locked_pos.x > 0.0f && vrSt.locked_pos.y > 0.0f);
+                    }
+
+                    // Clean up cleanly:
+                    ImGui::TimedTooltip::ClearActiveTooltip();
+                    setPinInput(4.0f, 4.0f, false, 0.0f);
+                    runPinFrame(false);
+                }
             }
         }
     }

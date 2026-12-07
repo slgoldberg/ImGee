@@ -382,6 +382,8 @@ namespace TimedTooltip {
         bool is_displayed = false;
         bool is_cooldown = false; // Prevents reappearing if they remain perfectly still after auto-hide
         bool manual_trigger = false; // Set by click-to-toggle so hover_delay_cycles < 0 (click-only) opens cleanly
+        bool pinned_by_click = false; // True when opened via click-to-toggle; survives unhover / (-FLT_MAX) cursor clear
+        int opened_frame = -1;        // Frame count when displayed, so same-frame click never self-dismisses
         bool font_pushed = false;
         int last_frame_updated = 0;
         ImGuiContext* last_context_updated = nullptr;
@@ -413,17 +415,23 @@ namespace TimedTooltip {
         if (active_id != 0) {
             TooltipState& state = state_map[active_id];
             state.is_displayed = false;
+            state.pinned_by_click = false;
+            state.opened_frame = -1;
             state.hover_cycles = 0;
             state.unhover_grace_cycles = 0;
             state.is_cooldown = false;
+            state.manual_trigger = false;
             GetActiveTooltipID() = 0;
         }
         for (auto& kv : state_map) {
-            if (kv.second.is_displayed || kv.second.hover_cycles > 0) {
+            if (kv.second.is_displayed || kv.second.hover_cycles > 0 || kv.second.pinned_by_click || kv.second.manual_trigger) {
                 kv.second.is_displayed = false;
+                kv.second.pinned_by_click = false;
+                kv.second.opened_frame = -1;
                 kv.second.hover_cycles = 0;
                 kv.second.unhover_grace_cycles = 0;
                 kv.second.is_cooldown = false;
+                kv.second.manual_trigger = false;
             }
         }
     }
@@ -567,6 +575,8 @@ namespace TimedTooltip {
                     GetActiveTooltipID() = 0;
                 }
                 state.is_displayed = false;
+                state.pinned_by_click = false;
+                state.opened_frame = -1;
                 state.hover_cycles = 0;
                 state.unhover_grace_cycles = 0;
                 state.is_cooldown = false;
@@ -586,18 +596,21 @@ namespace TimedTooltip {
             }
         
             // Garbage Collection & Immediate Preemption:
-            // If another widget is now the foreground hovered widget, or if the active tooltip was
+            // If another widget is now the foreground hovered/clicked widget, or if the active tooltip was
             // abandoned (e.g. its ImGuiID changed due to a label toggle), release the active tooltip immediately.
             ImGuiID active_id = GetActiveTooltipID();
             if (active_id != 0 && active_id != hash_id) {
                 TooltipState& active_state = GetTooltipStateMap()[active_id];
                 bool abandoned_in_same_ctx = (active_state.last_context_updated == cur_ctx &&
                                               active_state.last_frame_updated < cur_frame - 1);
-                if (is_hovered || abandoned_in_same_ctx || !active_state.is_displayed) {
+                if (is_hovered || state.manual_trigger || abandoned_in_same_ctx || !active_state.is_displayed) {
                     active_state.is_displayed = false;
+                    active_state.pinned_by_click = false;
+                    active_state.opened_frame = -1;
                     active_state.hover_cycles = 0;
                     active_state.unhover_grace_cycles = 0;
                     active_state.is_cooldown = false;
+                    active_state.manual_trigger = false;
                     GetActiveTooltipID() = 0;
                 }
             }
@@ -622,6 +635,8 @@ namespace TimedTooltip {
                 state.hover_cycles = 0;
                 state.unhover_grace_cycles = 0;
                 state.manual_trigger = false;
+                state.pinned_by_click = false;
+                state.opened_frame = -1;
                 if (state.is_displayed) {
                     state.is_displayed = false;
                     if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
@@ -640,6 +655,8 @@ namespace TimedTooltip {
                     state.hover_cycles = 0;
                     state.unhover_grace_cycles = 0;
                     state.manual_trigger = false;
+                    state.pinned_by_click = false;
+                    state.opened_frame = -1;
                     if (state.is_displayed) {
                         state.is_displayed = false;
                         if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
@@ -654,25 +671,47 @@ namespace TimedTooltip {
                     } else if (effective_delay >= 0) {
                         // If in cooldown, wiggling the mouse wakes it back up instantly (skip in click-only mode)
                         ImVec2 current_mouse = ImGui::GetMousePos();
-                        if (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f) {
+                        if (current_mouse.x > -FLT_MAX * 0.5f && current_mouse.y > -FLT_MAX * 0.5f &&
+                            (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f)) {
                             state.is_cooldown = false;
                             state.hover_cycles = effective_delay; // Instant pop!
                         }
                     }
                 } else {
                     if (state.is_displayed) {
-                        state.unhover_grace_cycles++;
-                        if (preempted_by_other_widget || state.unhover_grace_cycles > config->grace_period_cycles || io.MousePos.x <= -FLT_MAX * 0.5f) {
-                            state.is_displayed = false;
-                            if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
-                            state.hover_cycles = 0;
-                            state.is_cooldown = false;
-                            state.manual_trigger = false;
+                        if (state.pinned_by_click) {
+                            // Click-pinned tooltip stays displayed across unhover and (-FLT_MAX) cursor clears;
+                            // dismiss cleanly on preemption by another tooltip target or clicking outside.
+                            const bool outside_click = (cur_frame > state.opened_frame) &&
+                                                       (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1));
+                            if (preempted_by_other_widget || outside_click) {
+                                state.is_displayed = false;
+                                state.pinned_by_click = false;
+                                state.opened_frame = -1;
+                                if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
+                                state.hover_cycles = 0;
+                                state.unhover_grace_cycles = 0;
+                                state.is_cooldown = false;
+                                state.manual_trigger = false;
+                            }
+                        } else {
+                            state.unhover_grace_cycles++;
+                            if (preempted_by_other_widget || state.unhover_grace_cycles > config->grace_period_cycles || io.MousePos.x <= -FLT_MAX * 0.5f) {
+                                state.is_displayed = false;
+                                state.pinned_by_click = false;
+                                state.opened_frame = -1;
+                                if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
+                                state.hover_cycles = 0;
+                                state.is_cooldown = false;
+                                state.manual_trigger = false;
+                            }
                         }
                     } else {
                         state.hover_cycles = 0;
                         state.is_cooldown = false;
-                        state.manual_trigger = false;
+                        state.pinned_by_click = false;
+                        state.opened_frame = -1;
+                        // Preserve state.manual_trigger so click-to-toggle arriving on an unhovered frame opens below!
                     }
                 }
             }
@@ -698,14 +737,22 @@ namespace TimedTooltip {
                                      (state.hover_cycles >= effective_delay);
             if (!state.is_displayed && !is_input_suppressing && (state.manual_trigger || hover_ready)) {
                 if (GetActiveTooltipID() == 0 || GetActiveTooltipID() == hash_id) {
+                    const bool opened_via_click = state.manual_trigger;
                     GetActiveTooltipID() = hash_id; // CLAIM THE MUTEX!
                     state.is_displayed = true;
+                    state.pinned_by_click = opened_via_click;
+                    state.opened_frame = cur_frame;
                     state.manual_trigger = false;
                     state.display_cycles = 0;
-                    // Lock anchor position (Offset slightly so the cursor doesn't cover the text)
-                    state.locked_pos = ImVec2(ImGui::GetMousePos().x + 15.0f * scale, ImGui::GetMousePos().y + 15.0f * scale);
-                    state.locked_mouse_pos = ImGui::GetMousePos();
-                    state.last_mouse_pos = ImGui::GetMousePos();
+                    // Lock anchor position (offset slightly so the cursor doesn't cover the text).
+                    // If MousePos is invalidated (-FLT_MAX, e.g. VR post-click clear), anchor from ItemRectMax.
+                    ImVec2 anchor = ImGui::GetMousePos();
+                    if (anchor.x <= -FLT_MAX * 0.5f || anchor.y <= -FLT_MAX * 0.5f) {
+                        anchor = ImGui::GetItemRectMax();
+                    }
+                    state.locked_pos = ImVec2(anchor.x + 15.0f * scale, anchor.y + 15.0f * scale);
+                    state.locked_mouse_pos = anchor;
+                    state.last_mouse_pos = anchor;
                 }
             }
 
@@ -716,7 +763,8 @@ namespace TimedTooltip {
                 }
                 ImVec2 current_mouse = ImGui::GetMousePos();
             
-                if (config->enable_wiggle_latch) {
+                if (config->enable_wiggle_latch && !state.pinned_by_click &&
+                    current_mouse.x > -FLT_MAX * 0.5f && current_mouse.y > -FLT_MAX * 0.5f) {
                     // If they move the mouse more than a micro-pixel, reset the auto-hide timer!
                     if (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || 
                         std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f) {
@@ -745,6 +793,8 @@ namespace TimedTooltip {
                     // High Watermark: Auto-hide triggered
                     if (state.display_cycles > max_timeout) {
                         state.is_displayed = false;
+                        state.pinned_by_click = false;
+                        state.opened_frame = -1;
                         if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0; // RELEASE MUTEX
                         state.is_cooldown = true; // Prevent it from instantly popping back up!
                         state.hover_cycles = 0;
@@ -1091,6 +1141,8 @@ namespace TimedTooltip {
         TooltipState& state = GetTooltipStateMap()[hash_id];
         if (state.is_displayed) {
             state.is_displayed = false;
+            state.pinned_by_click = false;
+            state.opened_frame = -1;
             if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
             state.hover_cycles = 0;
             state.unhover_grace_cycles = 0;
@@ -1109,6 +1161,8 @@ namespace TimedTooltip {
             state.unhover_grace_cycles = 0;
             state.is_cooldown = false;
             state.manual_trigger = false;
+            state.pinned_by_click = false;
+            state.opened_frame = -1;
         }
     }
 
