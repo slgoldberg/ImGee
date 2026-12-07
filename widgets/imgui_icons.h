@@ -609,14 +609,14 @@ namespace ImGui {
         }
 
         if (id == "gear") {
-            float r_outer = size * 0.39f;
-            float r_inner = size * 0.28f;
-            float r_hole  = size * 0.13f;
+            float r_outer = size * 0.43f;
+            float r_inner = size * 0.31f;
+            float r_hole  = size * 0.16f;
             float r_mid   = (r_inner + r_hole) * 0.5f;
             float ring_th = r_inner - r_hole;
-            const int teeth = 6;
-            const float half_tip  = kPI / (teeth * 3.4f);
-            const float half_base = half_tip + 0.18f;
+            const int teeth = 8;
+            const float half_tip  = kPI / (teeth * 2.8f);
+            const float half_base = half_tip + 0.10f;
             for (int t = 0; t < teeth; ++t) {
                 float ac = (t * 2.0f * kPI) / teeth;
                 float a0 = ac - half_tip;
@@ -627,7 +627,7 @@ namespace ImGui {
                 ImVec2 b1(center.x + r_mid * std::cos(ac + half_base), center.y + r_mid * std::sin(ac + half_base));
                 draw_list->AddQuadFilled(b0, tip, tip2, b1, col);
             }
-            draw_list->AddCircle(center, r_mid, col, 20, ring_th);
+            draw_list->AddCircle(center, r_mid, col, 24, ring_th);
             return true;
         }
 
@@ -872,7 +872,7 @@ namespace ImGui {
         else if (id == "cross")         { out_min_frac = 0.178f; out_max_frac = 0.822f; }
         else if (id == "plus")          { out_min_frac = 0.180f; out_max_frac = 0.820f; }
         else if (id == "minus")         { out_min_frac = 0.180f; out_max_frac = 0.820f; }
-        else if (id == "gear")          { out_min_frac = 0.115f; out_max_frac = 0.885f; }
+        else if (id == "gear")          { out_min_frac = 0.074f; out_max_frac = 0.926f; }
         else if (id == "info")          { out_min_frac = 0.097f; out_max_frac = 0.903f; }
         else if (id == "lightbulb")     { out_min_frac = 0.167f; out_max_frac = 0.833f; }
         else if (id == "important")     { out_min_frac = 0.097f; out_max_frac = 0.903f; }

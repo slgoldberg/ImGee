@@ -284,6 +284,118 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_WHEEL_GESTURE_LOCK_DEFINED
 
+#ifndef IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
+#define IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
+#include <unordered_map>
+namespace ImGui {
+    typedef float (*DiscreteWheelIntervalFn)();
+
+    namespace Detail {
+        struct DiscreteWheelRatchetState {
+            ImGuiID last_id        = 0;
+            int     last_dir       = 0;
+            double  last_step_time = -10.0;
+        };
+
+        inline std::unordered_map<ImGuiContext*, DiscreteWheelRatchetState>& GetDiscreteWheelRatchetMap() {
+            static std::unordered_map<ImGuiContext*, DiscreteWheelRatchetState> s_Map;
+            return s_Map;
+        }
+
+        inline DiscreteWheelIntervalFn& GetDiscreteWheelMinIntervalCallbackStorage() {
+            static DiscreteWheelIntervalFn s_Fn = nullptr;
+            return s_Fn;
+        }
+
+        // < 0.0f (default) = auto-query host callback (falling back to 0.0f when unregistered);
+        //   0.0f           = explicitly disabled;
+        // > 0.0f           = explicit override in seconds.
+        inline float& GetDiscreteWheelMinIntervalStorage() {
+            static float s_MinIntervalSec = -1.0f;
+            return s_MinIntervalSec;
+        }
+    } // namespace Detail
+
+    inline void SetDiscreteWheelMinIntervalCallback(DiscreteWheelIntervalFn fn) {
+        Detail::GetDiscreteWheelMinIntervalCallbackStorage() = fn;
+    }
+
+    inline DiscreteWheelIntervalFn GetDiscreteWheelMinIntervalCallback() {
+        return Detail::GetDiscreteWheelMinIntervalCallbackStorage();
+    }
+
+    inline void SetDiscreteWheelMinInterval(float seconds) {
+        Detail::GetDiscreteWheelMinIntervalStorage() = seconds;
+    }
+
+    inline float GetDiscreteWheelMinInterval() {
+        return Detail::GetDiscreteWheelMinIntervalStorage();
+    }
+
+    inline float GetEffectiveDiscreteWheelMinInterval() {
+        const float configured = Detail::GetDiscreteWheelMinIntervalStorage();
+        if (configured >= 0.0f) {
+            return configured;
+        }
+        const DiscreteWheelIntervalFn fn = Detail::GetDiscreteWheelMinIntervalCallbackStorage();
+        if (fn != nullptr) {
+            const float cb = fn();
+            return (cb > 0.0f) ? cb : 0.0f;
+        }
+        return 0.0f;
+    }
+
+    inline void ClearDiscreteWheelRatchet() {
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+            Detail::DiscreteWheelRatchetState& st = Detail::GetDiscreteWheelRatchetMap()[ctx];
+            st.last_id        = 0;
+            st.last_dir       = 0;
+            st.last_step_time = -10.0;
+        }
+    }
+
+    namespace Detail {
+        // Applies the per-context discrete picker wheel ratchet AFTER ConsumeLockedMouseWheel
+        // has already validated ownership and consumed io.MouseWheel. Allows the first flick,
+        // a different widget, or an immediate direction reversal at 0ms; suppresses rapid
+        // same-direction repeat ticks inside the configured minimum interval.
+        inline float ApplyDiscreteWheelRatchet(ImGuiID widget_id, float clicks) {
+            if (clicks == 0.0f) {
+                return 0.0f;
+            }
+            const float min_interval = ImGui::GetEffectiveDiscreteWheelMinInterval();
+            ImGuiContext* ctx = ImGui::GetCurrentContext();
+            if (!ctx || min_interval <= 0.0f) {
+                return clicks;
+            }
+
+            if (widget_id == 0) {
+                const ImVec2 mn = ImGui::GetItemRectMin();
+                const unsigned int ux = static_cast<unsigned int>(static_cast<int>(mn.x));
+                const unsigned int uy = static_cast<unsigned int>(static_cast<int>(mn.y));
+                const ImGuiID fallback = static_cast<ImGuiID>((ux * 73856093u) ^ (uy * 19349663u) ^ 0x51A7u);
+                widget_id = (fallback != 0) ? fallback : static_cast<ImGuiID>(0x51A7u);
+            }
+
+            const int dir = (clicks < 0.0f) ? -1 : 1;
+            const double now = ImGui::GetTime();
+            DiscreteWheelRatchetState& st = GetDiscreteWheelRatchetMap()[ctx];
+
+            if (st.last_id == widget_id && st.last_dir == dir &&
+                now >= st.last_step_time &&
+                (now - st.last_step_time) < static_cast<double>(min_interval)) {
+                return 0.0f;
+            }
+
+            st.last_id        = widget_id;
+            st.last_dir       = dir;
+            st.last_step_time = now;
+            return clicks;
+        }
+    } // namespace Detail
+} // namespace ImGui
+#endif // IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
+
 #ifndef IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
 #define IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
 namespace ImGui {
@@ -409,7 +521,8 @@ namespace ImGui {
 #if defined(IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED)
             if (ImGui::Contrib::IsCurrentWindowScrollableY()) return 0.0f;
 #endif
-            return ImGui::Detail::ConsumeLockedMouseWheel(widget_id, -1.0f, consume);
+            const float raw_clicks = ImGui::Detail::ConsumeLockedMouseWheel(widget_id, -1.0f, consume);
+            return ImGui::Detail::ApplyDiscreteWheelRatchet(widget_id, raw_clicks);
         }
 
         inline bool CycleIndex(int* current_idx,

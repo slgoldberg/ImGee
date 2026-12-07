@@ -872,11 +872,12 @@ inline bool DemoSliderFloat(const char* label, float* v, float v_default, float 
 #endif
 }
 
-inline bool DemoPercentSlider(const char* label, float* v, float v_default, float v_min, float v_max, const char* format = "%.0f%%") {
+inline bool DemoPercentSlider(const char* label, float* v, float v_default, float v_min, float v_max, const char* format = "%.0f%%", float wheel_step = 0.05f) {
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS)
-    return ImGui::PercentSliderWithReset(label, v, v_default, v_min, v_max, format);
+    return ImGui::PercentSliderWithReset(label, v, v_default, v_min, v_max, format, 0, wheel_step);
 #else
     (void)v_default;
+    (void)wheel_step;
     return ImGui::SliderFloat(label, v, v_min, v_max, format);
 #endif
 }
@@ -1182,7 +1183,7 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st, bool host_supports_
     const char* tab2_opacity_label = effective_glass
         ? "HUD Opacity###demo_hud_opacity"
         : "Saturation###demo_hud_opacity";
-    if (ImGui::PercentSliderWithReset(tab2_opacity_label, &st.slider_opacity, 0.72f, 0.10f, 1.00f, "%.0f%%")) {
+    if (ImGui::PercentSliderWithReset(tab2_opacity_label, &st.slider_opacity, 0.72f, 0.10f, 1.00f, "%.0f%%", 0, 0.05f)) {
         st.ApplyGlassOpacityToStyle();
         st.last_action_note = effective_glass
             ? "Adjusted live Glass HUD backdrop opacity."
@@ -1195,7 +1196,7 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st, bool host_supports_
             "Percentage slider (`10%%..100%%`) controlling live **Glass / Transparent HUD** backdrop translucency (`ImGuiCol_WindowBg` alpha, synced 1:1 with the header slider).\n\n"
             "| Gesture | Action |\n"
             "| :--- | :--- |\n"
-            "| <key>Wheel</key> / <key>Drag</key> | Adjust opacity (`1%%` step) |\n"
+            "| <key>Wheel</key> / <key>Drag</key> | Adjust opacity (`5%%` step) |\n"
             "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
             "| <key>%s</key>+<key>Wheel</key> | Coarse jump (`4.0x`) |\n"
             "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
@@ -1206,7 +1207,7 @@ inline void RenderTabSlidersTogglesKnobs(ImGeeDemoState& st, bool host_supports_
             "Percentage slider (`10%%..100%%`) controlling theme tint intensity blended over a 100%% opaque neutral backdrop with **0%% see-through** (synced 1:1 with the header slider).\n\n"
             "| Gesture | Action |\n"
             "| :--- | :--- |\n"
-            "| <key>Wheel</key> / <key>Drag</key> | Adjust saturation (`1%%` step) |\n"
+            "| <key>Wheel</key> / <key>Drag</key> | Adjust saturation (`5%%` step) |\n"
             "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
             "| <key>%s</key>+<key>Wheel</key> | Coarse jump (`4.0x`) |\n"
             "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",

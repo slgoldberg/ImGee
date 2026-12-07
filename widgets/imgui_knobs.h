@@ -416,17 +416,30 @@ namespace Detail {
         ItemSize(bb, style.FramePadding.y);
         if (!ItemAdd(bb, id)) return false;
 
-        // Compute exact label rect for hover affordance & click-to-toggle tooltip
+        // Center coordinates of the circular knob dial
+        ImVec2 center;
+        if (is_stacked) {
+            float cur_y = pos.y;
+            if (has_label) cur_y += label_size.y + style.ItemInnerSpacing.y;
+            center = ImVec2(pos.x + total_w * 0.5f, cur_y + radius);
+        } else {
+            center = ImVec2(pos.x + radius, pos.y + total_h * 0.5f);
+        }
+
+        // Compute label hit-test rect with +-3px vertical forgiveness for oblique VR / mouse clicks
+        // (clamped cleanly above the circular dial top edge in stacked mode so it never steals dial grabs)
         ImRect label_rect(ImVec2(0.0f, 0.0f), ImVec2(0.0f, 0.0f));
         if (has_label) {
             if (is_stacked) {
                 float label_x = pos.x + (total_w - label_size.x) * 0.5f;
-                label_rect = ImRect(ImVec2(label_x, pos.y), ImVec2(label_x + label_size.x, pos.y + label_size.y));
+                label_rect = ImRect(ImVec2(label_x, pos.y - 3.0f),
+                                    ImVec2(label_x + label_size.x, ImMin(pos.y + label_size.y + 3.0f, center.y - radius)));
             } else {
                 float label_x = pos.x + diameter + style.ItemInnerSpacing.x;
                 if (has_val_text) label_x += val_size.x + style.ItemInnerSpacing.x;
                 float label_y = pos.y + (total_h - ImMax(val_size.y, label_size.y)) * 0.5f;
-                label_rect = ImRect(ImVec2(label_x, label_y), ImVec2(label_x + label_size.x, label_y + label_size.y));
+                label_rect = ImRect(ImVec2(label_x, label_y - 3.0f),
+                                    ImVec2(label_x + label_size.x, label_y + label_size.y + 3.0f));
             }
         }
 
@@ -452,16 +465,6 @@ namespace Detail {
         const bool dial_held              = held && !press_started_on_label;
         const bool dblclick_locked        = storage->GetBool(storage_key_dblclick_lock, false);
         const bool dragging_dial          = dial_held && !dblclick_locked && IsMouseDragging(0, 3.0f);
-
-        // Center coordinates of the circular knob dial
-        ImVec2 center;
-        if (is_stacked) {
-            float cur_y = pos.y;
-            if (has_label) cur_y += label_size.y + style.ItemInnerSpacing.y;
-            center = ImVec2(pos.x + total_w * 0.5f, cur_y + radius);
-        } else {
-            center = ImVec2(pos.x + radius, pos.y + total_h * 0.5f);
-        }
 
         // Mouse cursor affordance: Hand over label text (tooltip toggle), ResizeEW (<-->) over dial
         if (label_hovered && !dial_held) {

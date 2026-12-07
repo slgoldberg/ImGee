@@ -1792,7 +1792,7 @@ inline bool DocumentViewer(
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_PERCENT_SLIDER)
                     opac_changed = ImGui::PercentSliderWithReset(
                         cfg.isPoppedOut ? "##dv_saturation" : "##dv_opacity",
-                        &state.window_opacity, 0.80f, 0.10f, 1.00f, "%.0f%%", 0, 0.02f, nullptr, &state.prev_window_opacity);
+                        &state.window_opacity, 0.80f, 0.10f, 1.00f, "%.0f%%", 0, 0.05f, nullptr, &state.prev_window_opacity);
 #else
                     float op_pct = state.window_opacity * 100.0f;
                     if (ImGui::SliderFloat("##dv_opacity", &op_pct, 10.0f, 100.0f, "%.0f%%")) {

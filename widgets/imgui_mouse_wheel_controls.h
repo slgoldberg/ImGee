@@ -536,6 +536,118 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_WHEEL_GESTURE_LOCK_DEFINED
 
+#ifndef IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
+#define IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
+#include <unordered_map>
+namespace ImGui {
+    typedef float (*DiscreteWheelIntervalFn)();
+
+    namespace Detail {
+        struct DiscreteWheelRatchetState {
+            ImGuiID last_id        = 0;
+            int     last_dir       = 0;
+            double  last_step_time = -10.0;
+        };
+
+        inline std::unordered_map<ImGuiContext*, DiscreteWheelRatchetState>& GetDiscreteWheelRatchetMap() {
+            static std::unordered_map<ImGuiContext*, DiscreteWheelRatchetState> s_Map;
+            return s_Map;
+        }
+
+        inline DiscreteWheelIntervalFn& GetDiscreteWheelMinIntervalCallbackStorage() {
+            static DiscreteWheelIntervalFn s_Fn = nullptr;
+            return s_Fn;
+        }
+
+        // < 0.0f (default) = auto-query host callback (falling back to 0.0f when unregistered);
+        //   0.0f           = explicitly disabled;
+        // > 0.0f           = explicit override in seconds.
+        inline float& GetDiscreteWheelMinIntervalStorage() {
+            static float s_MinIntervalSec = -1.0f;
+            return s_MinIntervalSec;
+        }
+    } // namespace Detail
+
+    inline void SetDiscreteWheelMinIntervalCallback(DiscreteWheelIntervalFn fn) {
+        Detail::GetDiscreteWheelMinIntervalCallbackStorage() = fn;
+    }
+
+    inline DiscreteWheelIntervalFn GetDiscreteWheelMinIntervalCallback() {
+        return Detail::GetDiscreteWheelMinIntervalCallbackStorage();
+    }
+
+    inline void SetDiscreteWheelMinInterval(float seconds) {
+        Detail::GetDiscreteWheelMinIntervalStorage() = seconds;
+    }
+
+    inline float GetDiscreteWheelMinInterval() {
+        return Detail::GetDiscreteWheelMinIntervalStorage();
+    }
+
+    inline float GetEffectiveDiscreteWheelMinInterval() {
+        const float configured = Detail::GetDiscreteWheelMinIntervalStorage();
+        if (configured >= 0.0f) {
+            return configured;
+        }
+        const DiscreteWheelIntervalFn fn = Detail::GetDiscreteWheelMinIntervalCallbackStorage();
+        if (fn != nullptr) {
+            const float cb = fn();
+            return (cb > 0.0f) ? cb : 0.0f;
+        }
+        return 0.0f;
+    }
+
+    inline void ClearDiscreteWheelRatchet() {
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+            Detail::DiscreteWheelRatchetState& st = Detail::GetDiscreteWheelRatchetMap()[ctx];
+            st.last_id        = 0;
+            st.last_dir       = 0;
+            st.last_step_time = -10.0;
+        }
+    }
+
+    namespace Detail {
+        // Applies the per-context discrete picker wheel ratchet AFTER ConsumeLockedMouseWheel
+        // has already validated ownership and consumed io.MouseWheel. Allows the first flick,
+        // a different widget, or an immediate direction reversal at 0ms; suppresses rapid
+        // same-direction repeat ticks inside the configured minimum interval.
+        inline float ApplyDiscreteWheelRatchet(ImGuiID widget_id, float clicks) {
+            if (clicks == 0.0f) {
+                return 0.0f;
+            }
+            const float min_interval = ImGui::GetEffectiveDiscreteWheelMinInterval();
+            ImGuiContext* ctx = ImGui::GetCurrentContext();
+            if (!ctx || min_interval <= 0.0f) {
+                return clicks;
+            }
+
+            if (widget_id == 0) {
+                const ImVec2 mn = ImGui::GetItemRectMin();
+                const unsigned int ux = static_cast<unsigned int>(static_cast<int>(mn.x));
+                const unsigned int uy = static_cast<unsigned int>(static_cast<int>(mn.y));
+                const ImGuiID fallback = static_cast<ImGuiID>((ux * 73856093u) ^ (uy * 19349663u) ^ 0x51A7u);
+                widget_id = (fallback != 0) ? fallback : static_cast<ImGuiID>(0x51A7u);
+            }
+
+            const int dir = (clicks < 0.0f) ? -1 : 1;
+            const double now = ImGui::GetTime();
+            DiscreteWheelRatchetState& st = GetDiscreteWheelRatchetMap()[ctx];
+
+            if (st.last_id == widget_id && st.last_dir == dir &&
+                now >= st.last_step_time &&
+                (now - st.last_step_time) < static_cast<double>(min_interval)) {
+                return 0.0f;
+            }
+
+            st.last_id        = widget_id;
+            st.last_dir       = dir;
+            st.last_step_time = now;
+            return clicks;
+        }
+    } // namespace Detail
+} // namespace ImGui
+#endif // IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
+
 namespace ImGui {
 
     // Internal implementation helpers so composite sliders/drags/combos always
@@ -637,7 +749,7 @@ namespace ImGui {
         inline bool AdjustFloat(float* valRef,
                                 float minVal = 0.0f,
                                 float maxVal = 1.0f,
-                                float scale = 0.01f,
+                                float scale = 0.0f,
                                 bool setCustomCursor = true)
         {
             if (!valRef || !IsItemHovered())
@@ -668,7 +780,12 @@ namespace ImGui {
 #if defined(IMGUI_TOOLTIP_EXT_H)
                 TimedTooltip::ClearActiveTooltip();
 #endif
-                float eff_scale = scale * WheelStepModifier(io);
+                float base_scale = scale;
+                if (base_scale <= 0.0f) {
+                    const float span = std::fabs(maxVal - minVal);
+                    base_scale = (span > 0.0f) ? (span * 0.05f) : 0.01f;
+                }
+                float eff_scale = base_scale * WheelStepModifier(io);
                 float prev = *valRef;
                 float next = *valRef + eff_scale * clicks;
                 float lower = (std::min)(minVal, maxVal);
@@ -1006,9 +1123,10 @@ namespace ImGui {
                     } else if (preview_hovered && hover_cursor != ImGuiMouseCursor_None) {
                         ImGui::Detail::SetActiveMouseCursor(hover_cursor);
                     }
-                    float clicks = IsCurrentWindowScrollableY() ? 0.0f : ImGui::Detail::ConsumeLockedMouseWheel(combo_id);
+                    float raw_clicks = IsCurrentWindowScrollableY() ? 0.0f : ImGui::Detail::ConsumeLockedMouseWheel(combo_id);
+                    float clicks = ImGui::Detail::ApplyDiscreteWheelRatchet(combo_id, raw_clicks);
+                    if (raw_clicks != 0.0f && out_is_scrolling) *out_is_scrolling = true;
                     if (clicks != 0.0f) {
-                        if (out_is_scrolling) *out_is_scrolling = true;
                         s_WheelLatchComboID = combo_id;
                         s_WheelLatchMousePos = io.MousePos;
 #if defined(IMGUI_TOOLTIP_EXT_H)
@@ -1068,9 +1186,10 @@ namespace ImGui {
                         if (hover_cursor != ImGuiMouseCursor_None) {
                             ImGui::Detail::SetActiveMouseCursor(hover_cursor);
                         }
-                        float clicks = ImGui::Detail::ConsumeLockedMouseWheel(combo_id);
+                        float raw_clicks = ImGui::Detail::ConsumeLockedMouseWheel(combo_id);
+                        float clicks = ImGui::Detail::ApplyDiscreteWheelRatchet(combo_id, raw_clicks);
+                        if (raw_clicks != 0.0f && out_is_scrolling) *out_is_scrolling = true;
                         if (clicks != 0.0f) {
-                            if (out_is_scrolling) *out_is_scrolling = true;
                             if (CycleIndex(current_item, 0, items_count - 1, clicks, wrap, natural_list_order)) {
                                 changed = true;
                             }
@@ -1149,7 +1268,7 @@ namespace ImGui {
     inline IMGUI_API bool AdjustItemOnMouseWheel(float* valRef,
                                                  float minVal = 0.0f,
                                                  float maxVal = 1.0f,
-                                                 float scale = 0.01f,
+                                                 float scale = 0.0f,
                                                  bool setCustomCursor = true)
     {
         return WheelSliderDetail::AdjustFloat(valRef, minVal, maxVal, scale, setCustomCursor);
@@ -1225,14 +1344,16 @@ namespace ImGui {
         // (unless the click was already consumed by an `if (ImGui::ButtonLink(...))` handler):
         Detail::RegisterItemTooltipToggle(true);
 
-        float clicks = ImGui::Detail::ConsumeLockedMouseWheel(GetItemID(), -1.0f, consume);
+        const ImGuiID item_id = GetItemID();
+        float raw_clicks = ImGui::Detail::ConsumeLockedMouseWheel(item_id, -1.0f, consume);
+        float clicks = ImGui::Detail::ApplyDiscreteWheelRatchet(item_id, raw_clicks);
         bool cycled = WheelSliderDetail::CycleIndex(current_idx, min_idx, max_idx, clicks, wrap, natural_list_order);
-        bool unlatched = Detail::KeepWheelLatchAlive(cycled || clicks != 0.0f);
-        if (cycled || clicks != 0.0f || unlatched) {
+        bool unlatched = Detail::KeepWheelLatchAlive(cycled || raw_clicks != 0.0f);
+        if (cycled || raw_clicks != 0.0f || unlatched) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
 #endif
-            if (clicks != 0.0f) {
+            if (raw_clicks != 0.0f) {
                 IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
             }
         }
@@ -1287,7 +1408,9 @@ namespace ImGui {
 
         Detail::RegisterItemTooltipToggle(true);
 
-        float clicks = ImGui::Detail::ConsumeLockedMouseWheel(GetItemID(), -1.0f, consume);
+        const ImGuiID item_id = GetItemID();
+        float raw_clicks = ImGui::Detail::ConsumeLockedMouseWheel(item_id, -1.0f, consume);
+        float clicks = ImGui::Detail::ApplyDiscreteWheelRatchet(item_id, raw_clicks);
         bool changed = false;
         if (clicks != 0.0f) {
             if (wrap) {
@@ -1308,12 +1431,12 @@ namespace ImGui {
             }
         }
 
-        bool unlatched = Detail::KeepWheelLatchAlive(changed || clicks != 0.0f);
-        if (changed || clicks != 0.0f || unlatched) {
+        bool unlatched = Detail::KeepWheelLatchAlive(changed || raw_clicks != 0.0f);
+        if (changed || raw_clicks != 0.0f || unlatched) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
 #endif
-            if (clicks != 0.0f) {
+            if (raw_clicks != 0.0f) {
                 IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
             }
         }
@@ -1720,7 +1843,7 @@ namespace ImGui {
                                            float v_max,
                                            const char* format = "%.3f",
                                            ImGuiSliderFlags flags = 0,
-                                           float wheel_step = 0.01f)
+                                           float wheel_step = 0.0f)
     {
         bool changed = WheelSliderDetail::CallSliderFloat(label, v, v_min, v_max, format, flags);
         if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, wheel_step))
@@ -1791,7 +1914,7 @@ namespace ImGui {
                                         float v_max = 1.0f,
                                         const char* format = "%.0f%%",
                                         ImGuiSliderFlags flags = 0,
-                                        float wheel_step = 0.01f)
+                                        float wheel_step = 0.0f)
     {
         if (!v) return false;
 
@@ -1817,7 +1940,7 @@ namespace ImGui {
                                         float v_max = 1.0f,
                                         const char* format = "%.0f%%",
                                         ImGuiSliderFlags flags = 0,
-                                        float wheel_step = 0.01f)
+                                        float wheel_step = 0.0f)
     {
         return PercentSlider(label, v, v_min, v_max, format, flags, wheel_step);
     }
@@ -1842,7 +1965,7 @@ namespace ImGui {
                                           float v_max,
                                           const char* format = "%.3f",
                                           ImGuiSliderFlags flags = 0,
-                                          float wheel_step = 0.01f,
+                                          float wheel_step = 0.0f,
                                           const char* reset_tooltip = nullptr,
                                           float* v_last = nullptr)
     {
@@ -2061,7 +2184,7 @@ namespace ImGui {
                                                  float v_max = 1.0f,
                                                  const char* format = "%.0f%%",
                                                  ImGuiSliderFlags flags = 0,
-                                                 float wheel_step = 0.01f,
+                                                 float wheel_step = 0.0f,
                                                  const char* reset_tooltip = nullptr,
                                                  float* v_last = nullptr)
     {
@@ -2391,7 +2514,7 @@ namespace ImGui {
     }
 
     // Alternate adjective & explicit mouse-wheel forms (Resettable*, MouseWheel*WithReset):
-    inline IMGUI_API bool ResettableSlider(const char* label, float* v, float v_default, float v_min, float v_max, const char* format = "%.3f", ImGuiSliderFlags flags = 0, float wheel_step = 0.01f, const char* reset_tooltip = nullptr, float* v_last = nullptr)
+    inline IMGUI_API bool ResettableSlider(const char* label, float* v, float v_default, float v_min, float v_max, const char* format = "%.3f", ImGuiSliderFlags flags = 0, float wheel_step = 0.0f, const char* reset_tooltip = nullptr, float* v_last = nullptr)
     {
         return SliderWithReset(label, v, v_default, v_min, v_max, format, flags, wheel_step, reset_tooltip, v_last);
     }
@@ -2401,12 +2524,12 @@ namespace ImGui {
         return SliderWithReset(label, v, v_default, v_min, v_max, format, flags, wheel_step, reset_tooltip, v_last);
     }
 
-    inline IMGUI_API bool ResettablePercentSlider(const char* label, float* v, float v_default = 1.0f, float v_min = 0.0f, float v_max = 1.0f, const char* format = "%.0f%%", ImGuiSliderFlags flags = 0, float wheel_step = 0.01f, const char* reset_tooltip = nullptr, float* v_last = nullptr)
+    inline IMGUI_API bool ResettablePercentSlider(const char* label, float* v, float v_default = 1.0f, float v_min = 0.0f, float v_max = 1.0f, const char* format = "%.0f%%", ImGuiSliderFlags flags = 0, float wheel_step = 0.0f, const char* reset_tooltip = nullptr, float* v_last = nullptr)
     {
         return PercentSliderWithReset(label, v, v_default, v_min, v_max, format, flags, wheel_step, reset_tooltip, v_last);
     }
 
-    inline IMGUI_API bool SliderPercentWithReset(const char* label, float* v, float v_default = 1.0f, float v_min = 0.0f, float v_max = 1.0f, const char* format = "%.0f%%", ImGuiSliderFlags flags = 0, float wheel_step = 0.01f, const char* reset_tooltip = nullptr, float* v_last = nullptr)
+    inline IMGUI_API bool SliderPercentWithReset(const char* label, float* v, float v_default = 1.0f, float v_min = 0.0f, float v_max = 1.0f, const char* format = "%.0f%%", ImGuiSliderFlags flags = 0, float wheel_step = 0.0f, const char* reset_tooltip = nullptr, float* v_last = nullptr)
     {
         return PercentSliderWithReset(label, v, v_default, v_min, v_max, format, flags, wheel_step, reset_tooltip, v_last);
     }
@@ -2421,7 +2544,7 @@ namespace ImGui {
         return DragWithReset(label, v, v_default, v_speed, v_min, v_max, format, flags, wheel_step, reset_tooltip, v_last);
     }
 
-    inline IMGUI_API bool MouseWheelSliderWithReset(const char* label, float* v, float v_default, float v_min, float v_max, const char* format = "%.3f", ImGuiSliderFlags flags = 0, float wheel_step = 0.01f, const char* reset_tooltip = nullptr, float* v_last = nullptr)
+    inline IMGUI_API bool MouseWheelSliderWithReset(const char* label, float* v, float v_default, float v_min, float v_max, const char* format = "%.3f", ImGuiSliderFlags flags = 0, float wheel_step = 0.0f, const char* reset_tooltip = nullptr, float* v_last = nullptr)
     {
         return SliderWithReset(label, v, v_default, v_min, v_max, format, flags, wheel_step, reset_tooltip, v_last);
     }

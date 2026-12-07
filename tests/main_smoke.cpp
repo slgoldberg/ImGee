@@ -8569,6 +8569,407 @@ int main(int argc, char** argv) {
                         runDvDebFrame(1.0f / 60.0f, 760.0f, true);
                     }
                 }
+
+                // 7zq. v1.6.0 Pre-Finalization Polish: Discrete Wheel Ratchet, Proportional Slider Step,
+                //      Opening-Click Pinned Tooltip Drag Guard, Knob Label Forgiveness & 8-Tooth Gear Bounds:
+                {
+                    auto setPolInput = [&](float x, float y, bool lmb, float wheel) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                        io.AddMousePosEvent(x, y);
+                        io.AddMouseButtonEvent(0, lmb);
+                        io.AddMouseWheelEvent(0.0f, wheel);
+#else
+                        io.MousePos = ImVec2(x, y);
+                        io.MouseDown[0] = lmb;
+                        io.MouseWheel = wheel;
+#endif
+                    };
+
+                    // 1. Discrete Picker Wheel Ratchet (MouseWheelCombo, SelectPulldown, CycleItemOnMouseWheel, callback):
+                    {
+                        IMGEE_TEST_CHECK(ImGui::GetDiscreteWheelMinInterval() < 0.0f);
+                        IMGEE_TEST_CHECK(ImGui::GetDiscreteWheelMinIntervalCallback() == nullptr);
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetEffectiveDiscreteWheelMinInterval()) < 0.0001f);
+
+                        static const char* const kRatchetItems[5] = { "Alpha", "Beta", "Gamma", "Delta", "Epsilon" };
+                        int ratchetComboIdx = 0;
+                        int pullIdx  = 0;
+                        int cycIdx   = 0;
+                        ImVec2 comboPt(0.0f, 0.0f);
+                        ImVec2 pullPt(0.0f, 0.0f);
+                        ImVec2 cycPt(0.0f, 0.0f);
+                        float postWheelResidual = 0.0f;
+
+                        auto runRatchetFrame = [&](float dt, bool capturePts) {
+                            io.DeltaTime = dt;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(420.0f, 320.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160RatchetWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot rSnap = StackSnapshot::Capture();
+
+                            ImGui::SetNextItemWidth(160.0f);
+                            (void)ImGui::MouseWheelCombo("RatchetCombo##7zq", &ratchetComboIdx, kRatchetItems, 5, -1, false);
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                comboPt = ImVec2(mn.x + 28.0f, (mn.y + mx.y) * 0.5f);
+                            }
+
+                            (void)ImGui::SelectPulldown("RatchetPull##7zq", &pullIdx, kRatchetItems, 5, nullptr, 160.0f);
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                pullPt = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                            }
+
+                            (void)ImGui::Button("RatchetCycle##7zq", ImVec2(160.0f, 24.0f));
+                            (void)ImGui::CycleItemOnMouseWheel(&cycIdx, 5, false);
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                cycPt = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                            }
+
+                            postWheelResidual = io.MouseWheel;
+                            rSnap.VerifyBalanced("V160RatchetWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        ImGui::ClearWheelGestureLock();
+                        ImGui::ClearDiscreteWheelRatchet();
+                        setPolInput(4.0f, 4.0f, false, 0.0f);
+                        runRatchetFrame(1.0f / 60.0f, true);
+
+                        // 1a. Default 0.0s effective interval: zero throttling (consecutive 0.05s flicks all step):
+                        setPolInput(comboPt.x, comboPt.y, false, 0.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        setPolInput(comboPt.x, comboPt.y, false, -1.0f);
+                        runRatchetFrame(0.05f, false);
+                        IMGEE_TEST_CHECK(ratchetComboIdx == 1);
+                        setPolInput(comboPt.x, comboPt.y, false, -1.0f);
+                        runRatchetFrame(0.05f, false);
+                        IMGEE_TEST_CHECK(ratchetComboIdx == 2);
+
+                        // 1b. Explicit 0.60s ratchet on MouseWheelCombo:
+                        ratchetComboIdx = 0;
+                        ImGui::SetDiscreteWheelMinInterval(0.60f);
+                        ImGui::ClearWheelGestureLock();
+                        ImGui::ClearDiscreteWheelRatchet();
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetEffectiveDiscreteWheelMinInterval() - 0.60f) < 0.0001f);
+
+                        // Flick #1 steps immediately (0 -> 1):
+                        setPolInput(comboPt.x, comboPt.y, false, -1.0f);
+                        runRatchetFrame(0.10f, false);
+                        IMGEE_TEST_CHECK(ratchetComboIdx == 1);
+                        IMGEE_TEST_CHECK(std::fabs(postWheelResidual) < 0.0001f);
+
+                        // 3 rapid same-direction ticks at 0.15s each (0.45s < 0.60s) -> suppressed AND wheel consumed!
+                        for (int k = 0; k < 3; ++k) {
+                            setPolInput(comboPt.x, comboPt.y, false, -1.0f);
+                            runRatchetFrame(0.15f, false);
+                            IMGEE_TEST_CHECK(ratchetComboIdx == 1);
+                            IMGEE_TEST_CHECK(std::fabs(postWheelResidual) < 0.0001f);
+                        }
+                        // Next tick crosses 0.60s (0.45 + 0.20 = 0.65s) -> steps 1 -> 2:
+                        setPolInput(comboPt.x, comboPt.y, false, -1.0f);
+                        runRatchetFrame(0.20f, false);
+                        IMGEE_TEST_CHECK(ratchetComboIdx == 2);
+
+                        // Immediate 0ms (1/60s) opposite-direction reversal -> steps 2 -> 1 without waiting!
+                        setPolInput(comboPt.x, comboPt.y, false, 1.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        IMGEE_TEST_CHECK(ratchetComboIdx == 1);
+
+                        // 1c. SelectPulldown (open popup) respects 0.60s ratchet & 0ms reversal:
+                        ImGui::ClearWheelGestureLock();
+                        ImGui::ClearDiscreteWheelRatchet();
+                        setPolInput(pullPt.x, pullPt.y, false, 0.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        // Open popup via click:
+                        setPolInput(pullPt.x, pullPt.y, true, 0.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        setPolInput(pullPt.x, pullPt.y, false, 0.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        // Flick #1 down while hovering opener button -> 0 -> 1:
+                        setPolInput(pullPt.x, pullPt.y, false, -1.0f);
+                        runRatchetFrame(0.10f, false);
+                        IMGEE_TEST_CHECK(pullIdx == 1);
+                        // Rapid same-direction tick at +0.15s -> suppressed at 1:
+                        setPolInput(pullPt.x, pullPt.y, false, -1.0f);
+                        runRatchetFrame(0.15f, false);
+                        IMGEE_TEST_CHECK(pullIdx == 1);
+                        IMGEE_TEST_CHECK(std::fabs(postWheelResidual) < 0.0001f);
+                        // Tick crossing >= 0.60s (+0.50s -> 0.65s) -> steps 1 -> 2:
+                        setPolInput(pullPt.x, pullPt.y, false, -1.0f);
+                        runRatchetFrame(0.50f, false);
+                        IMGEE_TEST_CHECK(pullIdx == 2);
+                        // Immediate opposite-direction flick -> reverses 2 -> 1 at 0ms:
+                        setPolInput(pullPt.x, pullPt.y, false, 1.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        IMGEE_TEST_CHECK(pullIdx == 1);
+                        // Close popup by clicking outside:
+                        setPolInput(4.0f, 4.0f, false, 0.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        setPolInput(4.0f, 4.0f, true, 0.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        setPolInput(4.0f, 4.0f, false, 0.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+
+                        // 1d. CycleItemOnMouseWheel respects 0.60s ratchet & 0ms reversal + callback auto mode (-1.0f):
+                        ImGui::ClearWheelGestureLock();
+                        ImGui::ClearDiscreteWheelRatchet();
+                        ImGui::SetDiscreteWheelMinIntervalCallback([]() -> float { return 0.60f; });
+                        ImGui::SetDiscreteWheelMinInterval(-1.0f);
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetEffectiveDiscreteWheelMinInterval() - 0.60f) < 0.0001f);
+
+                        setPolInput(cycPt.x, cycPt.y, false, 0.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        setPolInput(cycPt.x, cycPt.y, false, -1.0f);
+                        runRatchetFrame(0.10f, false);
+                        IMGEE_TEST_CHECK(cycIdx == 1);
+                        setPolInput(cycPt.x, cycPt.y, false, -1.0f);
+                        runRatchetFrame(0.15f, false);
+                        IMGEE_TEST_CHECK(cycIdx == 1);
+                        setPolInput(cycPt.x, cycPt.y, false, -1.0f);
+                        runRatchetFrame(0.50f, false);
+                        IMGEE_TEST_CHECK(cycIdx == 2);
+                        setPolInput(cycPt.x, cycPt.y, false, 1.0f);
+                        runRatchetFrame(1.0f / 60.0f, false);
+                        IMGEE_TEST_CHECK(cycIdx == 1);
+
+                        // Explicit 0.0f overrides registered callback (disabled):
+                        ImGui::SetDiscreteWheelMinInterval(0.0f);
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetEffectiveDiscreteWheelMinInterval()) < 0.0001f);
+
+                        // Restore defaults cleanly:
+                        ImGui::SetDiscreteWheelMinInterval(-1.0f);
+                        ImGui::SetDiscreteWheelMinIntervalCallback(nullptr);
+                        ImGui::ClearDiscreteWheelRatchet();
+                        ImGui::ClearWheelGestureLock();
+                        IMGEE_TEST_CHECK(std::fabs(ImGui::GetEffectiveDiscreteWheelMinInterval()) < 0.0001f);
+                    }
+
+                    // 2. Proportional float slider wheel_step <= 0.0f (5% of [v_min, v_max]) + explicit step invariance:
+                    {
+                        float autoVal    = 100.0f; // range [0, 200] -> 5% = 10.0f
+                        float negAutoVal = 20.0f;  // range [10, 50] -> 5% = 2.0f
+                        float expPctVal  = 0.50f;  // range [0.10, 1.00], explicit 0.05f -> 0.55f
+                        ImVec2 s1Pt(0.0f, 0.0f);
+                        ImVec2 s2Pt(0.0f, 0.0f);
+                        ImVec2 s3Pt(0.0f, 0.0f);
+
+                        auto runPropFrame = [&](bool capturePts) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(420.0f, 220.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160PropSliderWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot pSnap = StackSnapshot::Capture();
+
+                            ImGui::SetNextItemWidth(160.0f);
+                            (void)ImGui::MouseWheelSlider("AutoStep##7zq", &autoVal, 0.0f, 200.0f, "%.1f");
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                s1Pt = ImVec2(mn.x + 60.0f, (mn.y + mx.y) * 0.5f);
+                            }
+
+                            ImGui::SetNextItemWidth(180.0f);
+                            (void)ImGui::SliderWithReset("NegAutoStep##7zq", &negAutoVal, 20.0f, 10.0f, 50.0f, "%.1f", 0, -1.0f);
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                s2Pt = ImVec2(mn.x + 60.0f, (mn.y + mx.y) * 0.5f);
+                            }
+
+                            ImGui::SetNextItemWidth(180.0f);
+                            (void)ImGui::PercentSliderWithReset("ExplicitPct##7zq", &expPctVal, 0.72f, 0.10f, 1.00f, "%.0f%%", 0, 0.05f);
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                s3Pt = ImVec2(mn.x + 60.0f, (mn.y + mx.y) * 0.5f);
+                            }
+
+                            pSnap.VerifyBalanced("V160PropSliderWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        ImGui::ClearWheelGestureLock();
+                        setPolInput(4.0f, 4.0f, false, 0.0f);
+                        runPropFrame(true);
+
+                        setPolInput(s1Pt.x, s1Pt.y, false, 0.0f);
+                        runPropFrame(false);
+                        setPolInput(s1Pt.x, s1Pt.y, false, 1.0f);
+                        runPropFrame(false);
+                        IMGEE_TEST_CHECK(std::fabs(autoVal - 110.0f) < 0.001f);
+
+                        ImGui::ClearWheelGestureLock();
+                        setPolInput(s2Pt.x, s2Pt.y, false, 0.0f);
+                        runPropFrame(false);
+                        setPolInput(s2Pt.x, s2Pt.y, false, 1.0f);
+                        runPropFrame(false);
+                        IMGEE_TEST_CHECK(std::fabs(negAutoVal - 22.0f) < 0.001f);
+
+                        ImGui::ClearWheelGestureLock();
+                        setPolInput(s3Pt.x, s3Pt.y, false, 0.0f);
+                        runPropFrame(false);
+                        setPolInput(s3Pt.x, s3Pt.y, false, 1.0f);
+                        runPropFrame(false);
+                        IMGEE_TEST_CHECK(std::fabs(expPctVal - 0.55f) < 0.001f);
+                        ImGui::ClearWheelGestureLock();
+                    }
+
+                    // 3. Opening-Click Drag Jitter Guard for Click-Pinned Tooltips (opening_click_held):
+                    {
+                        ImGui::TimedTooltip::TooltipConfig pinCfg;
+                        pinCfg.hover_delay_cycles  = 30;
+                        pinCfg.max_display_cycles  = 600;
+                        pinCfg.grace_period_cycles = 4;
+
+                        ImVec2 linkPt(0.0f, 0.0f);
+                        ImGuiID activeTip = 0;
+
+                        auto runPinGuardFrame = [&](bool capturePt) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(320.0f, 180.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160PinGuardWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot gSnap = StackSnapshot::Capture();
+
+                            ImGui::TextLink("PinGuardLink##7zq");
+                            if (capturePt) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                linkPt = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::Text(&pinCfg, "Pinned guard tooltip");
+                            activeTip = ImGui::TimedTooltip::GetActiveTooltipID();
+
+                            gSnap.VerifyBalanced("V160PinGuardWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        setPolInput(4.0f, 4.0f, false, 0.0f);
+                        runPinGuardFrame(true);
+                        IMGEE_TEST_CHECK(activeTip == 0);
+
+                        // Move onto link and press LMB down -> opens pinned tooltip with opening_click_held = true:
+                        setPolInput(linkPt.x, linkPt.y, false, 0.0f);
+                        runPinGuardFrame(false);
+                        setPolInput(linkPt.x, linkPt.y, true, 0.0f);
+                        runPinGuardFrame(false);
+                        IMGEE_TEST_CHECK(activeTip != 0);
+
+                        // Simulate VR trigger-release tremor (> 6px drag while LMB is STILL held from opening click):
+                        setPolInput(linkPt.x + 14.0f, linkPt.y + 8.0f, true, 0.0f);
+                        runPinGuardFrame(false);
+                        IMGEE_TEST_CHECK(ImGui::IsMouseDragging(0));
+                        IMGEE_TEST_CHECK(activeTip != 0); // MUST survive opening-click drag jitter!
+
+                        setPolInput(linkPt.x + 22.0f, linkPt.y + 12.0f, true, 0.0f);
+                        runPinGuardFrame(false);
+                        IMGEE_TEST_CHECK(activeTip != 0);
+
+                        // Release LMB and move away -> stays pinned (and clears opening_click_held):
+                        setPolInput(linkPt.x + 60.0f, linkPt.y + 40.0f, false, 0.0f);
+                        runPinGuardFrame(false);
+                        IMGEE_TEST_CHECK(activeTip != 0);
+
+                        // Later, press LMB elsewhere and drag -> MUST dismiss cleanly now that opening_click_held is false!
+                        setPolInput(linkPt.x + 60.0f, linkPt.y + 40.0f, true, 0.0f);
+                        runPinGuardFrame(false);
+                        setPolInput(linkPt.x + 80.0f, linkPt.y + 50.0f, true, 0.0f);
+                        runPinGuardFrame(false);
+                        IMGEE_TEST_CHECK(activeTip == 0);
+
+                        setPolInput(4.0f, 4.0f, false, 0.0f);
+                        runPinGuardFrame(false);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                    }
+
+                    // 4. Knob Stacked label_rect +-3px Vertical Forgiveness (never slips into dial_held):
+                    {
+                        float knobVal = 0.50f;
+                        ImVec2 knobMin(0.0f, 0.0f);
+                        ImVec2 knobMax(0.0f, 0.0f);
+                        float labelH = 0.0f;
+                        ImGuiMouseCursor hoveredCursor = ImGuiMouseCursor_Arrow;
+
+                        auto runKnobForgiveFrame = [&](bool captureGeo) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(280.0f, 180.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160KnobForgiveWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot kSnap = StackSnapshot::Capture();
+
+                            (void)ImGui::Knob("MSTR##7zq_knob", &knobVal, 0.0f, 1.0f, "%.0f%%",
+                                              20.0f, 0.0f, ImGuiKnobFlags_ValueBelow);
+                            if (captureGeo) {
+                                knobMin = ImGui::GetItemRectMin();
+                                knobMax = ImGui::GetItemRectMax();
+                                labelH  = ImGui::CalcTextSize("MSTR").y;
+                            }
+                            hoveredCursor = ImGui::GetMouseCursor();
+
+                            kSnap.VerifyBalanced("V160KnobForgiveWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        setPolInput(4.0f, 4.0f, false, 0.0f);
+                        runKnobForgiveFrame(true);
+
+                        // Hover 2px below the stacked label bottom (inside ItemInnerSpacing gap, above dial top):
+                        const float kCenterX = (knobMin.x + knobMax.x) * 0.5f;
+                        const float kForgiveY = knobMin.y + labelH + 2.0f;
+                        setPolInput(kCenterX, kForgiveY, false, 0.0f);
+                        runKnobForgiveFrame(false);
+                        IMGEE_TEST_CHECK(hoveredCursor == ImGuiMouseCursor_Hand);
+
+                        // Press & drag horizontally starting at kForgiveY -> MUST NOT turn knob!
+                        setPolInput(kCenterX, kForgiveY, true, 0.0f);
+                        runKnobForgiveFrame(false);
+                        setPolInput(kCenterX + 30.0f, kForgiveY, true, 0.0f);
+                        runKnobForgiveFrame(false);
+                        IMGEE_TEST_CHECK(std::fabs(knobVal - 0.50f) < 0.001f);
+
+                        // Release, then grab on the actual circular dial center -> MUST turn knob!
+                        setPolInput(kCenterX, kForgiveY, false, 0.0f);
+                        runKnobForgiveFrame(false);
+                        const float kDialY = knobMin.y + labelH + ImGui::GetStyle().ItemInnerSpacing.y + 20.0f;
+                        setPolInput(kCenterX, kDialY, false, 0.0f);
+                        runKnobForgiveFrame(false);
+                        IMGEE_TEST_CHECK(hoveredCursor == ImGuiMouseCursor_ResizeEW);
+                        setPolInput(kCenterX, kDialY, true, 0.0f);
+                        runKnobForgiveFrame(false);
+                        setPolInput(kCenterX + 30.0f, kDialY, true, 0.0f);
+                        runKnobForgiveFrame(false);
+                        IMGEE_TEST_CHECK(knobVal > 0.55f);
+
+                        setPolInput(4.0f, 4.0f, false, 0.0f);
+                        runKnobForgiveFrame(false);
+                    }
+
+                    // 5. 8-Tooth "gear" Icon Bounds Verification (matches updated 8-tooth geometry):
+                    {
+                        float gMin = 0.0f, gMax = 0.0f;
+                        ImGui::GetVectorIconHorizontalBounds("gear", gMin, gMax);
+                        IMGEE_TEST_CHECK(std::fabs(gMin - 0.074f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(gMax - 0.926f) < 0.001f);
+                    }
+                }
             }
         }
     }
