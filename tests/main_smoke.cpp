@@ -8970,6 +8970,290 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(std::fabs(gMax - 0.926f) < 0.001f);
                     }
                 }
+
+                // 7zr. Click-to-Toggle Tooltips on AdjustItemOnMouseWheel Passive Items & Composite Control Labels:
+                {
+                    auto setLblInput = [&](float x, float y, bool lmb) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                        io.AddMousePosEvent(x, y);
+                        io.AddMouseButtonEvent(0, lmb);
+#else
+                        io.MousePos = ImVec2(x, y);
+                        io.MouseDown[0] = lmb;
+#endif
+                    };
+
+                    ImGui::TimedTooltip::TooltipConfig lblCfg;
+                    lblCfg.hover_delay_cycles  = 60; // High dwell so only explicit clicks open the tooltip in 1 frame
+                    lblCfg.max_display_cycles  = 600;
+                    lblCfg.grace_period_cycles = 4;
+
+                    // 1. Passive Button + AdjustItemOnMouseWheel (float & int) toggles & pins tooltip;
+                    //    clicking the interactive track of MouseWheelSlider does NOT toggle its tooltip:
+                    {
+                        float comFreq = 121.500f;
+                        int   xpdrCh  = 1200;
+                        float trkVal  = 0.50f;
+                        ImVec2 btnFPt(0.0f, 0.0f);
+                        ImVec2 btnIPt(0.0f, 0.0f);
+                        ImVec2 trkPt(0.0f, 0.0f);
+                        ImGuiID activeTip = 0;
+
+                        auto runPassiveFrame = [&](bool capturePts) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(420.0f, 220.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160PassiveAdjustWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot paSnap = StackSnapshot::Capture();
+
+                            (void)ImGui::Button("COM1 Active##7zr", ImVec2(140.0f, 24.0f));
+                            (void)ImGui::AdjustItemOnMouseWheel(&comFreq, 118.0f, 136.975f, 0.025f);
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                btnFPt = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::Text(&lblCfg, "COM1 active frequency");
+
+                            (void)ImGui::Button("XPDR Code##7zr", ImVec2(140.0f, 24.0f));
+                            (void)ImGui::AdjustItemOnMouseWheel(&xpdrCh, 0, 7777, 1.0f);
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                btnIPt = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::Text(&lblCfg, "Transponder squawk code");
+
+                            ImGui::SetNextItemWidth(140.0f);
+                            (void)ImGui::MouseWheelSlider("TrackOnly##7zr", &trkVal, 0.0f, 1.0f, "%.2f");
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                trkPt = ImVec2(mn.x + 70.0f, (mn.y + mx.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::Text(&lblCfg, "Track slider tooltip");
+
+                            activeTip = ImGui::TimedTooltip::GetActiveTooltipID();
+                            paSnap.VerifyBalanced("V160PassiveAdjustWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        setLblInput(4.0f, 4.0f, false);
+                        runPassiveFrame(true);
+                        IMGEE_TEST_CHECK(activeTip == 0);
+
+                        // Click COM1 Active (float AdjustItemOnMouseWheel) -> opens & pins across (-FLT_MAX, -FLT_MAX):
+                        setLblInput(btnFPt.x, btnFPt.y, false);
+                        runPassiveFrame(false);
+                        setLblInput(btnFPt.x, btnFPt.y, true);
+                        runPassiveFrame(false);
+                        IMGEE_TEST_CHECK(activeTip != 0);
+                        setLblInput(btnFPt.x, btnFPt.y, false);
+                        runPassiveFrame(false);
+                        IMGEE_TEST_CHECK(activeTip != 0);
+                        setLblInput(-FLT_MAX, -FLT_MAX, false);
+                        runPassiveFrame(false);
+                        IMGEE_TEST_CHECK(activeTip != 0);
+                        // Second click toggles OFF:
+                        setLblInput(btnFPt.x, btnFPt.y, false);
+                        runPassiveFrame(false);
+                        setLblInput(btnFPt.x, btnFPt.y, true);
+                        runPassiveFrame(false);
+                        IMGEE_TEST_CHECK(activeTip == 0);
+                        setLblInput(btnFPt.x, btnFPt.y, false);
+                        runPassiveFrame(false);
+
+                        // Click XPDR Code (int AdjustItemOnMouseWheel) -> opens & toggles OFF:
+                        setLblInput(btnIPt.x, btnIPt.y, false);
+                        runPassiveFrame(false);
+                        setLblInput(btnIPt.x, btnIPt.y, true);
+                        runPassiveFrame(false);
+                        IMGEE_TEST_CHECK(activeTip != 0);
+                        setLblInput(btnIPt.x, btnIPt.y, false);
+                        runPassiveFrame(false);
+                        setLblInput(btnIPt.x, btnIPt.y, true);
+                        runPassiveFrame(false);
+                        IMGEE_TEST_CHECK(activeTip == 0);
+                        setLblInput(btnIPt.x, btnIPt.y, false);
+                        runPassiveFrame(false);
+
+                        // Click interactive track of MouseWheelSlider -> MUST NOT toggle tooltip:
+                        setLblInput(trkPt.x, trkPt.y, false);
+                        runPassiveFrame(false);
+                        setLblInput(trkPt.x, trkPt.y, true);
+                        runPassiveFrame(false);
+                        IMGEE_TEST_CHECK(activeTip == 0);
+                        setLblInput(trkPt.x, trkPt.y, false);
+                        runPassiveFrame(false);
+                        IMGEE_TEST_CHECK(activeTip == 0);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                    }
+
+                    // 2. Right-hand label click-to-toggle + Hand cursor across all 8 single & composite wheel controls:
+                    {
+                        static const char* const kLblComboItems[3] = { "NAV1", "NAV2", "GPS" };
+                        float vSldF  = 0.25f;
+                        float vPct   = 0.70f;
+                        float vDrgF  = 15.0f;
+                        int   vCmb   = 0;
+                        float vRstS  = 0.80f; // Modified away from 0.50f default so reset button is actionable
+                        float vRstP  = 0.60f;
+                        float vRstD  = 29.92f;
+                        int   vRstC  = 1;
+
+                        ImVec2 labelPts[8];
+                        ImVec2 comboBoxPt(0.0f, 0.0f);
+                        ImVec2 resetBtnPt(0.0f, 0.0f);
+                        ImGuiMouseCursor hoveredCur = ImGuiMouseCursor_Arrow;
+                        ImGuiID activeTip = 0;
+
+                        auto runLabelsFrame = [&](bool capturePts) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(480.0f, 360.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160LabelToggleWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot ltSnap = StackSnapshot::Capture();
+
+                            const float w = 120.0f;
+                            auto captureLabel = [&](int idx) {
+                                if (!capturePts) return;
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                labelPts[idx] = ImVec2(mx.x - 18.0f, (mn.y + mx.y) * 0.5f);
+                            };
+
+                            // 0: MouseWheelSlider
+                            ImGui::SetNextItemWidth(w);
+                            (void)ImGui::MouseWheelSlider("Elevator Trim##7zr", &vSldF, -1.0f, 1.0f, "%.2f");
+                            captureLabel(0);
+                            ImGui::TimedTooltip::Text(&lblCfg, "Tip0 Elevator Trim");
+
+                            // 1: PercentSlider
+                            ImGui::SetNextItemWidth(w);
+                            (void)ImGui::PercentSlider("HUD Brightness##7zr", &vPct, 0.0f, 1.0f);
+                            captureLabel(1);
+                            ImGui::TimedTooltip::Text(&lblCfg, "Tip1 HUD Brightness");
+
+                            // 2: MouseWheelDrag
+                            ImGui::SetNextItemWidth(w);
+                            (void)ImGui::MouseWheelDrag("Flaps Position##7zr", &vDrgF, 1.0f, 0.0f, 40.0f, "%.0f");
+                            captureLabel(2);
+                            ImGui::TimedTooltip::Text(&lblCfg, "Tip2 Flaps Position");
+
+                            // 3: MouseWheelCombo
+                            ImGui::SetNextItemWidth(w);
+                            (void)ImGui::MouseWheelCombo("Nav Source##7zr", &vCmb, kLblComboItems, 3);
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                comboBoxPt = ImVec2(mn.x + 24.0f, (mn.y + mx.y) * 0.5f);
+                            }
+                            captureLabel(3);
+                            ImGui::TimedTooltip::Text(&lblCfg, "Tip3 Nav Source");
+
+                            // 4: SliderWithReset
+                            ImGui::SetNextItemWidth(w);
+                            (void)ImGui::SliderWithReset("Rudder Trim##7zr", &vRstS, 0.50f, 0.0f, 1.0f, "%.2f");
+                            if (capturePts) {
+                                ImVec2 mn = ImGui::GetItemRectMin();
+                                ImVec2 mx = ImGui::GetItemRectMax();
+                                float btnH = ImGui::GetFrameHeight();
+                                resetBtnPt = ImVec2(mn.x + w - btnH * 0.5f, (mn.y + mx.y) * 0.5f);
+                            }
+                            captureLabel(4);
+                            ImGui::TimedTooltip::Text(&lblCfg, "Tip4 Rudder Trim");
+
+                            // 5: PercentSliderWithReset
+                            ImGui::SetNextItemWidth(w);
+                            (void)ImGui::PercentSliderWithReset("Panel Dimmer##7zr", &vRstP, 0.80f, 0.10f, 1.00f);
+                            captureLabel(5);
+                            ImGui::TimedTooltip::Text(&lblCfg, "Tip5 Panel Dimmer");
+
+                            // 6: DragWithReset
+                            ImGui::SetNextItemWidth(w);
+                            (void)ImGui::DragWithReset("Baro Pressure##7zr", &vRstD, 29.92f, 0.01f, 28.0f, 31.5f, "%.2f");
+                            captureLabel(6);
+                            ImGui::TimedTooltip::Text(&lblCfg, "Tip6 Baro Pressure");
+
+                            // 7: ComboWithReset
+                            ImGui::SetNextItemWidth(w);
+                            (void)ImGui::ComboWithReset("Transponder##7zr", &vRstC, 0, kLblComboItems, 3);
+                            captureLabel(7);
+                            ImGui::TimedTooltip::Text(&lblCfg, "Tip7 Transponder");
+
+                            hoveredCur = ImGui::GetMouseCursor();
+                            activeTip  = ImGui::TimedTooltip::GetActiveTooltipID();
+                            ltSnap.VerifyBalanced("V160LabelToggleWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        setLblInput(4.0f, 4.0f, false);
+                        runLabelsFrame(true);
+
+                        for (int idx = 0; idx < 8; ++idx) {
+                            // Hover label -> Hand cursor:
+                            setLblInput(labelPts[idx].x, labelPts[idx].y, false);
+                            runLabelsFrame(false);
+                            IMGEE_TEST_CHECK(hoveredCur == ImGuiMouseCursor_Hand);
+
+                            // Click label -> opens & pins tooltip (survives (-FLT_MAX, -FLT_MAX)):
+                            setLblInput(labelPts[idx].x, labelPts[idx].y, true);
+                            runLabelsFrame(false);
+                            IMGEE_TEST_CHECK(activeTip != 0);
+                            setLblInput(labelPts[idx].x, labelPts[idx].y, false);
+                            runLabelsFrame(false);
+                            IMGEE_TEST_CHECK(activeTip != 0);
+                            setLblInput(-FLT_MAX, -FLT_MAX, false);
+                            runLabelsFrame(false);
+                            IMGEE_TEST_CHECK(activeTip != 0);
+
+                            // Second click on label -> toggles OFF cleanly:
+                            setLblInput(labelPts[idx].x, labelPts[idx].y, false);
+                            runLabelsFrame(false);
+                            setLblInput(labelPts[idx].x, labelPts[idx].y, true);
+                            runLabelsFrame(false);
+                            IMGEE_TEST_CHECK(activeTip == 0);
+                            setLblInput(labelPts[idx].x, labelPts[idx].y, false);
+                            runLabelsFrame(false);
+                        }
+
+                        // Clicking combo box itself opens popup (does NOT toggle tooltip):
+                        setLblInput(comboBoxPt.x, comboBoxPt.y, false);
+                        runLabelsFrame(false);
+                        setLblInput(comboBoxPt.x, comboBoxPt.y, true);
+                        runLabelsFrame(false);
+                        setLblInput(comboBoxPt.x, comboBoxPt.y, false);
+                        runLabelsFrame(false);
+                        IMGEE_TEST_CHECK(activeTip == 0);
+                        // Dismiss open combo popup by clicking outside:
+                        setLblInput(4.0f, 4.0f, true);
+                        runLabelsFrame(false);
+                        setLblInput(4.0f, 4.0f, false);
+                        runLabelsFrame(false);
+
+                        // Clicking SliderWithReset [↺] resets vRstS to 0.50f (does NOT open outer slider tooltip):
+                        setLblInput(resetBtnPt.x, resetBtnPt.y, false);
+                        runLabelsFrame(false);
+                        setLblInput(resetBtnPt.x, resetBtnPt.y, true);
+                        runLabelsFrame(false);
+                        setLblInput(resetBtnPt.x, resetBtnPt.y, false);
+                        runLabelsFrame(false);
+                        IMGEE_TEST_CHECK(std::fabs(vRstS - 0.50f) < 0.001f);
+                        IMGEE_TEST_CHECK(activeTip == 0);
+
+                        setLblInput(4.0f, 4.0f, false);
+                        runLabelsFrame(false);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                    }
+                }
             }
         }
     }

@@ -750,7 +750,9 @@ namespace ImGui {
                                 float minVal = 0.0f,
                                 float maxVal = 1.0f,
                                 float scale = 0.0f,
-                                bool setCustomCursor = true)
+                                bool setCustomCursor = true,
+                                bool allow_passive_click_toggle = false,
+                                float track_w_override = 0.0f)
         {
             if (!valRef || !IsItemHovered())
                 return false;
@@ -759,12 +761,24 @@ namespace ImGui {
             ImVec2 item_min = GetItemRectMin();
             ImVec2 item_max = GetItemRectMax();
             float item_w = item_max.x - item_min.x;
-            float track_w = CalcItemWidth();
+            float track_w = (track_w_override > 0.0f) ? track_w_override : CalcItemWidth();
             if (track_w <= 0.0f || track_w > item_w) {
                 track_w = item_w;
             }
-            if (io.MousePos.x < item_min.x || io.MousePos.x > item_min.x + track_w)
+            if (io.MousePos.x < item_min.x || io.MousePos.x > item_min.x + track_w) {
+                if (io.MousePos.x > item_min.x + track_w && io.MousePos.x <= item_max.x &&
+                    io.MousePos.y >= item_min.y && io.MousePos.y <= item_max.y) {
+                    if (setCustomCursor) {
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                    }
+                    Detail::RegisterItemTooltipToggle(true);
+                }
                 return false;
+            }
+
+            if (allow_passive_click_toggle && !IsItemEdited()) {
+                Detail::RegisterItemTooltipToggle(true);
+            }
 
             if (IsCurrentWindowScrollableY()) {
                 if (setCustomCursor) {
@@ -810,7 +824,9 @@ namespace ImGui {
                               int minVal = 0,
                               int maxVal = 100,
                               float scale = 1.0f,
-                              bool setCustomCursor = true)
+                              bool setCustomCursor = true,
+                              bool allow_passive_click_toggle = false,
+                              float track_w_override = 0.0f)
         {
             if (!valRef || !IsItemHovered())
                 return false;
@@ -819,12 +835,24 @@ namespace ImGui {
             ImVec2 item_min = GetItemRectMin();
             ImVec2 item_max = GetItemRectMax();
             float item_w = item_max.x - item_min.x;
-            float track_w = CalcItemWidth();
+            float track_w = (track_w_override > 0.0f) ? track_w_override : CalcItemWidth();
             if (track_w <= 0.0f || track_w > item_w) {
                 track_w = item_w;
             }
-            if (io.MousePos.x < item_min.x || io.MousePos.x > item_min.x + track_w)
+            if (io.MousePos.x < item_min.x || io.MousePos.x > item_min.x + track_w) {
+                if (io.MousePos.x > item_min.x + track_w && io.MousePos.x <= item_max.x &&
+                    io.MousePos.y >= item_min.y && io.MousePos.y <= item_max.y) {
+                    if (setCustomCursor) {
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                    }
+                    Detail::RegisterItemTooltipToggle(true);
+                }
                 return false;
+            }
+
+            if (allow_passive_click_toggle && !IsItemEdited()) {
+                Detail::RegisterItemTooltipToggle(true);
+            }
 
             if (IsCurrentWindowScrollableY()) {
                 if (setCustomCursor) {
@@ -1179,6 +1207,8 @@ namespace ImGui {
                 //    clickable dropdown button) and does NOT cycle on mouse-wheel.
                 //  - Hovering over the preview text box [box_min.x .. value_x2] shows hover_cursor
                 //    (ResizeNS / ResizeEW) and cycles items on mouse-wheel.
+                //  - Hovering over the passive right-hand label text (box_max.x .. item_max.x]
+                //    shows the Hand cursor and registers click-to-toggle for a trailing TimedTooltip.
                 if (arrow_hovered) {
                     ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 } else if (preview_hovered) {
@@ -1194,6 +1224,14 @@ namespace ImGui {
                                 changed = true;
                             }
                         }
+                    }
+                } else if (combo_item_hovered) {
+                    ImVec2 item_min = GetItemRectMin();
+                    ImVec2 item_max = GetItemRectMax();
+                    if (io.MousePos.x > box_max.x && io.MousePos.x <= item_max.x &&
+                        io.MousePos.y >= item_min.y && io.MousePos.y <= item_max.y) {
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                        Detail::RegisterItemTooltipToggle(true);
                     }
                 }
             }
@@ -1271,7 +1309,7 @@ namespace ImGui {
                                                  float scale = 0.0f,
                                                  bool setCustomCursor = true)
     {
-        return WheelSliderDetail::AdjustFloat(valRef, minVal, maxVal, scale, setCustomCursor);
+        return WheelSliderDetail::AdjustFloat(valRef, minVal, maxVal, scale, setCustomCursor, true);
     }
 
     inline IMGUI_API bool AdjustItemOnMouseWheel(int* valRef,
@@ -1280,7 +1318,7 @@ namespace ImGui {
                                                  float scale = 1.0f,
                                                  bool setCustomCursor = true)
     {
-        return WheelSliderDetail::AdjustInt(valRef, minVal, maxVal, scale, setCustomCursor);
+        return WheelSliderDetail::AdjustInt(valRef, minVal, maxVal, scale, setCustomCursor, true);
     }
 #endif // !CONTRIB_DISABLE_ADJUST_MOUSE_WHEEL
 
@@ -1845,8 +1883,9 @@ namespace ImGui {
                                            ImGuiSliderFlags flags = 0,
                                            float wheel_step = 0.0f)
     {
+        const float frame_w = CalcItemWidth();
         bool changed = WheelSliderDetail::CallSliderFloat(label, v, v_min, v_max, format, flags);
-        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, wheel_step))
+        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, wheel_step, true, false, frame_w))
             changed = true;
         return changed;
     }
@@ -1859,8 +1898,9 @@ namespace ImGui {
                                            ImGuiSliderFlags flags = 0,
                                            float wheel_step = 1.0f)
     {
+        const float frame_w = CalcItemWidth();
         bool changed = WheelSliderDetail::CallSliderInt(label, v, v_min, v_max, format, flags);
-        if (WheelSliderDetail::AdjustInt(v, v_min, v_max, wheel_step))
+        if (WheelSliderDetail::AdjustInt(v, v_min, v_max, wheel_step, true, false, frame_w))
             changed = true;
         return changed;
     }
@@ -1876,9 +1916,10 @@ namespace ImGui {
                                          ImGuiSliderFlags flags = 0,
                                          float wheel_step = 0.0f)
     {
+        const float frame_w = CalcItemWidth();
         bool changed = WheelSliderDetail::CallDragFloat(label, v, v_speed, v_min, v_max, format, flags);
         float step = (wheel_step > 0.0f) ? wheel_step : ((v_speed > 0.0f) ? v_speed : 1.0f);
-        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, step))
+        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, step, true, false, frame_w))
             changed = true;
         return changed;
     }
@@ -1892,9 +1933,10 @@ namespace ImGui {
                                          ImGuiSliderFlags flags = 0,
                                          float wheel_step = 0.0f)
     {
+        const float frame_w = CalcItemWidth();
         bool changed = WheelSliderDetail::CallDragInt(label, v, v_speed, v_min, v_max, format, flags);
         float step = (wheel_step > 0.0f) ? wheel_step : (std::max)(1.0f, v_speed);
-        if (WheelSliderDetail::AdjustInt(v, v_min, v_max, step))
+        if (WheelSliderDetail::AdjustInt(v, v_min, v_max, step, true, false, frame_w))
             changed = true;
         return changed;
     }
@@ -1918,11 +1960,12 @@ namespace ImGui {
     {
         if (!v) return false;
 
+        const float frame_w = CalcItemWidth();
         float pct = *v * 100.0f;
         bool changed = WheelSliderDetail::CallSliderFloat(label, &pct, v_min * 100.0f, v_max * 100.0f, format, flags);
         *v = pct / 100.0f;
 
-        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, wheel_step))
+        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, wheel_step, true, false, frame_w))
             changed = true;
 
         return changed;
@@ -2042,12 +2085,17 @@ namespace ImGui {
         WheelSliderDetail::AttachTooltip(default_buf, reset_hovered);
 
         // 3. Label Text:
+        bool label_hovered = false;
         if (has_label) {
             SameLine(0.0f, style.ItemInnerSpacing.x);
             if (id_pos) {
                 TextUnformatted(label, id_pos);
             } else {
                 TextUnformatted(label);
+            }
+            label_hovered = IsItemHovered();
+            if (label_hovered) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
         }
 
@@ -2063,6 +2111,8 @@ namespace ImGui {
 
         if (reset_hovered || slider_active || is_scrolling) {
             IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
+        } else if (label_hovered) {
+            Detail::RegisterItemTooltipToggle(true);
         }
 
         return changed;
@@ -2151,12 +2201,17 @@ namespace ImGui {
         WheelSliderDetail::AttachTooltip(default_buf, reset_hovered);
 
         // 3. Label Text:
+        bool label_hovered = false;
         if (has_label) {
             SameLine(0.0f, style.ItemInnerSpacing.x);
             if (id_pos) {
                 TextUnformatted(label, id_pos);
             } else {
                 TextUnformatted(label);
+            }
+            label_hovered = IsItemHovered();
+            if (label_hovered) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
         }
 
@@ -2172,6 +2227,8 @@ namespace ImGui {
 
         if (reset_hovered || slider_active || is_scrolling) {
             IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
+        } else if (label_hovered) {
+            Detail::RegisterItemTooltipToggle(true);
         }
 
         return changed;
@@ -2263,12 +2320,17 @@ namespace ImGui {
         WheelSliderDetail::AttachTooltip(default_buf, reset_hovered);
 
         // 3. Label Text:
+        bool label_hovered = false;
         if (has_label) {
             SameLine(0.0f, style.ItemInnerSpacing.x);
             if (id_pos) {
                 TextUnformatted(label, id_pos);
             } else {
                 TextUnformatted(label);
+            }
+            label_hovered = IsItemHovered();
+            if (label_hovered) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
         }
 
@@ -2284,6 +2346,8 @@ namespace ImGui {
 
         if (reset_hovered || slider_active || is_scrolling) {
             IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
+        } else if (label_hovered) {
+            Detail::RegisterItemTooltipToggle(true);
         }
 
         return changed;
@@ -2376,12 +2440,17 @@ namespace ImGui {
         WheelSliderDetail::AttachTooltip(default_buf, reset_hovered);
 
         // 3. Label Text:
+        bool label_hovered = false;
         if (has_label) {
             SameLine(0.0f, style.ItemInnerSpacing.x);
             if (id_pos) {
                 TextUnformatted(label, id_pos);
             } else {
                 TextUnformatted(label);
+            }
+            label_hovered = IsItemHovered();
+            if (label_hovered) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
         }
 
@@ -2397,6 +2466,8 @@ namespace ImGui {
 
         if (reset_hovered || drag_active || is_scrolling) {
             IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
+        } else if (label_hovered) {
+            Detail::RegisterItemTooltipToggle(true);
         }
 
         return changed;
@@ -2487,12 +2558,17 @@ namespace ImGui {
         WheelSliderDetail::AttachTooltip(default_buf, reset_hovered);
 
         // 3. Label Text:
+        bool label_hovered = false;
         if (has_label) {
             SameLine(0.0f, style.ItemInnerSpacing.x);
             if (id_pos) {
                 TextUnformatted(label, id_pos);
             } else {
                 TextUnformatted(label);
+            }
+            label_hovered = IsItemHovered();
+            if (label_hovered) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
         }
 
@@ -2508,6 +2584,8 @@ namespace ImGui {
 
         if (reset_hovered || drag_active || is_scrolling) {
             IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
+        } else if (label_hovered) {
+            Detail::RegisterItemTooltipToggle(true);
         }
 
         return changed;
@@ -2742,12 +2820,17 @@ namespace ImGui {
         WheelSliderDetail::AttachTooltip(default_buf, reset_hovered);
 
         // 3. Label Text:
+        bool label_hovered = false;
         if (has_label) {
             SameLine(0.0f, style.ItemInnerSpacing.x);
             if (id_pos) {
                 TextUnformatted(label, id_pos);
             } else {
                 TextUnformatted(label);
+            }
+            label_hovered = IsItemHovered();
+            if (label_hovered) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
             }
         }
 
@@ -2765,6 +2848,8 @@ namespace ImGui {
 
         if (reset_hovered || popup_open || combo_header_active || is_scrolling) {
             IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
+        } else if (label_hovered) {
+            Detail::RegisterItemTooltipToggle(true);
         }
 
         return changed;
