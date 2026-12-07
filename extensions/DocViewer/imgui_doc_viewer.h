@@ -238,7 +238,9 @@ struct DocumentViewerConfig {
     float  tocWidth              = 220.0f;  // Target width for Row 2 Section Jump SelectPulldown
     float  parentZoom            = 0.0f;    // Outer/parent zoom multiplier (<= 0: auto-detect when embedded via size != 0, 1.0f standalone; > 0: explicit)
     bool   scaleRow2WithZoom     = false;   // Keep Row 2 at parent zoom scale by default (true = also scale with inner document zoom)
-    bool   showHeaderRow1          = true;    // Title + Zoom suite + optional host window buttons
+    bool   showHeaderRow1          = true;    // Zoom suite (+ optional title + optional host window buttons)
+    bool   showTitle               = true;    // Render book icon + title in Row 1 (set false when host owns an outer Row-1 drag/title bar)
+    float  zoomCommitDelaySec      = 0.50f;   // Debounce delay (seconds) for wheel / stepper / reset onZoomChanged commits (<= 0 commits immediately)
     bool   showHeaderRow2          = true;    // TOC Section Jump + Opacity/Transparent + Theme picker
     bool   showScrollResetButton   = true;    // [Reset / Restore] 1-click jump-to-top / return-to-reading-spot button beside TOC
     bool   showSearchButton        = true;    // [Find] magnifying glass toggle beside TOC/Scroll Reset in Row 2
@@ -331,11 +333,25 @@ struct DocumentViewerState {
     std::string _search_last_query;
     bool        _search_last_case_sensitive = false;
 
-    // Internal Repeat & Cache Bookkeeping
-    int         _dec_repeat_count     = 0;
-    int         _inc_repeat_count     = 0;
-    float       _slider_start_zoom    = 1.0f;
-    uint64_t    _cached_doc_hash      = 0;
+    // Internal Repeat, Zoom Debounce & Cache Bookkeeping
+    int         _dec_repeat_count       = 0;
+    int         _inc_repeat_count       = 0;
+    float       _slider_start_zoom      = 1.0f;
+    float       _committed_zoom         = 1.0f;
+    bool        _committed_zoom_init    = false;
+    bool        _zoom_dirty             = false;
+    bool        _zoom_slider_dragging   = false;
+    bool        _zoom_commit_immediate  = false;
+    double      _last_zoom_edit_time    = -10.0;
+    ImVec2      _zoom_suite_rect_min    = ImVec2(0.0f, 0.0f);
+    ImVec2      _zoom_suite_rect_max    = ImVec2(0.0f, 0.0f);
+    ImVec2      _zoom_slider_rect_min   = ImVec2(0.0f, 0.0f);
+    ImVec2      _zoom_slider_rect_max   = ImVec2(0.0f, 0.0f);
+    ImVec2      _zoom_inc_rect_min      = ImVec2(0.0f, 0.0f);
+    ImVec2      _zoom_inc_rect_max      = ImVec2(0.0f, 0.0f);
+    ImVec2      _right_actions_rect_min = ImVec2(0.0f, 0.0f);
+    ImVec2      _right_actions_rect_max = ImVec2(0.0f, 0.0f);
+    uint64_t    _cached_doc_hash        = 0;
     size_t      _cached_doc_len       = 0;
     int         _cached_max_toc_level = 0;
     bool        _toc_initialized      = false;
@@ -1243,64 +1259,39 @@ inline bool DocumentViewer(
     const float scrollbar_pad = (host_win && host_win->ScrollbarY) ? host_win->ScrollbarSizes.x : 0.0f;
     const float right_margin = use_outer_child ? 2.0f : (style.WindowPadding.x + scrollbar_pad);
 
-    auto notifyZoomChange = [&](float old_z, float new_z) {
-        if (std::fabs(new_z - old_z) > 0.0005f && cfg.onZoomChanged) {
-            cfg.onZoomChanged(old_z, new_z, cfg.userData);
-        }
+    // Lazily synchronize committed zoom baseline (respects external state.viewport.SetZoom when idle):
+    if (!state._committed_zoom_init) {
+        state._committed_zoom        = state.viewport.zoom;
+        state._committed_zoom_init   = true;
+        state._zoom_dirty            = false;
+        state._zoom_slider_dragging  = false;
+        state._zoom_commit_immediate = false;
+    } else if (!state._zoom_dirty && !state._zoom_slider_dragging && !state._zoom_commit_immediate &&
+               std::fabs(state.viewport.zoom - state._committed_zoom) > 0.0005f) {
+        state._committed_zoom = state.viewport.zoom;
+    }
+
+    bool zoom_slider_active = false;
+    auto markZoomEditedDebounced = [&]() {
+        state._zoom_dirty          = true;
+        state._last_zoom_edit_time = ImGui::GetTime();
+    };
+    auto markZoomCommitImmediate = [&]() {
+        state._zoom_dirty            = true;
+        state._zoom_commit_immediate = true;
     };
 
+    state._zoom_suite_rect_min    = ImVec2(0.0f, 0.0f);
+    state._zoom_suite_rect_max    = ImVec2(0.0f, 0.0f);
+    state._zoom_slider_rect_min   = ImVec2(0.0f, 0.0f);
+    state._zoom_slider_rect_max   = ImVec2(0.0f, 0.0f);
+    state._zoom_inc_rect_min      = ImVec2(0.0f, 0.0f);
+    state._zoom_inc_rect_max      = ImVec2(0.0f, 0.0f);
+    state._right_actions_rect_min = ImVec2(0.0f, 0.0f);
+    state._right_actions_rect_max = ImVec2(0.0f, 0.0f);
+
     if (cfg.showHeaderRow1) {
-        const std::string base_title = (cfg.title && cfg.title[0] != '\0')
-            ? std::string(cfg.title)
-            : (!state._auto_doc_title.empty() ? state._auto_doc_title : std::string("Documentation"));
-        const std::string med_title = (cfg.medium_title && cfg.medium_title[0] != '\0')
-            ? std::string(cfg.medium_title)
-            : DocViewerDetail::AutoShortenTitle(base_title, 22);
-        const std::string cmp_title = (cfg.compact_title && cfg.compact_title[0] != '\0')
-            ? std::string(cfg.compact_title)
-            : DocViewerDetail::AutoShortenTitle(med_title, 12);
-
-        const std::string& chosen_title = (win_w > 540.0f * pz) ? base_title : ((win_w > 400.0f * pz) ? med_title : cmp_title);
-
-        ImGui::AlignTextToFramePadding();
-        const float row1_start_x = ImGui::GetCursorPosX();
-        if (cfg.showTitleIcon) {
-            const ImVec2 icon_p = ImGui::GetCursorScreenPos();
-            const float frame_h = ImGui::GetFrameHeight();
-            const float icon_sz = ImGui::GetFontSize() * 1.05f;
-            DocViewerDetail::DrawToolbarGlyph(
-                ImGui::GetWindowDrawList(),
-                ImVec2(icon_p.x + icon_sz * 0.5f, icon_p.y + frame_h * 0.5f),
-                icon_sz,
-                ImGui::GetColorU32(ImGuiCol_Text),
-                DocViewerDetail::ToolbarGlyph_Book);
-            ImGui::Dummy(ImVec2(icon_sz + 5.0f * pz, frame_h));
-            ImGui::SameLine(0.0f, 0.0f);
-            ImGui::AlignTextToFramePadding();
-        }
-
-        bool pushed_title_font = false;
-#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
-        if (ImFont* title_font = ImGui::GetFont(ImGui::ImFontRole::Title)) {
-            ImGui::ImGeeCompat::PushFont(title_font);
-            pushed_title_font = true;
-        } else if (ImFont* bold_font = ImGui::GetFont(ImGui::ImFontRole::Bold)) {
-            ImGui::ImGeeCompat::PushFont(bold_font);
-            pushed_title_font = true;
-        }
-#endif
-        ImGui::TextUnformatted(chosen_title.c_str());
-        const float title_end_x = ImGui::GetCursorPosX() + ImGui::CalcTextSize(chosen_title.c_str()).x;
-        if (pushed_title_font) {
-            ImGui::PopFont();
-        }
-        (void)row1_start_x;
-        (void)title_end_x;
-
-        ImGui::SameLine();
-        const float min_r1_offset = ImGui::GetCursorPosX();
-
-        // Compute exact fixed width of Row 1 zoom + optional host buttons (scaled cleanly with pz)
+        // Compute exact fixed widths of Left Zoom suite (+ optional [Fit]) and Right optional host buttons
         const bool has_pdf_btn   = (cfg.externalPdfPath && cfg.externalPdfPath[0] != '\0');
         const bool has_vr_btn    = (cfg.showVrButton && !cfg.isInVr);
         const float reset_btn_w  = ImGui::GetFrameHeight();
@@ -1316,19 +1307,31 @@ inline bool DocumentViewer(
         const float r1_slider_lo = std::floor(76.0f * pz + 0.5f);
         const float r1_slider_hi = std::floor(126.0f * pz + 0.5f);
 
-        float fixed_r1_w = r1_step_w + r1_gap_sm + r1_gap_sm + r1_step_w + r1_gap_sm + reset_btn_w;
-        if (cfg.showFitButton)    fixed_r1_w += r1_gap_sm + r1_fit_w;
-        if (has_pdf_btn)          fixed_r1_w += r1_gap_lg + r1_pdf_w;
-        if (cfg.showCursorToggle) fixed_r1_w += r1_gap_xl + r1_icon_w;
-        if (cfg.showPopOutButton) fixed_r1_w += r1_gap_md + r1_icon_w;
-        if (has_vr_btn)           fixed_r1_w += r1_gap_md + r1_vr_w;
-        if (cfg.showCloseButton)  fixed_r1_w += r1_gap_lg + r1_icon_w;
+        float right_actions_w = 0.0f;
+        auto addRightBtnW = [&](float w, float gap) {
+            if (right_actions_w > 0.0f) right_actions_w += gap;
+            right_actions_w += w;
+        };
+        if (has_pdf_btn)          addRightBtnW(r1_pdf_w,  r1_gap_lg);
+        if (cfg.showCursorToggle) addRightBtnW(r1_icon_w, r1_gap_xl);
+        if (cfg.showPopOutButton) addRightBtnW(r1_icon_w, r1_gap_md);
+        if (has_vr_btn)           addRightBtnW(r1_vr_w,   r1_gap_md);
+        if (cfg.showCloseButton)  addRightBtnW(r1_icon_w, r1_gap_lg);
 
-        const float avail_r1 = (std::max)(fixed_r1_w + r1_slider_lo, ImGui::GetWindowWidth() - min_r1_offset - right_margin);
-        const float zoom_slider_w = ImClamp(avail_r1 - fixed_r1_w, r1_slider_lo, r1_slider_hi);
-        const float r1_suite_w = fixed_r1_w + zoom_slider_w;
-        const float r1_target_x = ImGui::GetWindowWidth() - r1_suite_w - right_margin;
-        ImGui::SameLine((std::max)(min_r1_offset, r1_target_x));
+        float left_fixed_w = r1_step_w + r1_gap_sm + r1_gap_sm + r1_step_w + r1_gap_sm + reset_btn_w;
+        if (cfg.showFitButton) left_fixed_w += r1_gap_sm + r1_fit_w;
+
+        const float row1_start_x   = ImGui::GetCursorPosX();
+        const float right_reserve  = (right_actions_w > 0.0f) ? (right_actions_w + r1_gap_lg) : 0.0f;
+        const float title_reserve  = cfg.showTitle ? (120.0f * pz) : 0.0f;
+        const float zoom_slider_w  = ImClamp(
+            ImGui::GetWindowWidth() - row1_start_x - right_margin - right_reserve - left_fixed_w - title_reserve,
+            r1_slider_lo, r1_slider_hi);
+
+        // ====================================================================
+        // Zone 1 (Left): Zoom Suite [-] [Slider] [+] [↺] (+ optional [Fit])
+        // ====================================================================
+        state._zoom_suite_rect_min = ImGui::GetCursorScreenPos();
 
         // 1. [-] Repeating Zoom-Out Stepper
         DocViewerDetail::PushButtonRepeatCompat(true);
@@ -1346,9 +1349,8 @@ inline bool DocumentViewer(
                 allow_step = true;
             }
             if (allow_step) {
-                const float old_z = state.viewport.zoom;
                 if (state.viewport.StepZoom(-state.viewport.button_step)) {
-                    notifyZoomChange(old_z, state.viewport.zoom);
+                    markZoomEditedDebounced();
                 }
             }
         }
@@ -1362,22 +1364,27 @@ inline bool DocumentViewer(
         float pct = state.viewport.zoom * 100.0f;
         ImGui::SetNextItemWidth(zoom_slider_w);
         if (ImGui::SliderFloat("##dv_zoom_slider", &pct, state.viewport.min_zoom * 100.0f, state.viewport.max_zoom * 100.0f, "Zoom %.0f%%")) {
-            state.viewport.SetZoom(pct / 100.0f);
+            if (state.viewport.SetZoom(pct / 100.0f)) {
+                state._zoom_dirty = true;
+            }
         }
+        zoom_slider_active = ImGui::IsItemActive();
+        state._zoom_slider_dragging = zoom_slider_active;
+        state._zoom_slider_rect_min = ImGui::GetItemRectMin();
+        state._zoom_slider_rect_max = ImGui::GetItemRectMax();
         if (ImGui::IsItemActivated()) {
             state._slider_start_zoom = pre_slider_z;
         }
         if (ImGui::IsItemDeactivatedAfterEdit()) {
-            notifyZoomChange(state._slider_start_zoom, state.viewport.zoom);
             state._slider_start_zoom = state.viewport.zoom;
+            markZoomCommitImmediate();
         }
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_ADJUST_MOUSE_WHEEL)
         {
             float wheel_z = state.viewport.zoom;
             if (ImGui::AdjustItemOnMouseWheel(&wheel_z, state.viewport.min_zoom, state.viewport.max_zoom, 0.02f, state.dynamic_cursors_enabled)) {
-                const float old_z = state.viewport.zoom;
                 if (state.viewport.SetZoom(wheel_z)) {
-                    notifyZoomChange(old_z, state.viewport.zoom);
+                    markZoomEditedDebounced();
                 }
             }
         }
@@ -1395,6 +1402,8 @@ inline bool DocumentViewer(
         DocViewerDetail::PushButtonRepeatCompat(true);
         bool inc_clicked = ImGui::Button("+##dv_zoom_inc", ImVec2(r1_step_w, 0.0f));
         DocViewerDetail::PopButtonRepeatCompat();
+        state._zoom_inc_rect_min = ImGui::GetItemRectMin();
+        state._zoom_inc_rect_max = ImGui::GetItemRectMax();
         bool inc_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (inc_hovered) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
         if (inc_clicked) {
@@ -1407,9 +1416,8 @@ inline bool DocumentViewer(
                 allow_step = true;
             }
             if (allow_step) {
-                const float old_z = state.viewport.zoom;
                 if (state.viewport.StepZoom(+state.viewport.button_step)) {
-                    notifyZoomChange(old_z, state.viewport.zoom);
+                    markZoomEditedDebounced();
                 }
             }
         }
@@ -1431,9 +1439,8 @@ inline bool DocumentViewer(
         bool rst_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (rst_hovered) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
         if (rst_clicked) {
-            const float old_z = state.viewport.zoom;
             if (state.viewport.ToggleResetZoom()) {
-                notifyZoomChange(old_z, state.viewport.zoom);
+                markZoomEditedDebounced();
             }
         }
         {
@@ -1452,7 +1459,7 @@ inline bool DocumentViewer(
             DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), rst_hovered, rst_tip);
         }
 
-        // 5. Optional Host Window Chrome Hooks
+        // Optional [Fit] button sits immediately beside [Reset] on the left
         if (cfg.showFitButton) {
             ImGui::SameLine(0.0f, r1_gap_sm);
             if (ImGui::Button("Fit##dv_fit", ImVec2(r1_fit_w, 0.0f))) {
@@ -1466,82 +1473,174 @@ inline bool DocumentViewer(
                           static_cast<int>(std::round(state.viewport.zoom * 100.0f)));
             DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), fit_hov, fit_tip);
         }
+        state._zoom_suite_rect_max = ImGui::GetItemRectMax();
 
-        if (has_pdf_btn) {
-            ImGui::SameLine(0.0f, r1_gap_lg);
-            if (ImGui::Button("PDF##dv_pdf", ImVec2(r1_pdf_w, 0.0f))) {
+        // ====================================================================
+        // Zone 2 (Middle, optional cfg.showTitle): Book Icon + Responsive Title
+        // Clipped cleanly to remaining middle space so it never pushes Zoom
+        // off the left edge or overlaps right-aligned host action buttons.
+        // ====================================================================
+        const float after_left_x = state._zoom_suite_rect_max.x - ImGui::GetWindowPos().x;
+        const float mid_start_x  = after_left_x + r1_gap_xl;
+        const float right_edge_x = ImGui::GetWindowWidth() - right_margin;
+        const float mid_end_x    = right_edge_x - right_actions_w - ((right_actions_w > 0.0f) ? r1_gap_lg : 0.0f);
+        const float mid_avail_w  = mid_end_x - mid_start_x;
+
+        if (cfg.showTitle && mid_avail_w >= 28.0f * pz) {
+            const std::string base_title = (cfg.title && cfg.title[0] != '\0')
+                ? std::string(cfg.title)
+                : (!state._auto_doc_title.empty() ? state._auto_doc_title : std::string("Documentation"));
+            const std::string med_title = (cfg.medium_title && cfg.medium_title[0] != '\0')
+                ? std::string(cfg.medium_title)
+                : DocViewerDetail::AutoShortenTitle(base_title, 22);
+            const std::string cmp_title = (cfg.compact_title && cfg.compact_title[0] != '\0')
+                ? std::string(cfg.compact_title)
+                : DocViewerDetail::AutoShortenTitle(med_title, 12);
+
+            ImGui::SameLine(mid_start_x);
+            const float frame_h = ImGui::GetFrameHeight();
+            const float icon_sz = ImGui::GetFontSize() * 1.05f;
+            const float icon_reserve = cfg.showTitleIcon ? (icon_sz + 5.0f * pz) : 0.0f;
+            const bool draw_icon = cfg.showTitleIcon && (mid_avail_w > icon_reserve + 24.0f * pz);
+            float text_avail_w = mid_avail_w - (draw_icon ? icon_reserve : 0.0f);
+
+            if (draw_icon) {
+                const ImVec2 icon_p = ImGui::GetCursorScreenPos();
+                DocViewerDetail::DrawToolbarGlyph(
+                    ImGui::GetWindowDrawList(),
+                    ImVec2(icon_p.x + icon_sz * 0.5f, icon_p.y + frame_h * 0.5f),
+                    icon_sz,
+                    ImGui::GetColorU32(ImGuiCol_Text),
+                    DocViewerDetail::ToolbarGlyph_Book);
+                ImGui::Dummy(ImVec2(icon_reserve, frame_h));
+                ImGui::SameLine(0.0f, 0.0f);
+            }
+
+            bool pushed_title_font = false;
+#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+            if (ImFont* title_font = ImGui::GetFont(ImGui::ImFontRole::Title)) {
+                ImGui::ImGeeCompat::PushFont(title_font);
+                pushed_title_font = true;
+            } else if (ImFont* bold_font = ImGui::GetFont(ImGui::ImFontRole::Bold)) {
+                ImGui::ImGeeCompat::PushFont(bold_font);
+                pushed_title_font = true;
+            }
+#endif
+            const float base_w = ImGui::CalcTextSize(base_title.c_str()).x;
+            const float med_w  = ImGui::CalcTextSize(med_title.c_str()).x;
+            const std::string& chosen_title = (base_w <= text_avail_w) ? base_title : ((med_w <= text_avail_w) ? med_title : cmp_title);
+
+            const ImVec2 title_p0 = ImGui::GetCursorScreenPos();
+            const float title_h   = ImGui::GetTextLineHeight();
+            const float title_y   = title_p0.y + std::floor((frame_h - title_h) * 0.5f + 0.5f);
+            const ImVec4 clip_rect(title_p0.x, title_p0.y, title_p0.x + (std::max)(0.0f, text_avail_w), title_p0.y + frame_h + 2.0f);
+            ImGui::GetWindowDrawList()->AddText(
+                ImGui::GetFont(), ImGui::GetFontSize(),
+                ImVec2(title_p0.x, title_y),
+                ImGui::GetColorU32(ImGuiCol_Text),
+                chosen_title.c_str(), nullptr, 0.0f, &clip_rect);
+            const float rendered_w = (std::min)(text_avail_w, ImGui::CalcTextSize(chosen_title.c_str()).x);
+            ImGui::Dummy(ImVec2((std::max)(0.0f, rendered_w), frame_h));
+            if (pushed_title_font) {
+                ImGui::PopFont();
+            }
+        }
+
+        // ====================================================================
+        // Zone 3 (Right): Optional Host Action Buttons ([PDF] [Cursor] [Pop-Out] [VR] [X])
+        // ====================================================================
+        if (right_actions_w > 0.0f) {
+            const float min_right_x    = (ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x) + r1_gap_lg;
+            const float target_right_x = right_edge_x - right_actions_w;
+            ImGui::SameLine((std::max)(min_right_x, target_right_x));
+            state._right_actions_rect_min = ImGui::GetCursorScreenPos();
+
+            bool first_right_btn = true;
+            auto placeRightGap = [&](float gap) {
+                if (!first_right_btn) {
+                    ImGui::SameLine(0.0f, gap);
+                }
+                first_right_btn = false;
+            };
+
+            if (has_pdf_btn) {
+                placeRightGap(r1_gap_lg);
+                if (ImGui::Button("PDF##dv_pdf", ImVec2(r1_pdf_w, 0.0f))) {
 #if defined(IMGUI_MARKDOWN_H)
-                if (cfg.externalLinkCallback) {
-                    MarkdownLinkCallbackData ld = {};
-                    ld.text = "PDF";
-                    ld.textLength = 3;
-                    ld.link = cfg.externalPdfPath;
-                    ld.linkLength = static_cast<int>(std::strlen(cfg.externalPdfPath));
-                    ld.userData = cfg.userData;
-                    ld.isImage = false;
-                    cfg.externalLinkCallback(ld);
-                } else
+                    if (cfg.externalLinkCallback) {
+                        MarkdownLinkCallbackData ld = {};
+                        ld.text = "PDF";
+                        ld.textLength = 3;
+                        ld.link = cfg.externalPdfPath;
+                        ld.linkLength = static_cast<int>(std::strlen(cfg.externalPdfPath));
+                        ld.userData = cfg.userData;
+                        ld.isImage = false;
+                        cfg.externalLinkCallback(ld);
+                    } else
 #endif
-                {
+                    {
 #if defined(IMGUI_CLICKABLE_LINKS_READY) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_CLICKABLE_LINKS) && !defined(CONTRIB_DISABLE_CLICKABLE_LINKS)
-                    ImGui::OpenURL(cfg.externalPdfPath);
+                        ImGui::OpenURL(cfg.externalPdfPath);
 #endif
+                    }
+                }
+                bool pdf_hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+                if (pdf_hov) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
+                DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), pdf_hov,
+                    "**Open External PDF**\n\nLaunches the companion PDF manual in your system viewer.");
+            }
+
+            if (cfg.showCursorToggle) {
+                placeRightGap(r1_gap_xl);
+                const char* cur_tip = state.dynamic_cursors_enabled
+                    ? "**Dynamic Cursors:** <pill color=#2ecc71>ACTIVE</pill>\n\nClick to switch to standard OS arrow cursor."
+                    : "**Dynamic Cursors:** <pill color=#7f8c8d>DISABLED</pill>\n\nClick to enable contextual hand & resize cursors.";
+                if (DocViewerDetail::ToolbarGlyphButton(
+                        "##dv_cursor_toggle",
+                        state.dynamic_cursors_enabled ? DocViewerDetail::ToolbarGlyph_CursorOn : DocViewerDetail::ToolbarGlyph_CursorOff,
+                        state, cur_tip, ImVec2(r1_icon_w, 0.0f), !state.dynamic_cursors_enabled))
+                {
+                    state.dynamic_cursors_enabled = !state.dynamic_cursors_enabled;
+                    if (cfg.onCursorToggled) cfg.onCursorToggled(state.dynamic_cursors_enabled, cfg.userData);
                 }
             }
-            bool pdf_hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-            if (pdf_hov) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
-            DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), pdf_hov,
-                "**Open External PDF**\n\nLaunches the companion PDF manual in your system viewer.");
-        }
 
-        if (cfg.showCursorToggle) {
-            ImGui::SameLine(0.0f, r1_gap_xl);
-            const char* cur_tip = state.dynamic_cursors_enabled
-                ? "**Dynamic Cursors:** <pill color=#2ecc71>ACTIVE</pill>\n\nClick to switch to standard OS arrow cursor."
-                : "**Dynamic Cursors:** <pill color=#7f8c8d>DISABLED</pill>\n\nClick to enable contextual hand & resize cursors.";
-            if (DocViewerDetail::ToolbarGlyphButton(
-                    "##dv_cursor_toggle",
-                    state.dynamic_cursors_enabled ? DocViewerDetail::ToolbarGlyph_CursorOn : DocViewerDetail::ToolbarGlyph_CursorOff,
-                    state, cur_tip, ImVec2(r1_icon_w, 0.0f), !state.dynamic_cursors_enabled))
-            {
-                state.dynamic_cursors_enabled = !state.dynamic_cursors_enabled;
-                if (cfg.onCursorToggled) cfg.onCursorToggled(state.dynamic_cursors_enabled, cfg.userData);
+            if (cfg.showPopOutButton) {
+                placeRightGap(r1_gap_md);
+                const bool is_out = (cfg.isPoppedOut || cfg.isInVr);
+                const char* pop_tip = is_out
+                    ? "**Move Back Into Application**\n\nDocks this manual back inside the main viewport."
+                    : "**Pop Out Window**\n\nDetaches this manual into an independent desktop OS window.";
+                if (DocViewerDetail::ToolbarGlyphButton(
+                        "##dv_popout",
+                        is_out ? DocViewerDetail::ToolbarGlyph_PopIn : DocViewerDetail::ToolbarGlyph_PopOut,
+                        state, pop_tip, ImVec2(r1_icon_w, 0.0f)))
+                {
+                    if (cfg.onPopOutToggled) cfg.onPopOutToggled(!is_out, cfg.userData);
+                }
             }
-        }
 
-        if (cfg.showPopOutButton) {
-            ImGui::SameLine(0.0f, r1_gap_md);
-            const bool is_out = (cfg.isPoppedOut || cfg.isInVr);
-            const char* pop_tip = is_out
-                ? "**Move Back Into Application**\n\nDocks this manual back inside the main viewport."
-                : "**Pop Out Window**\n\nDetaches this manual into an independent desktop OS window.";
-            if (DocViewerDetail::ToolbarGlyphButton(
-                    "##dv_popout",
-                    is_out ? DocViewerDetail::ToolbarGlyph_PopIn : DocViewerDetail::ToolbarGlyph_PopOut,
-                    state, pop_tip, ImVec2(r1_icon_w, 0.0f)))
-            {
-                if (cfg.onPopOutToggled) cfg.onPopOutToggled(!is_out, cfg.userData);
+            if (has_vr_btn) {
+                placeRightGap(r1_gap_md);
+                if (ImGui::Button("VR##dv_vr", ImVec2(r1_vr_w, 0.0f))) {
+                    if (cfg.onVrRequested) cfg.onVrRequested(cfg.userData);
+                }
+                bool vr_hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+                if (vr_hov) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
+                DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), vr_hov,
+                    "**Move Into VR**\n\nAttaches this manual window into the VR workspace.");
             }
-        }
 
-        if (has_vr_btn) {
-            ImGui::SameLine(0.0f, r1_gap_md);
-            if (ImGui::Button("VR##dv_vr", ImVec2(r1_vr_w, 0.0f))) {
-                if (cfg.onVrRequested) cfg.onVrRequested(cfg.userData);
+            if (cfg.showCloseButton) {
+                placeRightGap(r1_gap_lg);
+                if (DocViewerDetail::ToolbarGlyphButton("##dv_close", DocViewerDetail::ToolbarGlyph_Close, state,
+                                                        "**Close Manual**", ImVec2(r1_icon_w, 0.0f))) {
+                    state.is_open = false;
+                    if (cfg.onCloseRequested) cfg.onCloseRequested(cfg.userData);
+                }
             }
-            bool vr_hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-            if (vr_hov) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
-            DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), vr_hov,
-                "**Move Into VR**\n\nAttaches this manual window into the VR workspace.");
-        }
 
-        if (cfg.showCloseButton) {
-            ImGui::SameLine(0.0f, r1_gap_lg);
-            if (DocViewerDetail::ToolbarGlyphButton("##dv_close", DocViewerDetail::ToolbarGlyph_Close, state,
-                                                    "**Close Manual**", ImVec2(r1_icon_w, 0.0f))) {
-                state.is_open = false;
-                if (cfg.onCloseRequested) cfg.onCloseRequested(cfg.userData);
-            }
+            state._right_actions_rect_max = ImGui::GetItemRectMax();
         }
     }
 
@@ -1999,13 +2098,12 @@ inline bool DocumentViewer(
     }
 
     const ImVec2 body_size(0.0f, (footer_reserve_h > 0.0f) ? -footer_reserve_h : 0.0f);
-    const float pre_vp_zoom = state.viewport.zoom;
 
 #if defined(IMGUI_ZOOMABLE_VIEWPORT_H) && !defined(IMGEE_DISABLE_ZOOMABLE_VIEWPORT) && !defined(CONTRIB_DISABLE_ZOOMABLE_VIEWPORT) && !defined(IMGUI_DISABLE_ZOOMABLE_VIEWPORT)
     const bool body_visible = ImGui::BeginZoomedViewport(
         "##dv_markdown_body", state.viewport, body_size, ImGuiWindowFlags_AlwaysVerticalScrollbar, pz);
     if (state.viewport._zoom_changed_this_frame) {
-        notifyZoomChange(pre_vp_zoom, state.viewport.zoom);
+        markZoomEditedDebounced();
     }
 #else
     const ImVec2 eff_body_pad = (pz == 1.0f)
@@ -2024,7 +2122,6 @@ inline bool DocumentViewer(
         ? state.viewport.zoom
         : ImClamp(pz * state.viewport.zoom, 0.35f, 3.50f);
     ImGui::ImGeeCompat::SetWindowFontScale(fallback_body_zoom);
-    (void)pre_vp_zoom;
 #endif
 
     if (body_visible) {
@@ -2278,6 +2375,30 @@ inline bool DocumentViewer(
             }
             if (ImGui::IsItemHovered()) {
                 DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
+            }
+        }
+    }
+
+    // Reconcile debounced / immediate onZoomChanged host resize commit:
+    if (!zoom_slider_active && (state._zoom_dirty || state._zoom_commit_immediate)) {
+        if (std::fabs(state.viewport.zoom - state._committed_zoom) <= 0.0005f) {
+            state._zoom_dirty            = false;
+            state._zoom_commit_immediate = false;
+        } else {
+            const double now = ImGui::GetTime();
+            const bool delay_elapsed = (cfg.zoomCommitDelaySec <= 0.0f) ||
+                                       (state._last_zoom_edit_time < 0.0) ||
+                                       (now < state._last_zoom_edit_time) ||
+                                       ((now - state._last_zoom_edit_time) >= static_cast<double>(cfg.zoomCommitDelaySec));
+            if (state._zoom_commit_immediate || delay_elapsed) {
+                const float old_z = state._committed_zoom;
+                const float new_z = state.viewport.zoom;
+                state._committed_zoom        = new_z;
+                state._zoom_dirty            = false;
+                state._zoom_commit_immediate = false;
+                if (cfg.onZoomChanged) {
+                    cfg.onZoomChanged(old_z, new_z, cfg.userData);
+                }
             }
         }
     }

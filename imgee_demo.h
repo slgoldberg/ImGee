@@ -355,18 +355,23 @@ struct ImGeeDemoState {
     std::string file_preview_content;
 
     // Whole-Window Proportional Zoom (75%..200%, 5% steps)
-    float       content_zoom           = 1.0f;
-    float       committed_zoom         = 1.0f;
-    float       prior_non_default_zoom = 1.25f;
-    bool        has_prior_zoom         = false;
-    bool        zoom_slider_dragging   = false;
-    double      last_zoom_repeat_time  = -1.0;
-    int         measured_chrome_w      = 24;
-    int         measured_chrome_h      = 112;
-    ImVec2      zoom_suite_rect_min    = ImVec2(0.0f, 0.0f);
-    ImVec2      zoom_suite_rect_max    = ImVec2(0.0f, 0.0f);
-    ImVec2      zoom_slider_rect_min   = ImVec2(0.0f, 0.0f);
-    ImVec2      zoom_slider_rect_max   = ImVec2(0.0f, 0.0f);
+    float       content_zoom             = 1.0f;
+    float       committed_zoom           = 1.0f;
+    float       prior_non_default_zoom   = 1.25f;
+    bool        has_prior_zoom           = false;
+    bool        zoom_slider_dragging     = false;
+    bool        zoom_was_slider_dragging = false;
+    bool        zoom_commit_immediate    = false;
+    double      last_zoom_edit_time      = -10.0;
+    double      last_zoom_repeat_time    = -1.0;
+    int         measured_chrome_w        = 24;
+    int         measured_chrome_h        = 112;
+    ImVec2      zoom_suite_rect_min      = ImVec2(0.0f, 0.0f);
+    ImVec2      zoom_suite_rect_max      = ImVec2(0.0f, 0.0f);
+    ImVec2      zoom_slider_rect_min     = ImVec2(0.0f, 0.0f);
+    ImVec2      zoom_slider_rect_max     = ImVec2(0.0f, 0.0f);
+    ImVec2      top_right_group_rect_min = ImVec2(0.0f, 0.0f);
+    ImVec2      top_right_group_rect_max = ImVec2(0.0f, 0.0f);
 
     void ApplyGlassOpacityToStyle() const {
         ImGuiStyle& style = ImGui::GetStyle();
@@ -413,11 +418,12 @@ struct ImGeeDemoState {
         int saved_chrome_h    = measured_chrome_h;
 
         *this = ImGeeDemoState{};
-        last_frame_seen   = cur_frame;
-        active_tab        = cur_tab;
-        committed_zoom    = saved_committed;
-        measured_chrome_w = saved_chrome_w;
-        measured_chrome_h = saved_chrome_h;
+        last_frame_seen       = cur_frame;
+        active_tab            = cur_tab;
+        committed_zoom        = saved_committed;
+        zoom_commit_immediate = true;
+        measured_chrome_w     = saved_chrome_w;
+        measured_chrome_h     = saved_chrome_h;
         if (preserve_host_snapshot && had_host) {
             host_style_snapshot     = saved_host;
             has_host_style_snapshot = true;
@@ -2402,7 +2408,9 @@ inline void RenderDemoZoomSuite(ImGeeDemoState& st) {
                 st.prior_non_default_zoom = next_z;
                 st.has_prior_zoom         = true;
             }
-            st.content_zoom = next_z;
+            st.content_zoom        = next_z;
+            st.last_zoom_edit_time = now;
+            st.zoom_commit_immediate = false;
             char note[64];
             std::snprintf(note, sizeof(note), "Showcase zoom: %d%%", static_cast<int>(std::round(next_z * 100.0f)));
             st.last_action_note = note;
@@ -2462,11 +2470,21 @@ inline void RenderDemoZoomSuite(ImGeeDemoState& st) {
             st.has_prior_zoom         = true;
         }
         st.content_zoom = next_z;
+        if (!slider_active) {
+            // Mouse-wheel tick over slider: debounce outer window resize
+            st.last_zoom_edit_time   = ImGui::GetTime();
+            st.zoom_commit_immediate = false;
+        }
         char note[64];
         std::snprintf(note, sizeof(note), "Showcase zoom: %d%%", snapped);
         st.last_action_note = note;
     }
-    st.zoom_slider_dragging = slider_active;
+    if (st.zoom_was_slider_dragging && !slider_active) {
+        // Slider drag released -> commit resize immediately on mouse-up (no extra debounce wait)
+        st.zoom_commit_immediate = true;
+    }
+    st.zoom_slider_dragging     = slider_active;
+    st.zoom_was_slider_dragging = slider_active;
     MaybeNotifyAutoDefeat(st);
     DemoTooltip(st,
         "**Showcase Zoom (`%d%%`)** <pill=primary>MouseWheelSlider</pill>\n\n"
@@ -2520,9 +2538,13 @@ inline void RenderDemoZoomSuite(ImGeeDemoState& st) {
             st.prior_non_default_zoom = st.content_zoom;
             st.has_prior_zoom         = true;
             st.content_zoom           = 1.0f;
+            st.last_zoom_edit_time    = ImGui::GetTime();
+            st.zoom_commit_immediate  = false;
             st.last_action_note       = "Reset Showcase zoom to 100% (click again to restore).";
         } else if (can_restore) {
-            st.content_zoom = ClampShowcaseZoom(st.prior_non_default_zoom);
+            st.content_zoom           = ClampShowcaseZoom(st.prior_non_default_zoom);
+            st.last_zoom_edit_time    = ImGui::GetTime();
+            st.zoom_commit_immediate  = false;
             char note[64];
             std::snprintf(note, sizeof(note), "Restored Showcase zoom to %d%%.", static_cast<int>(std::round(st.content_zoom * 100.0f)));
             st.last_action_note = note;
@@ -2552,9 +2574,12 @@ struct ImGeeDemoHostHooks {
     bool  supports_transparency = true;
     // Optional trailing horizontal pixels reserved on the right end of the top strip (default 0.0f)
     // so hosts with an overlaid top-right control (e.g. a popped-out window's [Pop-In / Dock] button)
-    // never collide with the Showcase's top-right Zoom suite.
+    // never collide with the right-aligned Theme / Glass / Opacity group.
     float top_right_inset = 0.0f;
-    // Fired whenever Showcase zoom commits (slider release, wheel notch, +/- click, Reset/Restore).
+    // Debounce delay (seconds) before wheel / stepper / reset zoom edits fire on_zoom_changed
+    // (default 0.50s; <= 0.0f commits immediately). Slider drags always commit immediately on release.
+    float zoom_commit_delay_sec = 0.50f;
+    // Fired whenever Showcase zoom commits (slider release, or debounced wheel / +/- / Reset).
     // unscaled_chrome_w / unscaled_chrome_h report the Showcase's own fixed 1.0x chrome overhead
     // (top strip + tab bar + footer + internal margins) so hosts (like ImgWindow / FlyWithLua)
     // can combine it with outer chrome before calling ScaleWindowGeometry(old_zoom, new_zoom).
@@ -2619,8 +2644,10 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
             st.prior_non_default_zoom = target_zoom;
             st.has_prior_zoom         = true;
         }
-        st.content_zoom         = target_zoom;
-        st.zoom_slider_dragging = false;
+        st.content_zoom             = target_zoom;
+        st.zoom_slider_dragging     = false;
+        st.zoom_was_slider_dragging = false;
+        st.zoom_commit_immediate    = true;
     } else if (ImGeeDemoDetail::GetPendingZoomToggleReset()) {
         ImGeeDemoDetail::GetPendingZoomToggleReset() = false;
         const bool at_100 = (std::fabs(st.content_zoom - 1.0f) <= 0.005f);
@@ -2631,7 +2658,9 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
         } else if (st.has_prior_zoom && std::fabs(st.prior_non_default_zoom - 1.0f) > 0.005f) {
             st.content_zoom = ImGeeDemoDetail::ClampShowcaseZoom(st.prior_non_default_zoom);
         }
-        st.zoom_slider_dragging = false;
+        st.zoom_slider_dragging     = false;
+        st.zoom_was_slider_dragging = false;
+        st.zoom_commit_immediate    = true;
     }
 
     const ImVec2 outer_win_size = ImGui::GetWindowSize();
@@ -2694,122 +2723,132 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
     }
 #endif
 
-    // Single inline Hover-and-Wheel Theme Chooser (1:1 synced with Tab 1 swatches & Tab 7 DocumentViewer)
-    {
-        static const char* const kComboThemes[6] = {
-            "Charcoal", "Rusty", "ImGui Dark", "ImGui Classic",
-#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
-            "Paper Light",
-#else
-            "ImGui Light",
-#endif
-            "Host Style"
-        };
-        const bool show_host_entry = (st.has_host_style_snapshot && st.host_detected_theme < 0);
-        const int  combo_count     = show_host_entry ? 6 : 5;
-        int        combo_idx       = (st.theme_index >= 0) ? st.theme_index : (show_host_entry ? 5 : 0);
+    // Top-Left Zoom Suite (pinned immediately beside [Demo | UX] for 0.0px drift near Top-Left anchor)
+    ImGeeDemoDetail::RenderDemoZoomSuite(st);
 
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Theme:");
-        ImGui::SameLine(0.0f, 4.0f);
-        ImGui::SetNextItemWidth(106.0f);
-        bool theme_changed = false;
-#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_COMBO)
-        theme_changed = ImGui::MouseWheelCombo("##demo_theme_combo", &combo_idx, kComboThemes, combo_count, -1, true);
-#else
-        theme_changed = ImGui::Combo("##demo_theme_combo", &combo_idx, kComboThemes, combo_count);
-#endif
-        if (theme_changed) {
-            if (combo_idx >= 5) {
-                ImGeeDemoDetail::RestoreHostStyle(st);
-            } else {
-                ImGeeDemoDetail::ApplyDemoTheme(st, combo_idx);
-                st.last_action_note = std::string("Applied theme: ") + kComboThemes[combo_idx];
-            }
-        }
-        ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
-        ImGeeDemoDetail::DemoTooltip(st,
-            "**Theme Picker** <pill=primary>MouseWheelCombo</pill>\n\n"
-            "Hover and spin the mouse wheel to preview palettes without opening a menu (`wrap = true`).\n\n"
-            "| Gesture | Action |\n"
-            "| :--- | :--- |\n"
-            "| <key>Wheel</key> Down / Up | Cycle palettes in Natural List Order |\n"
-            "| Click | Open full preset list |\n\n"
-            "<small>Synced 1:1 with Tab 1 swatches and Tab 7 `DocumentViewer`.</small>");
-    }
-
-    // Live Glass Toggle + Always-Visible Opacity / Saturation Slider (1:1 synced with Tab 2)
-    ImGui::SameLine(0.0f, 10.0f);
-    const bool was_hud_top = st.toggle_hud;
-    if (ImGeeDemoDetail::DemoToggle("Glass", &st.toggle_hud)) {
-        st.OnGlassToggled(was_hud_top, host_supports_transparency);
-    }
-    ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
-    const bool live_glass = host_supports_transparency && st.toggle_hud;
-    if (!host_supports_transparency) {
-        ImGeeDemoDetail::DemoTooltip(st,
-            "**Glass Backdrop (Unavailable -- Opaque Host Chrome)**\n\n"
-            "True translucent glass is unavailable while this window is popped out or hosted on opaque OS chrome.\n\n"
-            "ImGee draws a 100%% opaque neutral backdrop behind the theme so **Saturation** (`%.0f%%`) stays active with 0%% see-through. Your `Glass` preference (`%s`) is preserved if you return to a transparent host.",
-            st.slider_opacity * 100.0f,
-            st.toggle_hud ? "ON" : "OFF");
-    } else {
-        ImGeeDemoDetail::DemoTooltip(st,
-            "**Glass Backdrop (%s -- %.0f%%)**\n\n"
-            "- **ON (Glass):** Blends `ImGuiCol_WindowBg` directly at **Opacity** (`%.0f%%`) for true live translucency; entering Glass clamps opacity into `85%%-95%%` for immediate readability.\n"
-            "- **OFF (Opaque):** Draws a 100%% opaque neutral backdrop behind the window so **Saturation** (`%.0f%%`) tunes theme tint intensity with 0%% see-through (leaving your slider untouched when exiting Glass).\n\n"
-            "<small>Synced 1:1 with Tab 2's **Transparent HUD** toggle.</small>",
-            live_glass ? "ON" : "OFF",
-            st.slider_opacity * 100.0f,
-            st.slider_opacity * 100.0f,
-            st.slider_opacity * 100.0f);
-    }
-
-    ImGui::SameLine(0.0f, 6.0f);
-    ImGui::SetNextItemWidth(76.0f);
-    const char* top_slider_label = live_glass
-        ? "Opacity###top_glass_opacity"
-        : "Saturation###top_glass_opacity";
-    if (ImGeeDemoDetail::DemoPercentSlider(top_slider_label, &st.slider_opacity, 0.72f, 0.10f, 1.00f, "%.0f%%")) {
-        st.ApplyGlassOpacityToStyle();
-        st.last_action_note = live_glass
-            ? "Adjusted live Glass backdrop opacity."
-            : "Adjusted opaque theme saturation over neutral backdrop.";
-    }
-    ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
-    if (live_glass) {
-        ImGeeDemoDetail::DemoTooltip(st,
-            "**Glass Opacity (`%.0f%%`)** <pill=primary>PercentSliderWithReset</pill>\n\n"
-            "Controls live background translucency (`ImGuiCol_WindowBg` alpha) while **Glass** is ON (synced 1:1 with Tab 2).\n\n"
-            "| Gesture | Action |\n"
-            "| :--- | :--- |\n"
-            "| <key>Wheel</key> / <key>Drag</key> | Tune opacity (`10%%..100%%`) |\n"
-            "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
-            "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
-            st.slider_opacity * 100.0f, ImGeeDemoDetail::KeyFineName());
-    } else {
-        ImGeeDemoDetail::DemoTooltip(st,
-            "**Theme Saturation (`%.0f%%`)** <pill=primary>PercentSliderWithReset</pill>\n\n"
-            "Controls theme tint intensity blended over a 100%% opaque neutral backdrop with **0%% see-through** (synced 1:1 with Tab 2).\n\n"
-            "| Gesture | Action |\n"
-            "| :--- | :--- |\n"
-            "| <key>Wheel</key> / <key>Drag</key> | Tune saturation (`10%%..100%%`) |\n"
-            "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
-            "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
-            st.slider_opacity * 100.0f, ImGeeDemoDetail::KeyFineName());
-    }
-
-    // Top-Right Zoom Suite (consistent with ImgDocWindow / Dev Console / Macros / CockpitNotes;
-    // respects optional hooks.top_right_inset so overlaid host buttons never collide)
+    // Right-Aligned [Theme] [Glass] [Opacity / Saturation] group
+    // (honors optional hooks.top_right_inset and clamps against Zoom suite so narrow windows never overlap)
     {
         const ImGuiStyle& top_style = ImGui::GetStyle();
-        const float zoom_w          = ImGeeDemoDetail::CalcDemoZoomSuiteWidth();
+        const bool live_glass_pre   = host_supports_transparency && st.toggle_hud;
+        const float theme_lbl_w     = ImGui::CalcTextSize("Theme:").x;
+        const float theme_combo_w   = 106.0f;
+        const float glass_w         = ImGeeDemoDetail::CalcDemoToggleWidth("Glass");
+        const float slider_lbl_w    = ImGui::CalcTextSize(live_glass_pre ? "Opacity" : "Saturation").x;
+        const float slider_tot_w    = 76.0f + top_style.ItemInnerSpacing.x + slider_lbl_w;
+        const float right_group_w   = theme_lbl_w + 4.0f + theme_combo_w + 10.0f + glass_w + 6.0f + slider_tot_w;
         const float inset_r         = (hooks.top_right_inset > 0.0f) ? hooks.top_right_inset : 0.0f;
         const float prev_right_x    = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
-        const float min_zoom_x      = prev_right_x + 10.0f;
-        const float target_zoom_x   = ImGui::GetWindowWidth() - zoom_w - top_style.WindowPadding.x - inset_r;
-        ImGui::SameLine((std::max)(min_zoom_x, target_zoom_x));
-        ImGeeDemoDetail::RenderDemoZoomSuite(st);
+        const float min_right_x     = prev_right_x + 10.0f;
+        const float target_right_x  = ImGui::GetWindowWidth() - right_group_w - top_style.WindowPadding.x - inset_r;
+        ImGui::SameLine((std::max)(min_right_x, target_right_x));
+        st.top_right_group_rect_min = ImGui::GetCursorScreenPos();
+
+        // Single inline Hover-and-Wheel Theme Chooser (1:1 synced with Tab 1 swatches & Tab 7 DocumentViewer)
+        {
+            static const char* const kComboThemes[6] = {
+                "Charcoal", "Rusty", "ImGui Dark", "ImGui Classic",
+#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
+                "Paper Light",
+#else
+                "ImGui Light",
+#endif
+                "Host Style"
+            };
+            const bool show_host_entry = (st.has_host_style_snapshot && st.host_detected_theme < 0);
+            const int  combo_count     = show_host_entry ? 6 : 5;
+            int        combo_idx       = (st.theme_index >= 0) ? st.theme_index : (show_host_entry ? 5 : 0);
+
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Theme:");
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::SetNextItemWidth(theme_combo_w);
+            bool theme_changed = false;
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_COMBO)
+            theme_changed = ImGui::MouseWheelCombo("##demo_theme_combo", &combo_idx, kComboThemes, combo_count, -1, true);
+#else
+            theme_changed = ImGui::Combo("##demo_theme_combo", &combo_idx, kComboThemes, combo_count);
+#endif
+            if (theme_changed) {
+                if (combo_idx >= 5) {
+                    ImGeeDemoDetail::RestoreHostStyle(st);
+                } else {
+                    ImGeeDemoDetail::ApplyDemoTheme(st, combo_idx);
+                    st.last_action_note = std::string("Applied theme: ") + kComboThemes[combo_idx];
+                }
+            }
+            ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
+            ImGeeDemoDetail::DemoTooltip(st,
+                "**Theme Picker** <pill=primary>MouseWheelCombo</pill>\n\n"
+                "Hover and spin the mouse wheel to preview palettes without opening a menu (`wrap = true`).\n\n"
+                "| Gesture | Action |\n"
+                "| :--- | :--- |\n"
+                "| <key>Wheel</key> Down / Up | Cycle palettes in Natural List Order |\n"
+                "| Click | Open full preset list |\n\n"
+                "<small>Synced 1:1 with Tab 1 swatches and Tab 7 `DocumentViewer`.</small>");
+        }
+
+        // Live Glass Toggle + Always-Visible Opacity / Saturation Slider (1:1 synced with Tab 2)
+        ImGui::SameLine(0.0f, 10.0f);
+        const bool was_hud_top = st.toggle_hud;
+        if (ImGeeDemoDetail::DemoToggle("Glass", &st.toggle_hud)) {
+            st.OnGlassToggled(was_hud_top, host_supports_transparency);
+        }
+        ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
+        const bool live_glass = host_supports_transparency && st.toggle_hud;
+        if (!host_supports_transparency) {
+            ImGeeDemoDetail::DemoTooltip(st,
+                "**Glass Backdrop (Unavailable -- Opaque Host Chrome)**\n\n"
+                "True translucent glass is unavailable while this window is popped out or hosted on opaque OS chrome.\n\n"
+                "ImGee draws a 100%% opaque neutral backdrop behind the theme so **Saturation** (`%.0f%%`) stays active with 0%% see-through. Your `Glass` preference (`%s`) is preserved if you return to a transparent host.",
+                st.slider_opacity * 100.0f,
+                st.toggle_hud ? "ON" : "OFF");
+        } else {
+            ImGeeDemoDetail::DemoTooltip(st,
+                "**Glass Backdrop (%s -- %.0f%%)**\n\n"
+                "- **ON (Glass):** Blends `ImGuiCol_WindowBg` directly at **Opacity** (`%.0f%%`) for true live translucency; entering Glass clamps opacity into `85%%-95%%` for immediate readability.\n"
+                "- **OFF (Opaque):** Draws a 100%% opaque neutral backdrop behind the window so **Saturation** (`%.0f%%`) tunes theme tint intensity with 0%% see-through (leaving your slider untouched when exiting Glass).\n\n"
+                "<small>Synced 1:1 with Tab 2's **Transparent HUD** toggle.</small>",
+                live_glass ? "ON" : "OFF",
+                st.slider_opacity * 100.0f,
+                st.slider_opacity * 100.0f,
+                st.slider_opacity * 100.0f);
+        }
+
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SetNextItemWidth(76.0f);
+        const char* top_slider_label = live_glass
+            ? "Opacity###top_glass_opacity"
+            : "Saturation###top_glass_opacity";
+        if (ImGeeDemoDetail::DemoPercentSlider(top_slider_label, &st.slider_opacity, 0.72f, 0.10f, 1.00f, "%.0f%%")) {
+            st.ApplyGlassOpacityToStyle();
+            st.last_action_note = live_glass
+                ? "Adjusted live Glass backdrop opacity."
+                : "Adjusted opaque theme saturation over neutral backdrop.";
+        }
+        st.top_right_group_rect_max = ImGui::GetItemRectMax();
+        ImGeeDemoDetail::MaybeNotifyAutoDefeat(st);
+        if (live_glass) {
+            ImGeeDemoDetail::DemoTooltip(st,
+                "**Glass Opacity (`%.0f%%`)** <pill=primary>PercentSliderWithReset</pill>\n\n"
+                "Controls live background translucency (`ImGuiCol_WindowBg` alpha) while **Glass** is ON (synced 1:1 with Tab 2).\n\n"
+                "| Gesture | Action |\n"
+                "| :--- | :--- |\n"
+                "| <key>Wheel</key> / <key>Drag</key> | Tune opacity (`10%%..100%%`) |\n"
+                "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+                "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
+                st.slider_opacity * 100.0f, ImGeeDemoDetail::KeyFineName());
+        } else {
+            ImGeeDemoDetail::DemoTooltip(st,
+                "**Theme Saturation (`%.0f%%`)** <pill=primary>PercentSliderWithReset</pill>\n\n"
+                "Controls theme tint intensity blended over a 100%% opaque neutral backdrop with **0%% see-through** (synced 1:1 with Tab 2).\n\n"
+                "| Gesture | Action |\n"
+                "| :--- | :--- |\n"
+                "| <key>Wheel</key> / <key>Drag</key> | Tune saturation (`10%%..100%%`) |\n"
+                "| <key>%s</key>+<key>Wheel</key> | Fine precision (`0.25x`) |\n"
+                "| <key>↺</key> Reset button | Revert to `72%%` / Undo |",
+                st.slider_opacity * 100.0f, ImGeeDemoDetail::KeyFineName());
+        }
     }
 
     ImGui::Separator();
@@ -3008,14 +3047,25 @@ inline void ShowImGeeDemoContent(const char* str_id, const ImGeeDemoHostHooks& h
     }
 
     // 4. Reconcile committed Showcase zoom -> fire optional host window-resize callback
+    //    (slider drag release & programmatic setters commit immediately; wheel / +/- / Reset debounce by zoom_commit_delay_sec)
     ImGeeDemoDetail::GetLastActiveDemoZoom() = st.content_zoom;
     if (!st.zoom_slider_dragging && std::fabs(st.content_zoom - st.committed_zoom) > 0.001f) {
-        const float old_z = st.committed_zoom;
-        const float new_z = st.content_zoom;
-        st.committed_zoom = new_z;
-        if (hooks.on_zoom_changed) {
-            hooks.on_zoom_changed(old_z, new_z, st.measured_chrome_w, st.measured_chrome_h, hooks.user_data);
+        const double now = ImGui::GetTime();
+        const bool delay_elapsed = (hooks.zoom_commit_delay_sec <= 0.0f) ||
+                                   (st.last_zoom_edit_time < 0.0) ||
+                                   (now < st.last_zoom_edit_time) ||
+                                   ((now - st.last_zoom_edit_time) >= static_cast<double>(hooks.zoom_commit_delay_sec));
+        if (st.zoom_commit_immediate || delay_elapsed) {
+            const float old_z = st.committed_zoom;
+            const float new_z = st.content_zoom;
+            st.committed_zoom        = new_z;
+            st.zoom_commit_immediate = false;
+            if (hooks.on_zoom_changed) {
+                hooks.on_zoom_changed(old_z, new_z, st.measured_chrome_w, st.measured_chrome_h, hooks.user_data);
+            }
         }
+    } else if (std::fabs(st.content_zoom - st.committed_zoom) <= 0.001f) {
+        st.zoom_commit_immediate = false;
     }
 
     ImGui::PopID();

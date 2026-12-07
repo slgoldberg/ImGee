@@ -6933,10 +6933,12 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(std::fabs(zLog.lastNewZoom - 1.00f) < 0.001f);
                         IMGEE_TEST_CHECK(std::fabs(ImGui::GetImGeeDemoZoom() - 1.00f) < 0.001f);
 
-                        // Verify top-right placement on the Top Strip, zero clipping at 760px, hooks.top_right_inset shifting,
+                        // Verify left-aligned Zoom placement on the Top Strip, zero overlap at 760px,
+                        // right-aligned Theme/Glass/Opacity group honoring hooks.top_right_inset,
                         // and deferred commit during real mouse drag on ##demo_zoom_slider:
                         ImVec2 sliderCenter(0.0f, 0.0f);
-                        float zoomSuiteRightNoInset = 0.0f;
+                        float rightGroupMaxNoInset = 0.0f;
+                        float zoomSuiteLeftNoInset = 0.0f;
                         {
                             ImGui::NewFrame();
                             ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
@@ -6947,10 +6949,11 @@ int main(int argc, char** argv) {
                             ImGui::ShowImGeeDemoContent("##v160_zoom_hooks", hooks);
                             const ImVec2 winP = ImGui::GetWindowPos();
                             const ImVec2 winS = ImGui::GetWindowSize();
-                            // Must sit on the TOP strip (well above window vertical midpoint) and fit cleanly inside 760px:
+                            // Zoom must sit on the TOP-LEFT strip (to the left of Theme/Glass/Opacity) and fit cleanly inside 760px:
                             IMGEE_TEST_CHECK(zSt.zoom_suite_rect_min.y < winP.y + 90.0f);
-                            IMGEE_TEST_CHECK(zSt.zoom_suite_rect_max.x > winP.x + 500.0f);
-                            IMGEE_TEST_CHECK(zSt.zoom_suite_rect_max.x <= winP.x + winS.x + 1.0f);
+                            IMGEE_TEST_CHECK(zSt.zoom_suite_rect_min.x < winP.x + 220.0f);
+                            IMGEE_TEST_CHECK(zSt.zoom_suite_rect_max.x < zSt.top_right_group_rect_min.x);
+                            IMGEE_TEST_CHECK(zSt.top_right_group_rect_max.x <= winP.x + winS.x + 1.0f);
                             IMGEE_TEST_CHECK(zSt.zoom_slider_rect_max.x > zSt.zoom_slider_rect_min.x + 20.0f);
                             sliderCenter = ImVec2(
                                 (zSt.zoom_slider_rect_min.x + zSt.zoom_slider_rect_max.x) * 0.5f,
@@ -6960,7 +6963,7 @@ int main(int argc, char** argv) {
                             CompleteHeadlessRenderTextures();
                         }
 
-                        // Verify hooks.top_right_inset reserves trailing pixels on the top-right strip at 900x660:
+                        // Verify hooks.top_right_inset shifts right-aligned Theme/Glass/Opacity left while keeping Zoom 0.0px stationary:
                         {
                             ImGui::ImGeeDemoHostHooks insetHooks = hooks;
                             insetHooks.top_right_inset = 0.0f;
@@ -6971,7 +6974,8 @@ int main(int argc, char** argv) {
                             ImGeeDemoDetail::ImGeeDemoState& iSt =
                                 ImGeeDemoDetail::GetOrCreateDemoState(ImGui::GetID("##v160_zoom_inset"));
                             ImGui::ShowImGeeDemoContent("##v160_zoom_inset", insetHooks);
-                            zoomSuiteRightNoInset = iSt.zoom_suite_rect_max.x;
+                            rightGroupMaxNoInset = iSt.top_right_group_rect_max.x;
+                            zoomSuiteLeftNoInset = iSt.zoom_suite_rect_min.x;
                             ImGui::End();
                             ImGui::Render();
                             CompleteHeadlessRenderTextures();
@@ -6984,8 +6988,9 @@ int main(int argc, char** argv) {
                             ImGeeDemoDetail::ImGeeDemoState& iSt2 =
                                 ImGeeDemoDetail::GetOrCreateDemoState(ImGui::GetID("##v160_zoom_inset"));
                             ImGui::ShowImGeeDemoContent("##v160_zoom_inset", insetHooks);
-                            IMGEE_TEST_CHECK(iSt2.zoom_suite_rect_max.x <= zoomSuiteRightNoInset - 30.0f);
-                            IMGEE_TEST_CHECK(iSt2.zoom_suite_rect_max.x >= zoomSuiteRightNoInset - 42.0f);
+                            IMGEE_TEST_CHECK(iSt2.top_right_group_rect_max.x <= rightGroupMaxNoInset - 30.0f);
+                            IMGEE_TEST_CHECK(iSt2.top_right_group_rect_max.x >= rightGroupMaxNoInset - 42.0f);
+                            IMGEE_TEST_CHECK(std::fabs(iSt2.zoom_suite_rect_min.x - zoomSuiteLeftNoInset) < 0.5f);
                             ImGui::End();
                             ImGui::Render();
                             CompleteHeadlessRenderTextures();
@@ -8349,6 +8354,220 @@ int main(int argc, char** argv) {
                     ImGui::TimedTooltip::ClearActiveTooltip();
                     setPinInput(4.0f, 4.0f, false, 0.0f);
                     runPinFrame(false);
+                }
+
+                // 7zp. Left-Aligned Zoom & 0.50s Debounced Resize Commits (Showcase & DocumentViewer):
+                {
+                    auto setDebInput = [&](float mx, float my, bool lmbDown = false, float wheelY = 0.0f) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                        io.AddMousePosEvent(mx, my);
+                        io.AddMouseButtonEvent(0, lmbDown);
+                        if (wheelY != 0.0f) io.AddMouseWheelEvent(0.0f, wheelY);
+#else
+                        io.MousePos     = ImVec2(mx, my);
+                        io.MouseDown[0] = lmbDown;
+                        io.MouseWheel   = wheelY;
+#endif
+                    };
+
+                    // 1. Showcase wheel burst debouncing (0.50s default): live zoom updates immediately,
+                    //    on_zoom_changed waits >= 0.50s then fires ONCE with (1.00f -> 1.15f):
+                    {
+                        struct DemoDebLog {
+                            int calls = 0;
+                            float oldZ = 0.0f;
+                            float newZ = 0.0f;
+                        } dLog;
+                        ImGui::ImGeeDemoHostHooks dHooks;
+                        IMGEE_TEST_CHECK(std::fabs(dHooks.zoom_commit_delay_sec - 0.50f) < 0.001f);
+                        dHooks.user_data = &dLog;
+                        dHooks.on_zoom_changed = [](float oz, float nz, int, int, void* ud) {
+                            DemoDebLog* l = static_cast<DemoDebLog*>(ud);
+                            ++l->calls;
+                            l->oldZ = oz;
+                            l->newZ = nz;
+                        };
+
+                        ImVec2 dSliderPt(0.0f, 0.0f);
+                        auto runDemoDebFrame = [&](float dt, bool capturePt) {
+                            io.DeltaTime = dt;
+                            ImGui::SetImGeeDemoTab(0);
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(900.0f, 620.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160ShowcaseDebounceWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot ddSnap = StackSnapshot::Capture();
+                            ImGui::ShowImGeeDemoContent("##v160_showcase_deb", dHooks);
+                            if (capturePt) {
+                                ImGeeDemoDetail::ImGeeDemoState& dst =
+                                    ImGeeDemoDetail::GetOrCreateDemoState(ImGui::GetID("##v160_showcase_deb"));
+                                dSliderPt = ImVec2(
+                                    (dst.zoom_slider_rect_min.x + dst.zoom_slider_rect_max.x) * 0.5f,
+                                    (dst.zoom_slider_rect_min.y + dst.zoom_slider_rect_max.y) * 0.5f);
+                                IMGEE_TEST_CHECK(dst.zoom_suite_rect_max.x < dst.top_right_group_rect_min.x);
+                            }
+                            ddSnap.VerifyBalanced("V160ShowcaseDebounceWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        ImGui::ClearWheelGestureLock();
+                        setDebInput(4.0f, 4.0f, false, 0.0f);
+                        runDemoDebFrame(1.0f / 60.0f, true);
+                        setDebInput(dSliderPt.x, dSliderPt.y, false, 0.0f);
+                        runDemoDebFrame(1.0f / 60.0f, false);
+
+                        // 3 wheel ticks spaced 0.15s apart (1.00 -> 1.05 -> 1.10 -> 1.15):
+                        for (int k = 1; k <= 3; ++k) {
+                            setDebInput(dSliderPt.x, dSliderPt.y, false, 1.0f);
+                            runDemoDebFrame(0.15f, false);
+                            IMGEE_TEST_CHECK(std::fabs(ImGui::GetImGeeDemoZoom() - (1.00f + 0.05f * static_cast<float>(k))) < 0.005f);
+                            IMGEE_TEST_CHECK(dLog.calls == 0);
+                        }
+                        // At 0.30s after last tick (< 0.50s), still MUST NOT commit:
+                        setDebInput(dSliderPt.x, dSliderPt.y, false, 0.0f);
+                        runDemoDebFrame(0.15f, false);
+                        runDemoDebFrame(0.15f, false);
+                        IMGEE_TEST_CHECK(dLog.calls == 0);
+
+                        // Advance past 0.50s (0.30 + 0.25 = 0.55s) -> fires ONCE with (1.00f, 1.15f):
+                        runDemoDebFrame(0.25f, false);
+                        IMGEE_TEST_CHECK(dLog.calls == 1);
+                        IMGEE_TEST_CHECK(std::fabs(dLog.oldZ - 1.00f) < 0.005f);
+                        IMGEE_TEST_CHECK(std::fabs(dLog.newZ - 1.15f) < 0.005f);
+
+                        // Restore default demo zoom cleanly:
+                        ImGui::SetImGeeDemoZoom(1.0f);
+                        setDebInput(4.0f, 4.0f, false, 0.0f);
+                        runDemoDebFrame(1.0f / 60.0f, false);
+                    }
+
+                    // 2. DocumentViewer Row 1 Left-Aligned Zoom (showTitle = false & true) + 0.50s Debounced onZoomChanged
+                    //    vs immediate commit on slider-drag release:
+                    {
+                        const std::string debDoc =
+                            "# Debounced Zoom Doc\n\n"
+                            "Paragraph verifying left-aligned Row 1 zoom, optional title hiding, and 0.50s debounced commits.\n\n"
+                            "## Details\n\nSecond paragraph.\n";
+
+                        struct DvDebLog {
+                            int calls = 0;
+                            float oldZ = 0.0f;
+                            float newZ = 0.0f;
+                        } dvLog;
+
+                        ImGui::DocumentViewerState dvSt;
+                        ImGui::DocumentViewerConfig dvCfg;
+                        IMGEE_TEST_CHECK(dvCfg.showTitle == true);
+                        IMGEE_TEST_CHECK(std::fabs(dvCfg.zoomCommitDelaySec - 0.50f) < 0.001f);
+                        dvCfg.title            = "Flight Manual";
+                        dvCfg.showFitButton    = true;
+                        dvCfg.externalPdfPath  = "manual.pdf";
+                        dvCfg.showCursorToggle = true;
+                        dvCfg.showPopOutButton = true;
+                        dvCfg.showCloseButton  = true;
+                        dvCfg.userData         = &dvLog;
+                        dvCfg.onZoomChanged    = [](float oz, float nz, void* ud) {
+                            DvDebLog* l = static_cast<DvDebLog*>(ud);
+                            ++l->calls;
+                            l->oldZ = oz;
+                            l->newZ = nz;
+                        };
+
+                        auto runDvDebFrame = [&](float dt, float winW, bool showTitleFlag) {
+                            dvCfg.showTitle = showTitleFlag;
+                            io.DeltaTime = dt;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(winW, 380.0f), ImGuiCond_Always);
+                            ImGui::Begin("V160DvLeftZoomDebounceWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot dvdSnap = StackSnapshot::Capture();
+                            (void)ImGui::DocumentViewer("##v160_dv_deb", debDoc, dvSt, &dvCfg, ImVec2(0.0f, 0.0f));
+                            dvdSnap.VerifyBalanced("V160DvLeftZoomDebounceWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        ImGui::ClearWheelGestureLock();
+                        setDebInput(4.0f, 4.0f, false, 0.0f);
+
+                        // 2a. Verify left-aligned Zoom & right-aligned action buttons with showTitle = false:
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, false);
+                        IMGEE_TEST_CHECK(dvSt._zoom_suite_rect_min.x < 20.0f + 30.0f);
+                        IMGEE_TEST_CHECK(dvSt._right_actions_rect_min.x > dvSt._zoom_suite_rect_max.x + 50.0f);
+                        IMGEE_TEST_CHECK(dvSt._right_actions_rect_max.x > 20.0f + 700.0f);
+                        IMGEE_TEST_CHECK(dvSt._right_actions_rect_max.x <= 20.0f + 760.0f + 1.0f);
+
+                        // 2b. Verify left-aligned Zoom & right-aligned action buttons with showTitle = true (wide & narrow):
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        IMGEE_TEST_CHECK(dvSt._zoom_suite_rect_min.x < 20.0f + 30.0f);
+                        IMGEE_TEST_CHECK(dvSt._right_actions_rect_min.x > dvSt._zoom_suite_rect_max.x + 50.0f);
+                        runDvDebFrame(1.0f / 60.0f, 380.0f, true);
+                        IMGEE_TEST_CHECK(dvSt._zoom_suite_rect_min.x < 20.0f + 30.0f);
+                        IMGEE_TEST_CHECK(dvSt._right_actions_rect_min.x > dvSt._zoom_suite_rect_max.x);
+
+                        // Re-settle at 760px and capture slider & [+] centers:
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        const ImVec2 dvSliderPt(
+                            (dvSt._zoom_slider_rect_min.x + dvSt._zoom_slider_rect_max.x) * 0.5f,
+                            (dvSt._zoom_slider_rect_min.y + dvSt._zoom_slider_rect_max.y) * 0.5f);
+                        const ImVec2 dvIncPt(
+                            (dvSt._zoom_inc_rect_min.x + dvSt._zoom_inc_rect_max.x) * 0.5f,
+                            (dvSt._zoom_inc_rect_min.y + dvSt._zoom_inc_rect_max.y) * 0.5f);
+
+                        // 2c. Wheel burst on ##dv_zoom_slider (3 ticks @ 0.15s: 1.00 -> 1.02 -> 1.04 -> 1.06):
+                        setDebInput(dvSliderPt.x, dvSliderPt.y, false, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        for (int k = 1; k <= 3; ++k) {
+                            setDebInput(dvSliderPt.x, dvSliderPt.y, false, 1.0f);
+                            runDvDebFrame(0.15f, 760.0f, true);
+                            IMGEE_TEST_CHECK(std::fabs(dvSt.viewport.zoom - (1.00f + 0.02f * static_cast<float>(k))) < 0.002f);
+                            IMGEE_TEST_CHECK(dvLog.calls == 0);
+                        }
+                        // Also click [+] stepper once within debounce window (1.06 -> 1.11):
+                        setDebInput(dvIncPt.x, dvIncPt.y, false, 0.0f);
+                        runDvDebFrame(0.10f, 760.0f, true);
+                        setDebInput(dvIncPt.x, dvIncPt.y, true, 0.0f);
+                        runDvDebFrame(0.05f, 760.0f, true);
+                        setDebInput(dvIncPt.x, dvIncPt.y, false, 0.0f);
+                        runDvDebFrame(0.05f, 760.0f, true);
+                        IMGEE_TEST_CHECK(std::fabs(dvSt.viewport.zoom - 1.11f) < 0.002f);
+                        IMGEE_TEST_CHECK(dvLog.calls == 0);
+
+                        // 0.30s idle (< 0.50s) -> still 0 callbacks:
+                        runDvDebFrame(0.15f, 760.0f, true);
+                        runDvDebFrame(0.15f, 760.0f, true);
+                        IMGEE_TEST_CHECK(dvLog.calls == 0);
+
+                        // Cross 0.50s -> fires ONCE with (1.00f, 1.11f):
+                        runDvDebFrame(0.25f, 760.0f, true);
+                        IMGEE_TEST_CHECK(dvLog.calls == 1);
+                        IMGEE_TEST_CHECK(std::fabs(dvLog.oldZ - 1.00f) < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(dvLog.newZ - 1.11f) < 0.002f);
+
+                        // 2d. Slider drag commits IMMEDIATELY on mouse release (zero 0.50s wait):
+                        setDebInput(dvSliderPt.x, dvSliderPt.y, false, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        setDebInput(dvSliderPt.x, dvSliderPt.y, true, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        setDebInput(dvSt._zoom_slider_rect_max.x - 6.0f, dvSliderPt.y, true, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        IMGEE_TEST_CHECK(dvSt.viewport.zoom > 1.80f);
+                        IMGEE_TEST_CHECK(dvLog.calls == 1); // Deferred while still dragging!
+
+                        // Release drag -> commits IMMEDIATELY on this exact 1/60s frame:
+                        setDebInput(dvSt._zoom_slider_rect_max.x - 6.0f, dvSliderPt.y, false, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        IMGEE_TEST_CHECK(dvLog.calls == 2);
+                        IMGEE_TEST_CHECK(std::fabs(dvLog.oldZ - 1.11f) < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(dvLog.newZ - dvSt.viewport.zoom) < 0.002f);
+
+                        ImGui::ClearWheelGestureLock();
+                        setDebInput(4.0f, 4.0f, false, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                    }
                 }
             }
         }
