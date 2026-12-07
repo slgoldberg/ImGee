@@ -1340,7 +1340,7 @@ inline bool DocumentViewer(
         bool dec_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (dec_hovered) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
         if (dec_clicked) {
-            const bool is_init = ImGui::IsItemActivated() || ImGui::IsMouseClicked(0);
+            const bool is_init = ImGui::IsItemActivated() || ImGui::IsMouseClicked(0) || ImGui::IsItemDeactivated();
             bool allow_step = false;
             if (is_init) {
                 state._dec_repeat_count = 0;
@@ -1407,7 +1407,7 @@ inline bool DocumentViewer(
         bool inc_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (inc_hovered) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
         if (inc_clicked) {
-            const bool is_init = ImGui::IsItemActivated() || ImGui::IsMouseClicked(0);
+            const bool is_init = ImGui::IsItemActivated() || ImGui::IsMouseClicked(0) || ImGui::IsItemDeactivated();
             bool allow_step = false;
             if (is_init) {
                 state._inc_repeat_count = 0;
