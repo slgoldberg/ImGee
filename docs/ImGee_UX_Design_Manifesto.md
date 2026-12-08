@@ -8,7 +8,7 @@
 
 # Abstract
 
-**ImGee** (pronounced *"im-jee"*, phonetic: `/ɪmˈdʒiː/`) is an opinionated, tactile C++ user-interface framework comprised of a self-consistent collection of standard ImGui extensions, widgets, and layout primitives. It provides a modern, highly ergonomic foundation for building world-class 2-D user interfaces across a wide array of desktop applications.
+**ImGee** (pronounced *"im-jee"*, phonetic: `/ɪmˈdʒiː/`) is an opinionated, tactile C++ user-interface framework comprised of a self-consistent collection of standard [Dear ImGui](https://github.com/ocornut/imgui) extensions, widgets, and layout primitives. It provides a modern, highly ergonomic foundation for building world-class 2-D user interfaces across a wide array of desktop applications.
 
 Originally conceived and engineered for the flight simulation development community, ImGee was shaped by the unforgiving demands of high-cognitive-load, safety-critical cockpit environments. In simulated flight, pilots split attention between stick, throttle, instruments, and ATC. Clumsy interactions, vibrating tooltips, and ambiguous cursor affordances are fatal distractions that pull the user out of *Expert Mode* and force them into *Thinking Mode*.
 
@@ -21,9 +21,9 @@ Published as a standalone open-source library ([`slgoldberg/ImGee`](https://gith
 * **Lua Scripting (`LuiGee`):** Turnkey Lua bindings for FlyWithLua (supporting X-Plane 11.20 through latest 12+ and beyond), bringing toggles, knobs, dials, and timed tooltips to script authors.
 * **Future Language Bindings:** Architected so community or future bindings for other languages (such as Python, Rust, or C#) can share the exact same interaction standards.
 
-### Reverence for ImGui & The Extensibility Model
+### Reverence for Dear ImGui & The Extensibility Model
 
-ImGee was architected with profound respect for **Omar Cornut's** foundational vision for ImGui.
+ImGee was architected with profound respect for **Omar Cornut's** foundational vision for Dear ImGui.
 
 Stock ImGui deliberately remains a minimalist, unopinionated canvas -- primarily optimized for in-engine developer debuggers. ImGee honors this architecture by refusing to fork or mutate ImGui internals, strictly following its official extensibility model (custom widgets, `ImDrawList`, layout stacks, font roles, ambient styles) to deliver:
 1. **Active Cursor Affordances:** Banishing dead `Arrow` cursors in favor of explicit functional cues (`Hand`, `ResizeNS`, `ResizeEW`, `TextInput`).
@@ -57,7 +57,7 @@ Flight simulation tools, glass-cockpit avionics, and mission utilities operate i
   >
   > In **Expert Mode**, the user operates entirely through spatial intuition, peripheral visual cues, and muscle memory. In **Thinking Mode**, the user is forced to pause, abandon aircraft control, squint at the UI, and diagnose why an element failed to respond to an input gesture. Every UI failure that triggers Thinking Mode is an architectural defect.
 
-Stock ImGui is engineered for game-engine debuggers, where developers sit comfortably at desks inspecting memory trees with standard mice. ImGee re-engineers these foundations into an opinionated, tactile design language engineered specifically for simulation cockpits.
+Stock ImGui is engineered for game-engine debuggers, where developers sit comfortably at desks inspecting memory trees with standard mice. ImGee re-engineers these foundations into an opinionated, tactile design language built for high-workload environments -- from simulation cockpits to studio workstations and real-time tools.
 
 ---
 

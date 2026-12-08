@@ -1,11 +1,11 @@
-# ImGee: Modern Ergonomic UI Toolkit for ImGui
+# ImGee: Modern Ergonomic UI Toolkit for Dear ImGui
 ## Comprehensive Developer & User Manual (v1.6.0)
 
 ---
 
 ## 1. What ImGee Does For You (Executive Overview)
 
-Stock `ImGui` is a brilliant immediate-mode canvas engineered primarily for game-engine debuggers and developer overlays. The moment you try to ship a polished desktop application, studio or CAD workstation, developer tool, or simulation panel with vanilla ImGui, you hit the same wall every developer hits:
+Stock [Dear ImGui](https://github.com/ocornut/imgui) is a brilliant immediate-mode canvas engineered primarily for game-engine debuggers and developer overlays. The moment you try to ship a polished desktop application, studio or CAD workstation, developer tool, or simulation panel with vanilla ImGui, you hit the same wall every developer hits:
 
 1. **Missing Glyphs & Font Atlas Bloat:** Standard font atlases lack arrows, checkmarks, gears, and reset symbols (`↺`, `▲`, `▼`, `✓`, `⚙`, `✈`), rendering ugly missing-glyph boxes (`?`) unless you bake heavy custom icon fonts into VRAM.
 2. **Hyperactive, Jittery Tooltips:** Stock `ImGui::SetTooltip()` flashes instantaneously when sweeping the mouse across controls, vibrates with every hand tremor, and clips off-screen near window edges.
@@ -77,7 +77,7 @@ Widgets are lightweight, zero-dependency, immediate-mode controls (`imgui_knobs.
 ImGee follows strict architectural patterns established by the broader ImGui community:
 
 ### 3.1 Omar Cornut's Ecosystem Standard (Single Point of Discovery)
-In official ImGui extensions and ecosystem projects (such as `implot`, `imgui_club`, and `imnodes`), Omar Cornut explicitly advocates extending `namespace ImGui { ... }`.
+In official Dear ImGui extensions and ecosystem projects (such as `implot`, `imgui_club`, and `imnodes`), Omar Cornut explicitly advocates extending `namespace ImGui { ... }`.
 * **Discoverability & Autocomplete:** Modern C++ developers rely heavily on IDE autocomplete. When typing `ImGui::`, developers immediately discover every capability available across the toolkit in one place.
 * **Zero Cognitive Overhead:** Developers are not forced to memorize artificial root namespaces (such as `extgui::` or `imgee::`) or manage scattered `using namespace` directives.
 

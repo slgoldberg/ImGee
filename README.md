@@ -1,7 +1,7 @@
-# ImGee: Modern Ergonomic UI Toolkit for ImGui
+# ImGee: Modern Ergonomic UI Toolkit for Dear ImGui
 **Architecture & Developer Reference**
 
-**ImGee** turns stock [ImGui](https://github.com/ocornut/imgui) from a game-debugger overlay into a tactile, ergonomic immediate-mode UI system for desktop applications, studio and audio/CAD tools, game engines, developer utilities, and simulators in **a single header `#include`** -- with zero `.cpp` files to compile and zero CMake changes.
+**ImGee** turns stock [Dear ImGui](https://github.com/ocornut/imgui) from a game-debugger overlay into a tactile, ergonomic immediate-mode UI system for desktop applications, studio and audio/CAD tools, game engines, developer utilities, and simulators in **a single header `#include`** -- with zero `.cpp` files to compile and zero CMake changes.
 
 Where vanilla ImGui flashes cursor-chasing plain-text tooltips, ignores the mouse scroll-wheel, leaves interactive buttons on a dead `Arrow` cursor, and renders missing-glyph `?` boxes for Unicode symbols, **ImGee** gives you polite stationary `TimedTooltip`s (with click-to-toggle pinning and host window-move suppression), mouse-wheel sliders/combos/pulldowns with 1-click Reset-with-Undo (`↺`/`↻`), per-context wheel-gesture ownership locking and optional discrete picker ratcheting, 270° rotary dimmer knobs, unified single-rect animated toggle switches, CommonMark + sortable GFM tables, text-wrapping image floats with interactive zoom/pan lightboxes, a turnkey `DocumentViewer`, semantic typography (`ImFontRole` & `StyledText`), curated color themes (`Charcoal`, `Rusty`, `Paper Light`), and a zero-font procedural vector icon engine.
 
@@ -76,7 +76,7 @@ Widgets are lightweight, zero-dependency immediate-mode controls. They hook dire
 ImGee follows established conventions from the wider ImGui ecosystem:
 
 ### 1. Omar Cornut's Ecosystem Standard (Single Point of Discovery)
-In official ImGui extensions and ecosystem projects (such as `implot`, `imgui_club`, and `imnodes`), Omar Cornut advocates extending `namespace ImGui { ... }`:
+In official Dear ImGui extensions and ecosystem projects (such as `implot`, `imgui_club`, and `imnodes`), Omar Cornut advocates extending `namespace ImGui { ... }`:
 * **Discoverability & Autocomplete:** Typing `ImGui::` surfaces every widget and subsystem in one place via IDE autocomplete.
 * **Zero Cognitive Overhead:** No artificial root namespaces or scattered `using namespace` declarations to juggle.
 
