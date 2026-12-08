@@ -1,14 +1,14 @@
-# ImGee: Modern Ergonomic UI Toolkit for Dear ImGui
+# ImGee: Modern Ergonomic UI Toolkit for ImGui
 **Architecture & Developer Reference**
 
-**ImGee** turns stock [Dear ImGui](https://github.com/ocornut/imgui) from a game-debugger overlay into a tactile, ergonomic immediate-mode UI system for desktop applications, studio and audio/CAD tools, game engines, developer utilities, and simulators in **a single header `#include`** -- with zero `.cpp` files to compile and zero CMake changes.
+**ImGee** turns stock [ImGui](https://github.com/ocornut/imgui) from a game-debugger overlay into a tactile, ergonomic immediate-mode UI system for desktop applications, studio and audio/CAD tools, game engines, developer utilities, and simulators in **a single header `#include`** -- with zero `.cpp` files to compile and zero CMake changes.
 
-Where vanilla Dear ImGui flashes cursor-chasing plain-text tooltips, ignores the mouse scroll-wheel, leaves interactive buttons on a dead `Arrow` cursor, and renders missing-glyph `?` boxes for Unicode symbols, **ImGee** gives you polite stationary `TimedTooltip`s, mouse-wheel sliders/combos/pulldowns with 1-click Reset-with-Undo (`↺`/`↻`), 270° rotary dimmer knobs, animated toggle switches, CommonMark + sortable GFM tables, text-wrapping image floats with interactive zoom/pan lightboxes, a turnkey `DocumentViewer`, semantic typography (`ImFontRole` & `StyledText`), curated color themes (`Charcoal`, `Rusty`, `Paper Light`), and a zero-font procedural vector icon engine.
+Where vanilla ImGui flashes cursor-chasing plain-text tooltips, ignores the mouse scroll-wheel, leaves interactive buttons on a dead `Arrow` cursor, and renders missing-glyph `?` boxes for Unicode symbols, **ImGee** gives you polite stationary `TimedTooltip`s (with click-to-toggle pinning and host window-move suppression), mouse-wheel sliders/combos/pulldowns with 1-click Reset-with-Undo (`↺`/`↻`), per-context wheel-gesture ownership locking and optional discrete picker ratcheting, 270° rotary dimmer knobs, unified single-rect animated toggle switches, CommonMark + sortable GFM tables, text-wrapping image floats with interactive zoom/pan lightboxes, a turnkey `DocumentViewer`, semantic typography (`ImFontRole` & `StyledText`), curated color themes (`Charcoal`, `Rusty`, `Paper Light`), and a zero-font procedural vector icon engine.
 
 ![ImGee in Action: Standalone DocumentViewer combining 1.0x header toolbars, section-jump pulldown with 1-click scroll reset, opacity and theme controls, right-floated schematic, and GFM callouts](docs/images/fig_doc_viewer.png)
 
-> **Standalone Dear ImGui Toolkit + Turnkey `ImgWindow` Integration:**  
-> **ImGee** ([`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee)) is a standalone, 100% generic Dear ImGui C++ toolkit (`v1.84` through `v1.92+`) with zero dependency on any specific windowing backend or host engine. Born and battle-tested in high-workload studio and flight-simulation environments, it also mounts directly at `ImgWindow/contrib/ImGee/` (with convenience forwarder `contrib/imgee.h`) for X-Plane plugin authors using [`ImgWindow`](https://github.com/slgoldberg/ImgWindow), auto-wiring texture uploading, in-memory image decoding, and reload cleanup when `ImgWindow.h` is present.
+> **Standalone ImGui Toolkit + Turnkey `ImgWindow` Integration:**  
+> **ImGee** ([`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee)) is a standalone, 100% generic ImGui C++ toolkit (`v1.84` through `v1.92+`) with zero dependency on any specific windowing backend or host engine. Born and battle-tested in high-workload studio and flight-simulation environments, it also mounts directly at `ImgWindow/contrib/ImGee/` (with convenience forwarder `contrib/imgee.h`) for X-Plane plugin authors using [`ImgWindow`](https://github.com/slgoldberg/ImgWindow), auto-wiring texture uploading, in-memory image decoding, dynamic cursors, window-move tooltip suppression, VR discrete wheel ratcheting, and reload cleanup when `ImgWindow.h` is present.
 
 ---
 
@@ -39,13 +39,13 @@ ImGee/
 
 <img src="docs/images/fig_timed_tooltips.png" align="right" width="380" alt="Stationary TimedTooltip with dwell delay and embedded status pills"/>
 
-Extensions are self-contained subsystems that address deep architectural gaps in stock Dear ImGui -- maintaining frame-to-frame timing, parsing CommonMark/GFM syntax, managing semantic font hierarchies, or isolating content zoom:
+Extensions are self-contained subsystems that address deep architectural gaps in stock ImGui -- maintaining frame-to-frame timing, parsing CommonMark/GFM syntax, managing semantic font hierarchies, or isolating content zoom:
 
-* **[`TimedTooltip`](extensions/TimedTooltip/README.md) (`imgui_tooltip_ext.h`):** Replaces cursor-following `ImGui::SetTooltip()` with stationary, dwell-timed sticky-note tooltips featuring screen-edge clamping, cursor preservation, click-to-toggle support, and wheel-scroll dismissal.
+* **[`TimedTooltip`](extensions/TimedTooltip/README.md) (`imgui_tooltip_ext.h`):** Replaces cursor-following `ImGui::SetTooltip()` with stationary, dwell-timed sticky-note tooltips featuring screen-edge clamping, cursor preservation, click-to-toggle pinning (with opening-click drag jitter protection), host window-move suppression (`SetHostWindowMovingCallback`), and wheel-scroll dismissal.
 * **[`Markdown`](extensions/Markdown/README.md) (`imgui_markdown_ext.h`):** Interactive CommonMark + GFM tables with tristate column sorting and drag-resizing, GFM alert callouts (`> [!NOTE]` .. `[!CAUTION]`), 3-tier images with text-wrapping floats and interactive zoom/pan lightboxes, inline tags (`<badge>`, `<pill>`, `<kbd>`, `<icon>`), and `ButtonMD`.
 * **[`Typography`](extensions/Typography/README.md) (`imgui_font_roles.h` & `imgui_styled_text.h`):** A 9-slot semantic font registry (`ImFontRole`), RAII `ScopedFontRole` guards, and baseline-aligned `StyledText` for inline rich readouts without full Markdown block margins.
-* **[`Viewport`](extensions/Viewport/README.md) (`imgui_zoomable_viewport.h`):** Two-layer `BeginZoomedViewport` / `EndZoomedViewport` container keeping window chrome at crisp `1.0x` while zooming scrollable inner content smoothly from `50%` to `250%`.
-* **[`DocViewer`](extensions/DocViewer/README.md) (`imgui_doc_viewer.h`):** Turnkey standalone `ImGui::DocumentViewer` with automatic ATX Table-of-Contents section jumping, 1-click scroll-to-top / return-to-spot (`↺`/`↻`), in-document live Find (`Ctrl+F` / `Cmd+F`), `#heading-slug` anchor navigation, zero-shift opacity controls, and 5-preset theme switching.
+* **[`Viewport`](extensions/Viewport/README.md) (`imgui_zoomable_viewport.h`):** Two-layer `BeginZoomedViewport` / `EndZoomedViewport` container (with optional `parent_scale` composition for nested zoomed views) keeping window chrome crisp while zooming scrollable inner content smoothly from `50%` to `250%`.
+* **[`DocViewer`](extensions/DocViewer/README.md) (`imgui_doc_viewer.h`):** Turnkey standalone `ImGui::DocumentViewer` with left-aligned Zoom (`0.50s` debounced host resize commits), optional `parentZoom` composition and `showTitle` toggle, automatic ATX Table-of-Contents section jumping, 1-click scroll-to-top / return-to-spot (`↺`/`↻`), in-document live Find (`Ctrl+F` / `Cmd+F`), `#heading-slug` anchor navigation, zero-shift opacity controls, and 5-preset theme switching.
 
 <br clear="all"/>
 
@@ -58,10 +58,10 @@ Extensions are self-contained subsystems that address deep architectural gaps in
 
 <img src="docs/images/fig_toggle_switches.png" align="right" width="370" alt="Animated ToggleButton switches and segmented ToggleButtons"/>
 
-Widgets are lightweight, zero-dependency immediate-mode controls. They hook directly into Dear ImGui's ambient context (`GImGui`, ID stack, `ImGuiStorage`, and active window draw lists) and live in the root `ImGui::` namespace so they feel completely native alongside built-in controls.
+Widgets are lightweight, zero-dependency immediate-mode controls. They hook directly into ImGui's ambient context (`GImGui`, ID stack, `ImGuiStorage`, and active window draw lists) and live in the root `ImGui::` namespace so they feel completely native alongside built-in controls.
 
 * **Completely Independent:** Even if a project disables every extension (`#define IMGEE_DISABLE_EXTENSIONS`), all widgets in [`widgets/`](widgets/README.md) remain 100% usable and self-sufficient.
-* **Built-In Human Factors:** Active cursor affordances (`Hand`, `ResizeEW`, `ResizeNS`), automatic scroll pass-through on scrollable parent panels, 1-click Reset-with-Undo (`↺`/`↻`) session memory, and zero-font procedural vector icons come wired in automatically.
+* **Built-In Human Factors:** Active cursor affordances (`Hand`, `ResizeEW`, `ResizeNS`), automatic scroll pass-through on scrollable parent panels, per-context wheel-gesture ownership locking and optional discrete picker ratcheting, proportional `2%` float slider auto-step, click-to-toggle passive control labels, 1-click Reset-with-Undo (`↺`/`↻`) session memory, and zero-font procedural vector icons come wired in automatically.
 
 <br clear="all"/>
 
@@ -73,10 +73,10 @@ Widgets are lightweight, zero-dependency immediate-mode controls. They hook dire
 
 ## 📐 Common Design Standards & Namespacing
 
-ImGee follows established conventions from the wider Dear ImGui ecosystem:
+ImGee follows established conventions from the wider ImGui ecosystem:
 
 ### 1. Omar Cornut's Ecosystem Standard (Single Point of Discovery)
-In official Dear ImGui extensions and ecosystem projects (such as `implot`, `imgui_club`, and `imnodes`), Omar Cornut advocates extending `namespace ImGui { ... }`:
+In official ImGui extensions and ecosystem projects (such as `implot`, `imgui_club`, and `imnodes`), Omar Cornut advocates extending `namespace ImGui { ... }`:
 * **Discoverability & Autocomplete:** Typing `ImGui::` surfaces every widget and subsystem in one place via IDE autocomplete.
 * **Zero Cognitive Overhead:** No artificial root namespaces or scattered `using namespace` declarations to juggle.
 
@@ -98,9 +98,9 @@ ImGui::MD::TextWrapped("Configure your **workspace preferences** below.");
 
 ---
 
-## 🌐 Generic Dear ImGui Core & Multi-Language Bindings
+## 🌐 Generic ImGui Core & Multi-Language Bindings
 
-**ImGee core is 100% generic Dear ImGui.** Nothing in the C++ toolkit requires any simulator or platform-specific framework -- any desktop application, audio/video studio tool, CAD utility, game engine, or simulation host using Dear ImGui can drop ImGee right in.
+**ImGee core is 100% generic ImGui.** Nothing in the C++ toolkit requires any simulator or platform-specific framework -- any desktop application, audio/video studio tool, CAD utility, game engine, or simulation host using ImGui can drop ImGee right in.
 
 ### 1. LuiGee: Lua Bindings for FlyWithLua
 For Lua developers in the X-Plane ecosystem, ImGee's UI capabilities are available inside FlyWithLua as **LuiGee**, bringing animated switches, rotary knobs, vector icons, and timed tooltips to X-Plane 11.20+ and X-Plane 12+ scripts with idiomatic Lua syntax.
@@ -138,7 +138,7 @@ Subsystems and individual widget headers can also be cherry-picked in any includ
 ```
 
 ### 3. Optional GPU Texture Backend for Standalone Apps (`ImGee::HostBackend`)
-All vector widgets, icons, themes, typography, tooltips, and Markdown text/tables work with zero setup. If your standalone Dear ImGui app (GLFW, SDL, Win32, Metal, Vulkan, DX11/DX12) also renders **local disk or async HTTP/HTTPS Markdown images**, register two texture callbacks at startup and call `ImGee::Shutdown()` before tearing down your graphics device:
+All vector widgets, icons, themes, typography, tooltips, and Markdown text/tables work with zero setup. If your standalone ImGui app (GLFW, SDL, Win32, Metal, Vulkan, DX11/DX12) also renders **local disk or async HTTP/HTTPS Markdown images**, register two texture callbacks at startup and call `ImGee::Shutdown()` before tearing down your graphics device:
 
 ```cpp
 ImGee::HostBackend backend;

@@ -5,7 +5,7 @@
 
 ## 1. What ImGee Does For You (Executive Overview)
 
-Stock `Dear ImGui` is a brilliant immediate-mode canvas engineered primarily for game-engine debuggers and developer overlays. The moment you try to ship a polished desktop application, studio or CAD workstation, developer tool, or simulation panel with vanilla ImGui, you hit the same wall every developer hits:
+Stock `ImGui` is a brilliant immediate-mode canvas engineered primarily for game-engine debuggers and developer overlays. The moment you try to ship a polished desktop application, studio or CAD workstation, developer tool, or simulation panel with vanilla ImGui, you hit the same wall every developer hits:
 
 1. **Missing Glyphs & Font Atlas Bloat:** Standard font atlases lack arrows, checkmarks, gears, and reset symbols (`↺`, `▲`, `▼`, `✓`, `⚙`, `✈`), rendering ugly missing-glyph boxes (`?`) unless you bake heavy custom icon fonts into VRAM.
 2. **Hyperactive, Jittery Tooltips:** Stock `ImGui::SetTooltip()` flashes instantaneously when sweeping the mouse across controls, vibrates with every hand tremor, and clips off-screen near window edges.
@@ -19,7 +19,7 @@ Stock `Dear ImGui` is a brilliant immediate-mode canvas engineered primarily for
 * **Rich Markdown, GFM Tables & Semantic Typography:** Interactive CommonMark with sortable/resizable GFM tables, async 3-tier image loading (memory, disk, and off-thread HTTP/HTTPS) with text-wrapping floats and zoom/pan lightboxes, a turnkey `DocumentViewer`, `ImFontRole` semantic typography, baseline-aligned `StyledText`, status `<pill>` / `<badge>` / `<key>` capsules, curated color themes (`Charcoal`, `Rusty`, `Paper Light`), and a zero-font procedural vector icon engine.
 
 ### Ecosystem Relationship: Standalone `ImGee` & Turnkey `ImgWindow` Integration
-* **`ImGee`** ([`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee)) is a **100% generic, standalone Dear ImGui UI toolkit** (`v1.84` through `v1.92+`), living in its own dedicated GitHub repository alongside Lua's **LuiGee** and potential future language bindings. Born in high-workload studio and flight-simulation environments, nothing in ImGee's core requires X-Plane or any specific windowing backend.
+* **`ImGee`** ([`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee)) is a **100% generic, standalone ImGui UI toolkit** (`v1.84` through `v1.92+`), living in its own dedicated GitHub repository alongside Lua's **LuiGee** and potential future language bindings. Born in high-workload studio and flight-simulation environments, nothing in ImGee's core requires X-Plane or any specific windowing backend.
 * **`ImgWindow`** ([`slgoldberg/ImgWindow`](https://github.com/slgoldberg/ImgWindow)) is the X-Plane C++ windowing and dynamic Panel Graphics (Vulkan/Metal + OpenGL) framework.
 * **`ImgWindow/contrib/`** mounts `ImGee` directly at `contrib/ImGee/` (with convenience forwarder `contrib/imgee.h`) so X-Plane plugin authors using `ImgWindow` get the full toolkit and automatic texture/shutdown bridging out of the box, while keeping `ImgWindow` core 100% decoupled.
 
@@ -51,7 +51,7 @@ Every component within ImGee is delivered strictly as a **single, self-contained
 ImGee separates its code into two distinct architectural categories:
 
 ### 2.1 Flagship Extensions (`extensions/`)
-Extensions are feature-complete subsystems that solve deep architectural limitations of stock Dear ImGui. Unlike simple widgets, extensions maintain frame-to-frame state, manage timing delays, parse CommonMark/GFM syntax, manage semantic font registries, or isolate content zoom:
+Extensions are feature-complete subsystems that solve deep architectural limitations of stock ImGui. Unlike simple widgets, extensions maintain frame-to-frame state, manage timing delays, parse CommonMark/GFM syntax, manage semantic font registries, or isolate content zoom:
 
 * **`TimedTooltip` (`imgui_tooltip_ext.h`):** Replaces volatile, cursor-following vanilla `ImGui::SetTooltip()` with stationary, delay-timed tooltips featuring display boundary clamping, cursor preservation, click-to-toggle support, and wheel-scroll dismissal.
 * **`Markdown` (`imgui_markdown_ext.h`):** Replaces flat plain ASCII with interactive CommonMark, full GFM tables with tristate column sorting and drag-resizing, GFM callouts (`> [!NOTE]` .. `[!CAUTION]`), 3-tier images with text-wrapping floats and same-context lightboxes, parameterized styling tags (`<badge>`, `<pill>`, `<icon>`), and `ButtonMD`.
@@ -63,7 +63,7 @@ Extensions are feature-complete subsystems that solve deep architectural limitat
 > **The Flagship Core:** `TimedTooltip`, `Markdown`, and `Typography` form the foundational triad of the ImGee suite, while `Viewport` and `DocViewer` build directly on top of them for turnkey in-app manuals and reference guides.
 
 ### 2.2 Immediate-Mode UI Widgets (`widgets/`) & Curated Themes (`themes/`)
-Widgets are lightweight, zero-dependency, immediate-mode controls (`imgui_knobs.h`, `imgui_toggle_buttons.h`, `imgui_mouse_wheel_controls.h`, `imgui_badges.h`, `imgui_popup_menus.h`, `imgui_file_dialog.h`, `imgui_spinners.h`, etc.), paired with curated color palettes (`themes/imgui_styles.h`). They hook directly into Dear ImGui's ambient context (`GImGui`, ID stack, `ImGuiStorage`, and active window draw lists) and live directly in the root `ImGui::` namespace to feel completely native.
+Widgets are lightweight, zero-dependency, immediate-mode controls (`imgui_knobs.h`, `imgui_toggle_buttons.h`, `imgui_mouse_wheel_controls.h`, `imgui_badges.h`, `imgui_popup_menus.h`, `imgui_file_dialog.h`, `imgui_spinners.h`, etc.), paired with curated color palettes (`themes/imgui_styles.h`). They hook directly into ImGui's ambient context (`GImGui`, ID stack, `ImGuiStorage`, and active window draw lists) and live directly in the root `ImGui::` namespace to feel completely native.
 
 * **Completely Independent:** Even if a project chooses not to install or enable any of the extensions, all widgets in `widgets/` remain 100% usable and self-sufficient.
 * **Zero Mandatory State:** Widgets execute strictly within the immediate-mode paradigm, drawing antialiased vector geometry directly to `ImDrawList`.
@@ -74,21 +74,21 @@ Widgets are lightweight, zero-dependency, immediate-mode controls (`imgui_knobs.
 
 ## 3. Common Design Standards & Ecosystem Philosophy
 
-ImGee follows strict architectural patterns established by the broader Dear ImGui community:
+ImGee follows strict architectural patterns established by the broader ImGui community:
 
 ### 3.1 Omar Cornut's Ecosystem Standard (Single Point of Discovery)
-In official Dear ImGui extensions and ecosystem projects (such as `implot`, `imgui_club`, and `imnodes`), Omar Cornut explicitly advocates extending `namespace ImGui { ... }`.
+In official ImGui extensions and ecosystem projects (such as `implot`, `imgui_club`, and `imnodes`), Omar Cornut explicitly advocates extending `namespace ImGui { ... }`.
 * **Discoverability & Autocomplete:** Modern C++ developers rely heavily on IDE autocomplete. When typing `ImGui::`, developers immediately discover every capability available across the toolkit in one place.
 * **Zero Cognitive Overhead:** Developers are not forced to memorize artificial root namespaces (such as `extgui::` or `imgee::`) or manage scattered `using namespace` directives.
 
 ### 3.2 Second-Level Sub-Namespaces for Subsystems
-While extending `namespace ImGui` is essential, placing heavy packages directly into the root risks colliding with future Dear ImGui core functions. ImGee cleanly encapsulates its multi-function subsystems within **second-level sub-namespaces**:
+While extending `namespace ImGui` is essential, placing heavy packages directly into the root risks colliding with future ImGui core functions. ImGee cleanly encapsulates its multi-function subsystems within **second-level sub-namespaces**:
 * `ImGui::TimedTooltip::`
 * `ImGui::Markdown::` (with official shorthand alias `ImGui::MD::`)
 
 *(Typography helpers such as `ImGui::ImFontRole`, `ImGui::SetFontRole`, `ImGui::ScopedFontRole`, and `ImGui::StyledText` live directly in `ImGui::` alongside standard text APIs.)*
 
-Sub-namespaces allow extensions to reuse Dear ImGui's standard vocabulary without ambiguity:
+Sub-namespaces allow extensions to reuse ImGui's standard vocabulary without ambiguity:
 ```cpp
 ImGui::TimedTooltip::Text("Hover-delayed stationary tooltip.");
 ImGui::MD::TextWrapped("Configure your **workspace** below.");
@@ -99,9 +99,9 @@ ImGui::MD::TextWrapped("Configure your **workspace** below.");
 * Defining `#define IMGEE_ENABLE_GLOBAL_NAMESPACES` publishes `Markdown::`, `MD::`, and `TimedTooltip::` directly to the global scope for maximum brevity.
 
 ### 3.4 Working with Immediate-Mode Widgets in C++
-Developers consuming ImGee widgets should expect standard Dear ImGui immediate-mode conventions:
+Developers consuming ImGee widgets should expect standard ImGui immediate-mode conventions:
 * **Caller-Owned State:** Controls accept pointers to caller-owned primitives (e.g. `float* value`, `bool* open`). ImGee never allocates heap memory for persistent values unless explicitly requested.
-* **Ambient Context:** Functions implicitly draw into the currently active `ImGuiWindow` and utilize Dear ImGui's ambient style and font stacks.
+* **Ambient Context:** Functions implicitly draw into the currently active `ImGuiWindow` and utilize ImGui's ambient style and font stacks.
 * **ID Stack Safety:** Push and Pop IDs (`ImGui::PushID` / `ImGui::PopID`) apply seamlessly across all ImGee controls, rotary knobs, and reset buttons.
 
 ### 3.5 The ImGee UX Design Manifesto (Human Factors Standard)
@@ -114,7 +114,7 @@ For the full architectural philosophy, ergonomics theory, and interaction rules 
     * **Monotonic vs. Categorical Dialectic:** Strict rules for clamping (`wrap = false`) vs. circular wrapping (`wrap = true`).
     * **The Lens UI Principle:** Modal focus latching with > 6 px hysteresis during open-menu wheel navigation.
     * **Container Pass-Through:** Closed pulldowns pass scroll events through to parent scrollable containers.
-    * **Stationary, Polite Assistance (TimedTooltips):** Why stock Dear ImGui tooltips fail (instant-flash strobing, mouse-bound jitter, target occlusion) and why stationary, dwell-verified TimedTooltips prevail.
+    * **Stationary, Polite Assistance (TimedTooltips):** Why stock ImGui tooltips fail (instant-flash strobing, mouse-bound jitter, target occlusion) and why stationary, dwell-verified TimedTooltips prevail.
     * **Reversibility & Non-Destructive Defaults:** 1-click restore (`↺`) with instant undo history.
   * **Part II: The Developer's Covenant (Promises to the End User):**
     * The Seven Sacred Promises: Banish legacy tooltips, match data physics, honor natural list order, eliminate ambiguous cursor pixels, prevent scroll traps, offer 1-click restore, and prioritize semantic scanning hierarchy.
@@ -122,9 +122,9 @@ For the full architectural philosophy, ergonomics theory, and interaction rules 
 
 ---
 
-## 4. Generic Dear ImGui Core & Multi-Language Bindings
+## 4. Generic ImGui Core & Multi-Language Bindings
 
-**ImGee core is 100% generic Dear ImGui.** Nothing in the C++ toolkit inherently requires any simulator or platform-specific framework -- any desktop application, studio/audio/CAD tool, game engine, or simulation host utilizing Dear ImGui can consume ImGee directly.
+**ImGee core is 100% generic ImGui.** Nothing in the C++ toolkit inherently requires any simulator or platform-specific framework -- any desktop application, studio/audio/CAD tool, game engine, or simulation host utilizing ImGui can consume ImGee directly.
 
 ### 4.1 LuiGee: Lua Bindings for FlyWithLua
 For Lua developers in the X-Plane ecosystem, ImGee's UI capabilities are brought directly into the Lua scripting environment as **LuiGee**.
@@ -132,7 +132,7 @@ For Lua developers in the X-Plane ecosystem, ImGee's UI capabilities are brought
 * **Zero-Boilerplate Scripting:** Exposes animated switches, rotary knobs, vector icons, and timed tooltips to Lua developers with idiomatic syntax.
 
 ### 4.2 Community & Other Language Bindings
-We are actively considering bindings for other environments and programming languages (such as **Python**, **Rust**, and **C#**). If developers in the wider Dear ImGui ecosystem are interested in bringing ImGee to other platforms or developing language wrappers, we warmly welcome community discussions and collaboration!
+We are actively considering bindings for other environments and programming languages (such as **Python**, **Rust**, and **C#**). If developers in the wider ImGui ecosystem are interested in bringing ImGee to other platforms or developing language wrappers, we warmly welcome community discussions and collaboration!
 
 ---
 
@@ -166,7 +166,7 @@ ImGee is architecturally modular and order-independent -- cross-extension bridge
 ```
 
 ### 5.3 Standalone GPU Texture & Lifecycle Hook (`ImGee::HostBackend`)
-All vector widgets, icons, themes, typography, tooltips, and Markdown text/tables work with zero host callbacks. If your standalone Dear ImGui app (GLFW, SDL, Win32, Metal, Vulkan, DX11/DX12) also renders **local disk or async HTTP/HTTPS Markdown images**, register your texture upload/delete callbacks via `ImGee::SetHostBackend(...)` and call `ImGee::Shutdown()` prior to tearing down your graphics device.
+All vector widgets, icons, themes, typography, tooltips, and Markdown text/tables work with zero host callbacks. If your standalone ImGui app (GLFW, SDL, Win32, Metal, Vulkan, DX11/DX12) also renders **local disk or async HTTP/HTTPS Markdown images**, register your texture upload/delete callbacks via `ImGee::SetHostBackend(...)` and call `ImGee::Shutdown()` prior to tearing down your graphics device.
 
 ### 5.4 Turnkey X-Plane Integration via `ImgWindow`
 When consuming **ImGee** inside an X-Plane project via `ImgWindow` (where `ImGee` is mounted at `ImgWindow/contrib/ImGee/`):
@@ -191,7 +191,7 @@ Every capability described in this manual is **100% active and enabled out of th
 *(For projects with strict binary constraints or symbol conflicts, granular `IMGEE_DISABLE_*` opt-outs are documented in [Appendix A](#appendix-a-preprocessor-opt-out-configuration--build-matrix)).*
 
 ### 5.6 Quick-Start Interactive Showcase (`imgee_demo.h`)
-Just like stock Dear ImGui ships `ImGui::ShowDemoWindow(bool* p_open)` so you can try every widget in a running app, ImGee provides an optional single-header showcase in `imgee_demo.h`.
+Just like stock ImGui ships `ImGui::ShowDemoWindow(bool* p_open)` so you can try every widget in a running app, ImGee provides an optional single-header showcase in `imgee_demo.h`.
 
 To keep production plugins lean, `imgee_demo.h` is **strictly opt-in** -- zero demo code is compiled unless you pull it in via either of two paths:
 
@@ -223,7 +223,8 @@ ImGui::End();
 // 3. Host-owned window with optional whole-window proportional zoom hook (v1.6.0):
 ImGui::ImGeeDemoHostHooks hooks;
 hooks.supports_transparency = true;
-hooks.top_right_inset       = 0.0f; // Reserve trailing px if host overlays a top-right button (e.g. Pop-In)
+hooks.top_right_inset       = 0.0f;  // Reserve trailing px if host overlays a top-right button (e.g. Pop-In)
+hooks.zoom_commit_delay_sec = 0.50f; // Debounce rapid wheel / [-]/[+] ticks before resizing host window
 hooks.user_data             = my_window_ptr;
 hooks.on_zoom_changed = [](float old_zoom, float new_zoom,
                            int unscaled_chrome_w, int unscaled_chrome_h,
@@ -234,7 +235,7 @@ hooks.on_zoom_changed = [](float old_zoom, float new_zoom,
 ImGui::ShowImGeeDemoContent("##Demo", hooks);
 ```
 
-**Whole-Window Proportional Zoom & `ImGeeDemoHostHooks` (`v1.6.0`):** The fixed `1.0x` top strip right-aligns a compact `Zoom:` suite (`75%..200%`, `5%` steps, honoring optional `hooks.top_right_inset`) with repeat-throttled `[-]`/`[+]` buttons, a `MouseWheelSlider`, and a 1-click Reset / A-B Restore button -- matching the standard top-right zoom bar across `ImgDocWindow`, FlyWithLua Dev Console, Macros Browser, and `CockpitNotes` -- while the `[v1.6.0]` pill and `ImGui` version readout sit neatly on the right side of the bottom status footer. Dragging the slider previews tab content live and defers firing `ImGeeDemoHostHooks::on_zoom_changed` until mouse release so host window resizing never pulls the slider out from under a held button; wheel notches, `[-]`/`[+]`, Reset/Restore, and programmatic `ImGui::SetImGeeDemoZoom(float)` / `ImGui::ToggleResetImGeeDemoZoom()` commit immediately. Top chrome, tabs, status footer, and Tab 7's `DocumentViewer` toolbar remain crisp at `1.0x` while tab bodies scale proportionally. `ShowImGeeDemoWindow` automatically wires a default proportional resize handler clamped cleanly inside the viewport.
+**Whole-Window Proportional Zoom & `ImGeeDemoHostHooks` (`v1.6.0`):** The fixed `1.0x` top strip places the compact `Zoom:` suite (`75%..200%`, `5%` steps, with repeat-throttled `[-]`/`[+]` buttons, a `MouseWheelSlider`, and a 1-click Reset / A-B Restore button) on the **left** right after the `Demo` menu so rapid resizing never shifts the zoom controls out from under the cursor in 2D or VR, while `Theme:`, **Glass**, and **Opacity/Saturation** (`2%` per wheel notch) stay right-aligned (honoring optional `hooks.top_right_inset`) and the `[v1.6.0]` pill + `ImGui` version readout sit neatly in the bottom status footer. Dragging the slider previews tab content live and commits `on_zoom_changed` immediately on mouse release; wheel notches and `[-]`/`[+]` clicks debounce for `hooks.zoom_commit_delay_sec` (default `0.50s`, set `<= 0.0f` for immediate commits) so continuous zooming fires one clean host resize; Reset/Restore and programmatic `ImGui::SetImGeeDemoZoom(float)` / `ImGui::ToggleResetImGeeDemoZoom()` commit immediately. Top chrome, tabs, and the status footer remain crisp at `1.0x` while tab bodies (including Tab 7's embedded `DocumentViewer` via `parentZoom`) scale proportionally. `ShowImGeeDemoWindow` automatically wires a default proportional resize handler clamped cleanly inside the viewport.
 
 **Non-Destructive Theme, Glass Opacity & Opaque Saturation (`Restore Host Style`):** When the showcase first opens in an `ImGuiContext*`, it captures a snapshot of your host application's current `ImGuiStyle` and auto-detects whether it matches one of the 5 built-in presets or a custom `"Host Style"`. Hover and spin the mouse wheel directly over the top-bar `Theme:` `MouseWheelCombo` to preview palettes without opening a menu. The adjacent **Glass** toggle and always-visible percentage slider (synced 1:1 with Tab 2's **Transparent HUD** toggle and slider) never reset your slider value when switching modes: when **Glass** is ON on a transparent-capable host, **Opacity** adjusts live `ImGuiCol_WindowBg` translucency; when **Glass** is OFF or `host_supports_transparency` is `false` (e.g., popped out to an opaque OS window), ImGee draws a 100% opaque neutral backdrop behind the window so **Saturation** smoothly tunes theme tint intensity with 0% see-through. Click **`Demo -> Restore Host Style`** (or the **Restore Host Style** button on Tab 1) at any time to put your application's original palette, alpha, and metrics back untouched.
 
@@ -314,7 +315,7 @@ To guide developers through the suite, this manual is structured into dedicated,
   * **[Directional Popups, SelectPulldown & Menu Strips](#107-directional-popups-selectpulldown--hover-latching-menu-strips-imgui_popup_menush)**: Directional blossoming popups, 1-line Lens UI selectors, and Hover-Latching Menu Strips.
   * **[Clickable Links & Copy Buttons](#108-clickable-links-cursor-affordances--copy-buttons-imgui_clickable_linksh--imgui_copy_buttonh)**: Active `Hand` cursor wrappers, click-to-toggle tooltips, and anti-twitch clipboard buttons.
   * **[Non-Blocking File Dialogs & Pickers](#109-non-blocking-file-dialogs--toolbar-pickers-imgui_file_dialogh)**: Non-blocking `OpenFileDialog`, `SaveFileDialog`, and inline `FilePickerCombo`.
-  * **[Curated Color Themes](#1010-curated-color-themes-themesimgui_stylesh)**: Turnkey `Charcoal`, `Rusty`, and `Paper Light` palettes replacing Dear ImGui's stock neon blue.
+  * **[Curated Color Themes](#1010-curated-color-themes-themesimgui_stylesh)**: Turnkey `Charcoal`, `Rusty`, and `Paper Light` palettes replacing ImGui's stock neon blue.
 * **Part III: Reference & Standards**
   * **[Appendix A: Preprocessor Opt-Out Configuration](#appendix-a-preprocessor-opt-out-configuration--build-matrix)**: Granular `IMGEE_DISABLE_*` switches for binary size and symbol isolation.
   * **Companion Standard: [The ImGee UX Design Manifesto](ImGee_UX_Design_Manifesto.md)** (`ImGee_UX_Design_Manifesto.pdf`): Canonical human factors and interaction engineering tenets.
@@ -323,7 +324,7 @@ To guide developers through the suite, this manual is structured into dedicated,
 
 ## 7. Flagship Extension: Stationary Timed Tooltips (`imgui_tooltip_ext.h`)
 
-Vanilla tooltips follow the cursor frame-by-frame like a bee, creating visual distraction, resetting scroll state, and clipping off-screen when near monitor borders. ImGee elevates Dear ImGui tooltips to be stationary, anchored, and cursor-aware:
+Vanilla tooltips follow the cursor frame-by-frame like a bee, creating visual distraction, resetting scroll state, and clipping off-screen when near monitor borders. ImGee elevates ImGui tooltips to be stationary, anchored, and cursor-aware:
 
 ```cpp
 // 1. Plain text stationary tooltip
@@ -356,6 +357,8 @@ if (ImGui::TimedTooltip::BeginStationaryTooltip("EngineMonitorTip")) {
 * **Initial Dwell Delay & Click-Only Mode (`v1.5.1`, 6-frame floor in `v1.5.6`):** Prevents accidental popup flashing while sweeping the mouse across dense control panels (`hover_delay_cycles`, default `25` frames). Active hover dwell enforces a 6-frame minimum floor (`0..5` defensively clamps to `6`), while setting `hover_delay_cycles < 0` (for example `-1`) disables hover auto-triggering completely for **click-only tooltips** driven via `TimedTooltip::TextMDLink` or `TimedTooltip::ToggleOnClick()`. Adaptive `max_display_cycles` measures inner content height (excluding tooltip window padding) so short 1-2 line tips dismiss crisply while tall multi-paragraph manuals gain extra reading time.
 * **Stationary Anchor:** Freezes in position once visible, allowing effortless, relaxed reading.
 * **Smart Screen Clamping:** Automatically nudges inside the display or host window boundaries.
+* **Click-to-Toggle Pinning & Opening-Click Drag Guard (`v1.6.0`):** Tooltips opened via click-to-toggle (`*Link` controls, `TimedTooltip::ToggleOnClick()`, knob/slider/drag/combo labels, and passive `AdjustItemOnMouseWheel` / `CycleItemOnMouseWheel` targets) stay pinned across unhover and `(-FLT_MAX, -FLT_MAX)` post-click VR pointer clears, and ignore `IsMouseDragging(0)` while the opening mouse button remains held (`opening_click_held`) so slight trigger-release tremor never flash-dismisses a newly opened help card. They dismiss cleanly on outside click, re-clicking the trigger, wheel input, subsequent drags, or preemption by another tooltip.
+* **Host Window-Move Suppression (`SetHostWindowMovingCallback`, `v1.6.0`):** Hosts can register `ImGui::TimedTooltip::SetHostWindowMovingCallback(bool (*)())` (guarded by `IMGEE_TIMED_TOOLTIP_MOVING_CALLBACK_DEFINED`) so dragging or resizing a floating host window -- even via right-drag or custom drag bars where local `io.MousePos` does not move -- immediately dismisses any active tooltip and resets dwell timers cleanly. Right/middle mouse drags and holds are also suppressed automatically as a standalone fallback.
 * **Wheel-Defeat Dismissal:** Rolling the mouse wheel immediately closes the tooltip so it never blocks scrolling views.
 * **Base-Font Isolation:** When `TooltipConfig::font` is left `nullptr`, tooltips automatically resolve the base UI font (`ImFontRole::Regular`, `io.FontDefault`, or `io.Fonts->Fonts[0]`) during both pre-measurement and rendering -- so calling `TimedTooltip` inside a compact caller `PushFont(...)` scope never shrinks body text relative to inline bold, italic, or monospace spans.
 * **Font Scaling & Damped Compression:** Automatically dampens font zoom (using a non-linear curve with a 0.90f floor and 1.65f ceiling) so tooltips stay readable without ballooning into unwieldy screen-filling rectangles on ultra-wide or 4K monitors.
@@ -546,7 +549,8 @@ When your desktop application, studio tool, or plugin includes a user manual, re
 
 ![Standalone Markdown DocumentViewer: Two-row 1.0x header chrome, section-jump pulldown with 1-click scroll reset, opacity and theme controls, and zoomed Markdown body](images/fig_doc_viewer.png)
 
-* **Two-Row `1.0x` Header Chrome:** Keeps the responsive title, repeating `[-]` / `[+]` zoom steppers, mouse-wheel `Zoom` slider (`50%..250%`), 1-click A/B zoom reset/undo (`↺` / `↻`), Table-of-Contents `SelectPulldown` with 1-click scroll-to-top / return-to-reading-spot (`↺` / `↻`), zero-shift `Opacity:` + `Transparent` controls, and 5-preset `Theme:` picker (`Charcoal (Default)`, `Rusty (Bronze)`, `ImGui Dark`, `ImGui Classic`, `Paper Light`) crisp at `1.0x` scale while zooming document prose independently.
+* **Two-Row `1.0x` Header Chrome (`v1.6.0` Left-Aligned Zoom & Debounced Resize):** Row 1 places the repeating `[-]` / `[+]` zoom steppers, mouse-wheel `Zoom` slider (`50%..250%`), and 1-click A/B zoom reset/undo (`↺` / `↻`) on the **left** so resizing never shifts controls out from under the cursor, with the optional responsive title (`showTitle`, default `true`; set `false` when the host window title bar already displays it) centered/inline and action buttons right-aligned. Row 2 keeps the Table-of-Contents `SelectPulldown` with 1-click scroll-to-top / return-to-reading-spot (`↺` / `↻`), zero-shift `Opacity:` / `Saturation:` (`2%` per wheel notch) + `Transparent` controls, and 5-preset `Theme:` picker (`Charcoal (Default)`, `Rusty (Bronze)`, `ImGui Dark`, `ImGui Classic`, `Paper Light`) crisp while zooming document prose independently. `DocumentViewerConfig::zoomCommitDelaySec` (default `0.50f`) debounces rapid wheel and `[-]`/`[+]` ticks before firing `onZoomChanged`, while slider drags commit immediately on mouse release.
+* **Nested Parent-Zoom Composition (`v1.6.0`):** `BeginZoomedViewport(..., float parent_scale = 1.0f)` and `DocumentViewerConfig::parentZoom` (default `1.0f`) compose outer whole-window zoom cleanly across both the viewer's chrome (`parentZoom`) and document body (`parentZoom * viewport.zoom`) so an embedded `DocumentViewer` scales in lockstep with its host window.
 * **Automatic Section Jump, Scroll Return, & `#heading-slug` Links:** Scans `#`, `##`, and `###` ATX headings (skipping fenced code blocks and blockquotes) into the Row 2 TOC pulldown, pairs it with a `ResetButton` (`showScrollResetButton = true`) that jumps cleanly to the top of the document and restores your exact previous `ScrollY` spot in one click, and intercepts internal `[Jump](#section-slug)` links to scroll directly to the matching section.
 * **In-Document Live Search ("Find in Doc", `v1.2.0`):** A compact Row 2 search toggle (`showSearchButton = true`, plus `Ctrl+F` / `Cmd+F` when `enableSearchShortcut = true`) opens a collapsible `1.0x` Find bar with live match counter (`3 / 12`), circular Prev/Next steppers (`▲` / `▼`) supporting `Enter` / `Shift+Enter` and Natural List Order mouse-wheel stepping, a case-sensitivity toggle (`Aa`), and theme-adaptive highlights drawn cleanly behind text glyphs across headings, prose, GFM tables, fenced code blocks, and inline `<color>` / `<badge>` / `<pill>` / `StyledText` runs.
 * **Optional Host Window Hooks:** Exposes clean boolean flags and function-pointer callbacks in `DocumentViewerConfig` (`showFitButton`, `showCursorToggle`, `showPopOutButton`, `showVrButton`, `showCloseButton`, `showReloadButton`, `externalPdfPath`) with zero platform SDK dependencies.
@@ -594,7 +598,7 @@ if (hostRequestedCloseSearch) {
 
 ## 10. Immediate-Mode UI Widgets & Themes Showcase
 
-Standard Dear ImGui controls are built primarily for developer overlays and debug menus. ImGee extends ImGui with a complete suite of tactile, ergonomic immediate-mode widgets designed for responsive desktop, studio, and simulation workflows.
+Standard ImGui controls are built primarily for developer overlays and debug menus. ImGee extends ImGui with a complete suite of tactile, ergonomic immediate-mode widgets designed for responsive desktop, studio, and simulation workflows.
 
 ### 10.1 Procedural Vector Icon Engine & Glyphs (`imgui_icons.h`)
 
@@ -602,7 +606,7 @@ Standard Dear ImGui controls are built primarily for developer overlays and debu
 
 Standard ImGui plugins often suffer from missing glyphs when attempting to display symbols like reset arrows (`↺`), keyboard arrows (`↑`, `↓`, `←`, `→`), sort carets (`▲`, `▼`), checkmarks (`✓`), gears (`⚙`), or airplanes (`✈`).
 
-ImGee includes a **zero-texture, zero-font procedural vector engine** (`imgui_icons.h`) with **28 built-in icons** that submits antialiased geometric primitives (lines, arcs, bezier curves, and triangles) directly to ImGui's active `ImDrawList` whenever a custom texture or icon-font glyph is not registered -- including automatic Unicode rescue in Markdown, `StyledText`, and `ImGui::Key("↑")` / `<key>↑</key>` (aliases `ImGui::Kbd` / `<kbd>`).
+ImGee includes a **zero-texture, zero-font procedural vector engine** (`imgui_icons.h`) with **28 built-in icons** (including an upgraded 8-tooth `"gear"` with crisp concentric ring geometry and tight `[0.074f, 0.926f]` bounds in `v1.6.0`) that submits antialiased geometric primitives (lines, arcs, bezier curves, and triangles) directly to ImGui's active `ImDrawList` whenever a custom texture or icon-font glyph is not registered -- including automatic Unicode rescue in Markdown, `StyledText`, and `ImGui::Key("↑")` / `<key>↑</key>` (aliases `ImGui::Kbd` / `<kbd>`).
 
 <br clear="all"/>
 
@@ -644,7 +648,7 @@ Horizontal sliders take up wide column footprints when laying out audio mixers, 
 1. **270-Degree "Omega" Arc:** An open deadband at 6 o'clock immediately communicates an interactive dial.
 2. **Tactile Two-Step Detente Switch:** Counter-clockwise rotation dims smoothly down to minimum operating value (e.g., 5%). A deliberate extra mouse-wheel click or drag snaps across the detente gap into the powered-down `"OFF"` state. Rotating clockwise from `"OFF"` snaps instantly back to minimum active power.
 3. **Scroll-Wheel & Drag Modifiers:** Hover and roll the wheel (`Shift` or macOS `Opt` (`io.KeyShift || io.KeyAlt`) for `0.25x` fine, `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`) for `4.0x` coarse) or drag (`Shift` / `Opt` for `0.1x` fine, `Ctrl` / `Cmd` for `2.0x` coarse).
-4. **Label Hover & Click-to-Toggle Tooltips (`v1.5.5`):** Hovering a knob's label text switches to `ImGuiMouseCursor_Hand` (while the dial shows `ResizeEW`), and clicking the label cleanly toggles any trailing `TimedTooltip` ON/OFF without dragging or resetting the dial value.
+4. **Label Hover, Click-to-Toggle Tooltips & Stacked Layout Stability (`v1.5.5`, `v1.6.0`):** Hovering a knob's label text switches to `ImGuiMouseCursor_Hand` (while the dial shows `ResizeEW`), with `+-3px` vertical hit-test forgiveness (clamped cleanly above the circular dial in stacked mode) so slight click tremor never grabs the dial. Clicking the label cleanly toggles any trailing `TimedTooltip` ON/OFF without dragging or resetting the dial. Stacked knobs (`ImGuiKnobFlags_ValueBelow`) honor `PushItemWidth` / `SetNextItemWidth` (including `-1` in tables) and reserve stable worst-case value width so dials never shift horizontally as formatted readouts grow from `9%` to `100%`. Double-clicking the dial locks out drag creep until button release, and dial drags enforce a `3px` movement deadzone before scrubbing.
 
 ```cpp
 static float s_PanelLight = 0.75f;
@@ -669,6 +673,10 @@ ImGui::KnobWithReset("Monitor Gain", &s_PanelLight, s_DefaultGain,
 Users often hesitate to experiment with calibrated parameters -- whether tuning display gamma, shader curves, audio trim, or simulation physics -- for fear of losing their working baseline.
 
 ImGee solves this with **Inline 1-Click Restore-to-Default Chasers** (with automatic 1-click Undo/Redo A/B comparison) and matching precision mouse-wheel modifiers (`Shift` or macOS `Opt` (`io.KeyShift || io.KeyAlt`) for `0.25x` fine steps, `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`) for `4.0x` coarse steps across all mouse-wheel sliders and drags):
+
+* **Proportional Float Auto-Step (`v1.6.0`):** Float sliders (`MouseWheelSlider`, `PercentSlider`, `SliderWithReset`, `PercentSliderWithReset`, `AdjustItemOnMouseWheel`) default `wheel_step` to `0.0f`, which automatically derives **`2%` of `[v_min, v_max]`** per notch (matching `ImGui::Knob`, with a `0.01f` fallback for degenerate ranges). Pass any positive `wheel_step` to specify an exact fixed increment.
+* **Click-to-Toggle Tooltips on Passive Labels & Wheel-Chasers (`v1.6.0`):** Hovering the passive right-hand label of `MouseWheelSlider`, `PercentSlider`, `MouseWheelDrag`, `MouseWheelCombo`, `SliderWithReset`, `PercentSliderWithReset`, `DragWithReset`, or `ComboWithReset` displays `ImGuiMouseCursor_Hand`, and clicking the label toggles any trailing `TimedTooltip` ON/OFF without disturbing the track, dropdown, or `[↺]` button. Passive wheel-chaser buttons paired with `AdjustItemOnMouseWheel` also toggle trailing tooltips on click, matching `CycleItemOnMouseWheel`.
+* **Universal Wheel-Gesture Ownership Lock & Optional Discrete Picker Ratchet (`v1.6.0`):** Every wheel-consuming ImGee widget participates in a per-`ImGuiContext` scroll-gesture lock (`0.45s` cooldown via `SetWheelGestureLockCooldown` / `ClearWheelGestureLock`) so drifting off one control onto another mid-scroll never hijacks the neighbor. For discrete pickers (`MouseWheelCombo`, `SelectPulldown`, `CycleItemOnMouseWheel`, `BeginStripMenu`), hosts can optionally configure or wire `SetDiscreteWheelMinInterval(float)` / `SetDiscreteWheelMinIntervalCallback(float (*)())` (guarded by `IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED`, default `0.0s` on 2D desktop) to pace same-direction repeat ticks while keeping first flicks and opposite-direction reversals instantaneous (`0ms`).
 
 ```cpp
 static float s_Gamma = 2.2f;
@@ -729,7 +737,7 @@ ImGui::Key("Abort", ImGui::ImGuiBadgeVariant_Danger);   // semantic variant keyc
 
 Replaces plain form checkboxes with smooth, `io.DeltaTime`-animated pill switches (`ToggleButton`) and joined two-way mode selectors (`ToggleButtons`):
 
-* **Clamped Wheel & Per-State Tooltips:** Spinning the mouse wheel over the switch track toggles state cleanly without wrapping, while hovering the label lets scrollable parent panels scroll undisturbed. Optional `(off_tooltip, on_tooltip)` strings attach state-aware `TimedTooltip`s directly.
+* **Unified Single-Rect Hitbox, Clamped Wheel & Per-State Tooltips (`v1.6.0`):** `ImGui::ToggleButton` uses a single seamless bounding box spanning the pill track, inner spacing gap, and text label -- eliminating dead gaps on hover or click (clicking anywhere on the pill or label toggles `bool* v`, matching stock `ImGui::Checkbox`). Spinning the mouse wheel over the switch track toggles state cleanly without wrapping (with wheel-gesture ownership locking), while hovering the label lets scrollable parent panels scroll undisturbed. Optional `(off_tooltip, on_tooltip)` strings attach state-aware `TimedTooltip`s directly.
 
 <br clear="all"/>
 
@@ -767,7 +775,7 @@ Provides precision item-anchored popup placement, upward blossoming for bottom-d
 ![Anchored Pulldowns and Hover-Latching Menu Strips: SelectPulldown scroll pass-through and wheel stepping alongside BeginMenuStrip upward-anchored triggers](images/fig_popup_menus.png)
 
 * **Hover-Latching Menu Strips (`BeginMenuStrip` / `BeginStripMenu` / `EndStripMenu` / `EndMenuStrip`, `v1.3.0`)**:
-  Builds horizontal toolbar or bottom status-bar menu strips using pure Dear ImGui `Begin`/`End` scoping with **zero C++ callbacks** -- making the exact same API trivial to bind 1:1 into Lua (`LuiGee`) and Python (`PyGee`).
+  Builds horizontal toolbar or bottom status-bar menu strips using pure ImGui `Begin`/`End` scoping with **zero C++ callbacks** -- making the exact same API trivial to bind 1:1 into Lua (`LuiGee`) and Python (`PyGee`).
   - **Config & Defaults (`MenuStripConfig`):** `anchor = ImGuiPopupAnchor_Auto` (or `AboveItem` for bottom status bars / `BelowItem` for top toolbars), `align = ImGuiPopupAlign_Auto`, `autoSameLine = true`, `itemSpacingX = -1.0f` (uses `style.ItemSpacing.x`), `showCaret = true`, `flipCaretOnOpen = true`, `matchTriggerWidth = true`, `dynamicCursors = true`, and `popupFlags = 0`.
   - **Per-Trigger Overrides (`-1` Inherit Sentinels):** `BeginStripMenu(label, tooltip_md, enabled, width, anchor_override, align_override)` defaults both overrides to `-1`, which inherits `MenuStripConfig::anchor` / `align`. Pass an explicit `ImGuiPopupAnchor` or `ImGuiPopupAlign` enum value on an individual trigger when one edge menu needs different alignment (for example, right-aligning the last menu in a narrow bar).
   - **Open-Popup Mousewheel Navigation (`v1.5.6`):** Spinning the mouse wheel inside an open `BeginStripMenu` popup steps highlighted `MenuItemLink` rows in Natural List Order (clamped, never auto-firing on scroll), latches row `TimedTooltip`s with `> 6px` deliberate-motion hysteresis, and activates the focused item on `Enter` (or normal left-click).
@@ -828,7 +836,7 @@ if (ImGui::IsMenuStripOpen("##StatusBarStrip")) {
 
 <img src="images/fig_clickable_links.png" align="right" width="380" alt="ButtonLink, TextLink, CheckboxLink, and RadioButtonLink with Hand cursor"/>
 
-Stock Dear ImGui leaves interactive buttons, checkboxes, and clickable labels on an inert `Arrow` cursor. `imgui_clickable_links.h` supplies drop-in `*Link` wrappers (`ButtonLink`, `TextLink`, `CheckboxLink`, `RadioButtonLink`, `MenuItemLink`) that set `ImGuiMouseCursor_Hand` automatically and return `LinkClickResult` -- executing actions when tested inside `if (...)`, or toggling a trailing `TimedTooltip` ON/OFF when called as a standalone info link.
+Stock ImGui leaves interactive buttons, checkboxes, and clickable labels on an inert `Arrow` cursor. `imgui_clickable_links.h` supplies drop-in `*Link` wrappers (`ButtonLink`, `TextLink`, `CheckboxLink`, `RadioButtonLink`, `MenuItemLink`) that set `ImGuiMouseCursor_Hand` automatically and return `LinkClickResult` -- executing actions when tested inside `if (...)`, or toggling a trailing `TimedTooltip` ON/OFF when called as a standalone info link.
 
 <br clear="all"/>
 

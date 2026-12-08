@@ -8,24 +8,24 @@
 
 # Abstract
 
-**ImGee** (pronounced *"im-jee"*, phonetic: `/ɪmˈdʒiː/`) is an opinionated, tactile C++ user-interface framework comprised of a self-consistent collection of standard Dear ImGui extensions, widgets, and layout primitives. It provides a modern, highly ergonomic foundation for building world-class 2-D user interfaces across a wide array of desktop applications.
+**ImGee** (pronounced *"im-jee"*, phonetic: `/ɪmˈdʒiː/`) is an opinionated, tactile C++ user-interface framework comprised of a self-consistent collection of standard ImGui extensions, widgets, and layout primitives. It provides a modern, highly ergonomic foundation for building world-class 2-D user interfaces across a wide array of desktop applications.
 
 Originally conceived and engineered for the flight simulation development community, ImGee was shaped by the unforgiving demands of high-cognitive-load, safety-critical cockpit environments. In simulated flight, pilots split attention between stick, throttle, instruments, and ATC. Clumsy interactions, vibrating tooltips, and ambiguous cursor affordances are fatal distractions that pull the user out of *Expert Mode* and force them into *Thinking Mode*.
 
-While battle-tested in flight simulation, **ImGee is 100% generic Dear ImGui and is absolutely not restricted to X-Plane**. It contains zero hard dependencies on simulation SDKs or proprietary runtimes. Any desktop application, game-engine editor, digital audio workstation (DAW), robotics console, or scientific tool running Dear ImGui can consume ImGee directly.
+While battle-tested in flight simulation, **ImGee is 100% generic ImGui and is absolutely not restricted to X-Plane**. It contains zero hard dependencies on simulation SDKs or proprietary runtimes. Any desktop application, game-engine editor, digital audio workstation (DAW), robotics console, or scientific tool running ImGui can consume ImGee directly.
 
 ### Multi-Language Delivery & Ecosystem Topology
 
 Published as a standalone open-source library ([`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee)) and mounted out of the box inside **ImgWindow** (`contrib/ImGee/`), ImGee provides a unified interaction vocabulary across multiple programming languages and runtime contexts:
-* **C++ Native (`ImGee`):** Direct, zero-overhead immediate-mode C++11/C++17 integration for any Dear ImGui project.
+* **C++ Native (`ImGee`):** Direct, zero-overhead immediate-mode C++11/C++17 integration for any ImGui project.
 * **Lua Scripting (`LuiGee`):** Turnkey Lua bindings for FlyWithLua (supporting X-Plane 11.20 through latest 12+ and beyond), bringing toggles, knobs, dials, and timed tooltips to script authors.
 * **Future Language Bindings:** Architected so community or future bindings for other languages (such as Python, Rust, or C#) can share the exact same interaction standards.
 
-### Reverence for Dear ImGui & The Extensibility Model
+### Reverence for ImGui & The Extensibility Model
 
-ImGee was architected with profound respect for **Omar Cornut's** foundational vision for Dear ImGui.
+ImGee was architected with profound respect for **Omar Cornut's** foundational vision for ImGui.
 
-Stock Dear ImGui deliberately remains a minimalist, unopinionated canvas -- primarily optimized for in-engine developer debuggers. ImGee honors this architecture by refusing to fork or mutate Dear ImGui internals, strictly following its official extensibility model (custom widgets, `ImDrawList`, layout stacks, font roles, ambient styles) to deliver:
+Stock ImGui deliberately remains a minimalist, unopinionated canvas -- primarily optimized for in-engine developer debuggers. ImGee honors this architecture by refusing to fork or mutate ImGui internals, strictly following its official extensibility model (custom widgets, `ImDrawList`, layout stacks, font roles, ambient styles) to deliver:
 1. **Active Cursor Affordances:** Banishing dead `Arrow` cursors in favor of explicit functional cues (`Hand`, `ResizeNS`, `ResizeEW`, `TextInput`).
 2. **Stationary, Polite Assistance:** Replacing mouse-bound tooltip jitter with dwell-verified, stationary `TimedTooltips`.
 3. **Physical vs. Categorical Consistency:** Enforcing boundary clamping for monotonic scalar values and circular wrapping for qualitative carousels.
@@ -57,7 +57,7 @@ Flight simulation tools, glass-cockpit avionics, and mission utilities operate i
   >
   > In **Expert Mode**, the user operates entirely through spatial intuition, peripheral visual cues, and muscle memory. In **Thinking Mode**, the user is forced to pause, abandon aircraft control, squint at the UI, and diagnose why an element failed to respond to an input gesture. Every UI failure that triggers Thinking Mode is an architectural defect.
 
-Stock Dear ImGui is engineered for game-engine debuggers, where developers sit comfortably at desks inspecting memory trees with standard mice. ImGee re-engineers these foundations into an opinionated, tactile design language engineered specifically for simulation cockpits.
+Stock ImGui is engineered for game-engine debuggers, where developers sit comfortably at desks inspecting memory trees with standard mice. ImGee re-engineers these foundations into an opinionated, tactile design language engineered specifically for simulation cockpits.
 
 ---
 
@@ -185,21 +185,22 @@ In dense configuration windows, dataref inspectors, and checklists, multiple pul
 * **When Closed:** 1-line pulldowns (`SelectPulldown`) **must never capture the mouse-wheel**. Wheel gestures must pass cleanly through to the parent scrollable container. This guarantees pilots can scroll through a 50-row checklist or dataref inspector without accidentally altering operational settings.
 * **When Open:** Once the menu is actively opened by the user, the popup claims modal focus. Inside the open popup window, mouse-wheel gestures are captured to cycle selection options dynamically.
 
-### Scroll-Gesture Ownership (Preventing Mid-Gesture Drift)
+### Scroll-Gesture Ownership & Discrete Picker Ratcheting (Preventing Mid-Gesture Drift & Overshoot)
 When a user begins a continuous wheel, trackpad, or VR-thumbstick scroll on **Widget A** (for example, a Zoom slider) and the pointer drifts onto **Widget B** (for example, a Theme combo or toggle directly beneath it) due to hand drift, VR laser jitter, or window resizing, **Widget B must never hijack the continuing scroll stream**:
 
 * **Per-Context Gesture Owner:** The first wheel-capable widget that receives a tick claims ownership for that `ImGuiContext` and holds it until the user pauses wheel input for at least `0.45s` (`SetWheelGestureLockCooldown`) or clicks any mouse button (`ClearWheelGestureLock`).
 * **Continuous-Hold Seal:** While another widget owns an unbroken stream, any tick arriving over Widget B refreshes the gesture timestamp and consumes `io.MouseWheel` without mutating Widget B -- so holding a VR thumbstick for several seconds after drifting off Widget A never expires mid-hold into an accidental setting change.
 * **Scroll-Defeat First:** Controls always check container scrollability (`IsCurrentWindowScrollableY()`) before touching the gesture lock, keeping parent scrolling untouched.
+* **Optional Discrete Picker Ratchet (`SetDiscreteWheelMinInterval` / `SetDiscreteWheelMinIntervalCallback`):** Continuous sliders and knobs feel best at high wheel tick rates (such as a `0.06s` VR wand cadence paired with `2%` auto-steps), whereas discrete option pickers (`MouseWheelCombo`, `SelectPulldown`, `CycleItemOnMouseWheel`, `BeginStripMenu`) can zip past a 5-item menu before the user can react. When a host registers or configures a minimum discrete interval (default `0.0s` on 2D desktop; e.g. `0.60s` in VR), discrete pickers step immediately at `0ms` on the first flick, when switching widgets, or on any opposite-direction reversal, while consuming suppressed rapid same-direction ticks so they never leak into parent containers or break wheel-gesture ownership.
 
 ---
 
 ## 7. The Law of Stationary, Polite Assistance: Why Stock Tooltips Fail and TimedTooltips Prevail
 
-In a desktop simulator cockpit, tooltips should act like a calm, polite flight instructor: speaking only when asked, remaining completely composed, and stepping out of the way when work begins. Stock Dear ImGui tooltips (`ImGui::SetTooltip`, `ImGui::SetItemTooltip`) behave like the exact opposite: an agitated passenger waving papers directly across the pilot's scan.
+In a desktop simulator cockpit, tooltips should act like a calm, polite flight instructor: speaking only when asked, remaining completely composed, and stepping out of the way when work begins. Stock ImGui tooltips (`ImGui::SetTooltip`, `ImGui::SetItemTooltip`) behave like the exact opposite: an agitated passenger waving papers directly across the pilot's scan.
 
 ```
-      Stock Dear ImGui Tooltips                     ImGee TimedTooltips
+         Stock ImGui Tooltips                       ImGee TimedTooltips
    ─────────────────────────────────           ─────────────────────────────────
    • Fires instantly on 1-pixel brush          • Dwell timeout (~400 ms) verifies intent
    • Bounces dynamically with mouse            • Anchored statically to widget bounds
@@ -211,7 +212,7 @@ In a desktop simulator cockpit, tooltips should act like a calm, polite flight i
 ### The Three Deadly Defects of Legacy Tooltips
 
 1. **The Instant-Flash Boundary Hazard (Zero-Dwell Strobing):**  
-   Stock Dear ImGui displays tooltips on instantaneous hover. As a pilot swiftly traverses the screen to reach an autopilot disconnect button, the cursor sweeps across several intermediate knobs and checkboxes. Each brushed boundary instantly pops an opaque black window onto the screen for a few milliseconds, creating a strobe-like visual flicker. In a flight cockpit, peripheral visual flashes simulate emergency warning lights, triggering an involuntary reflex and disrupting the pilot's scan.
+   Stock ImGui displays tooltips on instantaneous hover. As a pilot swiftly traverses the screen to reach an autopilot disconnect button, the cursor sweeps across several intermediate knobs and checkboxes. Each brushed boundary instantly pops an opaque black window onto the screen for a few milliseconds, creating a strobe-like visual flicker. In a flight cockpit, peripheral visual flashes simulate emergency warning lights, triggering an involuntary reflex and disrupting the pilot's scan.
 2. **The Mouse-Trailing Jitter Trap (Pointer Vibration):**  
    Stock tooltips are pinned to `io.MousePos`. As the user holds the mouse, subtle hand tremors, breathing, or micro-movements cause the tooltip window to vibrate and chase the cursor across the screen. Reading a multi-line explanation while the text is vibrating is frustrating and visually exhausting.
 3. **Target Occlusion:**  
@@ -225,7 +226,7 @@ To resolve these defects, ImGee mandates the **Stationary TimedTooltip Architect
 * **Stationary Anchor Placement:** Tooltips are anchored solidly to the widget's physical bounding box (`ItemRectMin` / `ItemRectMax`). The text stays completely still, allowing the eye to read without chasing a moving target.
 * **Polite Auto-Dismissal:** After an ergonomic reading duration (e.g. 8 -- 10 seconds), the tooltip cleanly dismisses itself. The pilot does not need to swat the mouse away to clear the panel.
 * **Rich Markdown Formatting (`TimedTooltip::MD::Text`):** Tooltips are not restricted to plain text; they support formatted headers, bold labels, colorized status pills (`<pill>`), code blocks, and keyboard shortcut tags (`<kbd>`).
-* **Click-to-Toggle Chasers (`TimedTooltip::TextMDLink`):** Allows passive labels, badges, and help triggers to toggle a stationary Markdown tooltip ON or OFF immediately on click without waiting for the hover dwell timer.
+* **Click-to-Toggle Pinning & Window-Move Silence (`v1.6.0`):** Passive labels (on sliders, drags, combos, knobs, and `AdjustItemOnMouseWheel` / `CycleItemOnMouseWheel` targets) and `*Link` triggers toggle a stationary Markdown tooltip ON or OFF immediately on click without waiting for hover dwell. Once click-pinned, the tooltip stays open across unhover and post-click `(-FLT_MAX, -FLT_MAX)` VR pointer clears, survives minor opening-click trigger-release tremor (`opening_click_held`), and dismisses cleanly on outside click, wheel input, subsequent drag, or host window movement (`SetHostWindowMovingCallback`).
 
 ---
 
@@ -331,10 +332,10 @@ Here are the **Seven Promises** every developer must uphold:
 
 ### Host Integration & User Sovereignty (The Cursor Implementation Reality)
 
-While the Zero-Inert Law is an absolute standard for widget design, the underlying Dear ImGui host architecture introduces real-world platform nuances that developers must actively navigate:
+While the Zero-Inert Law is an absolute standard for widget design, the underlying ImGui host architecture introduces real-world platform nuances that developers must actively navigate:
 
 1. **Host-Level Cursor Support Varies:**  
-   Not all Dear ImGui installations natively implement dynamic OS cursor changes. In some raw desktop backends or custom game-engine viewports, cursor routing is either unmapped or requires explicit host configuration (`io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange` overrides).
+   Not all ImGui installations natively implement dynamic OS cursor changes. In some raw desktop backends or custom game-engine viewports, cursor routing is either unmapped or requires explicit host configuration (`io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange` overrides).
 2. **Turnkey Support in ImgWindow v2:**  
    In the X-Plane ecosystem, ImGee is delivered alongside **`ImgWindow v2`**, which natively features a complete hardware and software cursor management subsystem. Custom cursors are supported out of the box -- both on a granular per-window basis (`SetUseCustomCursors(true)`) and globally across the plugin. Well-behaved plugins should ensure custom cursors are enabled by default so users immediately enjoy active visual feedback.
 3. **User Sovereignty (The 1-Click Toggle):**  
