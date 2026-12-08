@@ -8752,10 +8752,10 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(std::fabs(ImGui::GetEffectiveDiscreteWheelMinInterval()) < 0.0001f);
                     }
 
-                    // 2. Proportional float slider wheel_step <= 0.0f (5% of [v_min, v_max]) + explicit step invariance:
+                    // 2. Proportional float slider wheel_step <= 0.0f (2% of [v_min, v_max]) + explicit step invariance:
                     {
-                        float autoVal    = 100.0f; // range [0, 200] -> 5% = 10.0f
-                        float negAutoVal = 20.0f;  // range [10, 50] -> 5% = 2.0f
+                        float autoVal    = 100.0f; // range [0, 200] -> 2% = 4.0f
+                        float negAutoVal = 20.0f;  // range [10, 50] -> 2% = 0.8f
                         float expPctVal  = 0.50f;  // range [0.10, 1.00], explicit 0.05f -> 0.55f
                         ImVec2 s1Pt(0.0f, 0.0f);
                         ImVec2 s2Pt(0.0f, 0.0f);
@@ -8807,14 +8807,14 @@ int main(int argc, char** argv) {
                         runPropFrame(false);
                         setPolInput(s1Pt.x, s1Pt.y, false, 1.0f);
                         runPropFrame(false);
-                        IMGEE_TEST_CHECK(std::fabs(autoVal - 110.0f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(autoVal - 104.0f) < 0.001f);
 
                         ImGui::ClearWheelGestureLock();
                         setPolInput(s2Pt.x, s2Pt.y, false, 0.0f);
                         runPropFrame(false);
                         setPolInput(s2Pt.x, s2Pt.y, false, 1.0f);
                         runPropFrame(false);
-                        IMGEE_TEST_CHECK(std::fabs(negAutoVal - 22.0f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(negAutoVal - 20.8f) < 0.001f);
 
                         ImGui::ClearWheelGestureLock();
                         setPolInput(s3Pt.x, s3Pt.y, false, 0.0f);

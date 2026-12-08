@@ -797,7 +797,7 @@ namespace ImGui {
                 float base_scale = scale;
                 if (base_scale <= 0.0f) {
                     const float span = std::fabs(maxVal - minVal);
-                    base_scale = (span > 0.0f) ? (span * 0.05f) : 0.01f;
+                    base_scale = (span > 0.0f) ? (span * 0.02f) : 0.01f;
                 }
                 float eff_scale = base_scale * WheelStepModifier(io);
                 float prev = *valRef;
