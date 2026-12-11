@@ -242,10 +242,10 @@ namespace MarkdownDetail {
 
     inline float GetBodyFontBaseSize(const ImFont* preferred_body_font = nullptr) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
-        const float style_base = ImGui::GetStyle().FontSizeBase;
-        if (style_base > 0.0f) return style_base;
         const ImFont* f = preferred_body_font ? preferred_body_font : ImGui::GetFont();
-        return (f && f->LegacySize > 0.0f) ? f->LegacySize : 14.0f;
+        if (f && f->LegacySize > 0.0f) return f->LegacySize;
+        const float style_base = ImGui::GetStyle().FontSizeBase;
+        return (style_base > 0.0f) ? style_base : 14.0f;
 #else
         const ImFont* f = preferred_body_font ? preferred_body_font : ImGui::GetFont();
         return (f && f->FontSize > 0.0f) ? f->FontSize : 14.0f;

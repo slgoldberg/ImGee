@@ -9436,6 +9436,79 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(std::fabs((hClamp1x - hBase1x) - 200.0f)  < 1.0f);
                         IMGEE_TEST_CHECK(std::fabs((hPx16_15 - hBase15) - 24.0f)   < 1.5f);
                     }
+
+                    // 5. ImGui v1.92+: style.FontSizeBase (13px default) vs active/regular font LegacySize (16px):
+                    //    GetBodyFontBaseSize must prefer LegacySize (16px) so GetActiveBodyZoomScale == 1.0f
+                    //    and proportional H1-H4 scale off 16px (never shrinking below body size)!
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                    {
+                        const float savedStyleBase = ImGui::GetStyle().FontSizeBase;
+                        ImGui::GetStyle().FontSizeBase = 13.0f;
+
+                        struct HeadingSizeProbe {
+                            float sizes[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                        };
+                        auto runLegacySizeCheck = [&](ImFont* regFont) {
+                            HeadingSizeProbe probe;
+                            ImGui::MarkdownConfig lsCfg;
+                            lsCfg.regularFont = regFont;
+                            lsCfg.boldFont    = atlasFonts.bold16;
+                            lsCfg.userData    = &probe;
+                            lsCfg.ApplyProportionalHeadings(atlasFonts.bold16, 1.50f, 1.15f, 1.04f, 1.00f);
+                            for (int hi = 0; hi < ImGui::MarkdownConfig::NUMHEADINGS; ++hi) {
+                                lsCfg.headingFormats[hi].separator = false;
+                            }
+                            lsCfg.formatCallback = [](const ImGui::MarkdownFormatInfo& info, bool start) {
+                                ImGui::defaultMarkdownFormatCallback(info, start);
+                                if (start && info.type == ImGui::MarkdownFormatType::HEADING &&
+                                    info.level >= 1 && info.level <= 4 && info.config && info.config->userData) {
+                                    HeadingSizeProbe* p = static_cast<HeadingSizeProbe*>(info.config->userData);
+                                    p->sizes[info.level - 1] = ImGui::GetFontSize();
+                                }
+                            };
+
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(480.0f, 400.0f), ImGuiCond_Always);
+                            ImGui::Begin("V161LegacyBaseWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImGui::ImGeeCompat::PushFont(atlasFonts.regular16);
+                            ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+
+                            IMGEE_TEST_CHECK(std::fabs(ImGui::MarkdownDetail::GetBodyFontBaseSize(regFont) - 16.0f) < 0.01f);
+                            IMGEE_TEST_CHECK(std::fabs(ImGui::MarkdownDetail::GetActiveBodyZoomScale(regFont) - 1.0f) < 0.01f);
+
+                            const char* hsDoc = "# H1\n\n## H2\n\n### H3\n\n#### H4\n";
+                            StackSnapshot lsSnap = StackSnapshot::Capture();
+                            ImGui::Markdown::Render(hsDoc, std::strlen(hsDoc), lsCfg);
+                            lsSnap.VerifyBalanced("V161LegacyBaseWin");
+
+                            ImGui::PopFont();
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+
+                            // ImGui v1.92+ rounds font sizes to integer pixels via GetRoundedFontSize():
+                            // 16*1.50=24.0 -> 24, 16*1.15=18.4 -> 18, 16*1.04=16.64 -> 17, 16*1.00=16.0 -> 16
+                            // (vs buggy 13px base which would produce 20, 15, 14, 13).
+                            IMGEE_TEST_CHECK(std::fabs(probe.sizes[0] - 24.0f)  < 0.6f);
+                            IMGEE_TEST_CHECK(std::fabs(probe.sizes[1] - 18.4f)  < 0.6f);
+                            IMGEE_TEST_CHECK(std::fabs(probe.sizes[2] - 16.64f) < 0.6f);
+                            IMGEE_TEST_CHECK(std::fabs(probe.sizes[3] - 16.0f)  < 0.6f);
+                            IMGEE_TEST_CHECK(probe.sizes[0] > probe.sizes[1]);
+                            IMGEE_TEST_CHECK(probe.sizes[1] > probe.sizes[2]);
+                            IMGEE_TEST_CHECK(probe.sizes[2] > probe.sizes[3]);
+                            for (int hi = 0; hi < 4; ++hi) {
+                                IMGEE_TEST_CHECK(probe.sizes[hi] >= 16.0f - 0.01f);
+                            }
+                        };
+
+                        runLegacySizeCheck(atlasFonts.regular16);
+                        runLegacySizeCheck(nullptr);
+
+                        ImGui::GetStyle().FontSizeBase = savedStyleBase;
+                    }
+#endif
                 }
             }
         }
