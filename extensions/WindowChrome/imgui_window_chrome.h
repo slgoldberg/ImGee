@@ -1001,7 +1001,7 @@ inline void DrawWindowChromeZoomSuite(const WindowChromeConfig& cfg,
     bool slider_edited = false;
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
     const float step_pct = state.viewport.wheel_step * 100.0f;
-    slider_edited = ImGui::MouseWheelSlider("##wc_zoom_slider", &zoom_pct, min_pct, max_pct, "%.0f%%", step_pct, ImGuiSliderFlags_AlwaysClamp);
+    slider_edited = ImGui::MouseWheelSlider("##wc_zoom_slider", &zoom_pct, min_pct, max_pct, "%.0f%%", ImGuiSliderFlags_AlwaysClamp, step_pct);
 #else
     slider_edited = ImGui::SliderFloat("##wc_zoom_slider", &zoom_pct, min_pct, max_pct, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::IsItemHovered()) {
@@ -1227,7 +1227,7 @@ inline void DrawWindowChromeAppearanceSuite(const WindowChromeConfig& cfg,
         bool edited = false;
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
         ImGui::SetNextItemWidth(slider_w);
-        edited = ImGui::PercentSliderWithReset(slider_id, val_ptr, v_def, v_min, v_max, "%.0f%%", cfg.opacity_wheel_step);
+        edited = ImGui::PercentSliderWithReset(slider_id, val_ptr, v_def, v_min, v_max, "%.0f%%", ImGuiSliderFlags_AlwaysClamp, cfg.opacity_wheel_step);
 #else
         ImGui::SetNextItemWidth(slider_w);
         float pct = (*val_ptr) * 100.0f;
