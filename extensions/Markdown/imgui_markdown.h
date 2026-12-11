@@ -8338,7 +8338,6 @@ namespace ImGui
             if( start_ )
             {
                 const ImFont* body_ref = markdownFormatInfo_.config ? markdownFormatInfo_.config->regularFont : nullptr;
-                const float body_base  = MarkdownDetail::GetBodyFontBaseSize( body_ref );
                 const float zoom_scale = MarkdownDetail::GetActiveBodyZoomScale( body_ref );
 
                 if( space_before >= 0.0f )
@@ -8359,6 +8358,7 @@ namespace ImGui
                         MarkdownDetail::GetHeadingScaleStack().push_back( prev_mult );
                         MarkdownDetail::GetActiveFontScaleMultiplier() = prev_mult * scale_ratio;
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        const float body_base = MarkdownDetail::GetBodyFontBaseSize( body_ref );
                         const float ovr = MarkdownDetail::GetActiveCaptionFontSizeOverride();
                         const float ref_base = ( ovr > 0.0f ) ? ovr : body_base;
                         ImGui::PushFont( h_font, ref_base * scale_ratio * prev_mult );

@@ -9326,7 +9326,7 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(hScaled15 > hScaled1x * 1.35f);
 #else
                         // On ImGui < 1.92, graceful fallback renders cleanly without crashes or stack imbalance:
-                        IMGEE_TEST_CHECK(hScaled1x > 0.0f && hScaled15 > 0.0f);
+                        IMGEE_TEST_CHECK(hBase1x > 0.0f && hScaled1x > 0.0f && hScaled15 > 0.0f);
 #endif
                         // Direct spaceBefore on H2 adds exact top breathing room (scaled by zoom):
                         ImGui::MarkdownConfig spCfg = baseCfg;
