@@ -235,6 +235,46 @@ namespace MarkdownDetail {
         }
     };
 
+    inline std::vector<float>& GetHeadingScaleStack() {
+        static std::vector<float> s_Stack;
+        return s_Stack;
+    }
+
+    inline float GetBodyFontBaseSize(const ImFont* preferred_body_font = nullptr) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+        const float style_base = ImGui::GetStyle().FontSizeBase;
+        if (style_base > 0.0f) return style_base;
+        const ImFont* f = preferred_body_font ? preferred_body_font : ImGui::GetFont();
+        return (f && f->LegacySize > 0.0f) ? f->LegacySize : 14.0f;
+#else
+        const ImFont* f = preferred_body_font ? preferred_body_font : ImGui::GetFont();
+        return (f && f->FontSize > 0.0f) ? f->FontSize : 14.0f;
+#endif
+    }
+
+    inline float GetActiveBodyZoomScale(const ImFont* preferred_body_font = nullptr) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+        const float base_sz = GetBodyFontBaseSize(preferred_body_font);
+        const float cur_sz = ImGui::GetFontSize();
+        const float mult = GetActiveFontScaleMultiplier();
+        const float denom = base_sz * ((mult > 0.0f) ? mult : 1.0f);
+        if (denom > 0.0f && cur_sz > 0.0f) {
+            return cur_sz / denom;
+        }
+        return 1.0f;
+#else
+        (void)preferred_body_font;
+        float win_scale = 1.0f;
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+            if (ctx->CurrentWindow && ctx->CurrentWindow->FontWindowScale > 0.0f) {
+                win_scale = ctx->CurrentWindow->FontWindowScale;
+            }
+        }
+        const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.0f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
+        return win_scale * global_scale;
+#endif
+    }
+
     inline void PushMarkdownFont(ImFont* font) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
         const float ovr = GetActiveCaptionFontSizeOverride();
@@ -454,9 +494,11 @@ namespace ImGui
     inline void defaultMarkdownFormatCallback( const MarkdownFormatInfo& markdownFormatInfo_, bool start_ );
 
     struct MarkdownHeadingFormat
-    {   
-        ImFont*                 font;                               // ImGui font
-        bool                    separator;                          // if true, an underlined separator is drawn after the header
+    {
+        ImFont*                 font        = nullptr;              // ImGui font (nullptr falls back to boldFont / ambient font when scale > 0.0f)
+        bool                    separator   = true;                 // if true, an underlined separator is drawn after the header
+        float                   scale       = 0.0f;                 // 0.0f = legacy fixed font size; > 0.0f = bodyFontSize * scale (ImGui v1.92+)
+        float                   spaceBefore = -1.0f;                // < 0.0f = legacy default spacing; >= 0.0f = vertical top breathing room in 1.0x px (scaled by zoom)
     };
 
     struct MarkdownTagData
@@ -685,6 +727,23 @@ namespace ImGui
         bool                    showImageCaptions = false;          // If true, renders [alt] text as a centered figure caption beneath images by default
         bool                    enableImageLightbox = false;        // If true, clicking rendered images opens an in-context zoom lightbox overlay by default
         bool                    defaultMarkdownCodeBlockPreview = true; // If true, fenced ```markdown / ```md code blocks start in live Preview mode
+
+        // Convenience helper: configures proportional heading scale ratios using a single bold font
+        // face (or falls back to boldFont / ImFontRole::Bold / current font when bold == nullptr).
+        inline void ApplyProportionalHeadings( ImFont* bold = nullptr,
+                                               float h1 = 1.50f,
+                                               float h2 = 1.25f,
+                                               float h3 = 1.12f,
+                                               float h4 = 1.00f )
+        {
+            if( bold ) boldFont = bold;
+            const float scales[NUMHEADINGS] = { h1, h2, h3, h4 };
+            for( int hi = 0; hi < NUMHEADINGS; ++hi )
+            {
+                headingFormats[hi].font  = bold;
+                headingFormats[hi].scale = scales[hi];
+            }
+        }
     };
 
 #ifndef IMGUI_MARKDOWN_CONFIG_REGISTRY_DEFINED
@@ -6269,7 +6328,139 @@ namespace ImGui
             }
         };
 
-        inline void RenderInternal( const char* markdown_, size_t markdownLength_, const MarkdownConfig& mdConfig_, bool create_float_scope );
+        inline void RenderInternal( const char* markdown_, size_t markdownLength_, const MarkdownConfig& callerConfig_, bool create_float_scope );
+
+        inline float ClampDocFloat( float v, float lo, float hi )
+        {
+            return ( v < lo ) ? lo : ( ( v > hi ) ? hi : v );
+        }
+
+        // Parses and applies a <!-- doc-style: ... --> or <!-- doc-style-ui: ... --> directive body
+        // onto a render-local MarkdownConfig copy (never mutating the caller's MarkdownConfig).
+        inline void ApplyDocStyleDirective( const char* body, size_t body_len, MarkdownConfig& cfg, const MarkdownConfig& baselineCfg )
+        {
+            if( !body || body_len == 0 ) return;
+
+            // Collect (lowercase key, raw value) pairs
+            std::vector<std::pair<std::string, std::string>> pairs;
+            size_t p = 0;
+            while( p < body_len )
+            {
+                while( p < body_len && ( body[p] == ' ' || body[p] == '\t' || body[p] == '\r' || body[p] == '\n' || body[p] == ',' || body[p] == ';' ) )
+                    ++p;
+                if( p >= body_len ) break;
+                size_t tok_start = p;
+                while( p < body_len && body[p] != ' ' && body[p] != '\t' && body[p] != '\r' && body[p] != '\n' && body[p] != ',' && body[p] != ';' )
+                    ++p;
+                std::string tok( body + tok_start, p - tok_start );
+                size_t eq = tok.find( '=' );
+                if( eq == std::string::npos || eq == 0 || eq + 1 >= tok.size() ) continue;
+                std::string k = tok.substr( 0, eq );
+                std::string v = tok.substr( eq + 1 );
+                for( char& ch : k ) ch = (char)tolower( (unsigned char)ch );
+                if( v.size() >= 2 && ( ( v.front() == '"' && v.back() == '"' ) || ( v.front() == '\'' && v.back() == '\'' ) ) )
+                {
+                    v = v.substr( 1, v.size() - 2 );
+                }
+                if( !k.empty() && !v.empty() )
+                {
+                    pairs.push_back( std::make_pair( k, v ) );
+                }
+            }
+
+            // Pass 1: apply preset first so explicit keys in the same directive always override it
+            for( size_t idx = 0; idx < pairs.size(); ++idx )
+            {
+                if( pairs[idx].first != "preset" ) continue;
+                std::string pv = pairs[idx].second;
+                for( char& ch : pv ) ch = (char)tolower( (unsigned char)ch );
+                if( pv == "default" )
+                {
+                    for( int hi = 0; hi < MarkdownConfig::NUMHEADINGS; ++hi )
+                    {
+                        cfg.headingFormats[hi].scale       = baselineCfg.headingFormats[hi].scale;
+                        cfg.headingFormats[hi].spaceBefore = baselineCfg.headingFormats[hi].spaceBefore;
+                    }
+                }
+                else if( pv == "manual" )
+                {
+                    static const float kSpaces[4] = { 14.0f, 12.0f, 8.0f, 6.0f };
+                    static const float kScales[4] = { 1.50f, 1.25f, 1.12f, 1.00f };
+                    for( int hi = 0; hi < MarkdownConfig::NUMHEADINGS; ++hi )
+                    {
+                        cfg.headingFormats[hi].spaceBefore = kSpaces[hi];
+                        cfg.headingFormats[hi].scale       = kScales[hi];
+                    }
+                }
+                else if( pv == "reference" )
+                {
+                    static const float kSpaces[4] = { 18.0f, 16.0f, 12.0f, 8.0f };
+                    static const float kScales[4] = { 1.45f, 1.25f, 1.12f, 1.04f };
+                    for( int hi = 0; hi < MarkdownConfig::NUMHEADINGS; ++hi )
+                    {
+                        cfg.headingFormats[hi].spaceBefore = kSpaces[hi];
+                        cfg.headingFormats[hi].scale       = kScales[hi];
+                    }
+                }
+            }
+
+            // Pass 2: apply explicit h1..h4 spacing and scale overrides with safe clamping
+            for( size_t idx = 0; idx < pairs.size(); ++idx )
+            {
+                const std::string& k = pairs[idx].first;
+                const std::string& v = pairs[idx].second;
+                if( k.size() < 4 || k[0] != 'h' || k[1] < '1' || k[1] > '4' || k[2] != '-' ) continue;
+                const int h_idx = static_cast<int>( k[1] - '1' );
+                if( h_idx < 0 || h_idx >= MarkdownConfig::NUMHEADINGS ) continue;
+
+                char* endptr = nullptr;
+                const float parsed = std::strtof( v.c_str(), &endptr );
+                if( !endptr || endptr == v.c_str() ) continue;
+
+                if( k.compare( 3, std::string::npos, "space" ) == 0 )
+                {
+                    cfg.headingFormats[h_idx].spaceBefore = ClampDocFloat( parsed, 0.0f, 120.0f );
+                }
+                else if( k.compare( 3, std::string::npos, "scale" ) == 0 )
+                {
+                    cfg.headingFormats[h_idx].scale = ClampDocFloat( parsed, 0.5f, 4.0f );
+                }
+            }
+        }
+
+        // Resolves heading font for a given 1-based heading level with proportional-scale fallback.
+        inline ImFont* ResolveHeadingFont( const MarkdownConfig* cfg, int level, bool& out_has_scale, float& out_scale, float& out_space_before, bool& out_separator )
+        {
+            out_has_scale    = false;
+            out_scale        = 0.0f;
+            out_space_before = -1.0f;
+            out_separator    = true;
+            if( !cfg ) return nullptr;
+
+            const int h_idx = ( level <= 1 ) ? 0 : ( ( level > MarkdownConfig::NUMHEADINGS ) ? ( MarkdownConfig::NUMHEADINGS - 1 ) : ( level - 1 ) );
+            const MarkdownHeadingFormat& fmt = cfg->headingFormats[h_idx];
+            out_scale        = fmt.scale;
+            out_has_scale    = ( fmt.scale > 0.0f );
+            out_space_before = fmt.spaceBefore;
+            out_separator    = fmt.separator;
+
+            ImFont* f = fmt.font;
+            if( !out_has_scale || !f )
+            {
+                if( level == 1 && cfg->h1Font )      f = cfg->h1Font;
+                else if( level == 2 && cfg->h2Font ) f = cfg->h2Font;
+                else if( level == 3 && cfg->h3Font ) f = cfg->h3Font;
+            }
+            if( !f && out_has_scale )
+            {
+                if( cfg->boldFont ) f = cfg->boldFont;
+#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+                if( !f ) f = ImGui::Detail::GetFontRoleSlot( ImGui::ImFontRole::Bold );
+#endif
+                if( !f && ImGui::GetCurrentContext() ) f = ImGui::GetFont();
+            }
+            return f;
+        }
     } // namespace MarkdownDetail
     
     // render markdown (low-level rendering pipeline)
@@ -6281,8 +6472,12 @@ namespace ImGui
         }
     } // namespace Markdown
 
-    inline void MarkdownDetail::RenderInternal( const char* markdown_, size_t markdownLength_, const MarkdownConfig& mdConfig_, bool create_float_scope )
+    inline void MarkdownDetail::RenderInternal( const char* markdown_, size_t markdownLength_, const MarkdownConfig& callerConfig_, bool create_float_scope )
     {
+        // Render-scoped effective config copy so per-document <!-- doc-style: ... --> directives
+        // never mutate the caller's MarkdownConfig or leak into other windows/tooltips.
+        MarkdownConfig mdConfig_ = callerConfig_;
+
         struct ScopedActiveMarkdownConfig {
             const MarkdownConfig* prev;
             explicit ScopedActiveMarkdownConfig( const MarkdownConfig* cur ) : prev( GetActiveMarkdownConfig() ) {
@@ -6496,10 +6691,35 @@ namespace ImGui
                             formatInfo.isPrecededByBlankLine = lastWasBlankLine;
 
                             bool isAtStart = true;
-                            for( int k = 0; k < i; ++k )
+                            for( int k = 0; k < i; )
                             {
                                 char ch = markdown_[k];
-                                if( ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' )
+                                if( ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' )
+                                {
+                                    ++k;
+                                }
+                                else if( ch == '<' && k + 3 < i && markdown_[k + 1] == '!' && markdown_[k + 2] == '-' && markdown_[k + 3] == '-' )
+                                {
+                                    int end_c = -1;
+                                    for( int m = k + 4; m + 2 < i; ++m )
+                                    {
+                                        if( markdown_[m] == '-' && markdown_[m + 1] == '-' && markdown_[m + 2] == '>' )
+                                        {
+                                            end_c = m + 3;
+                                            break;
+                                        }
+                                    }
+                                    if( end_c != -1 )
+                                    {
+                                        k = end_c;
+                                    }
+                                    else
+                                    {
+                                        isAtStart = false;
+                                        break;
+                                    }
+                                }
+                                else
                                 {
                                     isAtStart = false;
                                     break;
@@ -6515,12 +6735,11 @@ namespace ImGui
                                 headingConfig.regularFont = nullptr; // preserve active heading font for normal text
 
                                 // Resolve active heading font
-                                ImFont* h_font = nullptr;
-                                if( h_count == 1 && mdConfig_.h1Font ) h_font = mdConfig_.h1Font;
-                                else if( h_count == 2 && mdConfig_.h2Font ) h_font = mdConfig_.h2Font;
-                                else if( h_count == 3 && mdConfig_.h3Font ) h_font = mdConfig_.h3Font;
-                                else if( h_count <= MarkdownConfig::NUMHEADINGS ) h_font = mdConfig_.headingFormats[ h_count - 1 ].font;
-                                else h_font = mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font;
+                                bool h_has_scale = false;
+                                float h_scale_val = 0.0f;
+                                float h_space_val = -1.0f;
+                                bool h_sep_val = true;
+                                ImFont* h_font = MarkdownDetail::ResolveHeadingFont( &mdConfig_, h_count, h_has_scale, h_scale_val, h_space_val, h_sep_val );
 
                                 // Resolve heading-level italic font if provided
                                 ImFont* h_italic = nullptr;
@@ -6553,11 +6772,19 @@ namespace ImGui
                                 {
                                     headingConfig.italicFont = h_italic;
                                 }
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                                else if( !h_has_scale && body_italic_size > 0.0f && h_size > 0.0f && body_italic_size < ( h_size - 0.5f ) )
+                                {
+                                    // Body italic font is smaller than heading; inherit heading font to avoid jarring drop
+                                    headingConfig.italicFont = h_font;
+                                }
+#else
                                 else if( body_italic_size > 0.0f && h_size > 0.0f && body_italic_size < ( h_size - 0.5f ) )
                                 {
                                     // Body italic font is smaller than heading; inherit heading font to avoid jarring drop
                                     headingConfig.italicFont = h_font;
                                 }
+#endif
 
                                 // Bold inside heading stays at full heading size:
                                 if( h_font )
@@ -6737,15 +6964,123 @@ namespace ImGui
                     size_t ce = c_len;
                     while( ce > cs && ( c_body[ce - 1] == ' ' || c_body[ce - 1] == '\t' || c_body[ce - 1] == '\r' || c_body[ce - 1] == '\n' ) ) --ce;
                     const size_t trimmed_len = ce - cs;
+                    const char* c_trim = c_body + cs;
                     bool wasClearComment = false;
-                    if( trimmed_len >= 5 && TableDetail::StrCaseEqualN( c_body + cs, "clear", 5 ) )
+                    if( trimmed_len >= 5 && TableDetail::StrCaseEqualN( c_trim, "clear", 5 ) )
                     {
-                        const char after_c = ( trimmed_len > 5 ) ? c_body[cs + 5] : '\0';
+                        const char after_c = ( trimmed_len > 5 ) ? c_trim[5] : '\0';
                         if( after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t' || after_c == '-' )
                         {
-                            const MarkdownImageFloat mode = ParseClearFloatMode( c_body + cs + 5, trimmed_len - 5, false );
+                            const MarkdownImageFloat mode = ParseClearFloatMode( c_trim + 5, trimmed_len - 5, false );
                             ClearActiveFloats( mode );
                             wasClearComment = true;
+                        }
+                    }
+                    else if( trimmed_len >= 9 && TableDetail::StrCaseEqualN( c_trim, "doc-style", 9 ) )
+                    {
+                        // Supports <!-- doc-style: ... --> (shared) and <!-- doc-style-ui: ... --> (ImGui only);
+                        // ignores <!-- doc-style-pdf: ... --> (PDF only).
+                        size_t dir_off = 0;
+                        bool apply_for_ui = false;
+                        if( trimmed_len >= 13 && TableDetail::StrCaseEqualN( c_trim, "doc-style-pdf", 13 ) )
+                        {
+                            const char after_c = ( trimmed_len > 13 ) ? c_trim[13] : '\0';
+                            if( after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t' )
+                            {
+                                apply_for_ui = false;
+                            }
+                        }
+                        else if( trimmed_len >= 12 && TableDetail::StrCaseEqualN( c_trim, "doc-style-ui", 12 ) )
+                        {
+                            const char after_c = ( trimmed_len > 12 ) ? c_trim[12] : '\0';
+                            if( after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t' )
+                            {
+                                apply_for_ui = true;
+                                dir_off = 12;
+                            }
+                        }
+                        else
+                        {
+                            const char after_c = ( trimmed_len > 9 ) ? c_trim[9] : '\0';
+                            if( after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t' )
+                            {
+                                apply_for_ui = true;
+                                dir_off = 9;
+                            }
+                        }
+                        if( apply_for_ui )
+                        {
+                            while( dir_off < trimmed_len && ( c_trim[dir_off] == ':' || c_trim[dir_off] == '=' || c_trim[dir_off] == ' ' || c_trim[dir_off] == '\t' ) )
+                                ++dir_off;
+                            ApplyDocStyleDirective( c_trim + dir_off, trimmed_len - dir_off, mdConfig_, callerConfig_ );
+                        }
+                    }
+                    else if( trimmed_len >= 6 && TableDetail::StrCaseEqualN( c_trim, "vspace", 6 ) )
+                    {
+                        // Supports <!-- vspace -->, <!-- vspace: N -->, <!-- vspace-ui -->, <!-- vspace-ui: N -->;
+                        // ignores <!-- vspace-pdf... --> (PDF only).
+                        size_t dir_off = 0;
+                        bool apply_for_ui = false;
+                        if( trimmed_len >= 10 && TableDetail::StrCaseEqualN( c_trim, "vspace-pdf", 10 ) )
+                        {
+                            const char after_c = ( trimmed_len > 10 ) ? c_trim[10] : '\0';
+                            if( after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t' )
+                            {
+                                apply_for_ui = false;
+                            }
+                        }
+                        else if( trimmed_len >= 9 && TableDetail::StrCaseEqualN( c_trim, "vspace-ui", 9 ) )
+                        {
+                            const char after_c = ( trimmed_len > 9 ) ? c_trim[9] : '\0';
+                            if( after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t' )
+                            {
+                                apply_for_ui = true;
+                                dir_off = 9;
+                            }
+                        }
+                        else
+                        {
+                            const char after_c = ( trimmed_len > 6 ) ? c_trim[6] : '\0';
+                            if( after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t' )
+                            {
+                                apply_for_ui = true;
+                                dir_off = 6;
+                            }
+                        }
+                        if( apply_for_ui )
+                        {
+                            while( dir_off < trimmed_len && ( c_trim[dir_off] == ':' || c_trim[dir_off] == '=' || c_trim[dir_off] == ' ' || c_trim[dir_off] == '\t' ) )
+                                ++dir_off;
+                            float vspace_px = 0.0f;
+                            if( dir_off >= trimmed_len )
+                            {
+                                vspace_px = ImGui::GetTextLineHeight();
+                            }
+                            else
+                            {
+                                std::string num_str( c_trim + dir_off, trimmed_len - dir_off );
+                                char* endptr = nullptr;
+                                const float raw_n = std::strtof( num_str.c_str(), &endptr );
+                                if( endptr && endptr != num_str.c_str() )
+                                {
+                                    const float clamped_n = ClampDocFloat( raw_n, 0.0f, 200.0f );
+                                    const float zoom_scale = GetActiveBodyZoomScale( mdConfig_.regularFont );
+                                    vspace_px = clamped_n * zoom_scale;
+                                }
+                            }
+                            if( vspace_px > 0.0f )
+                            {
+#if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 18900
+                                if( hadPrecedingText && ImGui::GetCurrentWindow()->DC.IsSameLine )
+                                {
+                                    ImGui::NewLine();
+                                }
+#endif
+                                ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, ImVec2( 0.0f, 0.0f ) );
+                                ImGui::Dummy( ImVec2( 0.0f, vspace_px ) );
+                                ImGui::PopStyleVar();
+                                wasClearComment = true;
+                            }
                         }
                     }
 
@@ -7987,34 +8322,58 @@ namespace ImGui
         }
         case MarkdownFormatType::HEADING:
         {
-            MarkdownHeadingFormat fmt;
-            if( markdownFormatInfo_.level > MarkdownConfig::NUMHEADINGS )
-            {
-                fmt = markdownFormatInfo_.config->headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ];
-            }
-            else
-            {
-                fmt = markdownFormatInfo_.config->headingFormats[ markdownFormatInfo_.level - 1 ];
-            }
-
-            // Semantic font overrides:
-            if( markdownFormatInfo_.config )
-            {
-                if( markdownFormatInfo_.level == 1 && markdownFormatInfo_.config->h1Font )
-                    fmt.font = markdownFormatInfo_.config->h1Font;
-                else if( markdownFormatInfo_.level == 2 && markdownFormatInfo_.config->h2Font )
-                    fmt.font = markdownFormatInfo_.config->h2Font;
-                else if( markdownFormatInfo_.level == 3 && markdownFormatInfo_.config->h3Font )
-                    fmt.font = markdownFormatInfo_.config->h3Font;
-            }
+            bool  has_scale    = false;
+            float scale_ratio  = 0.0f;
+            float space_before = -1.0f;
+            bool  has_sep      = true;
+            ImFont* h_font = MarkdownDetail::ResolveHeadingFont(
+                markdownFormatInfo_.config,
+                markdownFormatInfo_.level,
+                has_scale,
+                scale_ratio,
+                space_before,
+                has_sep );
+            const bool push_font = ( h_font != nullptr ) || has_scale;
 
             if( start_ )
             {
-                if( fmt.font  )
+                const ImFont* body_ref = markdownFormatInfo_.config ? markdownFormatInfo_.config->regularFont : nullptr;
+                const float body_base  = MarkdownDetail::GetBodyFontBaseSize( body_ref );
+                const float zoom_scale = MarkdownDetail::GetActiveBodyZoomScale( body_ref );
+
+                if( space_before >= 0.0f )
                 {
-                    MarkdownDetail::PushMarkdownFont( fmt.font );
+                    if( !markdownFormatInfo_.isStartOfDoc && space_before > 0.0f )
+                    {
+                        ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, ImVec2( 0.0f, 0.0f ) );
+                        ImGui::Dummy( ImVec2( 0.0f, space_before * zoom_scale ) );
+                        ImGui::PopStyleVar();
+                    }
                 }
-                if( !markdownFormatInfo_.isStartOfDoc &&
+
+                if( push_font )
+                {
+                    if( has_scale )
+                    {
+                        const float prev_mult = MarkdownDetail::GetActiveFontScaleMultiplier();
+                        MarkdownDetail::GetHeadingScaleStack().push_back( prev_mult );
+                        MarkdownDetail::GetActiveFontScaleMultiplier() = prev_mult * scale_ratio;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        const float ovr = MarkdownDetail::GetActiveCaptionFontSizeOverride();
+                        const float ref_base = ( ovr > 0.0f ) ? ovr : body_base;
+                        ImGui::PushFont( h_font, ref_base * scale_ratio * prev_mult );
+#else
+                        ImGui::PushFont( h_font );
+#endif
+                    }
+                    else
+                    {
+                        MarkdownDetail::PushMarkdownFont( h_font );
+                    }
+                }
+
+                if( space_before < 0.0f &&
+                    !markdownFormatInfo_.isStartOfDoc &&
                     !markdownFormatInfo_.isPrecededBySeparator &&
                     !markdownFormatInfo_.isPrecededByBlankLine )
                 {
@@ -8025,7 +8384,7 @@ namespace ImGui
             }
             else
             {
-                if( fmt.separator )
+                if( has_sep )
                 {
                     MarkdownDetail::FloatLayoutScope* fl_scope = MarkdownDetail::GetActiveFloatScope();
                     float left_in = 0.0f, right_in = 0.0f;
@@ -8051,9 +8410,22 @@ namespace ImGui
                     float bottom_margin = font_sz * 0.20f;
                     ImGui::Dummy( ImVec2( 0.0f, bottom_margin ) );
                 }
-                if( fmt.font )
+                if( push_font )
                 {
                     ImGui::PopFont();
+                    if( has_scale )
+                    {
+                        auto& h_stack = MarkdownDetail::GetHeadingScaleStack();
+                        if( !h_stack.empty() )
+                        {
+                            MarkdownDetail::GetActiveFontScaleMultiplier() = h_stack.back();
+                            h_stack.pop_back();
+                        }
+                        else
+                        {
+                            MarkdownDetail::GetActiveFontScaleMultiplier() = 1.0f;
+                        }
+                    }
                 }
             }
             break;

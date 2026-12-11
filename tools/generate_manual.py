@@ -13,6 +13,7 @@
 import os
 import sys
 import re
+import copy
 import argparse
 from typing import List, Tuple
 
@@ -756,6 +757,14 @@ def build_styles():
     styles['Heading3'].spaceAfter = 4
     styles['Heading3'].keepWithNext = True
 
+    styles['Heading4'].fontName = 'Helvetica-Bold'
+    styles['Heading4'].fontSize = 9.5
+    styles['Heading4'].leading = 12.5
+    styles['Heading4'].textColor = colors.HexColor("#334155")
+    styles['Heading4'].spaceBefore = 5
+    styles['Heading4'].spaceAfter = 3
+    styles['Heading4'].keepWithNext = True
+
     styles['BodyText'].fontName = 'Helvetica'
     styles['BodyText'].fontSize = 9.0
     styles['BodyText'].leading = 13.0
@@ -878,6 +887,72 @@ def build_styles():
     return styles
 
 
+_DOC_STYLE_RE = re.compile(r'^\s*<!--\s*(doc-style(?:-(?:pdf|ui))?)(?:[\s:=]+(.*?))?\s*-->\s*$', re.IGNORECASE)
+_VSPACE_RE = re.compile(r'^\s*<!--\s*(vspace(?:-(?:pdf|ui))?)(?:[\s:=]+(.*?))?\s*-->\s*$', re.IGNORECASE)
+
+
+def _apply_doc_style_pdf(directive_body: str, heading_styles: dict, base_heading_styles: dict, body_pt: float) -> None:
+    """Applies <!-- doc-style: ... --> or <!-- doc-style-pdf: ... --> onto per-document heading styles."""
+    if not directive_body:
+        return
+    pairs = []
+    for raw_tok in re.split(r'[\s,;]+', directive_body.strip()):
+        if '=' not in raw_tok:
+            continue
+        k, v = raw_tok.split('=', 1)
+        k = k.strip().lower()
+        v = v.strip().strip('"').strip("'")
+        if k and v:
+            pairs.append((k, v))
+
+    # Pass 1: preset expansion first so explicit keys in the same directive always override
+    for k, v in pairs:
+        if k != 'preset':
+            continue
+        pv = v.lower()
+        if pv == 'default':
+            for lvl in (1, 2, 3, 4):
+                heading_styles[lvl] = copy.copy(base_heading_styles[lvl])
+        elif pv == 'manual':
+            spaces = {1: 16.0, 2: 13.0, 3: 10.0, 4: 7.0}
+            scales = {1: 1.85, 2: 1.40, 3: 1.18, 4: 1.05}
+            for lvl in (1, 2, 3, 4):
+                st = copy.copy(heading_styles[lvl])
+                st.spaceBefore = spaces[lvl]
+                st.fontSize = round(body_pt * scales[lvl], 2)
+                st.leading = round(st.fontSize * 1.28, 2)
+                heading_styles[lvl] = st
+        elif pv == 'reference':
+            spaces = {1: 18.0, 2: 16.0, 3: 12.0, 4: 8.0}
+            scales = {1: 1.75, 2: 1.35, 3: 1.16, 4: 1.05}
+            for lvl in (1, 2, 3, 4):
+                st = copy.copy(heading_styles[lvl])
+                st.spaceBefore = spaces[lvl]
+                st.fontSize = round(body_pt * scales[lvl], 2)
+                st.leading = round(st.fontSize * 1.28, 2)
+                heading_styles[lvl] = st
+
+    # Pass 2: explicit h1..h4 spacing and scale overrides with safe clamping
+    for k, v in pairs:
+        m = re.match(r'^h([1-4])-(space|scale)$', k)
+        if not m:
+            continue
+        lvl = int(m.group(1))
+        prop = m.group(2)
+        try:
+            val = float(v)
+        except ValueError:
+            continue
+        st = copy.copy(heading_styles[lvl])
+        if prop == 'space':
+            st.spaceBefore = max(0.0, min(120.0, val))
+        elif prop == 'scale':
+            clamped = max(0.5, min(4.0, val))
+            st.fontSize = round(body_pt * clamped, 2)
+            st.leading = round(st.fontSize * 1.28, 2)
+        heading_styles[lvl] = st
+
+
 def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = False, has_title_banner: bool = False, base_dir: str = "") -> List:
     root_flowables = []
     flowables = root_flowables
@@ -886,11 +961,26 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
     i = 0
     total_lines = len(lines)
 
+    body_pt = float(getattr(styles['BodyText'], 'fontSize', 9.0) or 9.0)
+    base_heading_styles = {
+        1: copy.copy(styles['Heading1']),
+        2: copy.copy(styles['Heading2']),
+        3: copy.copy(styles['Heading3']),
+        4: copy.copy(styles['Heading4']),
+    }
+    doc_heading_styles = {lvl: copy.copy(st) for lvl, st in base_heading_styles.items()}
+
     # If first document and a title banner was emitted, skip redundant leading title/subtitle/hr
+    # while still honoring any leading <!-- doc-style... --> directives.
     if is_first_doc and has_title_banner:
         while i < total_lines:
             line_s = lines[i].strip()
             if not line_s:
+                i += 1
+            elif (ds_m := _DOC_STYLE_RE.match(lines[i])) is not None:
+                tag = ds_m.group(1).lower()
+                if tag in ('doc-style', 'doc-style-pdf'):
+                    _apply_doc_style_pdf(ds_m.group(2) or "", doc_heading_styles, base_heading_styles, body_pt)
                 i += 1
             elif line_s.startswith("# ") or line_s.startswith("## ") or re.match(r'^\s*[-*_]{3,}\s*$', line_s):
                 i += 1
@@ -1268,6 +1358,33 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
             i += 1
             continue
 
+        # Per-Document Style Directives (<!-- doc-style: ... --> and <!-- doc-style-pdf: ... -->; ignores -ui)
+        ds_match = _DOC_STYLE_RE.match(line)
+        if ds_match:
+            tag = ds_match.group(1).lower()
+            if tag in ('doc-style', 'doc-style-pdf'):
+                _apply_doc_style_pdf(ds_match.group(2) or "", doc_heading_styles, base_heading_styles, body_pt)
+            i += 1
+            continue
+
+        # Inline Spot-Spacer Directives (<!-- vspace -->, <!-- vspace: N -->, <!-- vspace-pdf... -->; ignores -ui)
+        vs_match = _VSPACE_RE.match(line)
+        if vs_match:
+            tag = vs_match.group(1).lower()
+            if tag in ('vspace', 'vspace-pdf'):
+                raw_val = (vs_match.group(2) or "").strip()
+                if not raw_val:
+                    flowables.append(Spacer(1, round(body_pt * 1.2, 2)))
+                else:
+                    try:
+                        pts = max(0.0, min(200.0, float(raw_val)))
+                        if pts > 0.0:
+                            flowables.append(Spacer(1, pts))
+                    except ValueError:
+                        pass
+            i += 1
+            continue
+
         # Ignore other standalone HTML comments (<!-- ... -->)
         if re.match(r'^\s*<!--.*-->\s*$', line):
             i += 1
@@ -1287,19 +1404,19 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
 
         # Headings
         if line.startswith("# "):
-            flowables.append(safe_paragraph(line[2:].strip(), styles['Heading1']))
+            flowables.append(safe_paragraph(line[2:].strip(), doc_heading_styles[1]))
             i += 1
             continue
         elif line.startswith("## "):
-            flowables.append(safe_paragraph(line[3:].strip(), styles['Heading2']))
+            flowables.append(safe_paragraph(line[3:].strip(), doc_heading_styles[2]))
             i += 1
             continue
         elif line.startswith("### "):
-            flowables.append(safe_paragraph(line[4:].strip(), styles['Heading3']))
+            flowables.append(safe_paragraph(line[4:].strip(), doc_heading_styles[3]))
             i += 1
             continue
         elif line.startswith("#### "):
-            flowables.append(safe_paragraph(f"<b>{line[5:].strip()}</b>", styles['BodyText']))
+            flowables.append(safe_paragraph(line[5:].strip(), doc_heading_styles[4]))
             i += 1
             continue
 
@@ -1639,8 +1756,8 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
                             if not nxt_s:
                                 j += 1
                                 continue
-                            # Stop before pagebreak / keep-together / clear comments:
-                            if re.match(r'^\s*(?:<!--\s*(?:pagebreak|newpage|/?keep[-_]?together|clear\b).*?-->|\\pagebreak|\\newpage|<pagebreak\s*/?>)\s*$', nxt, re.IGNORECASE):
+                            # Stop before pagebreak / keep-together / clear / vspace comments:
+                            if re.match(r'^\s*(?:<!--\s*(?:pagebreak|newpage|/?keep[-_]?together|clear\b|vspace(?:-(?:pdf|ui))?\b).*?-->|\\pagebreak|\\newpage|<pagebreak\s*/?>)\s*$', nxt, re.IGNORECASE):
                                 break
                             # Skip benign HTML comments:
                             if re.match(r'^\s*<!--.*-->\s*$', nxt):

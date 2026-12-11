@@ -6745,8 +6745,8 @@ int main(int argc, char** argv) {
                 //          (plus legacy <1.92 heading floor clamp)
                 //      (b) Interactive Showcase whole-window zoom + optional ImGeeDemoHostHooks
                 {
-                    IMGEE_TEST_CHECK(IMGEE_VERSION_NUM == 10600);
-                    IMGEE_TEST_CHECK(std::string(IMGEE_VERSION) == "1.6.0");
+                    IMGEE_TEST_CHECK(IMGEE_VERSION_NUM >= 10600);
+                    IMGEE_TEST_CHECK(std::string(IMGEE_VERSION).size() >= 5);
 
                     // 7zh-1. Dynamic size-tag scaling in Markdown & StyledText:
                     {
@@ -9252,6 +9252,189 @@ int main(int argc, char** argv) {
                         setLblInput(4.0f, 4.0f, false);
                         runLabelsFrame(false);
                         ImGui::TimedTooltip::ClearActiveTooltip();
+                    }
+                }
+
+                // 7zs. ImGee v1.7.0 Markdown Proportional Headings, <!-- doc-style --> & <!-- vspace -->:
+                {
+                    IMGEE_TEST_CHECK(IMGEE_VERSION_NUM == 10700);
+                    IMGEE_TEST_CHECK(std::string(IMGEE_VERSION) == "1.7.0");
+
+                    // 1. Backward-compatible 2-field aggregate initialization of MarkdownHeadingFormat:
+                    {
+                        ImGui::MarkdownHeadingFormat legacyFmt = { atlasFonts.bold16, true };
+                        IMGEE_TEST_CHECK(legacyFmt.font == atlasFonts.bold16);
+                        IMGEE_TEST_CHECK(legacyFmt.separator == true);
+                        IMGEE_TEST_CHECK(std::fabs(legacyFmt.scale) < 0.0001f);
+                        IMGEE_TEST_CHECK(legacyFmt.spaceBefore < 0.0f);
+
+                        ImGui::MarkdownConfig propCfg;
+                        propCfg.ApplyProportionalHeadings(atlasFonts.bold16, 1.60f, 1.30f, 1.15f, 1.00f);
+                        IMGEE_TEST_CHECK(propCfg.boldFont == atlasFonts.bold16);
+                        IMGEE_TEST_CHECK(propCfg.headingFormats[0].font == atlasFonts.bold16);
+                        IMGEE_TEST_CHECK(std::fabs(propCfg.headingFormats[0].scale - 1.60f) < 0.0001f);
+                        IMGEE_TEST_CHECK(std::fabs(propCfg.headingFormats[1].scale - 1.30f) < 0.0001f);
+                        IMGEE_TEST_CHECK(std::fabs(propCfg.headingFormats[2].scale - 1.15f) < 0.0001f);
+                        IMGEE_TEST_CHECK(std::fabs(propCfg.headingFormats[3].scale - 1.00f) < 0.0001f);
+                    }
+
+                    // Helper to measure rendered height of a Markdown document at a given window font scale:
+                    auto measureMdHeight = [&](const char* mdText, const ImGui::MarkdownConfig& cfg, float winScale, float* outLineH = nullptr) -> float {
+                        float measuredH = 0.0f;
+                        io.DeltaTime = 1.0f / 60.0f;
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(520.0f, 900.0f), ImGuiCond_Always);
+                        ImGui::Begin("V170MarkdownMeasureWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                        ImGui::ImGeeCompat::PushFont(atlasFonts.regular16);
+                        ImGui::ImGeeCompat::SetWindowFontScale(winScale);
+                        if (outLineH) *outLineH = ImGui::GetTextLineHeight();
+                        StackSnapshot mSnap = StackSnapshot::Capture();
+                        const float y0 = ImGui::GetCursorScreenPos().y;
+                        ImGui::Markdown::Render(mdText, std::strlen(mdText), cfg);
+                        const float y1 = ImGui::GetCursorScreenPos().y;
+                        measuredH = y1 - y0;
+                        mSnap.VerifyBalanced("V170MarkdownMeasureWin");
+                        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                        ImGui::PopFont();
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+                        return measuredH;
+                    };
+
+                    // 2. Proportional heading scale (with nullptr font fallback to boldFont / ambient font) & zoom composition:
+                    {
+                        ImGui::MarkdownConfig baseCfg;
+                        baseCfg.regularFont = atlasFonts.regular16;
+                        baseCfg.boldFont    = atlasFonts.bold16;
+                        baseCfg.italicFont  = atlasFonts.regular16;
+                        for (int hi = 0; hi < ImGui::MarkdownConfig::NUMHEADINGS; ++hi) {
+                            baseCfg.headingFormats[hi].separator = false;
+                        }
+
+                        ImGui::MarkdownConfig scaledCfg = baseCfg;
+                        scaledCfg.ApplyProportionalHeadings(nullptr, 1.80f, 1.40f, 1.15f, 1.00f);
+
+                        const char* h1Doc = "# Proportional *Title*\n";
+                        const float hBase1x   = measureMdHeight(h1Doc, baseCfg,   1.0f);
+                        const float hScaled1x = measureMdHeight(h1Doc, scaledCfg, 1.0f);
+                        const float hScaled15 = measureMdHeight(h1Doc, scaledCfg, 1.5f);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        // On ImGui v1.92+, scale=1.80 makes H1 significantly taller than 1.0x body, and 1.5x zoom scales it proportionally:
+                        IMGEE_TEST_CHECK(hScaled1x > hBase1x * 1.45f);
+                        IMGEE_TEST_CHECK(hScaled15 > hScaled1x * 1.35f);
+#else
+                        // On ImGui < 1.92, graceful fallback renders cleanly without crashes or stack imbalance:
+                        IMGEE_TEST_CHECK(hScaled1x > 0.0f && hScaled15 > 0.0f);
+#endif
+                        // Direct spaceBefore on H2 adds exact top breathing room (scaled by zoom):
+                        ImGui::MarkdownConfig spCfg = baseCfg;
+                        spCfg.headingFormats[1].spaceBefore = 20.0f;
+                        const char* twoSecDoc = "Intro line.\n\n## Second Section\n";
+                        const float hNoSp   = measureMdHeight(twoSecDoc, baseCfg, 1.0f);
+                        const float hSp1x   = measureMdHeight(twoSecDoc, spCfg,   1.0f);
+                        const float hNoSp15 = measureMdHeight(twoSecDoc, baseCfg, 1.5f);
+                        const float hSp15   = measureMdHeight(twoSecDoc, spCfg,   1.5f);
+                        IMGEE_TEST_CHECK(std::fabs((hSp1x - hNoSp) - 20.0f) < 1.5f);
+                        IMGEE_TEST_CHECK(std::fabs((hSp15 - hNoSp15) - 30.0f) < 2.0f);
+                    }
+
+                    // 3. <!-- doc-style: ... -->, preset=reference, -ui vs -pdf filtering, clamping,
+                    //    start-of-doc guard, and zero mutation/leakage of caller MarkdownConfig:
+                    {
+                        ImGui::MarkdownConfig callerCfg;
+                        callerCfg.regularFont = atlasFonts.regular16;
+                        callerCfg.boldFont    = atlasFonts.bold16;
+                        for (int hi = 0; hi < ImGui::MarkdownConfig::NUMHEADINGS; ++hi) {
+                            callerCfg.headingFormats[hi].separator = false;
+                        }
+
+                        const char* plainDoc = "# Top Heading\n\nBody.\n\n## Section Two\n\nMore.\n\n### Sub Three\n\n#### Entry Four\n";
+                        const char* refDoc   =
+                            "<!-- doc-style: preset=reference -->\n"
+                            "# Top Heading\n\nBody.\n\n## Section Two\n\nMore.\n\n### Sub Three\n\n#### Entry Four\n";
+                        const char* uiVsPdfDoc =
+                            "<!-- doc-style: preset=reference h2-space=10 -->\n"
+                            "<!-- doc-style-pdf: h2-space=80 h3-space=80 -->\n"
+                            "<!-- doc-style-ui: h2-space=30 -->\n"
+                            "# Top Heading\n\nBody.\n\n## Section Two\n\nMore.\n\n### Sub Three\n\n#### Entry Four\n";
+                        const char* pdfOnlyDoc =
+                            "<!-- doc-style-pdf: preset=reference h2-space=80 -->\n"
+                            "# Top Heading\n\nBody.\n\n## Section Two\n\nMore.\n\n### Sub Three\n\n#### Entry Four\n";
+                        const char* clampedDoc =
+                            "<!-- doc-style: h2-space=999 h1-scale=99 h4-scale=0.1 -->\n"
+                            "# Top Heading\n\nBody.\n\n## Section Two\n\nMore.\n\n### Sub Three\n\n#### Entry Four\n";
+
+                        const float hPlainBefore = measureMdHeight(plainDoc, callerCfg, 1.0f);
+                        const float hRef         = measureMdHeight(refDoc, callerCfg, 1.0f);
+                        const float hUiVsPdf     = measureMdHeight(uiVsPdfDoc, callerCfg, 1.0f);
+                        const float hPdfOnly     = measureMdHeight(pdfOnlyDoc, callerCfg, 1.0f);
+                        const float hClamped     = measureMdHeight(clampedDoc, callerCfg, 1.0f);
+                        const float hPlainAfter  = measureMdHeight(plainDoc, callerCfg, 1.0f);
+
+                        // preset=reference adds h2(16)+h3(12)+h4(8)=36px breathing room (+ scaled headings on v1.92+)
+                        IMGEE_TEST_CHECK(hRef > hPlainBefore + 30.0f);
+                        // doc-style-ui h2-space=30 overrides preset h2-space=16 (+14px), while doc-style-pdf 80 is ignored!
+                        IMGEE_TEST_CHECK(std::fabs((hUiVsPdf - hRef) - 14.0f) < 1.5f);
+                        // doc-style-pdf alone produces exact baseline height (ignored by ImGui)
+                        IMGEE_TEST_CHECK(std::fabs(hPdfOnly - hPlainBefore) < 0.5f);
+                        // Clamping keeps h2-space <= 120px and h1-scale <= 4.0x (never 999px / 99x!)
+                        IMGEE_TEST_CHECK(hClamped > hPlainBefore + 110.0f && hClamped < hPlainBefore + 320.0f);
+                        // Direct ApplyDocStyleDirective clamping check:
+                        {
+                            ImGui::MarkdownConfig clampTestCfg = callerCfg;
+                            const char* rawClamp = "h2-space=999 h3-space=-5 h1-scale=99 h4-scale=0.1";
+                            ImGui::MarkdownDetail::ApplyDocStyleDirective(rawClamp, std::strlen(rawClamp), clampTestCfg, callerCfg);
+                            IMGEE_TEST_CHECK(std::fabs(clampTestCfg.headingFormats[1].spaceBefore - 120.0f) < 0.001f);
+                            IMGEE_TEST_CHECK(std::fabs(clampTestCfg.headingFormats[2].spaceBefore - 0.0f)   < 0.001f);
+                            IMGEE_TEST_CHECK(std::fabs(clampTestCfg.headingFormats[0].scale       - 4.0f)   < 0.001f);
+                            IMGEE_TEST_CHECK(std::fabs(clampTestCfg.headingFormats[3].scale       - 0.5f)   < 0.001f);
+                        }
+                        // Zero mutation / leakage into caller's MarkdownConfig!
+                        for (int hi = 0; hi < ImGui::MarkdownConfig::NUMHEADINGS; ++hi) {
+                            IMGEE_TEST_CHECK(std::fabs(callerCfg.headingFormats[hi].scale) < 0.0001f);
+                            IMGEE_TEST_CHECK(callerCfg.headingFormats[hi].spaceBefore < 0.0f);
+                        }
+                        IMGEE_TEST_CHECK(std::fabs(hPlainAfter - hPlainBefore) < 0.5f);
+
+                        // Leading <!-- doc-style --> before line-1 # Title MUST NOT add h1-space above Top Heading:
+                        const char* singleH1Plain  = "# Only Title\n";
+                        const char* singleH1Styled = "<!-- doc-style: h1-space=50 -->\n# Only Title\n";
+                        const float hSinglePlain   = measureMdHeight(singleH1Plain, callerCfg, 1.0f);
+                        const float hSingleStyled  = measureMdHeight(singleH1Styled, callerCfg, 1.0f);
+                        IMGEE_TEST_CHECK(std::fabs(hSingleStyled - hSinglePlain) < 0.5f);
+                    }
+
+                    // 4. <!-- vspace -->, <!-- vspace: N -->, <!-- vspace-ui -->, <!-- vspace-pdf --> & clamping:
+                    {
+                        ImGui::MarkdownConfig vsCfg;
+                        vsCfg.regularFont = atlasFonts.regular16;
+
+                        float lineH1x = 0.0f;
+                        const char* baseVs  = "Line A\nLine B\n";
+                        const char* autoVs  = "Line A\n<!-- vspace -->\nLine B\n";
+                        const char* px16Vs  = "Line A\n<!-- vspace: 16 -->\nLine B\n";
+                        const char* ui24Vs  = "Line A\n<!-- vspace-ui: 24 -->\nLine B\n";
+                        const char* pdf50Vs = "Line A\n<!-- vspace-pdf: 50 -->\nLine B\n";
+                        const char* clampVs = "Line A\n<!-- vspace: 999 -->\nLine B\n";
+
+                        const float hBase1x  = measureMdHeight(baseVs,  vsCfg, 1.0f, &lineH1x);
+                        const float hAuto1x  = measureMdHeight(autoVs,  vsCfg, 1.0f);
+                        const float hPx16_1x = measureMdHeight(px16Vs,  vsCfg, 1.0f);
+                        const float hUi24_1x = measureMdHeight(ui24Vs,  vsCfg, 1.0f);
+                        const float hPdf50   = measureMdHeight(pdf50Vs, vsCfg, 1.0f);
+                        const float hClamp1x = measureMdHeight(clampVs, vsCfg, 1.0f);
+
+                        const float hBase15  = measureMdHeight(baseVs,  vsCfg, 1.5f);
+                        const float hPx16_15 = measureMdHeight(px16Vs,  vsCfg, 1.5f);
+
+                        IMGEE_TEST_CHECK(std::fabs((hAuto1x  - hBase1x) - lineH1x) < 1.0f);
+                        IMGEE_TEST_CHECK(std::fabs((hPx16_1x - hBase1x) - 16.0f)   < 1.0f);
+                        IMGEE_TEST_CHECK(std::fabs((hUi24_1x - hBase1x) - 24.0f)   < 1.0f);
+                        IMGEE_TEST_CHECK(std::fabs(hPdf50 - hBase1x)               < 0.5f);
+                        IMGEE_TEST_CHECK(std::fabs((hClamp1x - hBase1x) - 200.0f)  < 1.0f);
+                        IMGEE_TEST_CHECK(std::fabs((hPx16_15 - hBase15) - 24.0f)   < 1.5f);
                     }
                 }
             }

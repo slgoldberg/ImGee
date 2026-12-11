@@ -3660,6 +3660,12 @@ namespace ImGui {
                 if (!cfg.headingFormats[hi].font) {
                     cfg.headingFormats[hi].font = def->headingFormats[hi].font;
                 }
+                if (cfg.headingFormats[hi].scale <= 0.0f && def->headingFormats[hi].scale > 0.0f) {
+                    cfg.headingFormats[hi].scale = def->headingFormats[hi].scale;
+                }
+                if (cfg.headingFormats[hi].spaceBefore < 0.0f && def->headingFormats[hi].spaceBefore >= 0.0f) {
+                    cfg.headingFormats[hi].spaceBefore = def->headingFormats[hi].spaceBefore;
+                }
             }
         }
         // 2. Auto-wire remaining unset font slots from ImFontRole when Typography is enabled
@@ -3677,9 +3683,9 @@ namespace ImGui {
         if (!cfg.italicFont)     cfg.italicFont     = resolveRole(ImFontRole::Italic);
         if (!cfg.boldItalicFont) cfg.boldItalicFont = resolveRole(ImFontRole::BoldItalic);
         if (!cfg.monoFont)       cfg.monoFont       = resolveRole(ImFontRole::Monospace);
-        if (!cfg.h1Font)         cfg.h1Font         = resolveRole(ImFontRole::Heading1);
-        if (!cfg.h2Font)         cfg.h2Font         = resolveRole(ImFontRole::Heading2);
-        if (!cfg.h3Font)         cfg.h3Font         = resolveRole(ImFontRole::Heading3);
+        if (!cfg.h1Font && cfg.headingFormats[0].scale <= 0.0f) cfg.h1Font = resolveRole(ImFontRole::Heading1);
+        if (!cfg.h2Font && cfg.headingFormats[1].scale <= 0.0f) cfg.h2Font = resolveRole(ImFontRole::Heading2);
+        if (!cfg.h3Font && cfg.headingFormats[2].scale <= 0.0f) cfg.h3Font = resolveRole(ImFontRole::Heading3);
         if (!cfg.headingFormats[0].font && cfg.h1Font) cfg.headingFormats[0].font = cfg.h1Font;
         if (!cfg.headingFormats[1].font && cfg.h2Font) cfg.headingFormats[1].font = cfg.h2Font;
         if (!cfg.headingFormats[2].font && cfg.h3Font) cfg.headingFormats[2].font = cfg.h3Font;
