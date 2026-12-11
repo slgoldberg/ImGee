@@ -15,6 +15,7 @@
 //   #define IMGEE_DISABLE_TYPOGRAPHY         // Exclude Typography & StyledText
 //   #define IMGEE_DISABLE_ZOOMABLE_VIEWPORT  // Exclude ZoomableViewport helper
 //   #define IMGEE_DISABLE_DOC_VIEWER         // Exclude composite DocumentViewer
+//   #define IMGEE_DISABLE_WINDOW_CHROME      // Exclude pure-ImGui WindowChrome
 // ============================================================================
 
 #pragma once
@@ -74,6 +75,12 @@
     !defined(CONTRIB_DISABLE_DOC_VIEWER) && \
     !defined(IMGUI_DISABLE_DOC_VIEWER)
 #include "DocViewer/imgui_doc_viewer.h"
+#endif
+
+#if !defined(IMGEE_DISABLE_WINDOW_CHROME) && \
+    !defined(CONTRIB_DISABLE_WINDOW_CHROME) && \
+    !defined(IMGUI_DISABLE_WINDOW_CHROME)
+#include "WindowChrome/imgui_window_chrome.h"
 #endif
 
 #endif // !CONTRIB_DISABLE_EXTENSIONS

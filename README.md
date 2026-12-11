@@ -30,7 +30,7 @@ ImGee is divided into two complementary architectural categories plus curated co
 
 ```
 ImGee/
-├── extensions/          # Stateful subsystems (TimedTooltip, Markdown, Typography, Viewport, DocViewer)
+├── extensions/          # Stateful subsystems (TimedTooltip, Markdown, Typography, Viewport, DocViewer, WindowChrome)
 ├── widgets/             # Immediate-mode UI controls + procedural vector icons (.h only)
 └── themes/              # Curated color palettes (Charcoal, Rusty, Paper Light)
 ```
@@ -46,6 +46,7 @@ Extensions are self-contained subsystems that address deep architectural gaps in
 * **[`Typography`](extensions/Typography/README.md) (`imgui_font_roles.h` & `imgui_styled_text.h`):** A 9-slot semantic font registry (`ImFontRole`), RAII `ScopedFontRole` guards, and baseline-aligned `StyledText` for inline rich readouts without full Markdown block margins.
 * **[`Viewport`](extensions/Viewport/README.md) (`imgui_zoomable_viewport.h`):** Two-layer `BeginZoomedViewport` / `EndZoomedViewport` container (with optional `parent_scale` composition for nested zoomed views) keeping window chrome crisp while zooming scrollable inner content smoothly from `50%` to `250%`.
 * **[`DocViewer`](extensions/DocViewer/README.md) (`imgui_doc_viewer.h`):** Turnkey standalone `ImGui::DocumentViewer` with left-aligned Zoom (`0.50s` debounced host resize commits), optional `parentZoom` composition and `showTitle` toggle, automatic ATX Table-of-Contents section jumping, 1-click scroll-to-top / return-to-spot (`↺`/`↻`), in-document live Find (`Ctrl+F` / `Cmd+F`), `#heading-slug` anchor navigation, zero-shift opacity controls, and 5-preset theme switching.
+* **[`WindowChrome`](extensions/WindowChrome/README.md) (`imgui_window_chrome.h`):** Standalone pure-ImGui window chrome (`IMGEE_DISABLE_WINDOW_CHROME`) with a plain POD Data-In / Actions-Out API, composable sub-widgets + 1-call `DrawWindowChromeBar`, Level-1 Panel (Top-Left Zoom + `[Fit]`), Level-2 `[⚙]` Configurator popover, binary `AdaptiveCollapse` with `16px` hysteresis, split `glass_opacity` / `opaque_saturation` controls, and luminance-aware neutral opaque backdrop (`DrawWindowChromeBackdrop`).
 
 <br clear="all"/>
 

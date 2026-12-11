@@ -37,8 +37,8 @@
 // ============================================================================
 // ImGee Version Specifications
 // ============================================================================
-#define IMGEE_VERSION     "1.6.1"
-#define IMGEE_VERSION_NUM 10601
+#define IMGEE_VERSION     "1.7.0"
+#define IMGEE_VERSION_NUM 10700
 
 // ============================================================================
 // Granular Legacy Alias Bridge: CONTRIB_DISABLE_* -> IMGEE_DISABLE_*
@@ -64,6 +64,9 @@
 #endif
 #if defined(CONTRIB_DISABLE_DOC_VIEWER) && !defined(IMGEE_DISABLE_DOC_VIEWER)
     #define IMGEE_DISABLE_DOC_VIEWER
+#endif
+#if defined(CONTRIB_DISABLE_WINDOW_CHROME) && !defined(IMGEE_DISABLE_WINDOW_CHROME)
+    #define IMGEE_DISABLE_WINDOW_CHROME
 #endif
 #if defined(CONTRIB_DISABLE_TEXT_MD) && !defined(IMGEE_DISABLE_TEXT_MD)
     #define IMGEE_DISABLE_TEXT_MD
@@ -142,6 +145,7 @@
 // #define IMGEE_DISABLE_TYPOGRAPHY             // Exclude Typography & StyledText extensions
 // #define IMGEE_DISABLE_ZOOMABLE_VIEWPORT      // Exclude two-layer ZoomableViewport extension
 // #define IMGEE_DISABLE_DOC_VIEWER             // Exclude standalone Markdown DocumentViewer extension
+// #define IMGEE_DISABLE_WINDOW_CHROME          // Exclude standalone pure-ImGui WindowChrome extension
 // #define IMGEE_DISABLE_TEXT_MD                // Exclude all root ImGui::TextMD / TextWrappedMD aliases
 // #define IMGEE_DISABLE_TEXT_WRAPPED_MD        // Exclude ONLY root ImGui::TextWrappedMD (retains TextMD)
 // #define IMGEE_DISABLE_BUTTON_MD              // Exclude all root ImGui::ButtonMD / ButtonMarkdown aliases
@@ -201,6 +205,9 @@
     #ifndef IMGEE_DISABLE_DOC_VIEWER
         #define IMGEE_DISABLE_DOC_VIEWER
     #endif
+    #ifndef IMGEE_DISABLE_WINDOW_CHROME
+        #define IMGEE_DISABLE_WINDOW_CHROME
+    #endif
 #endif
 #if defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
     #define CONTRIB_DISABLE_WIDGETS
@@ -219,6 +226,9 @@
 #endif
 #if defined(IMGEE_DISABLE_DOC_VIEWER) && !defined(CONTRIB_DISABLE_DOC_VIEWER)
     #define CONTRIB_DISABLE_DOC_VIEWER
+#endif
+#if defined(IMGEE_DISABLE_WINDOW_CHROME) && !defined(CONTRIB_DISABLE_WINDOW_CHROME)
+    #define CONTRIB_DISABLE_WINDOW_CHROME
 #endif
 #if defined(IMGEE_DISABLE_TEXT_MD) && !defined(CONTRIB_DISABLE_TEXT_MD)
     #define CONTRIB_DISABLE_TEXT_MD

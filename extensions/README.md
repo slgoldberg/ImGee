@@ -47,6 +47,7 @@ ImGui::TimedTooltip::Text("Hover-delayed stationary tooltip.");
 | **Typography** | [`Typography/`](Typography/README.md) | `ImGui::` (`ImFontRole`, `StyledText`) | `IMGEE_DISABLE_TYPOGRAPHY` | 9-slot semantic font role hierarchy (`ImFontRole`), RAII `ScopedFontRole` guards, and inline `StyledText` with continuous baseline alignment. |
 | **Viewport** | [`Viewport/`](Viewport/README.md) | `ImGui::BeginZoomedViewport` | `IMGEE_DISABLE_ZOOMABLE_VIEWPORT` | Two-layer zoom container keeping outer window toolbars and footers sharp at `1.0x` while scaling scrollable inner content smoothly across `50%..250%`. |
 | **DocViewer** | [`DocViewer/`](DocViewer/README.md) | `ImGui::DocumentViewer` | `IMGEE_DISABLE_DOC_VIEWER` | Turnkey standalone Markdown manual viewer with two-row `1.0x` header chrome, auto-parsed ATX TOC section jumper, 1-click scroll-to-top / return-to-spot (`↺`/`↻`), `#heading-slug` links, opacity slider, and 5-preset theme picker. |
+| **WindowChrome** | [`WindowChrome/`](WindowChrome/README.md) | `ImGui::DrawWindowChromeBar` | `IMGEE_DISABLE_WINDOW_CHROME` | Standalone pure-ImGui window chrome with POD Data-In/Actions-Out API, Level-1 Panel (Top-Left Zoom + `[Fit]`), Level-2 `[⚙]` Configurator popover, binary `AdaptiveCollapse` (`16px` hysteresis), split Glass/Saturation slider, and luminance-aware opaque backdrop. |
 
 ![Standalone DocumentViewer: Combining Viewport, Markdown, TimedTooltip, Typography, and Themes in a single call](../docs/images/fig_doc_viewer.png)
 

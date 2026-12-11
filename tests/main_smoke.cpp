@@ -9257,8 +9257,8 @@ int main(int argc, char** argv) {
 
                 // 7zs. ImGee v1.6.1 Markdown Proportional Headings, <!-- doc-style --> & <!-- vspace -->:
                 {
-                    IMGEE_TEST_CHECK(IMGEE_VERSION_NUM == 10601);
-                    IMGEE_TEST_CHECK(std::string(IMGEE_VERSION) == "1.6.1");
+                    IMGEE_TEST_CHECK(IMGEE_VERSION_NUM >= 10601);
+                    IMGEE_TEST_CHECK(std::string(IMGEE_VERSION).size() >= 5);
 
                     // 1. Backward-compatible 2-field aggregate initialization of MarkdownHeadingFormat:
                     {
@@ -9889,6 +9889,417 @@ int main(int argc, char** argv) {
                         runVirtFrame(460.0f, 520.0f, &scrollMaxZoomed);
                         IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks < vState._chunks.size() / 3u);
                         IMGEE_TEST_CHECK(scrollMaxZoomed > scrollMaxNarrow + 50.0f);
+                    }
+
+                    // ------------------------------------------------------------------------
+                    // 7zu. ImGee v1.7.0 (RFC Rev 3.1 Phase 1B): Standalone WindowChrome Suite
+                    //      Level-1 Panel, Level-2 [Gear] Configurator Popover, Binary
+                    //      AdaptiveCollapse (16px hysteresis), Split Glass/Saturation IDs,
+                    //      !supports_transparency Preservation, Light/Dark Backdrop Polarity,
+                    //      VR Chrome Invariant & Wheel-Gesture Ownership Lock
+                    // ------------------------------------------------------------------------
+                    {
+                        IMGEE_TEST_CHECK(IMGEE_VERSION_NUM == 10700);
+                        IMGEE_TEST_CHECK(std::string(IMGEE_VERSION) == "1.7.0");
+
+                        // 1. Level-1 Panel, CalcChromeMinWidth, [Fit] visibility gate, VR invariant, 1.0x font isolation & debounced zoom
+                        {
+                            ImGui::WindowChromeConfig pCfg;
+                            pCfg.title                = "Panel Telemetry";
+                            pCfg.tier                 = ImGui::WindowChromeTier::Panel;
+                            pCfg.width_policy         = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+                            pCfg.zoom_commit_delay_sec = 0.45f;
+
+                            ImGui::WindowChromeHost hDesktop;
+                            hDesktop.is_self_decorated = true;
+                            hDesktop.is_popped_out     = false;
+                            hDesktop.is_in_vr          = false;
+                            hDesktop.is_resizable      = true;
+                            hDesktop.scale_on_zoom     = true;
+
+                            ImGui::WindowChromeHost hFixedAspect = hDesktop;
+                            hFixedAspect.is_resizable = false;
+
+                            ImGui::WindowChromeHost hReflowDoc = hDesktop;
+                            hReflowDoc.scale_on_zoom = false;
+
+                            ImGui::WindowChromeHost hVr = hDesktop;
+                            hVr.is_in_vr = true;
+
+                            ImGui::WindowChromeState pState;
+                            ImGui::WindowChromeActions actDesktop;
+                            ImGui::WindowChromeActions actVr;
+                            float minWDesktop = 0.0f;
+                            float minWFixed   = 0.0f;
+                            float minWReflow  = 0.0f;
+                            float bodyFontBefore = 0.0f;
+                            float bodyFontAfter  = 0.0f;
+
+                            // Frame A: Desktop Level-1 Panel with zoomed body font (verify 1.0x chrome doesn't leak)
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(920.0f, 360.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170ChromePanelWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            minWDesktop = ImGui::CalcChromeMinWidth(pCfg, &hDesktop);
+                            minWFixed   = ImGui::CalcChromeMinWidth(pCfg, &hFixedAspect);
+                            minWReflow  = ImGui::CalcChromeMinWidth(pCfg, &hReflowDoc);
+
+                            ImGui::ImGeeCompat::SetWindowFontScale(1.50f);
+                            bodyFontBefore = ImGui::GetFontSize();
+                            StackSnapshot cpSnap = StackSnapshot::Capture();
+                            actDesktop = ImGui::DrawWindowChromeBar(pCfg, hDesktop, pState);
+                            cpSnap.VerifyBalanced("V170ChromePanelWin");
+                            bodyFontAfter = ImGui::GetFontSize();
+                            ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+
+                            IMGEE_TEST_CHECK(minWDesktop > 220.0f);
+                            IMGEE_TEST_CHECK(minWDesktop > minWFixed + 8.0f);  // [Fit] hidden when !is_resizable
+                            IMGEE_TEST_CHECK(minWDesktop > minWReflow + 8.0f); // [Fit] hidden when !scale_on_zoom
+                            IMGEE_TEST_CHECK(!actDesktop.is_collapsed);
+                            IMGEE_TEST_CHECK(actDesktop.drag_rect_max.x > actDesktop.drag_rect_min.x + 20.0f);
+                            IMGEE_TEST_CHECK(actDesktop.drag_rect_max.y > actDesktop.drag_rect_min.y + 8.0f);
+                            IMGEE_TEST_CHECK(actDesktop.measured_chrome_h > 32.0f);
+                            IMGEE_TEST_CHECK(std::fabs(bodyFontAfter - bodyFontBefore) < 0.1f);
+
+                            // Frame B: VR Chrome Invariant (Row 1 still renders, drag_rect cleared, Pop-Out hidden)
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(920.0f, 360.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170ChromePanelWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            StackSnapshot vrSnap = StackSnapshot::Capture();
+                            actVr = ImGui::DrawWindowChromeBar(pCfg, hVr, pState);
+                            vrSnap.VerifyBalanced("V170ChromePanelWin_VR");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+
+                            IMGEE_TEST_CHECK(actVr.measured_chrome_h > 32.0f);
+                            IMGEE_TEST_CHECK(std::fabs(actVr.drag_rect_max.x - actVr.drag_rect_min.x) < 0.01f);
+
+                            // Debounced zoom commit test (0.45s delay): edit via RecordZoomEdit, hold < 0.45s, commit >= 0.45s
+                            pState.SetZoom(1.00f);
+                            pState.viewport.SetZoom(1.25f);
+                            ImGui::WindowChromeDetail::RecordZoomEdit(pState, false);
+
+                            io.DeltaTime = 0.20f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(920.0f, 360.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170ChromePanelWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            ImGui::WindowChromeActions actWait = ImGui::DrawWindowChromeBar(pCfg, hDesktop, pState);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                            IMGEE_TEST_CHECK(!actWait.zoom_committed);
+
+                            io.DeltaTime = 0.35f; // total 0.55s >= 0.45s
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(920.0f, 360.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170ChromePanelWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            ImGui::WindowChromeActions actCommit = ImGui::DrawWindowChromeBar(pCfg, hDesktop, pState);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                            IMGEE_TEST_CHECK(actCommit.zoom_committed);
+                            IMGEE_TEST_CHECK(std::fabs(actCommit.from_zoom - 1.00f) < 0.001f);
+                            IMGEE_TEST_CHECK(std::fabs(actCommit.to_zoom   - 1.25f) < 0.001f);
+                        }
+
+                        // 2. Level-2 Widget / [Gear] Configurator Popover hygiene (never opens while moving,
+                        //    VR focus gate, auto-close on !is_in_front && !is_in_vr, auto-close on is_moving,
+                        //    and zoom_slider_dragging reset every frame)
+                        {
+                            ImGui::WindowChromeConfig wCfg;
+                            wCfg.title = "Compact Mixer";
+                            wCfg.tier  = ImGui::WindowChromeTier::Widget;
+
+                            ImGui::WindowChromeHost wHost;
+                            wHost.is_self_decorated = true;
+                            wHost.is_resizable      = false;
+                            wHost.is_in_front       = true;
+                            wHost.is_in_vr          = false;
+                            wHost.is_moving         = false;
+
+                            ImGui::WindowChromeState wState;
+                            auto runWidgetFrame = [&](const ImGui::WindowChromeHost& h) -> ImGui::WindowChromeActions {
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(30.0f, 30.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(328.0f, 252.0f), ImGuiCond_Always);
+                                ImGui::Begin("V170ChromeWidgetWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                StackSnapshot wSnap = StackSnapshot::Capture();
+                                ImGui::WindowChromeActions act = ImGui::DrawWindowChromeBar(wCfg, h, wState);
+                                wSnap.VerifyBalanced("V170ChromeWidgetWin");
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                                return act;
+                            };
+
+                            // Cannot open while host.is_moving == true
+                            wHost.is_moving = true;
+                            wState.configurator_open = true;
+                            ImGui::WindowChromeActions wActMove = runWidgetFrame(wHost);
+                            IMGEE_TEST_CHECK(wActMove.is_collapsed);
+                            IMGEE_TEST_CHECK(!wState.configurator_open);
+
+                            // Open cleanly when stationary and in front
+                            wHost.is_moving = false;
+                            wState.configurator_open = true;
+                            (void)runWidgetFrame(wHost);
+                            IMGEE_TEST_CHECK(wState.configurator_open);
+                            IMGEE_TEST_CHECK(wState._popup_is_open_imgui);
+
+                            // VR focus gate: (!is_in_front && is_in_vr) MUST keep popover open!
+                            wHost.is_in_front = false;
+                            wHost.is_in_vr    = true;
+                            (void)runWidgetFrame(wHost);
+                            IMGEE_TEST_CHECK(wState.configurator_open);
+                            IMGEE_TEST_CHECK(wState._popup_is_open_imgui);
+
+                            // Desktop focus loss: (!is_in_front && !is_in_vr) MUST auto-close immediately!
+                            wHost.is_in_vr = false;
+                            (void)runWidgetFrame(wHost);
+                            IMGEE_TEST_CHECK(!wState.configurator_open);
+                            IMGEE_TEST_CHECK(!wState._popup_is_open_imgui);
+
+                            // Re-open, simulate stranded zoom_slider_dragging = true, then trigger host.is_moving
+                            wHost.is_in_front = true;
+                            wState.configurator_open = true;
+                            (void)runWidgetFrame(wHost);
+                            IMGEE_TEST_CHECK(wState.configurator_open);
+
+                            wState.zoom_slider_dragging = true;
+                            wHost.is_moving = true;
+                            (void)runWidgetFrame(wHost);
+                            IMGEE_TEST_CHECK(!wState.configurator_open);
+                            IMGEE_TEST_CHECK(!wState.zoom_slider_dragging);
+                        }
+
+                        // 3. Binary AdaptiveCollapse with 16px deadband hysteresis
+                        {
+                            ImGui::WindowChromeConfig aCfg;
+                            aCfg.title                  = "Adaptive Panel";
+                            aCfg.tier                   = ImGui::WindowChromeTier::Panel;
+                            aCfg.width_policy           = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;
+                            aCfg.collapse_hysteresis_px = 16.0f;
+
+                            ImGui::WindowChromeHost aHost;
+                            ImGui::WindowChromeState aState;
+
+                            float measuredMinW = 0.0f;
+                            auto runAdaptiveFrame = [&](float winW) -> ImGui::WindowChromeActions {
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(winW, 280.0f), ImGuiCond_Always);
+                                ImGui::Begin("V170AdaptiveWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                                measuredMinW = ImGui::CalcChromeMinWidth(aCfg, &aHost);
+                                StackSnapshot aSnap = StackSnapshot::Capture();
+                                ImGui::WindowChromeActions act = ImGui::DrawWindowChromeBar(aCfg, aHost, aState);
+                                aSnap.VerifyBalanced("V170AdaptiveWin");
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                                return act;
+                            };
+
+                            const float padX2 = ImGui::GetStyle().WindowPadding.x * 2.0f;
+                            // Probe min width at generous window width -> expanded
+                            ImGui::WindowChromeActions a0 = runAdaptiveFrame(1000.0f);
+                            IMGEE_TEST_CHECK(!a0.is_collapsed);
+                            IMGEE_TEST_CHECK(measuredMinW > 200.0f);
+
+                            // Shrink below min_w (avail_w = min_w - 6) -> collapses
+                            ImGui::WindowChromeActions a1 = runAdaptiveFrame(measuredMinW + padX2 - 6.0f);
+                            IMGEE_TEST_CHECK(a1.is_collapsed);
+
+                            // Widen into deadband (avail_w = min_w + 8 < min_w + 16) -> MUST stay collapsed!
+                            ImGui::WindowChromeActions a2 = runAdaptiveFrame(measuredMinW + padX2 + 8.0f);
+                            IMGEE_TEST_CHECK(a2.is_collapsed);
+
+                            // Widen past hysteresis threshold (avail_w = min_w + 20 >= min_w + 16) -> re-expands!
+                            ImGui::WindowChromeActions a3 = runAdaptiveFrame(measuredMinW + padX2 + 20.0f);
+                            IMGEE_TEST_CHECK(!a3.is_collapsed);
+
+                            // Narrow back into [min_w + 4] (>= min_w) -> MUST stay expanded!
+                            ImGui::WindowChromeActions a4 = runAdaptiveFrame(measuredMinW + padX2 + 4.0f);
+                            IMGEE_TEST_CHECK(!a4.is_collapsed);
+                        }
+
+                        // 4. Split glass_opacity / opaque_saturation ID isolation & !supports_transparency preservation
+                        {
+                            ImGui::WindowChromeConfig sCfg;
+                            sCfg.title = "Split Mode Panel";
+                            sCfg.tier  = ImGui::WindowChromeTier::Panel;
+
+                            ImGui::WindowChromeHost sHost;
+                            sHost.supports_transparency = true;
+
+                            ImGui::WindowChromeState sState;
+                            sState.glass_on          = true;
+                            sState.glass_opacity     = 0.65f;
+                            sState.opaque_saturation = 0.40f;
+
+                            // In-sim Glass active
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(960.0f, 260.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170SplitWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            IMGEE_TEST_CHECK(sState.IsEffectiveGlass(sHost));
+                            ImGui::WindowChromeActions sAct1 = ImGui::DrawWindowChromeBar(sCfg, sHost, sState);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                            IMGEE_TEST_CHECK(!sAct1.glass_changed);
+                            IMGEE_TEST_CHECK(std::fabs(sState.glass_opacity - 0.65f) < 0.001f);
+                            IMGEE_TEST_CHECK(std::fabs(sState.opaque_saturation - 0.40f) < 0.001f);
+
+                            // Pop-out (!supports_transparency): effective_glass == false, state.glass_on preserved == true
+                            sHost.supports_transparency = false;
+                            sHost.is_popped_out         = true;
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(960.0f, 260.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170SplitWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            IMGEE_TEST_CHECK(!sState.IsEffectiveGlass(sHost));
+                            ImGui::WindowChromeActions sAct2 = ImGui::DrawWindowChromeBar(sCfg, sHost, sState);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                            IMGEE_TEST_CHECK(sState.glass_on == true);
+                            IMGEE_TEST_CHECK(!sAct2.glass_changed);
+                            IMGEE_TEST_CHECK(std::fabs(sState.glass_opacity - 0.65f) < 0.001f);
+                            IMGEE_TEST_CHECK(std::fabs(sState.opaque_saturation - 0.40f) < 0.001f);
+                        }
+
+                        // 5. DrawWindowChromeBackdrop light / dark luminance polarity
+                        {
+                            ImGui::WindowChromeHost bHost;
+                            ImGui::WindowChromeState bState;
+
+                            // Dark theme -> dark neutral opaque backdrop (alpha == 1.0, lum < 0.25)
+                            ImGui::ApplyWindowChromeTheme(ImGui::WindowChromeTheme_Charcoal);
+                            const ImVec4 darkCol = ImGui::GetWindowChromeBackdropColor();
+                            const float darkLum = 0.2126f * darkCol.x + 0.7152f * darkCol.y + 0.0722f * darkCol.z;
+                            IMGEE_TEST_CHECK(std::fabs(darkCol.w - 1.0f) < 0.001f);
+                            IMGEE_TEST_CHECK(darkLum < 0.25f);
+
+                            // Light theme -> light neutral opaque backdrop (alpha == 1.0, lum > 0.85)
+                            ImGui::ApplyWindowChromeTheme(ImGui::WindowChromeTheme_Light);
+                            const ImVec4 lightCol = ImGui::GetWindowChromeBackdropColor();
+                            const float lightLum = 0.2126f * lightCol.x + 0.7152f * lightCol.y + 0.0722f * lightCol.z;
+                            IMGEE_TEST_CHECK(std::fabs(lightCol.w - 1.0f) < 0.001f);
+                            IMGEE_TEST_CHECK(lightLum > 0.85f);
+
+                            // Verify DrawWindowChromeBackdrop emits geometry ONLY when !IsEffectiveGlass
+                            int vtxGlassDelta  = 0;
+                            int vtxOpaqueDelta = 0;
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170BackdropWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            ImDrawList* bdl = ImGui::GetWindowDrawList();
+                            bHost.supports_transparency = true;
+                            bState.glass_on = true;
+                            const int v0 = bdl->VtxBuffer.Size;
+                            ImGui::DrawWindowChromeBackdrop(bHost, bState);
+                            vtxGlassDelta = bdl->VtxBuffer.Size - v0;
+
+                            bState.glass_on = false;
+                            const int v1 = bdl->VtxBuffer.Size;
+                            ImGui::DrawWindowChromeBackdrop(bHost, bState);
+                            vtxOpaqueDelta = bdl->VtxBuffer.Size - v1;
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+
+                            IMGEE_TEST_CHECK(vtxGlassDelta == 0);
+                            IMGEE_TEST_CHECK(vtxOpaqueDelta > 0);
+
+                            // Restore default Charcoal theme for subsequent checks
+                            ImGui::ApplyDefaultTheme();
+                        }
+
+                        // 6. Wheel-gesture ownership lock between Zoom slider and Theme combo in WindowChrome
+                        {
+                            ImGui::ClearWheelGestureLock();
+                            ImGui::WindowChromeConfig wlCfg;
+                            wlCfg.enable_row1          = false;
+                            wlCfg.enable_glass         = false;
+                            wlCfg.enable_opacity       = false;
+                            wlCfg.enable_cursor_toggle = false;
+                            wlCfg.enable_fit           = false;
+
+                            ImGui::WindowChromeHost wlHost;
+                            ImGui::WindowChromeState wlState;
+                            wlState.theme_index = 0;
+
+                            ImVec2 zoomCenter(0.0f, 0.0f);
+                            ImVec2 themeCenter(0.0f, 0.0f);
+
+                            auto runWheelChromeFrame = [&](float dt, ImVec2 mpos, float wheel, bool probeRects) -> ImGui::WindowChromeActions {
+                                io.DeltaTime  = dt;
+                                io.MousePos   = mpos;
+                                io.MouseWheel = wheel;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(640.0f, 160.0f), ImGuiCond_Always);
+                                ImGui::Begin("V170WheelLockWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                                ImGui::WindowChromeActions act;
+                                ImGui::DrawWindowChromeZoomSuite(wlCfg, wlHost, wlState, act, false);
+                                if (probeRects) {
+                                    // Locate zoom slider horizontally between [-] and [+] using window coords
+                                    const ImVec2 zEnd = ImGui::GetItemRectMax();
+                                    const ImVec2 zMin = ImGui::GetItemRectMin();
+                                    const float fh = ImGui::GetFrameHeight();
+                                    const float isp = ImGui::GetStyle().ItemInnerSpacing.x;
+                                    // [Reset] is last item; [+] is 1 button left; slider is left of [+]
+                                    zoomCenter = ImVec2(zMin.x - (fh + isp) * 1.5f - 10.0f, (zMin.y + zEnd.y) * 0.5f);
+                                }
+                                ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+                                ImGui::DrawWindowChromeThemePicker(wlCfg, wlState, act, 0.0f);
+                                if (probeRects) {
+                                    const ImVec2 tMin = ImGui::GetItemRectMin();
+                                    const ImVec2 tMax = ImGui::GetItemRectMax();
+                                    themeCenter = ImVec2((tMin.x + tMax.x) * 0.5f, (tMin.y + tMax.y) * 0.5f);
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                                io.MouseWheel = 0.0f;
+                                return act;
+                            };
+
+                            // Probe widget centers
+                            (void)runWheelChromeFrame(1.0f / 60.0f, ImVec2(5.0f, 5.0f), 0.0f, true);
+                            // Start wheel gesture on Zoom slider
+                            (void)runWheelChromeFrame(1.0f / 60.0f, zoomCenter, 1.0f, false);
+                            IMGEE_TEST_CHECK(wlState.GetZoom() > 1.001f);
+
+                            // Immediately drift onto Theme combo (< 0.45s) while continuing to wheel -> Theme MUST NOT mutate!
+                            ImGui::WindowChromeActions actBlocked = runWheelChromeFrame(0.10f, themeCenter, -1.0f, false);
+                            IMGEE_TEST_CHECK(!actBlocked.theme_changed);
+                            IMGEE_TEST_CHECK(wlState.theme_index == 0);
+
+                            // Pause >= 0.45s with no wheel ticks, then scroll Theme combo -> Theme mutates cleanly!
+                            (void)runWheelChromeFrame(0.50f, themeCenter, 0.0f, false);
+                            ImGui::WindowChromeActions actAllowed = runWheelChromeFrame(1.0f / 60.0f, themeCenter, -1.0f, false);
+                            IMGEE_TEST_CHECK(actAllowed.theme_changed);
+                            IMGEE_TEST_CHECK(wlState.theme_index == 1);
+
+                            ImGui::ClearWheelGestureLock();
+                            io.MousePos = ImVec2(0.0f, 0.0f);
+                        }
                     }
                 }
             }

@@ -1,0 +1,1649 @@
+// ============================================================================
+// ImGee Extension: Unified Pure-ImGui Window Chrome (imgui_window_chrome.h)
+// ----------------------------------------------------------------------------
+// Author: Steven L. Goldberg (@slgoldberg)
+// License: BSD 3-Clause (see LICENSE)
+//
+// Standalone, domain-neutral Layer-2 window chrome extension providing a plain
+// POD Data-In / Actions-Out API (Config, Host, State -> Actions), composable
+// sub-widgets, and a 1-call DrawWindowChromeBar() wrapper:
+//
+//   - Level 1 (Panel):  Row-1 drag bar ([X], monospace title, [Pop-Out/Pop-In]
+//                       hidden in VR) + fixed-1.0x Row-2 control bar with
+//                       Top-Left Zoom ([-][100%][+][Undo][Fit]), Theme picker,
+//                       Glass toggle + split Opacity/Saturation slider, and
+//                       Dynamic Cursor toggle ([↗]).
+//   - Level 2 (Widget): Compact Row-1 with [⚙] Configurator popover (100%
+//                       opaque PopupBg, inner-rect clamped with auto-scroll,
+//                       auto-close on drag/focus-loss/Esc/Close/Gear, VR focus
+//                       gate, zero mid-scope theme mutations).
+//   - Binary AdaptiveCollapse: Smooth Full Row-2 <-> [⚙] Configurator collapse
+//                       using live CalcChromeMinWidth() + ~16px deadband
+//                       hysteresis.
+//   - Neutral Opaque Backdrop: DrawWindowChromeBackdrop() honors active theme
+//                       luminance polarity (dark neutral for dark themes,
+//                       light neutral for Paper Light / ImGui Light).
+//
+// Zero XPLM / ImgWindow / imgui_internal.h hard dependencies -- compiles
+// standalone against pure upstream Dear ImGui (v1.84.2 through v1.92+).
+//
+// Opt-Out Configuration:
+//   #define IMGEE_DISABLE_WINDOW_CHROME
+// ============================================================================
+
+#pragma once
+
+#if !defined(IMGEE_DISABLE_EXTENSIONS) && \
+    !defined(CONTRIB_DISABLE_EXTENSIONS) && \
+    !defined(IMGUI_CONTRIB_DISABLE_EXTENSIONS) && \
+    !defined(IMGUI_DISABLE_CONTRIB_EXTENSIONS) && \
+    !defined(IMGUI_DISABLE_EXTENSIONS) && \
+    !defined(IMGWINDOW_DISABLE_CONTRIB_EXTENSIONS) && \
+    !defined(IMGEE_DISABLE_WINDOW_CHROME) && \
+    !defined(CONTRIB_DISABLE_WINDOW_CHROME) && \
+    !defined(IMGUI_DISABLE_WINDOW_CHROME)
+
+#ifndef IMGUI_WINDOW_CHROME_H
+#define IMGUI_WINDOW_CHROME_H
+
+#if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#endif
+
+#if defined(__has_include)
+    #if __has_include("imgui.h")
+        #include "imgui.h"
+    #else
+        #include <imgui.h>
+    #endif
+#else
+    #include "imgui.h"
+#endif
+
+// Pull in sibling ImGee extensions & widgets when available (respecting all IMGEE_DISABLE_* flags)
+#if defined(__has_include)
+    #if __has_include("../TimedTooltip/imgui_tooltip_ext.h")
+        #include "../TimedTooltip/imgui_tooltip_ext.h"
+    #endif
+    #if __has_include("../Typography/imgui_font_roles.h")
+        #include "../Typography/imgui_font_roles.h"
+    #endif
+    #if __has_include("../Viewport/imgui_zoomable_viewport.h")
+        #include "../Viewport/imgui_zoomable_viewport.h"
+    #endif
+    #if __has_include("../../widgets/imgui_icons.h")
+        #include "../../widgets/imgui_icons.h"
+    #endif
+    #if __has_include("../../widgets/imgui_mouse_wheel_controls.h")
+        #include "../../widgets/imgui_mouse_wheel_controls.h"
+    #endif
+    #if __has_include("../../widgets/imgui_toggle_buttons.h")
+        #include "../../widgets/imgui_toggle_buttons.h"
+    #endif
+    #if __has_include("../../themes/imgui_styles.h")
+        #include "../../themes/imgui_styles.h"
+    #endif
+#else
+    #include "../TimedTooltip/imgui_tooltip_ext.h"
+    #include "../Typography/imgui_font_roles.h"
+    #include "../Viewport/imgui_zoomable_viewport.h"
+    #include "../../widgets/imgui_icons.h"
+    #include "../../widgets/imgui_mouse_wheel_controls.h"
+    #include "../../widgets/imgui_toggle_buttons.h"
+    #include "../../themes/imgui_styles.h"
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
+namespace ImGui {
+
+// ============================================================================
+// 1. Public POD Types: Tiers, Width Policies, Config, Host, State & Actions
+// ============================================================================
+
+enum class WindowChromeTier {
+    Panel  = 0, // Level 1: Full Row-1 drag bar + fixed-1.0x Row-2 inline controls (Top-Left Zoom)
+    Widget = 1, // Level 2: Compact Row-1 with [Gear] Configurator popover
+    Strip  = 2  // Level 3: Micro strip / Flipside (enum reserved for Phase 2)
+};
+
+enum class WindowChromeWidthPolicy {
+    MinWidthLock     = 0, // Default for Panels: CalcChromeMinWidth() sets minimum width floor
+    AdaptiveCollapse = 1  // Opt-in binary collapse: Full Row 2 <-> [Gear] Configurator (~16px hysteresis)
+};
+
+enum WindowChromeTheme_ {
+    WindowChromeTheme_Charcoal = 0, // Sleek slate/graphite studio default
+    WindowChromeTheme_Rusty    = 1, // Warm aviation bronze / terracotta
+    WindowChromeTheme_Dark     = 2, // Stock ImGui Dark
+    WindowChromeTheme_Classic  = 3, // Stock ImGui Classic
+    WindowChromeTheme_Light    = 4, // High-contrast Paper Light / ImGui Light
+    WindowChromeTheme_COUNT    = 5
+};
+typedef int WindowChromeTheme;
+
+enum WindowChromeGlyph {
+    WindowChromeGlyph_None = 0,
+    WindowChromeGlyph_Gear,
+    WindowChromeGlyph_CursorOn,
+    WindowChromeGlyph_CursorOff,
+    WindowChromeGlyph_PopOut,
+    WindowChromeGlyph_PopIn,
+    WindowChromeGlyph_Close,
+    WindowChromeGlyph_Reset
+};
+
+struct WindowChromeConfig {
+    // --- Tier & Layout Policy ---
+    WindowChromeTier        tier                   = WindowChromeTier::Panel;
+    WindowChromeWidthPolicy width_policy           = WindowChromeWidthPolicy::MinWidthLock;
+    const char*             title                  = nullptr;      // Row-1 title text (nullptr/empty omits title)
+    const char*             id_prefix              = "##imgee_wc"; // Unique ID scope for chrome widgets
+
+    // --- Zoom Bounds & Commit Policy ---
+    float                   min_zoom               = 0.75f;
+    float                   max_zoom               = 2.00f;
+    float                   default_zoom           = 1.00f;
+    float                   zoom_wheel_step        = 0.05f;
+    float                   zoom_button_step       = 0.05f;
+    float                   zoom_commit_delay_sec  = 0.0f;  // <= 0 commits immediately; > 0 debounces wheel/stepper/reset commits
+
+    // --- Split Glass Opacity & Opaque Saturation Bounds ---
+    float                   glass_opacity_min      = 0.20f;
+    float                   glass_opacity_max      = 1.00f;
+    float                   glass_opacity_default  = 0.95f;
+    float                   opaque_sat_min         = 0.00f;
+    float                   opaque_sat_max         = 1.00f;
+    float                   opaque_sat_default     = 1.00f;
+    float                   opacity_wheel_step     = 0.02f;
+
+    // --- Feature Toggles ---
+    bool                    enable_row1            = true;
+    bool                    enable_close_button    = true;
+    bool                    enable_popout_button   = true;
+    bool                    enable_zoom            = true;
+    bool                    enable_fit             = true;
+    bool                    enable_theme           = true;
+    bool                    enable_glass           = true;
+    bool                    enable_opacity         = true;
+    bool                    enable_cursor_toggle   = true;
+    bool                    show_separator         = true;
+
+    // --- AdaptiveCollapse Deadband Hysteresis (~16px per RFC Section 4.2) ---
+    float                   collapse_hysteresis_px = 16.0f;
+
+    // --- Optional Custom Theme List (nullptr = built-in 5 ImGee presets) ---
+    const char* const*      theme_names            = nullptr;
+    int                     theme_count            = 0;
+};
+
+struct WindowChromeHost {
+    bool  supports_transparency = true;  // False when popped-out OS window or host lacks alpha blending
+    bool  is_self_decorated     = true;  // True for in-sim SelfDecorated / SelfDecoratedResizable windows
+    bool  is_popped_out         = false; // True when hosted in a native OS window
+    bool  is_in_vr              = false; // True when displayed inside VR headset
+    bool  is_in_front           = true;  // False when another window/desktop took focus
+    bool  is_moving             = false; // True while host window is actively being dragged
+    bool  is_resizable          = true;  // False for fixed-aspect widgets (hides [Fit])
+    bool  scale_on_zoom         = true;  // False for reflowing prose manuals (hides [Fit])
+    bool  can_fit               = true;  // True when [Fit] is actionable (dimmed when false && !has_fit_undo)
+    bool  has_fit_undo          = false; // True when clicking [Fit] restores the pre-Fit snapshot
+    float top_right_inset       = 0.0f;  // Extra right-side inset to avoid host-drawn corner controls
+    bool  debounce_zoom_resize  = false; // True when host wants debounced zoom commits (e.g. VR / anchor mismatch)
+};
+
+struct WindowChromeState {
+    int   theme_index       = WindowChromeTheme_Charcoal;
+    bool  glass_on          = true;
+    float glass_opacity     = 0.95f;
+    float opaque_saturation = 1.00f;
+    bool  dynamic_cursors   = true;
+    bool  configurator_open = false;
+
+#if defined(IMGUI_ZOOMABLE_VIEWPORT_H) && !defined(IMGEE_DISABLE_ZOOMABLE_VIEWPORT) && !defined(CONTRIB_DISABLE_ZOOMABLE_VIEWPORT) && !defined(IMGUI_DISABLE_ZOOMABLE_VIEWPORT)
+    ZoomableViewportState viewport;
+#else
+    struct FallbackZoomState {
+        float zoom         = 1.00f;
+        float default_zoom = 1.00f;
+        float last_zoom    = 1.00f;
+        float min_zoom     = 0.75f;
+        float max_zoom     = 2.00f;
+        float wheel_step   = 0.05f;
+        float button_step  = 0.05f;
+
+        float Clamp(float v) const {
+            const float lo = (min_zoom > 0.05f) ? min_zoom : 0.05f;
+            const float hi = (max_zoom >= lo) ? max_zoom : lo;
+            return (v < lo) ? lo : ((v > hi) ? hi : v);
+        }
+        bool SetZoom(float z) {
+            const float c = std::round(Clamp(z) * 1000.0f) / 1000.0f;
+            const bool ch = std::fabs(c - zoom) > 0.0005f;
+            zoom = c;
+            return ch;
+        }
+        bool StepZoom(float d) { return SetZoom(zoom + d); }
+        bool ToggleResetZoom() {
+            const float base = Clamp(default_zoom);
+            if (std::fabs(zoom - base) > 0.0005f) {
+                last_zoom = zoom;
+                zoom = base;
+                return true;
+            }
+            const float prev = Clamp(last_zoom);
+            if (std::fabs(prev - base) > 0.0005f) {
+                zoom = prev;
+                return true;
+            }
+            return false;
+        }
+        int GetZoomPercent() const { return static_cast<int>(std::round(zoom * 100.0f)); }
+    } viewport;
+#endif
+
+    // Internal drag, debounce, popup & collapse hysteresis latches
+    bool   zoom_slider_dragging     = false;
+    float  _committed_zoom          = 1.00f;
+    bool   _committed_zoom_init     = false;
+    bool   _zoom_dirty              = false;
+    bool   _zoom_commit_immediate   = false;
+    double _last_zoom_edit_time     = -10.0;
+    bool   _collapsed_to_popover    = false;
+    bool   _was_collapsed_init      = false;
+    bool   _popup_is_open_imgui     = false;
+    bool   _popup_was_open          = false;
+    ImVec2 _gear_btn_min            = ImVec2(0.0f, 0.0f);
+    ImVec2 _gear_btn_max            = ImVec2(0.0f, 0.0f);
+    float  _last_min_width          = 0.0f;
+    int    _dec_repeat_count        = 0;
+    int    _inc_repeat_count        = 0;
+
+    WindowChromeState() {
+        viewport.min_zoom     = 0.75f;
+        viewport.max_zoom     = 2.00f;
+        viewport.default_zoom = 1.00f;
+        viewport.zoom         = 1.00f;
+        viewport.last_zoom    = 1.00f;
+        viewport.wheel_step   = 0.05f;
+        viewport.button_step  = 0.05f;
+    }
+
+    float GetZoom() const { return viewport.zoom; }
+
+    void SetZoom(float target_zoom) {
+        viewport.SetZoom(target_zoom);
+        _committed_zoom      = viewport.zoom;
+        _committed_zoom_init = true;
+        _zoom_dirty          = false;
+        _zoom_commit_immediate = false;
+    }
+
+    bool IsEffectiveGlass(const WindowChromeHost& host) const {
+        return host.supports_transparency && glass_on;
+    }
+};
+
+struct WindowChromeActions {
+    bool   close_requested   = false;
+    bool   popout_toggled    = false;
+    bool   want_popout       = false;
+    bool   zoom_changed      = false; // Any live preview zoom edit this frame
+    bool   zoom_committed    = false; // Host should apply window resize now (from_zoom -> to_zoom)
+    float  from_zoom         = 1.00f;
+    float  to_zoom           = 1.00f;
+    bool   fit_requested     = false;
+    bool   theme_changed     = false; // Host applies theme swap OUTSIDE any PushStyleColor scope
+    bool   glass_changed     = false;
+    bool   opacity_changed   = false; // Either glass_opacity or opaque_saturation changed
+    bool   cursors_changed   = false;
+    bool   is_collapsed      = false; // True when currently in Level-2 [Gear] Configurator mode
+    ImVec2 drag_rect_min     = ImVec2(0.0f, 0.0f); // Window-local drag rect min for Layer-3 SetWindowDragArea
+    ImVec2 drag_rect_max     = ImVec2(0.0f, 0.0f); // Window-local drag rect max for Layer-3 SetWindowDragArea
+    float  measured_chrome_h = 0.0f;  // Live 1.0x rendered chrome height (window-top to body start)
+};
+
+// ============================================================================
+// 2. Internal Pure-ImGui Helpers (Zero imgui_internal.h Hard Dependency)
+// ============================================================================
+
+namespace WindowChromeDetail {
+
+    inline float ClampFloat(float v, float lo, float hi) {
+        return (v < lo) ? lo : ((v > hi) ? hi : v);
+    }
+
+    // Cross-version BeginDisabledCompat / EndDisabledCompat (ImGui v1.84.2 .. v1.92+)
+    inline void BeginDisabledCompat(bool disabled) {
+        if (!disabled) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18500)
+        ImGui::BeginDisabled(true);
+#else
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.50f);
+#endif
+    }
+
+    inline void EndDisabledCompat(bool disabled) {
+        if (!disabled) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18500)
+        ImGui::EndDisabled();
+#else
+        ImGui::PopStyleVar();
+#endif
+    }
+
+    // Cross-version PushButtonRepeatCompat / PopButtonRepeatCompat (public imgui.h only)
+    inline void PushButtonRepeatCompat(bool repeat) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19070)
+        ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, repeat);
+#else
+        ImGui::PushButtonRepeat(repeat);
+#endif
+    }
+
+    inline void PopButtonRepeatCompat() {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19070)
+        ImGui::PopItemFlag();
+#else
+        ImGui::PopButtonRepeat();
+#endif
+    }
+
+    // Cross-version Escape key check (public imgui.h only)
+    inline bool IsEscapePressedCompat() {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+        return ImGui::IsKeyPressed(ImGuiKey_Escape);
+#else
+        return ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape));
+#endif
+    }
+
+    // Cross-version ImDrawList AddPolyline / AddRect / PathStroke helpers (ImGui v1.80 .. v1.92.8+)
+    inline void StrokePoints(ImDrawList* dl, const ImVec2* pts, int count, ImU32 col, float thickness, bool closed = false) {
+        if (!dl || !pts || count < 2) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+        dl->AddPolyline(pts, count, col, thickness, closed ? ImDrawFlags_Closed : ImDrawFlags_None);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+        dl->AddPolyline(pts, count, col, closed ? ImDrawFlags_Closed : ImDrawFlags_None, thickness);
+#else
+        dl->AddPolyline(pts, count, col, closed, thickness);
+#endif
+    }
+
+    inline void StrokeRect(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max, ImU32 col, float rounding, float thickness) {
+        if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+        dl->AddRect(p_min, p_max, col, rounding, thickness, ImDrawFlags_None);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+        dl->AddRect(p_min, p_max, col, rounding, ImDrawFlags_None, thickness);
+#else
+        dl->AddRect(p_min, p_max, col, rounding, 0, thickness);
+#endif
+    }
+
+    inline void PathStrokeCompat(ImDrawList* dl, ImU32 col, float thickness, bool closed = false) {
+        if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+        dl->PathStroke(col, thickness, closed ? ImDrawFlags_Closed : ImDrawFlags_None);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+        dl->PathStroke(col, closed ? ImDrawFlags_Closed : ImDrawFlags_None, thickness);
+#else
+        dl->PathStroke(col, closed, thickness);
+#endif
+    }
+
+    // Resolve semantic Regular / Monospace font roles cleanly when Typography is present,
+    // falling back to ImGui::GetFont() when Typography is omitted or disabled.
+    inline ImFont* ResolveRegularFont() {
+#if (defined(IMGUI_FONT_ROLES_H) || defined(IMGUI_TYPOGRAPHY_H)) && \
+    !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        ImFont* f = ImGui::GetFont(ImGui::ImFontRole::Regular);
+        if (f) return f;
+#endif
+        return ImGui::GetFont();
+    }
+
+    inline ImFont* ResolveMonoFont() {
+#if (defined(IMGUI_FONT_ROLES_H) || defined(IMGUI_TYPOGRAPHY_H)) && \
+    !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        ImFont* f = ImGui::GetFont(ImGui::ImFontRole::Monospace);
+        if (f) return f;
+#endif
+        return ImGui::GetFont();
+    }
+
+    // Pure-public-imgui.h RAII scope pinning chrome text/widgets cleanly to 1.0x without
+    // leaking font or scale changes into body content (works on v1.84.2 .. v1.92+ with
+    // IMGUI_DISABLE_OBSOLETE_FUNCTIONS and zero imgui_internal.h).
+    struct ScopedChrome1xFont {
+        bool  pushed_font     = false;
+        bool  changed_scale   = false;
+        float prev_win_scale  = 1.0f;
+
+        explicit ScopedChrome1xFont(ImFont* desired_font = nullptr) {
+            ImFont* target = desired_font ? desired_font : ResolveRegularFont();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            const ImGuiStyle& st = ImGui::GetStyle();
+            const float base_sz = (target && target->LegacySize > 0.0f)
+                ? target->LegacySize
+                : ((st.FontSizeBase > 0.0f) ? st.FontSizeBase : 14.0f);
+            const float global_mult = ((st.FontScaleMain > 0.05f) ? st.FontScaleMain : 1.0f) *
+                                      ((st.FontScaleDpi  > 0.05f) ? st.FontScaleDpi  : 1.0f);
+            float win_scale_ratio = 1.0f;
+            if (st.FontSizeBase > 0.0f && ImGui::GetFontSize() > 0.0f) {
+                const float observed_mult = ImGui::GetFontSize() / st.FontSizeBase;
+                win_scale_ratio = observed_mult / global_mult;
+                if (win_scale_ratio < 0.10f || win_scale_ratio > 10.0f) {
+                    win_scale_ratio = 1.0f;
+                }
+            }
+            const float req_unscaled = (std::fabs(win_scale_ratio - 1.0f) > 0.01f)
+                ? (base_sz / win_scale_ratio)
+                : base_sz;
+            ImGui::PushFont(target, req_unscaled);
+            pushed_font = true;
+#else
+            ImFont* cur_font = ImGui::GetFont();
+            const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.05f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
+            if (cur_font && cur_font->FontSize > 0.0f && ImGui::GetFontSize() > 0.0f) {
+                const float observed = ImGui::GetFontSize() / (cur_font->FontSize * global_scale);
+                if (observed > 0.05f && std::fabs(observed - 1.0f) > 0.005f) {
+                    prev_win_scale = observed;
+                    ImGui::SetWindowFontScale(1.0f);
+                    changed_scale = true;
+                }
+            }
+            if (target && target != cur_font) {
+                ImGui::PushFont(target);
+                pushed_font = true;
+            }
+#endif
+        }
+
+        ~ScopedChrome1xFont() {
+            if (pushed_font) {
+                ImGui::PopFont();
+            }
+#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 19200)
+            if (changed_scale) {
+                ImGui::SetWindowFontScale(prev_win_scale);
+            }
+#endif
+        }
+    };
+
+    inline void SetChromeCursor(const WindowChromeState& state, ImGuiMouseCursor cursor) {
+        if (state.dynamic_cursors) {
+            ImGui::Detail::SetActiveMouseCursor(cursor);
+        }
+    }
+
+    // Delayed tooltip bridge (never calls stock SetTooltip/BeginTooltip -- UX Manifesto Tenet VI)
+    inline void ShowChromeTooltip(ImGuiID item_id, bool hovered, const char* text) {
+        if (!text || text[0] == '\0') return;
+#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+        ImGui::TimedTooltip::TextProxy(item_id, hovered, "%s", text);
+#else
+        (void)item_id;
+        (void)hovered;
+#endif
+    }
+
+    inline const char* const* GetDefaultThemeNames(int& out_count) {
+        static const char* const kNames[WindowChromeTheme_COUNT] = {
+            "Charcoal",
+            "Rusty",
+            "ImGui Dark",
+            "ImGui Classic",
+#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
+            "Paper Light"
+#else
+            "ImGui Light"
+#endif
+        };
+        out_count = WindowChromeTheme_COUNT;
+        return kNames;
+    }
+
+    inline const char* const* ResolveThemeNames(const WindowChromeConfig& cfg, int& out_count) {
+        if (cfg.theme_names && cfg.theme_count > 0) {
+            out_count = cfg.theme_count;
+            return cfg.theme_names;
+        }
+        return GetDefaultThemeNames(out_count);
+    }
+
+    inline void SyncViewportBounds(const WindowChromeConfig& cfg, WindowChromeState& state) {
+        state.viewport.min_zoom     = (cfg.min_zoom > 0.05f) ? cfg.min_zoom : 0.05f;
+        state.viewport.max_zoom     = (cfg.max_zoom >= state.viewport.min_zoom) ? cfg.max_zoom : state.viewport.min_zoom;
+        state.viewport.default_zoom = state.viewport.Clamp(cfg.default_zoom);
+        state.viewport.wheel_step   = (cfg.zoom_wheel_step > 0.0f) ? cfg.zoom_wheel_step : 0.05f;
+        state.viewport.button_step  = (cfg.zoom_button_step > 0.0f) ? cfg.zoom_button_step : 0.05f;
+        state.viewport.zoom         = state.viewport.Clamp(state.viewport.zoom);
+        if (!state._committed_zoom_init) {
+            state._committed_zoom      = state.viewport.zoom;
+            state._committed_zoom_init = true;
+        }
+    }
+
+    inline bool ShouldShowFitButton(const WindowChromeConfig& cfg, const WindowChromeHost& host) {
+        return cfg.enable_fit && host.is_resizable && host.scale_on_zoom;
+    }
+
+    inline float ResolveEffectiveCommitDelay(const WindowChromeConfig& cfg, const WindowChromeHost& host) {
+        if (cfg.zoom_commit_delay_sec > 0.0f) {
+            return cfg.zoom_commit_delay_sec;
+        }
+        return host.debounce_zoom_resize ? 0.45f : 0.0f;
+    }
+
+    inline void RecordZoomEdit(WindowChromeState& state, bool immediate) {
+        state._zoom_dirty = true;
+        if (immediate) {
+            state._zoom_commit_immediate = true;
+        } else {
+            state._last_zoom_edit_time = ImGui::GetTime();
+        }
+    }
+
+    inline void FlushZoomCommit(const WindowChromeConfig& cfg, const WindowChromeHost& host,
+                                WindowChromeState& state, WindowChromeActions& actions) {
+        if (!state._zoom_dirty || state.zoom_slider_dragging) {
+            return;
+        }
+        const float delay_sec = ResolveEffectiveCommitDelay(cfg, host);
+        const bool elapsed = (delay_sec <= 0.0f) ||
+                             ((ImGui::GetTime() - state._last_zoom_edit_time) >= static_cast<double>(delay_sec));
+        if (state._zoom_commit_immediate || elapsed) {
+            const float old_z = state._committed_zoom;
+            const float new_z = state.viewport.zoom;
+            state._committed_zoom        = new_z;
+            state._zoom_dirty            = false;
+            state._zoom_commit_immediate = false;
+            if (std::fabs(new_z - old_z) > 0.0005f) {
+                actions.zoom_committed = true;
+                actions.from_zoom      = old_z;
+                actions.to_zoom        = new_z;
+            }
+        }
+    }
+
+} // namespace WindowChromeDetail
+
+// ============================================================================
+// 3. Shared Theme & Neutral Opaque Backdrop Helpers (Light / Dark Polarity)
+// ============================================================================
+
+inline void ApplyWindowChromeTheme(int theme_index, ImGuiStyle* dst = nullptr) {
+    ImGuiStyle* style = dst ? dst : &ImGui::GetStyle();
+    switch (theme_index) {
+        case WindowChromeTheme_Charcoal:
+#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
+            ImGui::StyleColorsCharcoal(style);
+#else
+            ImGui::StyleColorsDark(style);
+#endif
+            break;
+        case WindowChromeTheme_Rusty:
+#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
+            ImGui::StyleColorsRusty(style);
+#else
+            ImGui::StyleColorsDark(style);
+#endif
+            break;
+        case WindowChromeTheme_Dark:
+            ImGui::StyleColorsDark(style);
+            break;
+        case WindowChromeTheme_Classic:
+            ImGui::StyleColorsClassic(style);
+            break;
+        case WindowChromeTheme_Light:
+#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
+            ImGui::StyleColorsPaperLight(style);
+#else
+            ImGui::StyleColorsLight(style);
+#endif
+            break;
+        default:
+            break;
+    }
+}
+
+// Computes the 100% opaque neutral backdrop color honoring active theme luminance polarity:
+// dark neutral for dark themes, clean light neutral for Paper Light / ImGui Light.
+inline ImVec4 GetWindowChromeBackdropColor(const ImGuiStyle* style_override = nullptr) {
+    const ImGuiStyle& st = style_override ? *style_override : ImGui::GetStyle();
+    const ImVec4& bg = st.Colors[ImGuiCol_WindowBg];
+    const float lum = 0.2126f * bg.x + 0.7152f * bg.y + 0.0722f * bg.z;
+    if (lum >= 0.50f) {
+        return ImVec4(0.95f, 0.95f, 0.96f, 1.00f);
+    }
+    return ImVec4(0.11f, 0.12f, 0.14f, 1.00f);
+}
+
+// Paints a 100% opaque neutral backdrop behind the current window when effective_glass is false
+// (opaque mode or popped-out OS window), keeping light themes crisp at low Saturation.
+inline void DrawWindowChromeBackdrop(const WindowChromeHost& host,
+                                     const WindowChromeState& state,
+                                     float rounding = -1.0f) {
+    if (state.IsEffectiveGlass(host)) {
+        return;
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (!dl) return;
+    const ImVec2 win_pos  = ImGui::GetWindowPos();
+    const ImVec2 win_size = ImGui::GetWindowSize();
+    const ImVec2 win_max(win_pos.x + win_size.x, win_pos.y + win_size.y);
+    const float eff_rounding = (rounding >= 0.0f) ? rounding : ImGui::GetStyle().WindowRounding;
+    const ImVec4 col = GetWindowChromeBackdropColor();
+    dl->AddRectFilled(win_pos, win_max, ImGui::ColorConvertFloat4ToU32(col), eff_rounding);
+}
+
+// ============================================================================
+// 4. Shared Vector Glyphs & Icon Button Primitive
+// ============================================================================
+
+inline void DrawWindowChromeGlyph(ImDrawList* dl,
+                                  const ImVec2& center,
+                                  float glyph_sz,
+                                  ImU32 col,
+                                  WindowChromeGlyph glyph) {
+    if (!dl || glyph == WindowChromeGlyph_None) return;
+    const float r  = glyph_sz * 0.5f;
+    const float sw = (std::max)(1.25f, glyph_sz * 0.115f);
+
+    switch (glyph) {
+        case WindowChromeGlyph_Gear: {
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_ICONS) && !defined(CONTRIB_DISABLE_ICONS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+            if (ImGui::DrawVectorIcon(dl, ImVec2(center.x - r, center.y - r), glyph_sz, col, "gear")) {
+                break;
+            }
+#endif
+            // 8-tooth procedural fallback matching ImGee's upgraded 8-tooth gear
+            static constexpr float kPi = 3.14159265f;
+            const int teeth = 8;
+            const float r_out = glyph_sz * 0.43f;
+            const float r_in  = glyph_sz * 0.31f;
+            const float r_hl  = glyph_sz * 0.16f;
+            const float half_tip  = kPi / (static_cast<float>(teeth) * 2.8f);
+            const float half_base = half_tip + 0.10f;
+            dl->AddCircle(center, (r_in + r_hl) * 0.5f, col, 20, r_in - r_hl);
+            for (int ti = 0; ti < teeth; ++ti) {
+                const float a = static_cast<float>(ti) * (2.0f * kPi / static_cast<float>(teeth));
+                const ImVec2 q[4] = {
+                    ImVec2(center.x + std::cos(a - half_base) * (r_in - 0.5f), center.y + std::sin(a - half_base) * (r_in - 0.5f)),
+                    ImVec2(center.x + std::cos(a - half_tip)  * r_out,         center.y + std::sin(a - half_tip)  * r_out),
+                    ImVec2(center.x + std::cos(a + half_tip)  * r_out,         center.y + std::sin(a + half_tip)  * r_out),
+                    ImVec2(center.x + std::cos(a + half_base) * (r_in - 0.5f), center.y + std::sin(a + half_base) * (r_in - 0.5f))
+                };
+                dl->AddConvexPolyFilled(q, 4, col);
+            }
+            break;
+        }
+        case WindowChromeGlyph_CursorOn:
+        case WindowChromeGlyph_CursorOff: {
+            const ImVec2 poly[7] = {
+                ImVec2(center.x - r * 0.52f, center.y - r * 0.78f),
+                ImVec2(center.x - r * 0.52f, center.y + r * 0.54f),
+                ImVec2(center.x - r * 0.16f, center.y + r * 0.22f),
+                ImVec2(center.x + r * 0.08f, center.y + r * 0.78f),
+                ImVec2(center.x + r * 0.30f, center.y + r * 0.68f),
+                ImVec2(center.x + r * 0.06f, center.y + r * 0.14f),
+                ImVec2(center.x + r * 0.48f, center.y + r * 0.14f)
+            };
+            if (glyph == WindowChromeGlyph_CursorOn) {
+                dl->AddTriangleFilled(poly[0], poly[1], poly[6], col);
+                const ImVec2 stem[4] = { poly[2], poly[3], poly[4], poly[5] };
+                dl->AddConvexPolyFilled(stem, 4, col);
+            } else {
+                WindowChromeDetail::StrokePoints(dl, poly, 7, col, sw, true);
+            }
+            break;
+        }
+        case WindowChromeGlyph_PopOut: {
+            WindowChromeDetail::StrokeRect(
+                dl,
+                ImVec2(center.x - r * 0.72f, center.y - r * 0.40f),
+                ImVec2(center.x + r * 0.40f, center.y + r * 0.72f),
+                col, 1.2f, sw);
+            const ImVec2 diag[2] = {
+                ImVec2(center.x - r * 0.05f, center.y + r * 0.05f),
+                ImVec2(center.x + r * 0.72f, center.y - r * 0.72f)
+            };
+            const ImVec2 head[3] = {
+                ImVec2(center.x + r * 0.22f, center.y - r * 0.72f),
+                ImVec2(center.x + r * 0.72f, center.y - r * 0.72f),
+                ImVec2(center.x + r * 0.72f, center.y - r * 0.22f)
+            };
+            WindowChromeDetail::StrokePoints(dl, diag, 2, col, sw);
+            WindowChromeDetail::StrokePoints(dl, head, 3, col, sw);
+            break;
+        }
+        case WindowChromeGlyph_PopIn: {
+            WindowChromeDetail::StrokeRect(
+                dl,
+                ImVec2(center.x - r * 0.72f, center.y - r * 0.40f),
+                ImVec2(center.x + r * 0.40f, center.y + r * 0.72f),
+                col, 1.2f, sw);
+            const ImVec2 diag[2] = {
+                ImVec2(center.x + r * 0.72f, center.y - r * 0.72f),
+                ImVec2(center.x - r * 0.08f, center.y + r * 0.08f)
+            };
+            const ImVec2 head[3] = {
+                ImVec2(center.x - r * 0.08f, center.y - r * 0.36f),
+                ImVec2(center.x - r * 0.08f, center.y + r * 0.08f),
+                ImVec2(center.x + r * 0.36f, center.y + r * 0.08f)
+            };
+            WindowChromeDetail::StrokePoints(dl, diag, 2, col, sw);
+            WindowChromeDetail::StrokePoints(dl, head, 3, col, sw);
+            break;
+        }
+        case WindowChromeGlyph_Close: {
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_ICONS) && !defined(CONTRIB_DISABLE_ICONS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+            if (ImGui::DrawVectorIcon(dl, ImVec2(center.x - r, center.y - r), glyph_sz, col, "cross")) {
+                break;
+            }
+#endif
+            const float d = r * 0.60f;
+            dl->AddLine(ImVec2(center.x - d, center.y - d), ImVec2(center.x + d, center.y + d), col, sw * 1.15f);
+            dl->AddLine(ImVec2(center.x + d, center.y - d), ImVec2(center.x - d, center.y + d), col, sw * 1.15f);
+            break;
+        }
+        case WindowChromeGlyph_Reset: {
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_ICONS) && !defined(CONTRIB_DISABLE_ICONS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+            if (ImGui::DrawVectorIcon(dl, ImVec2(center.x - r, center.y - r), glyph_sz, col, "undo")) {
+                break;
+            }
+#endif
+            static constexpr float kPi = 3.14159265f;
+            dl->PathClear();
+            dl->PathArcTo(center, r * 0.68f, -kPi * 0.70f, kPi * 0.85f, 12);
+            WindowChromeDetail::PathStrokeCompat(dl, col, sw, false);
+            const ImVec2 tip(center.x - r * 0.42f, center.y - r * 0.56f);
+            const ImVec2 ah[3] = {
+                ImVec2(tip.x - r * 0.24f, tip.y + r * 0.32f),
+                tip,
+                ImVec2(tip.x + r * 0.34f, tip.y + r * 0.14f)
+            };
+            WindowChromeDetail::StrokePoints(dl, ah, 3, col, sw);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+namespace WindowChromeDetail {
+
+    inline bool ChromeGlyphButton(const char* id,
+                                  WindowChromeGlyph glyph,
+                                  const WindowChromeState& state,
+                                  const char* tooltip_text,
+                                  const ImVec2& size_arg = ImVec2(0.0f, 0.0f),
+                                  bool muted = false) {
+        const float fh = ImGui::GetFrameHeight();
+        const ImVec2 sz(size_arg.x > 0.0f ? size_arg.x : fh,
+                        size_arg.y > 0.0f ? size_arg.y : fh);
+        const bool was_muted = muted;
+        if (was_muted) {
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
+        }
+        const bool clicked = ImGui::Button(id, sz);
+        const ImVec2 rmin = ImGui::GetItemRectMin();
+        const ImVec2 rmax = ImGui::GetItemRectMax();
+        const bool hovered = ImGui::IsItemHovered();
+        const ImGuiID item_id = ImGui::GetID(id);
+        if (was_muted) {
+            ImGui::PopStyleVar();
+        }
+        if (hovered) {
+            SetChromeCursor(state, ImGuiMouseCursor_Hand);
+        }
+        const ImVec2 center(std::floor((rmin.x + rmax.x) * 0.5f + 0.5f),
+                            std::floor((rmin.y + rmax.y) * 0.5f + 0.5f));
+        const float glyph_sz = (std::max)(10.0f, (std::min)(sz.x, sz.y) * 0.62f);
+        const ImU32 col = ImGui::GetColorU32(was_muted ? ImGuiCol_TextDisabled : ImGuiCol_Text);
+        DrawWindowChromeGlyph(ImGui::GetWindowDrawList(), center, glyph_sz, col, glyph);
+        ShowChromeTooltip(item_id, hovered, tooltip_text);
+        return clicked;
+    }
+
+} // namespace WindowChromeDetail
+
+// ============================================================================
+// 5. Dynamic Live Minimum-Width Computation (Zero Hardcoded Pixel Constants)
+// ============================================================================
+
+inline float CalcChromeMinWidth(const WindowChromeConfig& cfg,
+                                const WindowChromeHost* host = nullptr) {
+    WindowChromeDetail::ScopedChrome1xFont font_scope;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float fh       = ImGui::GetFrameHeight();
+    const float sp       = st.ItemSpacing.x;
+    const float isp      = st.ItemInnerSpacing.x;
+    const float pad_x    = st.FramePadding.x;
+
+    // Group gap between major suites (Zoom | Theme | Glass+Opacity | Cursor)
+    const float group_gap = sp * 2.0f;
+
+    float total_w = 0.0f;
+    auto addGroup = [&](float group_w) {
+        if (group_w <= 0.0f) return;
+        if (total_w > 0.0f) total_w += group_gap;
+        total_w += group_w;
+    };
+
+    // 1. Zoom suite: "Zoom:" + [-] + [200%] slider + [+] + [Reset] + optional [Fit]
+    if (cfg.enable_zoom) {
+        const float lbl_w    = ImGui::CalcTextSize("Zoom:").x;
+        const float step_w   = fh;
+        const float slider_w = ImGui::CalcTextSize("200%").x + pad_x * 4.0f + fh * 0.75f;
+        const float reset_w  = fh;
+        float zw = lbl_w + isp + step_w + isp + slider_w + isp + step_w + isp + reset_w;
+        const bool show_fit = host ? WindowChromeDetail::ShouldShowFitButton(cfg, *host) : cfg.enable_fit;
+        if (show_fit) {
+            const float fit_w = ImGui::CalcTextSize("Fit").x + pad_x * 2.0f;
+            zw += isp + fit_w;
+        }
+        addGroup(zw);
+    }
+
+    // 2. Theme picker: "Theme:" + combo sized to longest theme label + arrow box
+    if (cfg.enable_theme) {
+        int theme_count = 0;
+        const char* const* names = WindowChromeDetail::ResolveThemeNames(cfg, theme_count);
+        float max_name_w = ImGui::CalcTextSize("Paper Light").x;
+        for (int i = 0; i < theme_count; ++i) {
+            if (names[i]) {
+                max_name_w = (std::max)(max_name_w, ImGui::CalcTextSize(names[i]).x);
+            }
+        }
+        const float lbl_w   = ImGui::CalcTextSize("Theme:").x;
+        const float combo_w = max_name_w + pad_x * 2.0f + fh;
+        addGroup(lbl_w + isp + combo_w);
+    }
+
+    // 3. Appearance suite: [Glass] toggle + Opacity/Saturation slider + reset
+    {
+        float aw = 0.0f;
+        if (cfg.enable_glass) {
+            const float pill_w = fh * 1.85f;
+            const float g_lbl  = ImGui::CalcTextSize("Glass").x;
+            aw += pill_w + isp + g_lbl;
+        }
+        if (cfg.enable_opacity) {
+            const float op_lbl = (std::max)(ImGui::CalcTextSize("Opacity").x,
+                                            ImGui::CalcTextSize("Saturation").x);
+            const float op_sl  = ImGui::CalcTextSize("100%").x + pad_x * 4.0f + fh * 0.75f;
+            const float op_rst = fh;
+            if (aw > 0.0f) aw += sp;
+            aw += op_lbl + isp + op_sl + isp + op_rst;
+        }
+        addGroup(aw);
+    }
+
+    // 4. Dynamic cursor toggle [↗]
+    if (cfg.enable_cursor_toggle) {
+        addGroup(fh);
+    }
+
+    if (host && host->top_right_inset > 0.0f) {
+        total_w += host->top_right_inset + sp;
+    }
+
+    return std::ceil(total_w);
+}
+
+// ============================================================================
+// 6. Composable Sub-Widgets (Usable Directly or via DrawWindowChromeBar)
+// ============================================================================
+
+inline void DrawWindowChromeCursorToggle(WindowChromeState& state,
+                                         WindowChromeActions& actions) {
+    WindowChromeDetail::ScopedChrome1xFont font_scope;
+    const bool was_disabled = !state.dynamic_cursors;
+    const char* tip = state.dynamic_cursors
+        ? "Dynamic cursors active. Click to use standard OS arrow."
+        : "Dynamic cursors disabled. Click to enable contextual hand and resize cursors.";
+    if (WindowChromeDetail::ChromeGlyphButton(
+            "##wc_cursor_toggle",
+            state.dynamic_cursors ? WindowChromeGlyph_CursorOn : WindowChromeGlyph_CursorOff,
+            state, tip, ImVec2(0.0f, 0.0f), was_disabled))
+    {
+        state.dynamic_cursors = !state.dynamic_cursors;
+        actions.cursors_changed = true;
+    }
+}
+
+inline void DrawWindowChromeZoomSuite(const WindowChromeConfig& cfg,
+                                      const WindowChromeHost& host,
+                                      WindowChromeState& state,
+                                      WindowChromeActions& actions,
+                                      bool compact_layout = false) {
+    if (!cfg.enable_zoom) return;
+    WindowChromeDetail::ScopedChrome1xFont font_scope;
+    WindowChromeDetail::SyncViewportBounds(cfg, state);
+
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float fh       = ImGui::GetFrameHeight();
+    const float isp      = st.ItemInnerSpacing.x;
+    const float pad_x    = st.FramePadding.x;
+
+    // Label (full contrast, never TextDisabled)
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Zoom:");
+    ImGui::SameLine(0.0f, isp);
+
+    const float prev_zoom = state.viewport.zoom;
+
+    // [-] Stepper button (with repeat)
+    WindowChromeDetail::PushButtonRepeatCompat(true);
+    if (ImGui::Button("-##wc_zoom_dec", ImVec2(fh, fh))) {
+        ++state._dec_repeat_count;
+        if (state.viewport.StepZoom(-state.viewport.button_step)) {
+            actions.zoom_changed = true;
+            WindowChromeDetail::RecordZoomEdit(state, false);
+        }
+    } else if (!ImGui::IsItemActive()) {
+        state._dec_repeat_count = 0;
+    }
+    if (ImGui::IsItemHovered()) {
+        WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_Hand);
+    }
+    WindowChromeDetail::ShowChromeTooltip(ImGui::GetID("-##wc_zoom_dec"), ImGui::IsItemHovered(),
+                                          "Zoom out (hold to repeat)");
+    WindowChromeDetail::PopButtonRepeatCompat();
+
+    ImGui::SameLine(0.0f, isp);
+
+    // Zoom percentage slider (uses MouseWheelSlider when available for universal wheel-gesture ownership lock)
+    const float slider_w = compact_layout
+        ? (std::max)(ImGui::CalcTextSize("200%").x + pad_x * 4.0f + fh * 0.5f,
+                     ImGui::GetContentRegionAvail().x - (fh * 2.0f + isp * 2.0f))
+        : (ImGui::CalcTextSize("200%").x + pad_x * 4.0f + fh * 0.75f);
+
+    float zoom_pct = state.viewport.zoom * 100.0f;
+    const float min_pct = state.viewport.min_zoom * 100.0f;
+    const float max_pct = state.viewport.max_zoom * 100.0f;
+
+    ImGui::SetNextItemWidth((std::max)(fh * 2.5f, slider_w));
+    bool slider_edited = false;
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+    const float step_pct = state.viewport.wheel_step * 100.0f;
+    slider_edited = ImGui::MouseWheelSlider("##wc_zoom_slider", &zoom_pct, min_pct, max_pct, "%.0f%%", step_pct, ImGuiSliderFlags_AlwaysClamp);
+#else
+    slider_edited = ImGui::SliderFloat("##wc_zoom_slider", &zoom_pct, min_pct, max_pct, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemHovered()) {
+        WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_ResizeEW);
+    }
+#endif
+    const bool slider_active = ImGui::IsItemActive();
+    if (slider_active) {
+        state.zoom_slider_dragging = true;
+    }
+    if (slider_edited) {
+        const float snapped = std::round((zoom_pct / 100.0f) * 200.0f) / 200.0f;
+        if (state.viewport.SetZoom(snapped)) {
+            actions.zoom_changed = true;
+            WindowChromeDetail::RecordZoomEdit(state, false);
+        }
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        state.zoom_slider_dragging = false;
+        if (std::fabs(state.viewport.zoom - state._committed_zoom) > 0.0005f) {
+            WindowChromeDetail::RecordZoomEdit(state, true);
+        }
+    }
+    WindowChromeDetail::ShowChromeTooltip(ImGui::GetID("##wc_zoom_slider"), ImGui::IsItemHovered(),
+                                          "Drag or scroll mouse wheel to adjust zoom");
+
+    ImGui::SameLine(0.0f, isp);
+
+    // [+] Stepper button (with repeat)
+    WindowChromeDetail::PushButtonRepeatCompat(true);
+    if (ImGui::Button("+##wc_zoom_inc", ImVec2(fh, fh))) {
+        ++state._inc_repeat_count;
+        if (state.viewport.StepZoom(state.viewport.button_step)) {
+            actions.zoom_changed = true;
+            WindowChromeDetail::RecordZoomEdit(state, false);
+        }
+    } else if (!ImGui::IsItemActive()) {
+        state._inc_repeat_count = 0;
+    }
+    if (ImGui::IsItemHovered()) {
+        WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_Hand);
+    }
+    WindowChromeDetail::ShowChromeTooltip(ImGui::GetID("+##wc_zoom_inc"), ImGui::IsItemHovered(),
+                                          "Zoom in (hold to repeat)");
+    WindowChromeDetail::PopButtonRepeatCompat();
+
+    ImGui::SameLine(0.0f, isp);
+
+    // [↺] Zoom Reset / A/B Undo button (distinct tooltip from [Fit])
+    const bool at_default = std::fabs(state.viewport.zoom - state.viewport.default_zoom) <= 0.0005f;
+    const bool can_restore = at_default && (std::fabs(state.viewport.last_zoom - state.viewport.default_zoom) > 0.0005f);
+    char reset_tip[96];
+    if (can_restore) {
+        std::snprintf(reset_tip, sizeof(reset_tip), "Restore previous zoom (%d%%)",
+                      static_cast<int>(std::round(state.viewport.last_zoom * 100.0f)));
+    } else {
+        std::snprintf(reset_tip, sizeof(reset_tip), "Reset zoom to %d%%",
+                      static_cast<int>(std::round(state.viewport.default_zoom * 100.0f)));
+    }
+    if (WindowChromeDetail::ChromeGlyphButton(
+            "##wc_zoom_reset", WindowChromeGlyph_Reset, state, reset_tip, ImVec2(fh, fh), at_default && !can_restore))
+    {
+        if (state.viewport.ToggleResetZoom()) {
+            actions.zoom_changed = true;
+            WindowChromeDetail::RecordZoomEdit(state, false);
+        }
+    }
+
+    // Optional [Fit] button -- ONLY shown when host.is_resizable && host.scale_on_zoom
+    if (WindowChromeDetail::ShouldShowFitButton(cfg, host)) {
+        ImGui::SameLine(0.0f, isp);
+        const bool fit_dim = !host.can_fit && !host.has_fit_undo;
+        if (fit_dim) {
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
+        }
+        const float fit_w = ImGui::CalcTextSize("Fit").x + pad_x * 2.0f;
+        const bool fit_clicked = ImGui::Button("Fit##wc_fit", ImVec2(fit_w, fh));
+        const bool fit_hovered = ImGui::IsItemHovered();
+        const ImGuiID fit_id   = ImGui::GetID("Fit##wc_fit");
+        if (fit_dim) {
+            ImGui::PopStyleVar();
+        }
+        if (fit_hovered && !fit_dim) {
+            WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_Hand);
+        }
+        const char* fit_tip = host.has_fit_undo
+            ? "Restore previous window size"
+            : "Fit window size to default aspect";
+        WindowChromeDetail::ShowChromeTooltip(fit_id, fit_hovered, fit_tip);
+        if (fit_clicked && !fit_dim) {
+            actions.fit_requested = true;
+        }
+    }
+
+    (void)prev_zoom;
+}
+
+inline void DrawWindowChromeThemePicker(const WindowChromeConfig& cfg,
+                                        WindowChromeState& state,
+                                        WindowChromeActions& actions,
+                                        float width_override = 0.0f) {
+    if (!cfg.enable_theme) return;
+    WindowChromeDetail::ScopedChrome1xFont font_scope;
+
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float fh       = ImGui::GetFrameHeight();
+    const float isp      = st.ItemInnerSpacing.x;
+    const float pad_x    = st.FramePadding.x;
+
+    int theme_count = 0;
+    const char* const* names = WindowChromeDetail::ResolveThemeNames(cfg, theme_count);
+    if (theme_count <= 0) return;
+    if (state.theme_index < 0 || state.theme_index >= theme_count) {
+        state.theme_index = 0;
+    }
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Theme:");
+    ImGui::SameLine(0.0f, isp);
+
+    float combo_w = width_override;
+    if (combo_w <= 0.0f) {
+        float max_name_w = ImGui::CalcTextSize("Paper Light").x;
+        for (int i = 0; i < theme_count; ++i) {
+            if (names[i]) {
+                max_name_w = (std::max)(max_name_w, ImGui::CalcTextSize(names[i]).x);
+            }
+        }
+        combo_w = max_name_w + pad_x * 2.0f + fh;
+    }
+
+    ImGui::SetNextItemWidth(combo_w);
+    const int prev_theme = state.theme_index;
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+    if (ImGui::MouseWheelCombo("##wc_theme_combo", &state.theme_index, names, theme_count)) {
+        if (state.theme_index != prev_theme) {
+            actions.theme_changed = true;
+        }
+    }
+#else
+    if (ImGui::Combo("##wc_theme_combo", &state.theme_index, names, theme_count)) {
+        if (state.theme_index != prev_theme) {
+            actions.theme_changed = true;
+        }
+    }
+    if (ImGui::IsItemHovered()) {
+        WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_ResizeNS);
+    }
+#endif
+    WindowChromeDetail::ShowChromeTooltip(ImGui::GetID("##wc_theme_combo"), ImGui::IsItemHovered(),
+                                          "Select color theme (scroll wheel or click)");
+}
+
+inline void DrawWindowChromeAppearanceSuite(const WindowChromeConfig& cfg,
+                                            const WindowChromeHost& host,
+                                            WindowChromeState& state,
+                                            WindowChromeActions& actions,
+                                            bool stacked_in_popup = false) {
+    if (!cfg.enable_glass && !cfg.enable_opacity) return;
+    WindowChromeDetail::ScopedChrome1xFont font_scope;
+
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float fh       = ImGui::GetFrameHeight();
+    const float sp       = st.ItemSpacing.x;
+    const float isp      = st.ItemInnerSpacing.x;
+    const float pad_x    = st.FramePadding.x;
+
+    // 1. Glass toggle (disabled & forced OFF visually when !host.supports_transparency without mutating state.glass_on)
+    if (cfg.enable_glass) {
+        const bool glass_disabled = !host.supports_transparency;
+        bool display_glass = glass_disabled ? false : state.glass_on;
+
+        WindowChromeDetail::BeginDisabledCompat(glass_disabled);
+#if defined(IMGUI_TOGGLE_BUTTONS_H) && !defined(IMGEE_DISABLE_TOGGLE_BUTTONS) && !defined(CONTRIB_DISABLE_TOGGLE_BUTTONS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+        const bool toggled = ImGui::ToggleButton("Glass##wc_glass_toggle", &display_glass);
+#else
+        const bool toggled = ImGui::Checkbox("Glass##wc_glass_toggle", &display_glass);
+        if (!glass_disabled && ImGui::IsItemHovered()) {
+            WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_Hand);
+        }
+#endif
+        WindowChromeDetail::EndDisabledCompat(glass_disabled);
+
+        if (!glass_disabled && toggled) {
+            state.glass_on        = display_glass;
+            actions.glass_changed = true;
+        }
+
+        const bool glass_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+        const char* glass_tip = glass_disabled
+            ? "Glass transparency is unavailable in this window mode. Your Glass preference is preserved."
+            : "Toggle translucent glass backdrop";
+        WindowChromeDetail::ShowChromeTooltip(ImGui::GetID("Glass##wc_glass_toggle"), glass_hovered, glass_tip);
+
+        if (cfg.enable_opacity && !stacked_in_popup) {
+            ImGui::SameLine(0.0f, sp);
+        }
+    }
+
+    // 2. Split Opacity / Saturation slider (same slot, two independent settings & distinct ImGui IDs!)
+    if (cfg.enable_opacity) {
+        const bool effective_glass = state.IsEffectiveGlass(host);
+        const char* slot_label     = effective_glass ? "Opacity" : "Saturation";
+        const char* slider_id      = effective_glass ? "##wc_glass_opacity" : "##wc_opaque_sat";
+        float*      val_ptr        = effective_glass ? &state.glass_opacity : &state.opaque_saturation;
+        const float v_min          = effective_glass ? cfg.glass_opacity_min : cfg.opaque_sat_min;
+        const float v_max          = effective_glass ? cfg.glass_opacity_max : cfg.opaque_sat_max;
+        const float v_def          = effective_glass ? cfg.glass_opacity_default : cfg.opaque_sat_default;
+        const char* tip            = effective_glass
+            ? "Adjust glass backdrop opacity (drag, scroll wheel, or reset)"
+            : "Adjust opaque backdrop color saturation (drag, scroll wheel, or reset)";
+
+        *val_ptr = WindowChromeDetail::ClampFloat(*val_ptr, v_min, v_max);
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(slot_label);
+        ImGui::SameLine(0.0f, isp);
+
+        const float slider_w = stacked_in_popup
+            ? (std::max)(fh * 3.0f, ImGui::GetContentRegionAvail().x - (fh + isp))
+            : (ImGui::CalcTextSize("100%").x + pad_x * 4.0f + fh * 0.75f);
+
+        bool edited = false;
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+        ImGui::SetNextItemWidth(slider_w);
+        edited = ImGui::PercentSliderWithReset(slider_id, val_ptr, v_def, v_min, v_max, "%.0f%%", cfg.opacity_wheel_step);
+#else
+        ImGui::SetNextItemWidth(slider_w);
+        float pct = (*val_ptr) * 100.0f;
+        if (ImGui::SliderFloat(slider_id, &pct, v_min * 100.0f, v_max * 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
+            *val_ptr = WindowChromeDetail::ClampFloat(pct / 100.0f, v_min, v_max);
+            edited = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_ResizeEW);
+        }
+        ImGui::SameLine(0.0f, isp);
+        const char* rst_id = effective_glass ? "##wc_glass_op_rst" : "##wc_opaque_sat_rst";
+        if (WindowChromeDetail::ChromeGlyphButton(rst_id, WindowChromeGlyph_Reset, state, "Reset to default", ImVec2(fh, fh),
+                                                  std::fabs(*val_ptr - v_def) <= 0.001f)) {
+            *val_ptr = v_def;
+            edited = true;
+        }
+#endif
+        if (edited) {
+            actions.opacity_changed = true;
+        }
+        WindowChromeDetail::ShowChromeTooltip(ImGui::GetID(slider_id), ImGui::IsItemHovered(), tip);
+    }
+}
+
+// Row-1 drag bar: [X], optional [Gear] (when collapsed/Widget), monospace title, and right-aligned [Pop-Out/Pop-In] (hidden in VR)
+inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
+                                 const WindowChromeHost& host,
+                                 WindowChromeState& state,
+                                 WindowChromeActions& actions,
+                                 bool show_gear_button) {
+    if (!cfg.enable_row1) return;
+    // RFC Section 4.4 VR Chrome Invariant: render Row 1 whenever is_self_decorated && !is_popped_out (both 2D and VR)
+    if (!host.is_self_decorated || host.is_popped_out) {
+        return;
+    }
+
+    WindowChromeDetail::ScopedChrome1xFont font_scope;
+    const ImGuiStyle& st  = ImGui::GetStyle();
+    const float fh        = ImGui::GetFrameHeight();
+    const float isp       = st.ItemInnerSpacing.x;
+    const float sp        = st.ItemSpacing.x;
+    const ImVec2 win_pos  = ImGui::GetWindowPos();
+    const float row_top_y = ImGui::GetCursorScreenPos().y - win_pos.y;
+    const float content_left_x  = ImGui::GetCursorScreenPos().x - win_pos.x;
+    const float content_right_x = content_left_x + ImGui::GetContentRegionAvail().x;
+
+    float drag_min_x = content_left_x;
+    bool placed_left = false;
+
+    // 1. [X] Close button (far left)
+    if (cfg.enable_close_button) {
+        if (WindowChromeDetail::ChromeGlyphButton(
+                "##wc_row1_close", WindowChromeGlyph_Close, state, "Close window", ImVec2(fh, fh)))
+        {
+            actions.close_requested = true;
+        }
+        drag_min_x = (ImGui::GetItemRectMax().x - win_pos.x) + sp;
+        placed_left = true;
+    }
+
+    // 2. [Gear] Configurator toggle (shown in Level-2 Widget tier or AdaptiveCollapse collapsed state)
+    if (show_gear_button) {
+        if (placed_left) {
+            ImGui::SameLine(0.0f, isp);
+        }
+        const bool gear_clicked = WindowChromeDetail::ChromeGlyphButton(
+            "##wc_row1_gear", WindowChromeGlyph_Gear, state,
+            state.configurator_open ? "Close window settings" : "Window settings (Zoom, Theme, Glass)",
+            ImVec2(fh, fh));
+        state._gear_btn_min = ImGui::GetItemRectMin();
+        state._gear_btn_max = ImGui::GetItemRectMax();
+        drag_min_x = (state._gear_btn_max.x - win_pos.x) + sp;
+        placed_left = true;
+
+        if (gear_clicked && !host.is_moving) {
+            // If the popup was already open at the start of this frame, clicking [Gear] toggles it closed
+            state.configurator_open = !state._popup_was_open;
+        }
+    }
+
+    // Reserve right-side button width (Pop-Out / Pop-In is strictly hidden when host.is_in_vr)
+    const bool show_popout = cfg.enable_popout_button && !host.is_in_vr;
+    float right_reserved_w = (host.top_right_inset > 0.0f) ? host.top_right_inset : 0.0f;
+    if (show_popout) {
+        right_reserved_w += fh + (right_reserved_w > 0.0f ? sp : 0.0f);
+    }
+    const float drag_max_x = (std::max)(drag_min_x, content_right_x - right_reserved_w - (right_reserved_w > 0.0f ? sp : 0.0f));
+
+    // 3. Monospace title (clipped gracefully into remaining drag strip)
+    if (cfg.title && cfg.title[0] != '\0' && (drag_max_x - drag_min_x) > fh) {
+        if (placed_left) {
+            ImGui::SameLine(0.0f, sp);
+        }
+        WindowChromeDetail::ScopedChrome1xFont mono_scope(WindowChromeDetail::ResolveMonoFont());
+        ImGui::AlignTextToFramePadding();
+        const ImVec2 tpos = ImGui::GetCursorScreenPos();
+        const float max_title_w = (std::max)(0.0f, (win_pos.x + drag_max_x) - tpos.x);
+        const ImVec2 tsz = ImGui::CalcTextSize(cfg.title);
+        if (tsz.x <= max_title_w) {
+            ImGui::TextUnformatted(cfg.title);
+        } else {
+            // Clip cleanly to the drag strip so long titles never collide with [Pop-Out]
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 clip_max(tpos.x + max_title_w, tpos.y + fh);
+            dl->PushClipRect(tpos, clip_max, true);
+            dl->AddText(tpos, ImGui::GetColorU32(ImGuiCol_Text), cfg.title);
+            dl->PopClipRect();
+            ImGui::Dummy(ImVec2(max_title_w, fh));
+        }
+        placed_left = true;
+    }
+
+    // 4. Right-aligned [Pop-Out / Pop-In] button (strictly hidden in VR)
+    if (show_popout) {
+        const float pop_x = content_right_x - fh - ((host.top_right_inset > 0.0f) ? (host.top_right_inset + sp) : 0.0f);
+        if (placed_left) {
+            ImGui::SameLine(0.0f, 0.0f);
+        }
+        const float cur_local_x = ImGui::GetCursorScreenPos().x - win_pos.x;
+        if (pop_x > cur_local_x) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (pop_x - cur_local_x));
+        }
+        const WindowChromeGlyph pop_glyph = host.is_popped_out ? WindowChromeGlyph_PopIn : WindowChromeGlyph_PopOut;
+        const char* pop_tip = host.is_popped_out ? "Pop window back into simulator" : "Pop out to native OS window";
+        if (WindowChromeDetail::ChromeGlyphButton("##wc_row1_popout", pop_glyph, state, pop_tip, ImVec2(fh, fh))) {
+            actions.popout_toggled = true;
+            actions.want_popout    = !host.is_popped_out;
+        }
+        placed_left = true;
+    }
+
+    if (!placed_left) {
+        ImGui::Dummy(ImVec2(0.0f, fh));
+    }
+
+    const float row_bot_y = ImGui::GetCursorScreenPos().y - win_pos.y;
+    if (!host.is_in_vr && drag_max_x > drag_min_x) {
+        actions.drag_rect_min = ImVec2(drag_min_x, row_top_y);
+        actions.drag_rect_max = ImVec2(drag_max_x, (std::max)(row_top_y + fh, row_bot_y));
+    }
+}
+
+// Level-2 [Gear] Configurator Popover (100% opaque PopupBg, inner-rect clamped, auto-close hygiene)
+inline void DrawWindowChromeConfiguratorPopup(const WindowChromeConfig& cfg,
+                                              const WindowChromeHost& host,
+                                              WindowChromeState& state,
+                                              WindowChromeActions& actions) {
+    WindowChromeDetail::ScopedChrome1xFont font_scope;
+
+    static const char* const kPopupId = "##wc_configurator_popup";
+
+    // Mandatory auto-close invariants (RFC Sections 4.2 & 4.4):
+    // - Never open while moving
+    // - Auto-close on host.is_moving, (!host.is_in_front && !host.is_in_vr), or Escape
+    const bool force_close = host.is_moving ||
+                             (!host.is_in_front && !host.is_in_vr) ||
+                             (state.configurator_open && WindowChromeDetail::IsEscapePressedCompat());
+
+    if (force_close) {
+        state.configurator_open = false;
+    }
+
+    if (state.configurator_open && !state._popup_is_open_imgui && !host.is_moving) {
+        ImGui::OpenPopup(kPopupId);
+    }
+
+    // Clamp popover position & max size to remaining host window inner rect (with auto-scroll)
+    const ImVec2 host_pos  = ImGui::GetWindowPos();
+    const ImVec2 host_size = ImGui::GetWindowSize();
+    const ImGuiStyle& st   = ImGui::GetStyle();
+    const float fh         = ImGui::GetFrameHeight();
+    const float pad_x      = st.WindowPadding.x;
+    const float pad_y      = st.WindowPadding.y;
+
+    const float anchor_x = (state._gear_btn_min.x > 0.0f) ? state._gear_btn_min.x : (host_pos.x + pad_x);
+    const float anchor_y = (state._gear_btn_max.y > 0.0f) ? (state._gear_btn_max.y + 2.0f) : (host_pos.y + fh + pad_y);
+
+    const float rem_w = (std::max)(120.0f, (host_pos.x + host_size.x - pad_x) - anchor_x);
+    const float rem_h = (std::max)(80.0f,  (host_pos.y + host_size.y - pad_y) - anchor_y);
+    const float target_w = (std::min)(rem_w, (std::max)(240.0f, fh * 11.5f));
+
+    ImGui::SetNextWindowPos(ImVec2(anchor_x, anchor_y), ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints(ImVec2((std::min)(target_w, rem_w), 0.0f), ImVec2(rem_w, rem_h));
+
+    // Force ImGuiCol_PopupBg alpha to 1.0f (100% opaque even over 30% Glass host windows)
+    ImVec4 opaque_popup_bg = st.Colors[ImGuiCol_PopupBg];
+    opaque_popup_bg.w = 1.0f;
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, opaque_popup_bg);
+
+    const ImGuiWindowFlags popup_flags =
+        ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings;
+
+    const bool popup_visible = ImGui::BeginPopup(kPopupId, popup_flags);
+    if (popup_visible) {
+        if (!state.configurator_open || force_close) {
+            ImGui::CloseCurrentPopup();
+            state.configurator_open = false;
+        } else {
+            state.configurator_open = true;
+
+            if (cfg.enable_zoom) {
+                DrawWindowChromeZoomSuite(cfg, host, state, actions, true);
+                ImGui::Spacing();
+            }
+
+            if (cfg.enable_theme) {
+                const float theme_w = (std::max)(fh * 4.5f,
+                    ImGui::GetContentRegionAvail().x - (ImGui::CalcTextSize("Theme:").x + st.ItemInnerSpacing.x));
+                DrawWindowChromeThemePicker(cfg, state, actions, theme_w);
+                ImGui::Spacing();
+            }
+
+            if (cfg.enable_glass || cfg.enable_opacity) {
+                DrawWindowChromeAppearanceSuite(cfg, host, state, actions, true);
+                ImGui::Spacing();
+            }
+
+            ImGui::Separator();
+
+            if (cfg.enable_cursor_toggle) {
+                DrawWindowChromeCursorToggle(state, actions);
+                ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Dynamic Cursors");
+                ImGui::SameLine(0.0f, st.ItemSpacing.x * 2.0f);
+            }
+
+            // Right-aligned explicit [Close] button
+            const float close_w = ImGui::CalcTextSize("Close").x + st.FramePadding.x * 2.0f;
+            const float avail_x = ImGui::GetContentRegionAvail().x;
+            if (avail_x > close_w) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail_x - close_w));
+            }
+            if (ImGui::Button("Close##wc_cfg_close", ImVec2(close_w, fh))) {
+                state.configurator_open = false;
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::IsItemHovered()) {
+                WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_Hand);
+            }
+        }
+        state._popup_is_open_imgui = state.configurator_open;
+        ImGui::EndPopup();
+    } else {
+        // Popup closed via outside click, Escape, or ImGui dismissal
+        state.configurator_open    = false;
+        state._popup_is_open_imgui = false;
+    }
+
+    // Pop PopupBg color cleanly (never mutated by a theme swap inside the popup!)
+    ImGui::PopStyleColor();
+}
+
+// ============================================================================
+// 7. Standard 1-Call Wrapper: DrawWindowChromeBar(cfg, host, state)
+// ============================================================================
+
+inline WindowChromeActions DrawWindowChromeBar(const WindowChromeConfig& cfg,
+                                               const WindowChromeHost& host,
+                                               WindowChromeState& state) {
+    WindowChromeActions actions;
+    WindowChromeDetail::ScopedChrome1xFont font_scope;
+    WindowChromeDetail::SyncViewportBounds(cfg, state);
+
+    // Mandatory popup/drag hygiene: capture prior dragging state and reset to false every frame
+    // so an auto-closed popup or interrupted drag can never strand zoom_slider_dragging = true.
+    const bool was_dragging = state.zoom_slider_dragging;
+    state.zoom_slider_dragging = false;
+
+    const ImVec2 win_pos = ImGui::GetWindowPos();
+    const char* scope_id = (cfg.id_prefix && cfg.id_prefix[0] != '\0') ? cfg.id_prefix : "##imgee_wc";
+    ImGui::PushID(scope_id);
+
+    // Snapshot whether popup was actively open at start of frame (before Row-1 [Gear] click runs)
+    state._popup_was_open = state._popup_is_open_imgui;
+
+    // Decide binary collapsed vs. full inline Row-2 mode (with ~16px deadband hysteresis)
+    bool is_collapsed = (cfg.tier == WindowChromeTier::Widget);
+    if (cfg.tier == WindowChromeTier::Panel && cfg.width_policy == WindowChromeWidthPolicy::AdaptiveCollapse) {
+        const float min_w   = CalcChromeMinWidth(cfg, &host);
+        state._last_min_width = min_w;
+        const float avail_w = ImGui::GetContentRegionAvail().x;
+        const float hyst    = (cfg.collapse_hysteresis_px >= 0.0f) ? cfg.collapse_hysteresis_px : 16.0f;
+        if (!state._was_collapsed_init) {
+            state._collapsed_to_popover = (avail_w < min_w);
+            state._was_collapsed_init   = true;
+        } else if (!state._collapsed_to_popover) {
+            if (avail_w < min_w) {
+                state._collapsed_to_popover = true;
+            }
+        } else {
+            if (avail_w >= min_w + hyst) {
+                state._collapsed_to_popover = false;
+            }
+        }
+        is_collapsed = state._collapsed_to_popover;
+    } else if (cfg.tier == WindowChromeTier::Panel) {
+        state._collapsed_to_popover = false;
+        state._was_collapsed_init   = true;
+    }
+    actions.is_collapsed = is_collapsed;
+
+    const bool has_row1 = cfg.enable_row1 && host.is_self_decorated && !host.is_popped_out;
+    const bool need_gear_button = is_collapsed &&
+        (cfg.enable_zoom || cfg.enable_theme || cfg.enable_glass || cfg.enable_opacity || cfg.enable_cursor_toggle);
+
+    // 1. Row 1 (Drag bar + [X] + optional [Gear] + title + optional [Pop-Out/Pop-In])
+    if (has_row1) {
+        DrawWindowChromeRow1(cfg, host, state, actions, need_gear_button);
+    } else if (need_gear_button) {
+        // Popped-out / OS-decorated Widget or collapsed Panel still gets a top-left [Gear] trigger
+        const float fh = ImGui::GetFrameHeight();
+        const bool gear_clicked = WindowChromeDetail::ChromeGlyphButton(
+            "##wc_standalone_gear", WindowChromeGlyph_Gear, state,
+            state.configurator_open ? "Close window settings" : "Window settings (Zoom, Theme, Glass)",
+            ImVec2(fh, fh));
+        state._gear_btn_min = ImGui::GetItemRectMin();
+        state._gear_btn_max = ImGui::GetItemRectMax();
+        if (gear_clicked && !host.is_moving) {
+            state.configurator_open = !state._popup_was_open;
+        }
+        if (host.is_popped_out && cfg.enable_popout_button && !host.is_in_vr) {
+            ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+            if (WindowChromeDetail::ChromeGlyphButton(
+                    "##wc_standalone_popin", WindowChromeGlyph_PopIn, state,
+                    "Pop window back into simulator", ImVec2(fh, fh)))
+            {
+                actions.popout_toggled = true;
+                actions.want_popout    = false;
+            }
+        }
+    }
+
+    // 2. Level-1 Full Row 2 (Top-Left Zoom | Theme | Glass + Split Slider | Cursor Toggle)
+    if (!is_collapsed && cfg.tier == WindowChromeTier::Panel) {
+        const ImGuiStyle& st  = ImGui::GetStyle();
+        const float group_gap = st.ItemSpacing.x * 2.0f;
+        bool has_any_r2 = false;
+
+        // Top-Left Zoom suite (0.0px horizontal drift against default TopLeft anchor)
+        if (cfg.enable_zoom) {
+            DrawWindowChromeZoomSuite(cfg, host, state, actions, false);
+            has_any_r2 = true;
+        }
+
+        if (cfg.enable_theme) {
+            if (has_any_r2) ImGui::SameLine(0.0f, group_gap);
+            DrawWindowChromeThemePicker(cfg, state, actions, 0.0f);
+            has_any_r2 = true;
+        }
+
+        if (cfg.enable_glass || cfg.enable_opacity) {
+            if (has_any_r2) ImGui::SameLine(0.0f, group_gap);
+            DrawWindowChromeAppearanceSuite(cfg, host, state, actions, false);
+            has_any_r2 = true;
+        }
+
+        if (cfg.enable_cursor_toggle) {
+            if (has_any_r2) ImGui::SameLine(0.0f, group_gap);
+            DrawWindowChromeCursorToggle(state, actions);
+            has_any_r2 = true;
+        }
+
+        if (host.is_popped_out && cfg.enable_popout_button && !host.is_in_vr) {
+            const float fh = ImGui::GetFrameHeight();
+            if (has_any_r2) ImGui::SameLine(0.0f, group_gap);
+            if (WindowChromeDetail::ChromeGlyphButton(
+                    "##wc_row2_popin", WindowChromeGlyph_PopIn, state,
+                    "Pop window back into simulator", ImVec2(fh, fh)))
+            {
+                actions.popout_toggled = true;
+                actions.want_popout    = false;
+            }
+            has_any_r2 = true;
+        }
+
+        // If previously collapsed popover was open and we expanded back to Full Row 2, close it cleanly
+        if (state.configurator_open || state._popup_is_open_imgui) {
+            state.configurator_open    = false;
+            state._popup_is_open_imgui = false;
+        }
+    }
+
+    // 3. Level-2 [Gear] Configurator Popover (when collapsed / Widget tier)
+    if (need_gear_button) {
+        DrawWindowChromeConfiguratorPopup(cfg, host, state, actions);
+    }
+
+    // If a slider drag was interrupted (e.g. popup closed mid-drag), commit any pending zoom delta cleanly
+    if (was_dragging && !state.zoom_slider_dragging && state._zoom_dirty) {
+        state._zoom_commit_immediate = true;
+    }
+
+    // Flush immediate or debounced zoom commit
+    WindowChromeDetail::FlushZoomCommit(cfg, host, state, actions);
+
+    // Optional bottom separator delimiting fixed-1.0x chrome from zoomed body content
+    if (cfg.show_separator) {
+        ImGui::Separator();
+    }
+
+    actions.measured_chrome_h = (std::max)(0.0f, ImGui::GetCursorScreenPos().y - win_pos.y);
+
+    ImGui::PopID();
+    return actions;
+}
+
+} // namespace ImGui
+
+#if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
+#pragma pop_macro("max")
+#pragma pop_macro("min")
+#endif
+
+#endif // IMGUI_WINDOW_CHROME_H
+#endif // !IMGEE_DISABLE_WINDOW_CHROME
