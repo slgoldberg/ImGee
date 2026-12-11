@@ -9509,6 +9509,152 @@ int main(int argc, char** argv) {
                         ImGui::GetStyle().FontSizeBase = savedStyleBase;
                     }
 #endif
+
+                    // 6. Document-scoped regularFont baseline (ambient window font 12px != regularFont 16px):
+                    //    Inline links, bold links, heading links (proportional + legacy h1Font), link wrapping,
+                    //    and HEADING pre-spacing GetActiveBodyZoomScale must all see regularFont (16px) cleanly.
+                    {
+                        struct RegScopeProbe {
+                            ImFont* normalFont      = nullptr;
+                            float   normalSize      = 0.0f;
+                            ImFont* linkFont        = nullptr;
+                            float   linkSize        = 0.0f;
+                            ImFont* headingPreFont  = nullptr;
+                            float   headingPreZoom  = 0.0f;
+                            int     linkHits        = 0;
+                            int     headingHits     = 0;
+                        };
+
+                        auto probeDocWithAmbientCompact12 = [&](const char* mdText, ImGui::MarkdownConfig& cfg, RegScopeProbe& outProbe, float* outHeight) {
+                            cfg.userData = &outProbe;
+                            cfg.formatCallback = [](const ImGui::MarkdownFormatInfo& info, bool start) {
+                                if (start && info.config && info.config->userData) {
+                                    RegScopeProbe* p = static_cast<RegScopeProbe*>(info.config->userData);
+                                    if (info.type == ImGui::MarkdownFormatType::HEADING) {
+                                        p->headingPreFont = ImGui::GetFont();
+                                        p->headingPreZoom = ImGui::MarkdownDetail::GetActiveBodyZoomScale(info.config->regularFont);
+                                        ++p->headingHits;
+                                    }
+                                }
+                                ImGui::defaultMarkdownFormatCallback(info, start);
+                                if (start && info.config && info.config->userData) {
+                                    RegScopeProbe* p = static_cast<RegScopeProbe*>(info.config->userData);
+                                    if (info.type == ImGui::MarkdownFormatType::NORMAL_TEXT) {
+                                        p->normalFont = ImGui::GetFont();
+                                        p->normalSize = ImGui::GetFontSize();
+                                    } else if (info.type == ImGui::MarkdownFormatType::LINK) {
+                                        p->linkFont = ImGui::GetFont();
+                                        p->linkSize = ImGui::GetFontSize();
+                                        ++p->linkHits;
+                                    }
+                                }
+                            };
+
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(480.0f, 400.0f), ImGuiCond_Always);
+                            ImGui::Begin("V161RegBaselineWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImGui::ImGeeCompat::PushFont(atlasFonts.compact12);
+                            ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                            IMGEE_TEST_CHECK(ImGui::GetFont() == atlasFonts.compact12);
+
+                            const float y0 = ImGui::GetCursorPosY();
+                            StackSnapshot rbSnap = StackSnapshot::Capture();
+                            ImGui::Markdown::Render(mdText, std::strlen(mdText), cfg);
+                            rbSnap.VerifyBalanced("V161RegBaselineWin");
+                            const float y1 = ImGui::GetCursorPosY();
+                            if (outHeight) {
+                                *outHeight = y1 - y0;
+                            }
+
+                            // Ambient window font must be cleanly restored after Render()
+                            IMGEE_TEST_CHECK(ImGui::GetFont() == atlasFonts.compact12);
+
+                            ImGui::PopFont();
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        // 6a. Inline [link](url) renders in regular16 (matching NORMAL_TEXT), not ambient compact12
+                        {
+                            RegScopeProbe pInline;
+                            ImGui::MarkdownConfig cfgInline;
+                            cfgInline.regularFont = atlasFonts.regular16;
+                            cfgInline.boldFont    = atlasFonts.bold16;
+                            probeDocWithAmbientCompact12("Normal text [inline link](https://example.com) tail", cfgInline, pInline, nullptr);
+                            IMGEE_TEST_CHECK(pInline.normalFont == atlasFonts.regular16);
+                            IMGEE_TEST_CHECK(pInline.linkHits >= 1);
+                            IMGEE_TEST_CHECK(pInline.linkFont == atlasFonts.regular16);
+                            IMGEE_TEST_CHECK(std::fabs(pInline.linkSize - pInline.normalSize) < 0.1f);
+                            IMGEE_TEST_CHECK(std::fabs(pInline.linkSize - 16.0f) < 0.6f);
+                        }
+
+                        // 6b. Multi-word link wraps at 16px (matching identical plain text height under same narrow wrapWidth)
+                        {
+                            RegScopeProbe pWrapPlain, pWrapLink;
+                            ImGui::MarkdownConfig cfgWrap;
+                            cfgWrap.regularFont = atlasFonts.regular16;
+                            cfgWrap.wrapWidth   = 140.0f;
+                            float hWrapPlain = 0.0f;
+                            float hWrapLink  = 0.0f;
+                            probeDocWithAmbientCompact12("Alpha Bravo Charlie Delta Echo Foxtrot Golf", cfgWrap, pWrapPlain, &hWrapPlain);
+                            probeDocWithAmbientCompact12("[Alpha Bravo Charlie Delta Echo Foxtrot Golf](https://example.com)", cfgWrap, pWrapLink, &hWrapLink);
+                            IMGEE_TEST_CHECK(hWrapPlain > 24.0f);
+                            IMGEE_TEST_CHECK(std::fabs(hWrapLink - hWrapPlain) < 2.5f);
+                        }
+
+                        // 6c. **[bold link](url)** uses boldFont (not clobbered back to regularFont)
+                        {
+                            RegScopeProbe pBold;
+                            ImGui::MarkdownConfig cfgBold;
+                            cfgBold.regularFont = atlasFonts.regular16;
+                            cfgBold.boldFont    = atlasFonts.bold16;
+                            probeDocWithAmbientCompact12("**[Bold Link](https://example.com)**", cfgBold, pBold, nullptr);
+                            IMGEE_TEST_CHECK(pBold.linkHits >= 1);
+                            IMGEE_TEST_CHECK(pBold.linkFont == atlasFonts.bold16);
+                            IMGEE_TEST_CHECK(std::fabs(pBold.linkSize - 16.0f) < 0.6f);
+                        }
+
+                        // 6d. # [Heading Link](url) preserves proportional heading font/size AND reports 1.0f pre-spacing zoom
+                        {
+                            RegScopeProbe pPropHead;
+                            ImGui::MarkdownConfig cfgPropHead;
+                            cfgPropHead.regularFont = atlasFonts.regular16;
+                            cfgPropHead.boldFont    = atlasFonts.bold16;
+                            cfgPropHead.ApplyProportionalHeadings(atlasFonts.bold16, 1.50f, 1.25f, 1.12f, 1.00f);
+                            cfgPropHead.headingFormats[0].separator = false;
+                            probeDocWithAmbientCompact12("# [Prop Heading Link](https://example.com)", cfgPropHead, pPropHead, nullptr);
+                            IMGEE_TEST_CHECK(pPropHead.headingHits == 1);
+                            IMGEE_TEST_CHECK(pPropHead.headingPreFont == atlasFonts.regular16);
+                            IMGEE_TEST_CHECK(std::fabs(pPropHead.headingPreZoom - 1.0f) < 0.01f);
+                            IMGEE_TEST_CHECK(pPropHead.linkHits >= 1);
+                            IMGEE_TEST_CHECK(pPropHead.linkFont == atlasFonts.bold16);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                            IMGEE_TEST_CHECK(std::fabs(pPropHead.linkSize - 24.0f) < 0.6f);
+#else
+                            IMGEE_TEST_CHECK(std::fabs(pPropHead.linkSize - 16.0f) < 0.6f);
+#endif
+                        }
+
+                        // 6e. # [Heading Link](url) preserves legacy fixed h1Font (wideBold24, 24px, scale == 0.0f)
+                        {
+                            RegScopeProbe pLegHead;
+                            ImGui::MarkdownConfig cfgLegHead;
+                            cfgLegHead.regularFont = atlasFonts.regular16;
+                            cfgLegHead.boldFont    = atlasFonts.bold16;
+                            cfgLegHead.h1Font      = atlasFonts.wideBold24;
+                            cfgLegHead.headingFormats[0].separator = false;
+                            probeDocWithAmbientCompact12("# [Legacy Heading Link](https://example.com)", cfgLegHead, pLegHead, nullptr);
+                            IMGEE_TEST_CHECK(pLegHead.headingHits == 1);
+                            IMGEE_TEST_CHECK(pLegHead.headingPreFont == atlasFonts.regular16);
+                            IMGEE_TEST_CHECK(std::fabs(pLegHead.headingPreZoom - 1.0f) < 0.01f);
+                            IMGEE_TEST_CHECK(pLegHead.linkHits >= 1);
+                            IMGEE_TEST_CHECK(pLegHead.linkFont == atlasFonts.wideBold24);
+                            IMGEE_TEST_CHECK(std::fabs(pLegHead.linkSize - 24.0f) < 0.6f);
+                        }
+                    }
                 }
             }
         }

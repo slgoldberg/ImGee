@@ -6488,6 +6488,16 @@ namespace ImGui
             }
         } activeConfigScope( &mdConfig_ );
 
+        struct ScopedRegularFont {
+            bool pushed;
+            explicit ScopedRegularFont( ImFont* f ) : pushed( f != nullptr ) {
+                if( pushed ) PushMarkdownFont( f );
+            }
+            ~ScopedRegularFont() {
+                if( pushed ) ImGui::PopFont();
+            }
+        } regularFontScope( mdConfig_.regularFont );
+
         ScopedFloatLayout floatLayoutScope( create_float_scope, mdConfig_ );
 
         static const char* linkHoverStart = NULL; // we need to preserve status of link hovering between frames
