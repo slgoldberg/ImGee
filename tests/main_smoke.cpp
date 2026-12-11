@@ -9255,10 +9255,10 @@ int main(int argc, char** argv) {
                     }
                 }
 
-                // 7zs. ImGee v1.7.0 Markdown Proportional Headings, <!-- doc-style --> & <!-- vspace -->:
+                // 7zs. ImGee v1.6.1 Markdown Proportional Headings, <!-- doc-style --> & <!-- vspace -->:
                 {
-                    IMGEE_TEST_CHECK(IMGEE_VERSION_NUM == 10700);
-                    IMGEE_TEST_CHECK(std::string(IMGEE_VERSION) == "1.7.0");
+                    IMGEE_TEST_CHECK(IMGEE_VERSION_NUM == 10601);
+                    IMGEE_TEST_CHECK(std::string(IMGEE_VERSION) == "1.6.1");
 
                     // 1. Backward-compatible 2-field aggregate initialization of MarkdownHeadingFormat:
                     {
@@ -9285,7 +9285,7 @@ int main(int argc, char** argv) {
                         ImGui::NewFrame();
                         ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
                         ImGui::SetNextWindowSize(ImVec2(520.0f, 900.0f), ImGuiCond_Always);
-                        ImGui::Begin("V170MarkdownMeasureWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                        ImGui::Begin("V161MarkdownMeasureWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
                         ImGui::ImGeeCompat::PushFont(atlasFonts.regular16);
                         ImGui::ImGeeCompat::SetWindowFontScale(winScale);
                         if (outLineH) *outLineH = ImGui::GetTextLineHeight();
@@ -9294,7 +9294,7 @@ int main(int argc, char** argv) {
                         ImGui::Markdown::Render(mdText, std::strlen(mdText), cfg);
                         const float y1 = ImGui::GetCursorScreenPos().y;
                         measuredH = y1 - y0;
-                        mSnap.VerifyBalanced("V170MarkdownMeasureWin");
+                        mSnap.VerifyBalanced("V161MarkdownMeasureWin");
                         ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
                         ImGui::PopFont();
                         ImGui::End();
