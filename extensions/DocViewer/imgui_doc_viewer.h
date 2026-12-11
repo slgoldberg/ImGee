@@ -211,6 +211,20 @@ struct DocumentTocEntry {
     float       content_y     = -1.0f; // Local scroll Y inside the zoomed viewport (-1 until rendered)
 };
 
+struct DocumentViewerChunk {
+    size_t byte_start             = 0;     // Byte offset in _preprocessed_md
+    size_t byte_len               = 0;     // Byte length of this section chunk
+    size_t doc_style_count        = 0;     // Number of doc-style directives preceding this chunk
+    bool   preceded_by_blank_line = false; // True if split immediately follows a blank line
+    bool   preceded_by_separator  = false; // True if split immediately follows a thematic break
+    float  measured_h             = 0.0f;  // CursorPosY delta measured on last measure pass
+    float  measured_extent_h      = 0.0f;  // CursorMaxPos.y delta (exact ScrollMaxY on last chunk)
+    size_t first_toc_index        = 0;     // First TOC heading index emitted by this chunk
+    size_t toc_count              = 0;     // Number of TOC headings emitted by this chunk
+    int    first_search_match     = 0;     // First global search match index inside this chunk
+    int    search_match_count     = 0;     // Number of search matches inside this chunk
+};
+
 #if defined(IMGUI_MARKDOWN_H)
 typedef MarkdownConfig DocumentViewerMarkdownConfig;
 typedef MarkdownLinkCallback DocumentViewerLinkCallback;
@@ -357,6 +371,25 @@ struct DocumentViewerState {
     bool        _toc_initialized      = false;
     std::string _auto_doc_title;
 
+    // Section-chunk virtualization & preprocessed Markdown cache (v1.6.1)
+    std::string                      _preprocessed_md;
+    std::vector<DocumentViewerChunk> _chunks;
+    std::vector<std::string>         _doc_style_directives;
+    uint64_t                         _preprocessed_doc_hash       = 0;
+    size_t                           _preprocessed_doc_len        = 0;
+    bool                             _preprocessed_gt_emphasis    = false;
+    bool                             _preprocessed_valid          = false;
+    bool                             _chunks_measured             = false;
+    float                            _measured_avail_w            = -1.0f;
+    float                            _measured_zoom               = -1.0f;
+    float                            _measured_font_size          = -1.0f;
+    float                            _measured_item_spacing_y     = -1.0f;
+    const void*                      _measured_regular_font       = nullptr;
+    bool                             _measured_search_open        = false;
+    uint64_t                         _measured_search_hash        = 0;
+    bool                             _measured_search_case        = false;
+    size_t                           _last_frame_rendered_chunks  = 0;
+
     DocumentViewerState() {
         viewport.min_zoom        = 0.50f;
         viewport.max_zoom        = 2.50f;
@@ -366,9 +399,17 @@ struct DocumentViewerState {
     }
 
     void InvalidateTocCache() {
-        _toc_initialized = false;
-        _cached_doc_hash = 0;
-        _cached_doc_len  = 0;
+        _toc_initialized            = false;
+        _cached_doc_hash            = 0;
+        _cached_doc_len             = 0;
+        _preprocessed_valid         = false;
+        _preprocessed_doc_hash      = 0;
+        _preprocessed_doc_len       = 0;
+        _chunks_measured            = false;
+        _preprocessed_md.clear();
+        _chunks.clear();
+        _doc_style_directives.clear();
+        _last_frame_rendered_chunks = 0;
     }
 };
 
@@ -386,6 +427,366 @@ namespace DocViewerDetail {
             h *= 1099511628211ull;
         }
         return h;
+    }
+
+    inline bool StrCaseEqPrefix(const char* s, size_t avail, const char* lit, size_t lit_len) {
+        if (avail < lit_len) return false;
+        for (size_t i = 0; i < lit_len; ++i) {
+            if (std::tolower(static_cast<unsigned char>(s[i])) != static_cast<unsigned char>(lit[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    inline void ExtractDocStyleDirectiveFromComment(const char* comment_inner, size_t inner_len, std::vector<std::string>& out_doc_styles) {
+        size_t a = 0;
+        size_t b = inner_len;
+        while (a < b && (comment_inner[a] == ' ' || comment_inner[a] == '\t' || comment_inner[a] == '\r' || comment_inner[a] == '\n')) ++a;
+        while (b > a && (comment_inner[b - 1] == ' ' || comment_inner[b - 1] == '\t' || comment_inner[b - 1] == '\r' || comment_inner[b - 1] == '\n')) --b;
+        const size_t tlen = b - a;
+        if (tlen < 9) return;
+        const char* t = comment_inner + a;
+        if (!StrCaseEqPrefix(t, tlen, "doc-style", 9)) return;
+
+        size_t dir_off = 0;
+        bool apply_for_ui = false;
+        if (tlen >= 13 && StrCaseEqPrefix(t, tlen, "doc-style-pdf", 13)) {
+            const char after_c = (tlen > 13) ? t[13] : '\0';
+            if (after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t') {
+                apply_for_ui = false;
+            }
+        } else if (tlen >= 12 && StrCaseEqPrefix(t, tlen, "doc-style-ui", 12)) {
+            const char after_c = (tlen > 12) ? t[12] : '\0';
+            if (after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t') {
+                apply_for_ui = true;
+                dir_off = 12;
+            }
+        } else {
+            const char after_c = (tlen > 9) ? t[9] : '\0';
+            if (after_c == '\0' || after_c == ':' || after_c == '=' || after_c == ' ' || after_c == '\t') {
+                apply_for_ui = true;
+                dir_off = 9;
+            }
+        }
+        if (apply_for_ui) {
+            while (dir_off < tlen && (t[dir_off] == ':' || t[dir_off] == '=' || t[dir_off] == ' ' || t[dir_off] == '\t')) {
+                ++dir_off;
+            }
+            if (dir_off < tlen) {
+                out_doc_styles.emplace_back(t + dir_off, tlen - dir_off);
+            }
+        }
+    }
+
+    // Splits preprocessed Markdown into contiguous section chunks at ATX headings (# / ##, and ###
+    // inside oversized >12 KB sections) strictly outside fenced code blocks, HTML comments, and
+    // preprocessed <callout>/<blockquote>/<center> blocks. Also extracts UI-applicable
+    // <!-- doc-style* --> directives in document order so every chunk inherits exact styling.
+    inline void BuildMarkdownChunks(
+        const char* src,
+        size_t len,
+        std::vector<DocumentViewerChunk>& out_chunks,
+        std::vector<std::string>& out_doc_styles)
+    {
+        out_chunks.clear();
+        out_doc_styles.clear();
+
+        if (!src || len == 0) {
+            DocumentViewerChunk empty_chunk;
+            empty_chunk.byte_start = 0;
+            empty_chunk.byte_len   = 0;
+            out_chunks.push_back(empty_chunk);
+            return;
+        }
+
+        struct SplitCandidate {
+            size_t offset                 = 0;
+            int    level                  = 2;
+            bool   preceded_by_blank_line = false;
+            bool   preceded_by_separator  = false;
+            size_t doc_style_count        = 0;
+        };
+        std::vector<SplitCandidate> candidates;
+
+        bool   in_fence               = false;
+        char   fence_char             = 0;
+        int    fence_len              = 0;
+        bool   in_html_comment        = false;
+        int    block_tag_depth        = 0;
+        bool   seen_non_trivial       = false;
+        bool   prev_line_was_blank    = false;
+        bool   prev_line_was_sep      = false;
+
+        size_t pos = 0;
+        while (pos < len) {
+            const size_t line_start = pos;
+            const char* nl = static_cast<const char*>(std::memchr(src + pos, '\n', len - pos));
+            size_t line_end = nl ? static_cast<size_t>(nl - src) : len;
+            const size_t next_pos = nl ? (line_end + 1) : len;
+            if (line_end > line_start && src[line_end - 1] == '\r') {
+                --line_end;
+            }
+
+            // Count leading indentation (spaces + tabs)
+            size_t p = line_start;
+            int lead_spaces = 0;
+            while (p < line_end && (src[p] == ' ' || src[p] == '\t')) {
+                lead_spaces += (src[p] == '\t') ? 4 : 1;
+                ++p;
+            }
+
+            const bool is_blank = (p >= line_end);
+
+            // Check fenced code block open/close when not inside an HTML comment
+            bool line_is_fence = false;
+            if (!in_html_comment && !is_blank && lead_spaces <= 3 && (src[p] == '`' || src[p] == '~')) {
+                const char fc = src[p];
+                int flen = 0;
+                size_t fp = p;
+                while (fp < line_end && src[fp] == fc) {
+                    ++flen;
+                    ++fp;
+                }
+                if (flen >= 3) {
+                    if (!in_fence) {
+                        bool valid_open = true;
+                        if (fc == '`') {
+                            for (size_t q = fp; q < line_end; ++q) {
+                                if (src[q] == '`') { valid_open = false; break; }
+                            }
+                        }
+                        if (valid_open) {
+                            in_fence      = true;
+                            fence_char    = fc;
+                            fence_len     = flen;
+                            line_is_fence = true;
+                        }
+                    } else if (fc == fence_char && flen >= fence_len) {
+                        bool only_ws = true;
+                        for (size_t q = fp; q < line_end; ++q) {
+                            if (src[q] != ' ' && src[q] != '\t') { only_ws = false; break; }
+                        }
+                        if (only_ws) {
+                            in_fence      = false;
+                            fence_char    = 0;
+                            fence_len     = 0;
+                            line_is_fence = true;
+                        }
+                    }
+                }
+            }
+
+            if (in_fence || line_is_fence) {
+                seen_non_trivial    = true;
+                prev_line_was_blank = false;
+                prev_line_was_sep   = false;
+                pos = next_pos;
+                continue;
+            }
+
+            // Check ATX heading split candidate BEFORE updating comment/tag state for this line
+            bool line_is_heading = false;
+            if (!in_html_comment && block_tag_depth == 0 && !is_blank && lead_spaces <= 3 && src[p] == '#') {
+                int h_lvl = 0;
+                size_t hp = p;
+                while (hp < line_end && src[hp] == '#' && h_lvl < 7) {
+                    ++h_lvl;
+                    ++hp;
+                }
+                if (h_lvl >= 1 && h_lvl <= 3 && (hp == line_end || src[hp] == ' ' || src[hp] == '\t')) {
+                    line_is_heading = true;
+                    if (seen_non_trivial && line_start > 0) {
+                        SplitCandidate cand;
+                        cand.offset                 = line_start;
+                        cand.level                  = h_lvl;
+                        cand.preceded_by_blank_line = prev_line_was_blank;
+                        cand.preceded_by_separator  = prev_line_was_sep;
+                        cand.doc_style_count        = out_doc_styles.size();
+                        candidates.push_back(cand);
+                    }
+                }
+            }
+
+            // Scan line for HTML comments (extracting doc-style* directives) and block XML tags
+            bool line_only_comments_or_ws = true;
+            size_t scan = p;
+            while (scan < line_end) {
+                if (in_html_comment) {
+                    const size_t rem = line_end - scan;
+                    size_t close_pos = line_end;
+                    for (size_t k = scan; k + 2 < line_end; ++k) {
+                        if (src[k] == '-' && src[k + 1] == '-' && src[k + 2] == '>') {
+                            close_pos = k;
+                            break;
+                        }
+                    }
+                    (void)rem;
+                    if (close_pos < line_end) {
+                        in_html_comment = false;
+                        scan = close_pos + 3;
+                    } else {
+                        scan = line_end;
+                    }
+                    continue;
+                }
+
+                if (src[scan] == ' ' || src[scan] == '\t') {
+                    ++scan;
+                    continue;
+                }
+
+                if (scan + 3 < line_end && src[scan] == '<' && src[scan + 1] == '!' &&
+                    src[scan + 2] == '-' && src[scan + 3] == '-')
+                {
+                    const size_t inner_start = scan + 4;
+                    size_t close_pos = line_end;
+                    for (size_t k = inner_start; k + 2 < line_end; ++k) {
+                        if (src[k] == '-' && src[k + 1] == '-' && src[k + 2] == '>') {
+                            close_pos = k;
+                            break;
+                        }
+                    }
+                    if (close_pos < line_end) {
+                        ExtractDocStyleDirectiveFromComment(src + inner_start, close_pos - inner_start, out_doc_styles);
+                        scan = close_pos + 3;
+                    } else {
+                        in_html_comment = true;
+                        scan = line_end;
+                    }
+                    continue;
+                }
+
+                line_only_comments_or_ws = false;
+
+                if (src[scan] == '<') {
+                    const size_t rem = line_end - scan;
+                    auto matchTag = [&](const char* open_tag, size_t open_len, const char* close_tag, size_t close_len) -> bool {
+                        if (StrCaseEqPrefix(src + scan, rem, open_tag, open_len)) {
+                            const char nc = (rem > open_len) ? src[scan + open_len] : '\0';
+                            if (nc == '>' || nc == ' ' || nc == '\t') {
+                                ++block_tag_depth;
+                                return true;
+                            }
+                        } else if (StrCaseEqPrefix(src + scan, rem, close_tag, close_len)) {
+                            if (block_tag_depth > 0) --block_tag_depth;
+                            return true;
+                        }
+                        return false;
+                    };
+                    if (matchTag("<callout", 8, "</callout>", 10) ||
+                        matchTag("<blockquote", 11, "</blockquote>", 13) ||
+                        matchTag("<center", 7, "</center>", 9))
+                    {
+                        const char* gt = static_cast<const char*>(std::memchr(src + scan, '>', rem));
+                        scan = gt ? (static_cast<size_t>(gt - src) + 1) : line_end;
+                        continue;
+                    }
+                }
+                ++scan;
+            }
+
+            // Detect thematic break (--- / *** / ___) for exact heading spacing parity
+            bool line_is_sep = false;
+            if (!line_is_heading && !is_blank && !line_only_comments_or_ws && lead_spaces <= 3 &&
+                (src[p] == '-' || src[p] == '*' || src[p] == '_'))
+            {
+                const char tc = src[p];
+                int tcnt = 0;
+                bool ok = true;
+                for (size_t q = p; q < line_end; ++q) {
+                    if (src[q] == tc) ++tcnt;
+                    else if (src[q] != ' ' && src[q] != '\t') { ok = false; break; }
+                }
+                line_is_sep = ok && (tcnt >= 3);
+            }
+
+            if (!is_blank && !line_only_comments_or_ws) {
+                seen_non_trivial = true;
+            }
+            prev_line_was_blank = is_blank;
+            prev_line_was_sep   = line_is_sep;
+            pos = next_pos;
+        }
+
+        // Small documents (< 4 KB) or documents with no split candidates stay a single chunk
+        static constexpr size_t MIN_VIRTUALIZE_BYTES  = 4096u;
+        static constexpr size_t MAX_SECTION_BYTES     = 12288u;
+        static constexpr size_t MIN_SUBCHUNK_BYTES    = 2048u;
+
+        if (len < MIN_VIRTUALIZE_BYTES || candidates.empty()) {
+            DocumentViewerChunk single;
+            single.byte_start = 0;
+            single.byte_len   = len;
+            out_chunks.push_back(single);
+            return;
+        }
+
+        // Select primary boundaries at H1/H2, and refine oversized sections (> 12 KB) at H3
+        std::vector<SplitCandidate> chosen;
+        chosen.reserve(candidates.size());
+
+        std::vector<size_t> primary_indices;
+        for (size_t ci = 0; ci < candidates.size(); ++ci) {
+            if (candidates[ci].level <= 2) {
+                primary_indices.push_back(ci);
+            }
+        }
+
+        auto appendRefinedH3s = [&](size_t seg_start_off, size_t seg_end_off, size_t cand_lo, size_t cand_hi) {
+            if (seg_end_off <= seg_start_off + MAX_SECTION_BYTES) return;
+            size_t last_off = seg_start_off;
+            for (size_t ci = cand_lo; ci < cand_hi; ++ci) {
+                const SplitCandidate& c = candidates[ci];
+                if (c.level == 3 && c.offset > last_off + MIN_SUBCHUNK_BYTES && c.offset < seg_end_off) {
+                    chosen.push_back(c);
+                    last_off = c.offset;
+                }
+            }
+        };
+
+        size_t prev_off = 0;
+        size_t prev_cand_idx = 0;
+        for (size_t pi = 0; pi < primary_indices.size(); ++pi) {
+            const size_t ci = primary_indices[pi];
+            const SplitCandidate& prim = candidates[ci];
+            appendRefinedH3s(prev_off, prim.offset, prev_cand_idx, ci);
+            if (prim.offset > prev_off) {
+                chosen.push_back(prim);
+                prev_off = prim.offset;
+            }
+            prev_cand_idx = ci + 1;
+        }
+        appendRefinedH3s(prev_off, len, prev_cand_idx, candidates.size());
+
+        // Assemble contiguous chunks [0, b0), [b0, b1), ..., [bk, len)
+        size_t cur_start = 0;
+        DocumentViewerChunk first_chunk;
+        first_chunk.byte_start = 0;
+        for (size_t i = 0; i < chosen.size(); ++i) {
+            const SplitCandidate& sp = chosen[i];
+            if (sp.offset <= cur_start || sp.offset >= len) continue;
+            if (out_chunks.empty()) {
+                first_chunk.byte_len = sp.offset - cur_start;
+                out_chunks.push_back(first_chunk);
+            } else {
+                out_chunks.back().byte_len = sp.offset - cur_start;
+            }
+            DocumentViewerChunk next_chunk;
+            next_chunk.byte_start             = sp.offset;
+            next_chunk.doc_style_count        = sp.doc_style_count;
+            next_chunk.preceded_by_blank_line = sp.preceded_by_blank_line;
+            next_chunk.preceded_by_separator  = sp.preceded_by_separator;
+            out_chunks.push_back(next_chunk);
+            cur_start = sp.offset;
+        }
+
+        if (out_chunks.empty()) {
+            first_chunk.byte_len = len;
+            out_chunks.push_back(first_chunk);
+        } else {
+            out_chunks.back().byte_len = len - cur_start;
+        }
     }
 
     inline ImGuiID GetItemIDCompat() {
@@ -2137,17 +2538,6 @@ inline bool DocumentViewer(
             applied_raw_scroll = true;
         }
 
-        // Immediate jump if target TOC entry already has a measured content_y from a prior frame
-        if (state.pending_scroll_toc_index >= 0 &&
-            static_cast<size_t>(state.pending_scroll_toc_index) < state.toc.size())
-        {
-            const float target_y = state.toc[static_cast<size_t>(state.pending_scroll_toc_index)].content_y;
-            if (target_y >= 0.0f) {
-                ImGui::SetScrollY((std::max)(0.0f, target_y - top_pad_y));
-                state.pending_scroll_toc_index = -1;
-            }
-        }
-
 #if defined(IMGUI_MARKDOWN_EXT_H) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
         const MarkdownConfig* base_md = cfg.markdownConfig ? cfg.markdownConfig : ImGui::GetDefaultMarkdownConfig();
         MarkdownConfig md_cfg = base_md ? *base_md : MarkdownConfig();
@@ -2174,6 +2564,70 @@ inline bool DocumentViewer(
         if (!md_cfg.regularFont)    md_cfg.regularFont    = ImGui::GetFont(ImGui::ImFontRole::Regular);
 #endif
 
+        // Preprocess Markdown once per content change and split into section chunks
+        const bool gt_is_emphasis = (md_cfg.emphasisChars && std::strchr(md_cfg.emphasisChars, '>') != nullptr);
+        if (!state._preprocessed_valid ||
+            state._preprocessed_doc_hash != doc_hash ||
+            state._preprocessed_doc_len != markdown_len ||
+            state._preprocessed_gt_emphasis != gt_is_emphasis)
+        {
+            ImGui::PreprocessMarkdownExt(markdown_text, markdown_len, md_cfg, state._preprocessed_md);
+            DocViewerDetail::BuildMarkdownChunks(
+                state._preprocessed_md.c_str(),
+                state._preprocessed_md.size(),
+                state._chunks,
+                state._doc_style_directives);
+            state._preprocessed_doc_hash    = doc_hash;
+            state._preprocessed_doc_len     = markdown_len;
+            state._preprocessed_gt_emphasis = gt_is_emphasis;
+            state._preprocessed_valid       = true;
+            state._chunks_measured          = false;
+        }
+
+        // Determine whether layout/search metrics require a full measure pass this frame
+        const float cur_avail_w   = ImGui::GetContentRegionAvail().x;
+        const float cur_eff_zoom  = (vp_win && vp_win->FontWindowScale > 0.05f) ? vp_win->FontWindowScale : state.viewport.zoom;
+        const float cur_font_size = ImGui::GetFontSize();
+        const float cur_item_sp_y = ImGui::GetStyle().ItemSpacing.y;
+        const size_t active_query_len = state.search_open ? std::strlen(state.search_query) : 0u;
+        const bool search_active      = (state.search_open && active_query_len > 0u);
+        const uint64_t cur_search_hash = search_active
+            ? DocViewerDetail::HashDocumentFnv1a(state.search_query, active_query_len)
+            : 0ull;
+
+        const bool has_unmeasured_toc_jump =
+            (state.pending_scroll_toc_index >= 0 &&
+             static_cast<size_t>(state.pending_scroll_toc_index) < state.toc.size() &&
+             state.toc[static_cast<size_t>(state.pending_scroll_toc_index)].content_y < 0.0f);
+
+        const bool layout_changed =
+            !state._chunks_measured ||
+            std::fabs(cur_avail_w   - state._measured_avail_w)        > 0.5f ||
+            std::fabs(cur_eff_zoom  - state._measured_zoom)           > 0.001f ||
+            std::fabs(cur_font_size - state._measured_font_size)      > 0.1f ||
+            std::fabs(cur_item_sp_y - state._measured_item_spacing_y) > 0.1f ||
+            state._measured_regular_font != static_cast<const void*>(md_cfg.regularFont);
+
+        const bool need_measure =
+            layout_changed ||
+            state._chunks.size() <= 1 ||
+            state._measured_search_open != search_active ||
+            state._measured_search_hash != cur_search_hash ||
+            state._measured_search_case != state.search_case_sensitive ||
+            has_unmeasured_toc_jump;
+
+        // Immediate jump if target TOC entry already has a valid measured content_y for the current layout
+        if (!layout_changed &&
+            state.pending_scroll_toc_index >= 0 &&
+            static_cast<size_t>(state.pending_scroll_toc_index) < state.toc.size())
+        {
+            const float target_y = state.toc[static_cast<size_t>(state.pending_scroll_toc_index)].content_y;
+            if (target_y >= 0.0f) {
+                ImGui::SetScrollY((std::max)(0.0f, target_y - top_pad_y));
+                state.pending_scroll_toc_index = -1;
+            }
+        }
+
         DocViewerDetail::ActiveDocRenderContext render_ctx;
         render_ctx.state          = &state;
         render_ctx.config         = &cfg;
@@ -2198,6 +2652,7 @@ inline bool DocumentViewer(
             if (start && rctx && rctx->state &&
                 info.type == MarkdownFormatType::HEADING &&
                 info.level >= 1 && info.level <= rctx->state->_cached_max_toc_level &&
+                MarkdownDetail::GetRenderNestingDepth() == 1 &&
                 ImGui::GetCurrentWindow() == rctx->viewportWindow &&
                 ImGui::GetCurrentTable() == nullptr)
             {
@@ -2236,25 +2691,136 @@ inline bool DocumentViewer(
 #endif
         };
 
-        state.search_match_ys.clear();
-        const size_t active_query_len = state.search_open ? std::strlen(state.search_query) : 0u;
+        if (need_measure) {
+            state.search_match_ys.clear();
+        }
         MarkdownDetail::MarkdownSearchContext search_ctx;
-        if (state.search_open && active_query_len > 0u) {
+        if (search_active) {
             search_ctx.query         = state.search_query;
             search_ctx.queryLen      = active_query_len;
             search_ctx.caseSensitive = state.search_case_sensitive;
             search_ctx.activeIndex   = state.search_active_index;
             search_ctx.matchCount    = 0;
-            search_ctx.matchLocalYs  = &state.search_match_ys;
+            search_ctx.matchLocalYs  = need_measure ? &state.search_match_ys : nullptr;
             search_ctx.viewportWin   = vp_win;
         }
+
+        state._last_frame_rendered_chunks = 0;
+        const float scroll_y    = ImGui::GetScrollY();
+        const float viewport_h  = ImGui::GetWindowHeight();
+        const float overscan    = 250.0f;
+        const float vis_min     = scroll_y - overscan;
+        const float vis_max     = scroll_y + viewport_h + overscan;
+        const char* pre_base    = state._preprocessed_md.c_str();
+        const size_t num_chunks = state._chunks.size();
+
+        auto buildChunkConfig = [&](const DocumentViewerChunk& chunk) -> MarkdownConfig {
+            MarkdownConfig chunk_cfg = md_cfg;
+            if (chunk.doc_style_count > 0 && !state._doc_style_directives.empty()) {
+                const size_t n = (std::min)(chunk.doc_style_count, state._doc_style_directives.size());
+                for (size_t di = 0; di < n; ++di) {
+                    const std::string& body = state._doc_style_directives[di];
+                    MarkdownDetail::ApplyDocStyleDirective(body.c_str(), body.size(), chunk_cfg, md_cfg);
+                }
+            }
+            return chunk_cfg;
+        };
+
+        bool invalidated_by_search_delta = false;
         {
-            MarkdownDetail::ScopedMarkdownSearchContext search_scope(
-                (state.search_open && active_query_len > 0u) ? &search_ctx : nullptr);
-            ImGui::MarkdownExt(markdown_text, markdown_len, &md_cfg, true);
+            MarkdownDetail::ScopedMarkdownSearchContext search_scope(search_active ? &search_ctx : nullptr);
+
+            for (size_t k = 0; k < num_chunks; ++k) {
+                DocumentViewerChunk& chunk = state._chunks[k];
+                const float chunk_y = ImGui::GetCursorPosY();
+
+                if (!need_measure) {
+                    const float chunk_bottom = chunk_y + chunk.measured_h;
+                    if (chunk_bottom < vis_min || chunk_y > vis_max) {
+                        const float dummy_h = (k + 1 == num_chunks && chunk.measured_extent_h > 0.0f)
+                            ? chunk.measured_extent_h
+                            : chunk.measured_h;
+                        if (dummy_h > 0.0f) {
+                            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+                            ImGui::Dummy(ImVec2(0.0f, dummy_h));
+                            ImGui::PopStyleVar();
+                        }
+                        continue;
+                    }
+                }
+
+                const size_t toc_before = need_measure ? render_ctx.headingCursor : chunk.first_toc_index;
+                render_ctx.headingCursor = toc_before;
+                const int match_before = need_measure ? search_ctx.matchCount : chunk.first_search_match;
+                search_ctx.matchCount = match_before;
+
+                const MarkdownConfig chunk_cfg = buildChunkConfig(chunk);
+
+                ImGui::PushID(static_cast<int>(k));
+                {
+                    MarkdownDetail::ScopedContinuationChunk cont_scope(
+                        k > 0, chunk.preceded_by_blank_line, chunk.preceded_by_separator);
+                    ImGui::RenderPreprocessedMarkdownExt(
+                        pre_base + chunk.byte_start, chunk.byte_len, &chunk_cfg, true);
+                }
+                ImGui::PopID();
+                ++state._last_frame_rendered_chunks;
+
+                const float actual_h = (std::max)(0.0f, ImGui::GetCursorPosY() - chunk_y);
+                const float cur_max_y_local = vp_win
+                    ? (vp_win->DC.CursorMaxPos.y - vp_win->Pos.y + vp_win->Scroll.y)
+                    : (chunk_y + actual_h);
+                const float actual_extent_h = (std::max)(0.0f, cur_max_y_local - chunk_y);
+
+                if (need_measure) {
+                    chunk.first_toc_index    = toc_before;
+                    chunk.toc_count          = (render_ctx.headingCursor >= toc_before) ? (render_ctx.headingCursor - toc_before) : 0u;
+                    chunk.first_search_match = match_before;
+                    chunk.search_match_count = (search_ctx.matchCount >= match_before) ? (search_ctx.matchCount - match_before) : 0;
+                    chunk.measured_h         = actual_h;
+                    chunk.measured_extent_h  = actual_extent_h;
+                } else {
+                    const float delta_h = actual_h - chunk.measured_h;
+                    if (std::fabs(delta_h) > 0.5f) {
+                        chunk.measured_h        = actual_h;
+                        chunk.measured_extent_h = actual_extent_h;
+                        const size_t toc_after = chunk.first_toc_index + chunk.toc_count;
+                        for (size_t ti = toc_after; ti < state.toc.size(); ++ti) {
+                            if (state.toc[ti].content_y >= 0.0f) {
+                                state.toc[ti].content_y += delta_h;
+                            }
+                        }
+                        const size_t match_after = static_cast<size_t>(
+                            (std::max)(0, chunk.first_search_match + chunk.search_match_count));
+                        for (size_t mi = match_after; mi < state.search_match_ys.size(); ++mi) {
+                            state.search_match_ys[mi] += delta_h;
+                        }
+                    }
+                    if (search_active && (search_ctx.matchCount - match_before) != chunk.search_match_count) {
+                        invalidated_by_search_delta = true;
+                    }
+                }
+            }
         }
-        if (state.search_open && active_query_len > 0u) {
-            state.search_match_count = search_ctx.matchCount;
+
+        if (need_measure) {
+            state._measured_avail_w        = cur_avail_w;
+            state._measured_zoom           = cur_eff_zoom;
+            state._measured_font_size      = cur_font_size;
+            state._measured_item_spacing_y = cur_item_sp_y;
+            state._measured_regular_font   = static_cast<const void*>(md_cfg.regularFont);
+            state._measured_search_open    = search_active;
+            state._measured_search_hash    = cur_search_hash;
+            state._measured_search_case    = state.search_case_sensitive;
+            state._chunks_measured         = true;
+        } else if (invalidated_by_search_delta) {
+            state._chunks_measured = false;
+        }
+
+        if (search_active) {
+            if (need_measure) {
+                state.search_match_count = search_ctx.matchCount;
+            }
             if (state.search_match_count <= 0) {
                 state.search_active_index   = 0;
                 state.search_pending_scroll = false;
@@ -2268,10 +2834,20 @@ inline bool DocumentViewer(
         } else {
             state.search_match_count    = 0;
             state.search_pending_scroll = false;
+            state.search_match_ys.clear();
         }
 
         DocViewerDetail::GetActiveRenderContext() = prev_ctx;
 #else
+        if (state.pending_scroll_toc_index >= 0 &&
+            static_cast<size_t>(state.pending_scroll_toc_index) < state.toc.size())
+        {
+            const float target_y = state.toc[static_cast<size_t>(state.pending_scroll_toc_index)].content_y;
+            if (target_y >= 0.0f) {
+                ImGui::SetScrollY((std::max)(0.0f, target_y - top_pad_y));
+                state.pending_scroll_toc_index = -1;
+            }
+        }
         state.search_match_count    = 0;
         state.search_pending_scroll = false;
         ImGui::TextWrapped("%.*s", static_cast<int>(markdown_len), markdown_text);

@@ -9655,6 +9655,241 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(std::fabs(pLegHead.linkSize - 24.0f) < 0.6f);
                         }
                     }
+
+                    // ------------------------------------------------------------------------
+                    // 7zt. ImGee v1.6.1: Fast Table Pre-Filter, MarkdownExt Preprocess Cache &
+                    //      DocumentViewer Section-Chunk Virtualization (~200 KB manual)
+                    // ------------------------------------------------------------------------
+                    {
+                        // 1. Layer 1 & Layer 2 standalone checks:
+                        //    - Backtick-leading GFM table row (`fn()` | desc) still parses cleanly under '|' pre-filter
+                        //    - PreprocessMarkdownExt + RenderPreprocessedMarkdownExt + repeated MarkdownExt LRU cache hits
+                        {
+                            const char* btTableMd =
+                                "> [!NOTE]\n"
+                                "> Callout with **bold** and <kbd>Ctrl+F</kbd>\n\n"
+                                "`func_a()` | First function description\n"
+                                "---|---\n"
+                                "`func_b()` | Second function description\n";
+                            ImGui::MarkdownConfig extCfg;
+                            extCfg.regularFont = atlasFonts.regular16;
+                            extCfg.boldFont    = atlasFonts.bold16;
+                            extCfg.monoFont    = atlasFonts.compact12;
+
+                            std::string preOut;
+                            const bool wasMod = ImGui::PreprocessMarkdownExt(btTableMd, std::strlen(btTableMd), extCfg, preOut);
+                            IMGEE_TEST_CHECK(wasMod);
+                            IMGEE_TEST_CHECK(preOut.find("<callout") != std::string::npos);
+
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(520.0f, 360.0f), ImGuiCond_Always);
+                            ImGui::Begin("V161CacheTableWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            StackSnapshot ctSnap = StackSnapshot::Capture();
+                            // Exercise both direct RenderPreprocessedMarkdownExt and repeated MarkdownExt LRU cache hits
+                            ImGui::RenderPreprocessedMarkdownExt(preOut.c_str(), preOut.size(), &extCfg, true);
+                            ImGui::MarkdownExt(btTableMd, std::strlen(btTableMd), &extCfg, true);
+                            ImGui::MarkdownExt(btTableMd, std::strlen(btTableMd), &extCfg, true);
+                            ctSnap.VerifyBalanced("V161CacheTableWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+
+                        // 2. Layer 3: Large ~200 KB synthetic manual with 30 H2 sections, tables, fenced code blocks,
+                        //    callouts, <kbd>, <!-- doc-style: preset=manual h2-space=18 -->, and Ctrl+F search.
+                        const int kNumSections = 30;
+                        std::string bigManual;
+                        bigManual.reserve(220000);
+                        bigManual += "<!-- doc-style: preset=manual h2-space=18 -->\n";
+                        bigManual += "# Synthetic Large Reference Manual\n\n";
+                        bigManual += "Overview paragraph introducing the reference manual.\n\n";
+                        for (int sec = 1; sec <= kNumSections; ++sec) {
+                            char hdrBuf[128];
+                            std::snprintf(hdrBuf, sizeof(hdrBuf), "## Section %02d Reference\n\n", sec);
+                            bigManual += hdrBuf;
+                            bigManual += "This section documents ZYXEL_VIRTUAL_NEEDLE item one with <kbd>Ctrl+F</kbd> and ";
+                            bigManual += "an [inline anchor](#section-01-reference) plus enough prose to fill realistic manual width.\n\n";
+                            for (int para = 0; para < 34; ++para) {
+                                bigManual += "Detailed technical guidance explaining configuration parameters, frame timing, layout behavior, "
+                                             "coordinate conventions, and best practices for cockpit UI components across zoom levels. ";
+                            }
+                            bigManual += "\n\n";
+                            bigManual += "> [!NOTE]\n";
+                            bigManual += "> Callout block inside section with nested text.\n";
+                            if (sec == 2) {
+                                // Fake heading inside callout must NEVER split the callout block
+                                bigManual += "> ## Not A Split Heading Inside Callout\n";
+                            }
+                            bigManual += "\n";
+                            bigManual += "| Parameter | Type | Default | Description |\n";
+                            bigManual += "| :--- | :--- | ---: | :--- |\n";
+                            bigManual += "| `alpha` | float | 1.0 | Primary control value |\n";
+                            bigManual += "| `beta` | int | 42 | Secondary tuning index |\n\n";
+                            bigManual += "```lua\n";
+                            bigManual += "-- Fenced code block sample\n";
+                            if (sec == 3) {
+                                bigManual += "## Not A Split Heading Inside Fence\n";
+                            }
+                            bigManual += "local x = compute_value(1.5, 2.5)\n";
+                            bigManual += "```\n\n";
+                            bigManual += "Closing summary referencing ZYXEL_VIRTUAL_NEEDLE item two for section verification.\n\n";
+                        }
+                        IMGEE_TEST_CHECK(bigManual.size() >= 180000u);
+
+                        struct VirtDocProbe {
+                            int   h2Count            = 0;
+                            int   h2StartOfDocTrue   = 0;
+                            float lastH2SpaceBefore  = -1.0f;
+                        };
+                        VirtDocProbe vProbe;
+
+                        ImGui::MarkdownConfig vMdCfg;
+                        vMdCfg.regularFont = atlasFonts.regular16;
+                        vMdCfg.boldFont    = atlasFonts.bold16;
+                        vMdCfg.monoFont    = atlasFonts.compact12;
+                        vMdCfg.userData    = &vProbe;
+                        vMdCfg.formatCallback = [](const ImGui::MarkdownFormatInfo& info, bool start) {
+                            if (start && info.type == ImGui::MarkdownFormatType::HEADING &&
+                                info.level == 2 && ImGui::MarkdownDetail::GetRenderNestingDepth() == 1 &&
+                                info.config && info.config->userData) {
+                                VirtDocProbe* p = static_cast<VirtDocProbe*>(info.config->userData);
+                                ++p->h2Count;
+                                if (info.isStartOfDoc) ++p->h2StartOfDocTrue;
+                                p->lastH2SpaceBefore = info.config->headingFormats[1].spaceBefore;
+                            }
+                            ImGui::defaultMarkdownFormatCallback(info, start);
+                        };
+
+                        ImGui::DocumentViewerConfig vCfg;
+                        vCfg.markdownConfig     = &vMdCfg;
+                        vCfg.showHeaderRow1     = false;
+                        vCfg.showHeaderRow2     = false;
+                        vCfg.showFooter         = false;
+                        vCfg.maxTocHeadingLevel = 2;
+
+                        ImGui::DocumentViewerState vState;
+                        vState.search_open = true;
+                        std::snprintf(vState.search_query, sizeof(vState.search_query), "%s", "ZYXEL_VIRTUAL_NEEDLE");
+                        vState.search_active_index = 25;
+
+                        auto runVirtFrame = [&](float winW, float winH, float* outScrollMaxY) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(winW, winH), ImGuiCond_Always);
+                            ImGui::Begin("V161VirtDocWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot vSnap = StackSnapshot::Capture();
+                            ImGui::DocumentViewer("##virt_doc_test", bigManual.c_str(), bigManual.size(), vState, &vCfg, ImVec2(0.0f, 0.0f));
+                            vSnap.VerifyBalanced("V161VirtDocWin");
+                            if (outScrollMaxY) {
+                                ImGuiWindow* bodyWin = nullptr;
+                                if (ImGuiContext* gctx = ImGui::GetCurrentContext()) {
+                                    for (int wi = 0; wi < gctx->Windows.Size; ++wi) {
+                                        ImGuiWindow* w = gctx->Windows[wi];
+                                        if (w && w->Name && std::strstr(w->Name, "V161VirtDocWin") != nullptr &&
+                                            std::strstr(w->Name, "##dv_markdown_body") != nullptr) {
+                                            bodyWin = w;
+                                            break;
+                                        }
+                                    }
+                                }
+                                *outScrollMaxY = bodyWin ? bodyWin->ScrollMax.y : -1.0f;
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        // Frame 1: Full measure pass
+                        float scrollMaxF1 = 0.0f;
+                        runVirtFrame(720.0f, 520.0f, &scrollMaxF1);
+                        IMGEE_TEST_CHECK(vState._chunks.size() == static_cast<size_t>(kNumSections + 1)); // 1 intro + 30 H2s (callout/fence ## ignored)
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks == vState._chunks.size());
+                        IMGEE_TEST_CHECK(vState.toc.size() == static_cast<size_t>(kNumSections + 1)); // 1 H1 + 30 H2
+                        IMGEE_TEST_CHECK(vState.search_match_count == kNumSections * 2);
+                        IMGEE_TEST_CHECK(vState.search_match_ys.size() == static_cast<size_t>(kNumSections * 2));
+                        IMGEE_TEST_CHECK(vProbe.h2Count == kNumSections);
+                        IMGEE_TEST_CHECK(vProbe.h2StartOfDocTrue == 0);
+                        IMGEE_TEST_CHECK(std::fabs(vProbe.lastH2SpaceBefore - 18.0f) < 0.01f);
+
+                        std::vector<float> baselineTocYs;
+                        baselineTocYs.reserve(vState.toc.size());
+                        for (size_t ti = 0; ti < vState.toc.size(); ++ti) {
+                            IMGEE_TEST_CHECK(vState.toc[ti].content_y >= 0.0f);
+                            if (ti > 0) {
+                                IMGEE_TEST_CHECK(vState.toc[ti].content_y > vState.toc[ti - 1].content_y);
+                            }
+                            baselineTocYs.push_back(vState.toc[ti].content_y);
+                        }
+
+                        // Frame 2: Steady-state at top (ScrollMaxY reflects Frame 1's full measure)
+                        float scrollMaxTop = 0.0f;
+                        runVirtFrame(720.0f, 520.0f, &scrollMaxTop);
+                        IMGEE_TEST_CHECK(scrollMaxTop > 2000.0f);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks > 0u);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks < vState._chunks.size() / 3u);
+                        IMGEE_TEST_CHECK(vState.search_match_count == kNumSections * 2);
+                        IMGEE_TEST_CHECK(vState.search_match_ys.size() == static_cast<size_t>(kNumSections * 2));
+
+                        // Frame 3: Steady-state at top again (ScrollMaxY now reflects Frame 2's culled Dummies!)
+                        float scrollMaxTopCulled = 0.0f;
+                        runVirtFrame(720.0f, 520.0f, &scrollMaxTopCulled);
+                        IMGEE_TEST_CHECK(std::fabs(scrollMaxTopCulled - scrollMaxTop) < 1.0f);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks < vState._chunks.size() / 3u);
+
+                        // Scroll to middle (Section 15): verify culling, ScrollMaxY parity, doc-style on k > 0, and TOC stability
+                        vState.pending_raw_scroll_y = baselineTocYs[15];
+                        runVirtFrame(720.0f, 520.0f, nullptr); // applies ScrollTarget
+                        vProbe.h2Count = 0;
+                        vProbe.h2StartOfDocTrue = 0;
+                        vProbe.lastH2SpaceBefore = -1.0f;
+                        float scrollMaxMid = 0.0f;
+                        runVirtFrame(720.0f, 520.0f, &scrollMaxMid); // renders middle band
+                        float scrollMaxMid2 = 0.0f;
+                        runVirtFrame(720.0f, 520.0f, &scrollMaxMid2);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks > 0u);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks < vState._chunks.size() / 3u);
+                        IMGEE_TEST_CHECK(std::fabs(scrollMaxMid2 - scrollMaxTop) < 1.0f);
+                        IMGEE_TEST_CHECK(vProbe.h2Count >= 1);
+                        IMGEE_TEST_CHECK(vProbe.h2StartOfDocTrue == 0);
+                        IMGEE_TEST_CHECK(std::fabs(vProbe.lastH2SpaceBefore - 18.0f) < 0.01f);
+                        IMGEE_TEST_CHECK(vState.search_match_count == kNumSections * 2);
+                        for (size_t ti = 0; ti < vState.toc.size(); ++ti) {
+                            IMGEE_TEST_CHECK(std::fabs(vState.toc[ti].content_y - baselineTocYs[ti]) < 1.0f);
+                        }
+
+                        // Scroll to bottom: verify culling & exact ScrollMaxY parity when last chunk renders
+                        vState.pending_raw_scroll_y = scrollMaxTop;
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        float scrollMaxBot = 0.0f;
+                        runVirtFrame(720.0f, 520.0f, &scrollMaxBot);
+                        float scrollMaxBot2 = 0.0f;
+                        runVirtFrame(720.0f, 520.0f, &scrollMaxBot2);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks > 0u);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks < vState._chunks.size() / 3u);
+                        IMGEE_TEST_CHECK(std::fabs(scrollMaxBot2 - scrollMaxTop) < 1.0f);
+                        IMGEE_TEST_CHECK(vState.search_match_count == kNumSections * 2);
+
+                        // Resize viewport narrower (720 -> 460): triggers full re-measure, increases ScrollMaxY, then resumes culling
+                        vState.pending_raw_scroll_y = 0.0f;
+                        runVirtFrame(460.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks == vState._chunks.size());
+                        float scrollMaxNarrow = 0.0f;
+                        runVirtFrame(460.0f, 520.0f, &scrollMaxNarrow);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks < vState._chunks.size() / 3u);
+                        IMGEE_TEST_CHECK(scrollMaxNarrow > scrollMaxTop + 50.0f);
+
+                        // Change zoom (1.0 -> 1.5): triggers full re-measure, then resumes culling on next frame
+                        vState.viewport.SetZoom(1.50f);
+                        runVirtFrame(460.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks == vState._chunks.size());
+                        float scrollMaxZoomed = 0.0f;
+                        runVirtFrame(460.0f, 520.0f, &scrollMaxZoomed);
+                        IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks < vState._chunks.size() / 3u);
+                        IMGEE_TEST_CHECK(scrollMaxZoomed > scrollMaxNarrow + 50.0f);
+                    }
                 }
             }
         }

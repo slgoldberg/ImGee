@@ -48,6 +48,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
@@ -1963,6 +1964,8 @@ namespace ImGui {
 
     // Forward declarations
     inline void ResolveMarkdownConfigFonts(MarkdownConfig& cfg);
+    inline bool PreprocessMarkdownExt(const char* src, size_t len, const MarkdownConfig& cfg, std::string& out);
+    inline void RenderPreprocessedMarkdownExt(const char* text, size_t len, const MarkdownConfig* config_override = nullptr, bool create_float_scope = true);
     inline void MarkdownExt(const char* markdown_text, size_t markdown_len, const MarkdownConfig* config_override = nullptr, bool create_float_scope = true);
     inline void MarkdownExt(const std::string& markdown_text, const MarkdownConfig* config_override = nullptr, bool create_float_scope = true);
     inline void RenderInlineTaggedText(const std::string& text, const MarkdownConfig* config);
@@ -3692,8 +3695,113 @@ namespace ImGui {
 #endif
     }
 
-    inline void MarkdownExt(const char* markdown_text, size_t markdown_len, const MarkdownConfig* config_override, bool create_float_scope) {
-        if (!markdown_text) return;
+    namespace MarkdownExtDetail {
+        inline void HashPreprocessInput(const char* data, size_t len, uint64_t& out_h1, uint64_t& out_h2) {
+            uint64_t h1 = 14695981039346656037ull;
+            uint64_t h2 = 0x9e3779b97f4a7c15ull ^ static_cast<uint64_t>(len);
+            if (data) {
+                for (size_t i = 0; i < len; ++i) {
+                    const uint64_t b = static_cast<uint64_t>(static_cast<unsigned char>(data[i]));
+                    h1 ^= b;
+                    h1 *= 1099511628211ull;
+                    h2 = (h2 * 1315423911ull) ^ (b + (h2 >> 17));
+                }
+            }
+            out_h1 = h1;
+            out_h2 = h2;
+        }
+
+        inline uint32_t ComputePreprocessFlags(const MarkdownConfig* cfg) {
+            uint32_t flags = 0u;
+            if (cfg && cfg->emphasisChars && std::strchr(cfg->emphasisChars, '>') != nullptr) {
+                flags |= 1u;
+            }
+#if defined(CONTRIB_HAS_ICONS)
+            flags |= 2u;
+#endif
+            return flags;
+        }
+
+        inline bool RunPreprocessPasses(const char* src, size_t len, const MarkdownConfig* cfg, std::string& out) {
+            out.clear();
+            if (!src || len == 0) return false;
+
+            std::string processed_quotes;
+            const bool has_quotes = PreprocessMarkdownBlockquotesAndAlerts(src, len, processed_quotes, cfg);
+            const char* text_q = has_quotes ? processed_quotes.c_str() : src;
+            const size_t len_q = has_quotes ? processed_quotes.length() : len;
+
+            std::string processed_center;
+            const bool has_blocks = PreprocessMarkdownCenteredBlocks(text_q, len_q, processed_center);
+            const char* text_mid = has_blocks ? processed_center.c_str() : text_q;
+            const size_t len_mid = has_blocks ? processed_center.length() : len_q;
+
+            std::string processed_icons;
+            const bool has_icons = PreprocessMarkdownIconsAndShortcodes(text_mid, len_mid, processed_icons);
+            if (has_icons) {
+                out = std::move(processed_icons);
+                return true;
+            }
+            if (has_blocks) {
+                out = std::move(processed_center);
+                return true;
+            }
+            if (has_quotes) {
+                out = std::move(processed_quotes);
+                return true;
+            }
+            return false;
+        }
+
+        struct PreprocessCacheEntry {
+            uint64_t    hash1     = 0;
+            uint64_t    hash2     = 0;
+            size_t      len       = 0;
+            uint32_t    flags     = 0;
+            uint64_t    stamp     = 0;
+            int         pin_count = 0;
+            bool        valid     = false;
+            bool        modified  = false;
+            std::string output;
+        };
+
+        struct PreprocessCache {
+            static constexpr size_t CAPACITY        = 8;
+            static constexpr size_t MAX_CACHE_BYTES = 2u * 1024u * 1024u;
+            PreprocessCacheEntry entries[CAPACITY];
+            uint64_t             clock = 0;
+        };
+
+        inline PreprocessCache& GetPreprocessCache() {
+            static PreprocessCache s_Cache;
+            return s_Cache;
+        }
+
+        struct ScopedCacheEntryPin {
+            PreprocessCacheEntry* entry = nullptr;
+            explicit ScopedCacheEntryPin(PreprocessCacheEntry* e) : entry(e) {
+                if (entry) ++entry->pin_count;
+            }
+            ~ScopedCacheEntryPin() {
+                if (entry && entry->pin_count > 0) --entry->pin_count;
+            }
+        };
+    } // namespace MarkdownExtDetail
+
+    inline bool PreprocessMarkdownExt(const char* src, size_t len, const MarkdownConfig& cfg, std::string& out) {
+        if (!src || len == 0) {
+            out.clear();
+            return false;
+        }
+        const bool modified = MarkdownExtDetail::RunPreprocessPasses(src, len, &cfg, out);
+        if (!modified) {
+            out.assign(src, len);
+        }
+        return modified;
+    }
+
+    inline void RenderPreprocessedMarkdownExt(const char* text, size_t len, const MarkdownConfig* config_override, bool create_float_scope) {
+        if (!text) return;
         const MarkdownConfig* config = config_override ? config_override : GetDefaultMarkdownConfig();
         static const MarkdownConfig s_FallbackConfig;
         if (!config) {
@@ -3703,21 +3811,6 @@ namespace ImGui {
         MarkdownConfig local_config = *config;
         ResolveMarkdownConfigFonts(local_config);
 
-        std::string processed_quotes;
-        bool has_quotes = PreprocessMarkdownBlockquotesAndAlerts(markdown_text, markdown_len, processed_quotes, &local_config);
-        const char* text_q = has_quotes ? processed_quotes.c_str() : markdown_text;
-        size_t len_q = has_quotes ? processed_quotes.length() : markdown_len;
-
-        std::string processed_center;
-        bool has_blocks = PreprocessMarkdownCenteredBlocks(text_q, len_q, processed_center);
-        const char* text_mid = has_blocks ? processed_center.c_str() : text_q;
-        size_t len_mid = has_blocks ? processed_center.length() : len_q;
-
-        std::string processed_icons;
-        bool has_icons = PreprocessMarkdownIconsAndShortcodes(text_mid, len_mid, processed_icons);
-        const char* actual_text = has_icons ? processed_icons.c_str() : text_mid;
-        size_t actual_len = has_icons ? processed_icons.length() : len_mid;
-
         const MarkdownConfig* prev_active = GetActiveMarkdownConfig();
         GetActiveMarkdownConfig() = &local_config;
 
@@ -3726,7 +3819,7 @@ namespace ImGui {
             for (char& c : tag_name) c = (char)tolower((unsigned char)c);
             std::string tag_param(data.tagParam ? data.tagParam : "", data.tagParamLength);
             std::string inner_text(data.innerText, data.innerTextLength);
-            
+
             const MarkdownConfig* prev = GetActiveMarkdownConfig();
             if (data.config) GetActiveMarkdownConfig() = data.config;
 
@@ -3741,9 +3834,75 @@ namespace ImGui {
             GetActiveMarkdownConfig() = prev;
         };
 
-        MarkdownDetail::RenderInternal(actual_text, actual_len, local_config, create_float_scope);
+        MarkdownDetail::RenderInternal(text, len, local_config, create_float_scope);
 
         GetActiveMarkdownConfig() = prev_active;
+    }
+
+    inline void MarkdownExt(const char* markdown_text, size_t markdown_len, const MarkdownConfig* config_override, bool create_float_scope) {
+        if (!markdown_text) return;
+        const MarkdownConfig* config = config_override ? config_override : GetDefaultMarkdownConfig();
+        static const MarkdownConfig s_FallbackConfig;
+        if (!config) {
+            config = &s_FallbackConfig;
+        }
+
+        if (markdown_len <= MarkdownExtDetail::PreprocessCache::MAX_CACHE_BYTES) {
+            uint64_t h1 = 0, h2 = 0;
+            MarkdownExtDetail::HashPreprocessInput(markdown_text, markdown_len, h1, h2);
+            const uint32_t flags = MarkdownExtDetail::ComputePreprocessFlags(config);
+
+            auto& cache = MarkdownExtDetail::GetPreprocessCache();
+            MarkdownExtDetail::PreprocessCacheEntry* hit = nullptr;
+            for (size_t i = 0; i < MarkdownExtDetail::PreprocessCache::CAPACITY; ++i) {
+                auto& e = cache.entries[i];
+                if (e.valid && e.len == markdown_len && e.flags == flags && e.hash1 == h1 && e.hash2 == h2) {
+                    e.stamp = ++cache.clock;
+                    hit = &e;
+                    break;
+                }
+            }
+
+            if (!hit) {
+                MarkdownExtDetail::PreprocessCacheEntry* victim = nullptr;
+                for (size_t i = 0; i < MarkdownExtDetail::PreprocessCache::CAPACITY; ++i) {
+                    auto& e = cache.entries[i];
+                    if (e.pin_count > 0) continue;
+                    if (!e.valid) {
+                        victim = &e;
+                        break;
+                    }
+                    if (!victim || e.stamp < victim->stamp) {
+                        victim = &e;
+                    }
+                }
+                if (victim) {
+                    victim->valid    = false;
+                    victim->modified = MarkdownExtDetail::RunPreprocessPasses(markdown_text, markdown_len, config, victim->output);
+                    victim->hash1    = h1;
+                    victim->hash2    = h2;
+                    victim->len      = markdown_len;
+                    victim->flags    = flags;
+                    victim->stamp    = ++cache.clock;
+                    victim->valid    = true;
+                    hit = victim;
+                }
+            }
+
+            if (hit) {
+                MarkdownExtDetail::ScopedCacheEntryPin pin(hit);
+                const char* actual_text = hit->modified ? hit->output.c_str() : markdown_text;
+                const size_t actual_len = hit->modified ? hit->output.size()  : markdown_len;
+                RenderPreprocessedMarkdownExt(actual_text, actual_len, config, create_float_scope);
+                return;
+            }
+        }
+
+        std::string processed_fallback;
+        const bool modified = MarkdownExtDetail::RunPreprocessPasses(markdown_text, markdown_len, config, processed_fallback);
+        const char* actual_text = modified ? processed_fallback.c_str() : markdown_text;
+        const size_t actual_len = modified ? processed_fallback.size()  : markdown_len;
+        RenderPreprocessedMarkdownExt(actual_text, actual_len, config, create_float_scope);
     }
 
     inline void MarkdownExt(const std::string& markdown_text, const MarkdownConfig* config_override, bool create_float_scope) {

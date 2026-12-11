@@ -240,6 +240,43 @@ namespace MarkdownDetail {
         return s_Stack;
     }
 
+    inline int& GetRenderNestingDepth() {
+        static int s_Depth = 0;
+        return s_Depth;
+    }
+
+    struct ScopedRenderNestingDepth {
+        ScopedRenderNestingDepth()  { ++GetRenderNestingDepth(); }
+        ~ScopedRenderNestingDepth() { --GetRenderNestingDepth(); }
+    };
+
+    struct ContinuationChunkState {
+        bool suppress_start_of_doc  = false;
+        bool preceded_by_blank_line = false;
+        bool preceded_by_separator  = false;
+    };
+
+    inline ContinuationChunkState& GetContinuationChunkState() {
+        static ContinuationChunkState s_State;
+        return s_State;
+    }
+
+    struct ScopedContinuationChunk {
+        ContinuationChunkState prev;
+        explicit ScopedContinuationChunk(bool suppress = true,
+                                         bool preceded_by_blank_line = false,
+                                         bool preceded_by_separator = false)
+            : prev(GetContinuationChunkState()) {
+            ContinuationChunkState& cur = GetContinuationChunkState();
+            cur.suppress_start_of_doc  = suppress;
+            cur.preceded_by_blank_line = suppress && preceded_by_blank_line;
+            cur.preceded_by_separator  = suppress && preceded_by_separator;
+        }
+        ~ScopedContinuationChunk() {
+            GetContinuationChunkState() = prev;
+        }
+    };
+
     inline float GetBodyFontBaseSize(const ImFont* preferred_body_font = nullptr) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
         const ImFont* f = preferred_body_font ? preferred_body_font : ImGui::GetFont();
@@ -2528,7 +2565,7 @@ namespace ImGui
 
         float scale = ImGui::GetVisualScale();
         float pad_x = 12.0f * scale;
-        float pad_y = 8.0f * scale;
+        float pad_y = std::floor( 8.0f * scale + 0.5f );
         float rounding = 4.0f * scale;
 
         ImFont* ambient_font = ImGui::GetFont();
@@ -2541,7 +2578,7 @@ namespace ImGui
             MarkdownDetail::PushMarkdownFont( mono_font );
         }
 
-        ImGui::Dummy( ImVec2( 0.0f, 2.0f * scale ) );
+        ImGui::Dummy( ImVec2( 0.0f, std::floor( 2.0f * scale + 0.5f ) ) );
 
         ImVec2 start_pos = ImGui::GetCursorScreenPos();
         float avail_width = ( mdConfig_.wrapWidth > 0.0f ) ? mdConfig_.wrapWidth : ImGui::GetContentRegionAvail().x;
@@ -2589,11 +2626,11 @@ namespace ImGui
         }
 
         float font_sz = ImGui::GetFontSize();
-        float control_h = font_sz + 4.0f * scale;
+        float control_h = font_sz + std::floor( 4.0f * scale + 0.5f );
         float header_h = 0.0f;
         if( lang_tag.length() > 0 || mdConfig_.showCodeCopyButton || is_markdown )
         {
-            header_h = control_h + 8.0f * scale;
+            header_h = control_h + std::floor( 8.0f * scale + 0.5f );
         }
         float control_y = start_pos.y + ( header_h - control_h ) * 0.5f + 0.5f * scale;
 
@@ -3201,7 +3238,7 @@ namespace ImGui
 
         // Align cursor to box bottom and submit spacing item cleanly with block_width
         ImGui::SetCursorScreenPos( ImVec2( start_pos.x, box_max.y ) );
-        ImGui::Dummy( ImVec2( block_width, 4.0f * scale ) );
+        ImGui::Dummy( ImVec2( block_width, std::floor( 4.0f * scale + 0.5f ) ) );
     }
 
     //-----------------------------------------------------------------------------
@@ -4688,7 +4725,7 @@ namespace ImGui
             table_w = ImMax( user_table_w, min_table_w );
         }
 
-        ImGui::Dummy( ImVec2( 0.0f, 2.0f * scale ) );
+        ImGui::Dummy( ImVec2( 0.0f, std::floor( 2.0f * scale + 0.5f ) ) );
 
         ImGuiTable* table = nullptr;
         bool sort_changed = false;
@@ -5198,7 +5235,7 @@ namespace ImGui
             }
         }
 
-        ImGui::Dummy( ImVec2( 0.0f, 2.0f * scale ) );
+        ImGui::Dummy( ImVec2( 0.0f, std::floor( 2.0f * scale + 0.5f ) ) );
 #endif // IMGUI_VERSION_NUM >= 18000
     }
 
@@ -6476,6 +6513,7 @@ namespace ImGui
     {
         // Render-scoped effective config copy so per-document <!-- doc-style: ... --> directives
         // never mutate the caller's MarkdownConfig or leak into other windows/tooltips.
+        ScopedRenderNestingDepth renderDepthScope;
         MarkdownConfig mdConfig_ = callerConfig_;
 
         struct ScopedActiveMarkdownConfig {
@@ -6508,8 +6546,9 @@ namespace ImGui
         textRegion.wrapWidth = mdConfig_.wrapWidth;
         size_t      code_block_idx = 0;
         size_t      table_idx = 0;
-        bool        lastWasSeparator = false;
-        bool        lastWasBlankLine = false;
+        const ContinuationChunkState& contState = GetContinuationChunkState();
+        bool        lastWasSeparator = contState.preceded_by_separator;
+        bool        lastWasBlankLine = contState.preceded_by_blank_line;
 
         char c = 0;
         for( int i=0; i < (int)markdownLength_; ++i )
@@ -6538,32 +6577,43 @@ namespace ImGui
                     // GitHub Flavored Markdown (GFM) Section 4.10: Tables
                     if( line.leadSpaceCount <= 3 )
                     {
-                        std::vector<TableCell> headers;
-                        std::vector<TableColumnAlign> alignments;
-                        std::vector<std::vector<TableCell>> rows;
-                        TableDetail::MarkdownTableMetadata metadata;
-                        int table_end = TableDetail::TryParseTable(
-                            markdown_, (int)markdownLength_, i,
-                            headers, alignments, rows, metadata );
-                        if( table_end > i )
+                        const char* line_ptr = markdown_ + i;
+                        const size_t rem_len = markdownLength_ - static_cast<size_t>( i );
+                        const char* nl_ptr = static_cast<const char*>( memchr( line_ptr, '\n', rem_len ) );
+                        const size_t line_len = nl_ptr ? static_cast<size_t>( nl_ptr - line_ptr ) : rem_len;
+                        const bool is_heading_or_fence =
+                            ( c == '#' && ( line_len == 1 || line_ptr[1] == ' ' || line_ptr[1] == '\t' || line_ptr[1] == '#' ) ) ||
+                            ( c == '`' && line_len >= 3 && line_ptr[1] == '`' && line_ptr[2] == '`' ) ||
+                            ( c == '~' && line_len >= 3 && line_ptr[1] == '~' && line_ptr[2] == '~' );
+                        if( !is_heading_or_fence && line_len > 0 && memchr( line_ptr, '|', line_len ) != nullptr )
                         {
-                            ClearActiveFloats();
-                            RenderTableBlock( headers, alignments, rows, metadata, mdConfig_, table_idx++ );
+                            std::vector<TableCell> headers;
+                            std::vector<TableColumnAlign> alignments;
+                            std::vector<std::vector<TableCell>> rows;
+                            TableDetail::MarkdownTableMetadata metadata;
+                            int table_end = TableDetail::TryParseTable(
+                                markdown_, (int)markdownLength_, i,
+                                headers, alignments, rows, metadata );
+                            if( table_end > i )
+                            {
+                                ClearActiveFloats();
+                                RenderTableBlock( headers, alignments, rows, metadata, mdConfig_, table_idx++ );
 
-                            textRegion.ResetIndent();
-                            lastWasSeparator = false;
-                            lastWasBlankLine = false;
+                                textRegion.ResetIndent();
+                                lastWasSeparator = false;
+                                lastWasBlankLine = false;
 
-                            int next_pos = TableDetail::SkipNewline( markdown_, table_end, (int)markdownLength_ );
+                                int next_pos = TableDetail::SkipNewline( markdown_, table_end, (int)markdownLength_ );
 
-                            line = Line();
-                            line.isLeadingSpace = true;
-                            line.lineStart = next_pos;
-                            line.lastRenderPosition = next_pos - 1;
-                            em = Emphasis();
-                            link = Link();
-                            i = next_pos - 1;
-                            continue;
+                                line = Line();
+                                line.isLeadingSpace = true;
+                                line.lineStart = next_pos;
+                                line.lastRenderPosition = next_pos - 1;
+                                em = Emphasis();
+                                link = Link();
+                                i = next_pos - 1;
+                                continue;
+                            }
                         }
                     }
 
@@ -6700,39 +6750,42 @@ namespace ImGui
                             formatInfo.isPrecededBySeparator = lastWasSeparator;
                             formatInfo.isPrecededByBlankLine = lastWasBlankLine;
 
-                            bool isAtStart = true;
-                            for( int k = 0; k < i; )
+                            bool isAtStart = !contState.suppress_start_of_doc;
+                            if( isAtStart )
                             {
-                                char ch = markdown_[k];
-                                if( ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' )
+                                for( int k = 0; k < i; )
                                 {
-                                    ++k;
-                                }
-                                else if( ch == '<' && k + 3 < i && markdown_[k + 1] == '!' && markdown_[k + 2] == '-' && markdown_[k + 3] == '-' )
-                                {
-                                    int end_c = -1;
-                                    for( int m = k + 4; m + 2 < i; ++m )
+                                    char ch = markdown_[k];
+                                    if( ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' )
                                     {
-                                        if( markdown_[m] == '-' && markdown_[m + 1] == '-' && markdown_[m + 2] == '>' )
+                                        ++k;
+                                    }
+                                    else if( ch == '<' && k + 3 < i && markdown_[k + 1] == '!' && markdown_[k + 2] == '-' && markdown_[k + 3] == '-' )
+                                    {
+                                        int end_c = -1;
+                                        for( int m = k + 4; m + 2 < i; ++m )
                                         {
-                                            end_c = m + 3;
+                                            if( markdown_[m] == '-' && markdown_[m + 1] == '-' && markdown_[m + 2] == '>' )
+                                            {
+                                                end_c = m + 3;
+                                                break;
+                                            }
+                                        }
+                                        if( end_c != -1 )
+                                        {
+                                            k = end_c;
+                                        }
+                                        else
+                                        {
+                                            isAtStart = false;
                                             break;
                                         }
-                                    }
-                                    if( end_c != -1 )
-                                    {
-                                        k = end_c;
                                     }
                                     else
                                     {
                                         isAtStart = false;
                                         break;
                                     }
-                                }
-                                else
-                                {
-                                    isAtStart = false;
-                                    break;
                                 }
                             }
                             formatInfo.isStartOfDoc = isAtStart;
@@ -7087,7 +7140,7 @@ namespace ImGui
                                 }
 #endif
                                 ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, ImVec2( 0.0f, 0.0f ) );
-                                ImGui::Dummy( ImVec2( 0.0f, vspace_px ) );
+                                ImGui::Dummy( ImVec2( 0.0f, std::floor( vspace_px + 0.5f ) ) );
                                 ImGui::PopStyleVar();
                                 wasClearComment = true;
                             }
@@ -8355,7 +8408,7 @@ namespace ImGui
                     if( !markdownFormatInfo_.isStartOfDoc && space_before > 0.0f )
                     {
                         ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, ImVec2( 0.0f, 0.0f ) );
-                        ImGui::Dummy( ImVec2( 0.0f, space_before * zoom_scale ) );
+                        ImGui::Dummy( ImVec2( 0.0f, std::floor( space_before * zoom_scale + 0.5f ) ) );
                         ImGui::PopStyleVar();
                     }
                 }
@@ -8388,7 +8441,7 @@ namespace ImGui
                     !markdownFormatInfo_.isPrecededByBlankLine )
                 {
                     float font_sz = ImGui::GetFontSize();
-                    float top_margin = ( markdownFormatInfo_.level <= 2 ) ? ( font_sz * 0.45f ) : ( font_sz * 0.30f );
+                    float top_margin = std::floor( ( ( markdownFormatInfo_.level <= 2 ) ? ( font_sz * 0.45f ) : ( font_sz * 0.30f ) ) + 0.5f );
                     ImGui::Dummy( ImVec2( 0.0f, top_margin ) );
                 }
             }
@@ -8417,7 +8470,7 @@ namespace ImGui
                 else
                 {
                     float font_sz = ImGui::GetFontSize();
-                    float bottom_margin = font_sz * 0.20f;
+                    float bottom_margin = std::floor( font_sz * 0.20f + 0.5f );
                     ImGui::Dummy( ImVec2( 0.0f, bottom_margin ) );
                 }
                 if( push_font )
