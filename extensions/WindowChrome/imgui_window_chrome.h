@@ -177,7 +177,7 @@ struct WindowChromeConfig {
     float                   default_zoom           = 1.00f;
     float                   zoom_wheel_step        = 0.05f;
     float                   zoom_button_step       = 0.05f;
-    float                   zoom_commit_delay_sec  = 0.0f;  // <= 0 commits immediately; > 0 debounces wheel/stepper/reset commits
+    float                   zoom_commit_delay_sec  = 0.0f;  // <= 0 commits immediately (or 0.325s if host.debounce_zoom_resize); > 0 debounces wheel/stepper commits
 
     // --- Split Glass Opacity & Opaque Saturation Bounds ---
     float                   glass_opacity_min      = 0.20f;
@@ -565,7 +565,7 @@ namespace WindowChromeDetail {
         if (cfg.zoom_commit_delay_sec > 0.0f) {
             return cfg.zoom_commit_delay_sec;
         }
-        return host.debounce_zoom_resize ? 0.45f : 0.0f;
+        return host.debounce_zoom_resize ? 0.325f : 0.0f;
     }
 
     inline void RecordZoomEdit(WindowChromeState& state, bool immediate) {
@@ -1066,7 +1066,7 @@ inline void DrawWindowChromeZoomSuite(const WindowChromeConfig& cfg,
     {
         if (state.viewport.ToggleResetZoom()) {
             actions.zoom_changed = true;
-            WindowChromeDetail::RecordZoomEdit(state, false);
+            WindowChromeDetail::RecordZoomEdit(state, true);
         }
     }
 

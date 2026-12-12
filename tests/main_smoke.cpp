@@ -9977,10 +9977,10 @@ int main(int argc, char** argv) {
                         // 1. Level-1 Panel, CalcChromeMinWidth, [Fit] visibility gate, VR invariant, 1.0x font isolation & debounced zoom
                         {
                             ImGui::WindowChromeConfig pCfg;
-                            pCfg.title                = "Panel Telemetry";
-                            pCfg.tier                 = ImGui::WindowChromeTier::Panel;
-                            pCfg.width_policy         = ImGui::WindowChromeWidthPolicy::MinWidthLock;
-                            pCfg.zoom_commit_delay_sec = 0.45f;
+                            pCfg.title                 = "Panel Telemetry";
+                            pCfg.tier                  = ImGui::WindowChromeTier::Panel;
+                            pCfg.width_policy          = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+                            pCfg.zoom_commit_delay_sec = 0.0f; // Exercises host.debounce_zoom_resize -> 0.325s fallback
 
                             ImGui::WindowChromeHost hDesktop;
                             hDesktop.is_self_decorated = true;
@@ -10053,7 +10053,10 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(actVr.measured_chrome_h > 32.0f);
                             IMGEE_TEST_CHECK(std::fabs(actVr.drag_rect_max.x - actVr.drag_rect_min.x) < 0.01f);
 
-                            // Debounced zoom commit test (0.45s delay): edit via RecordZoomEdit, hold < 0.45s, commit >= 0.45s
+                            // Debounced zoom commit test (0.325s host fallback): edit via RecordZoomEdit, hold < 0.325s, commit >= 0.325s
+                            ImGui::WindowChromeHost hDeb = hDesktop;
+                            hDeb.debounce_zoom_resize = true;
+                            IMGEE_TEST_CHECK(std::fabs(ImGui::WindowChromeDetail::ResolveEffectiveCommitDelay(pCfg, hDeb) - 0.325f) < 0.001f);
                             pState.SetZoom(1.00f);
                             pState.viewport.SetZoom(1.25f);
                             ImGui::WindowChromeDetail::RecordZoomEdit(pState, false);
@@ -10063,24 +10066,69 @@ int main(int argc, char** argv) {
                             ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
                             ImGui::SetNextWindowSize(ImVec2(920.0f, 360.0f), ImGuiCond_Always);
                             ImGui::Begin("V170ChromePanelWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
-                            ImGui::WindowChromeActions actWait = ImGui::DrawWindowChromeBar(pCfg, hDesktop, pState);
+                            ImGui::WindowChromeActions actWait = ImGui::DrawWindowChromeBar(pCfg, hDeb, pState);
                             ImGui::End();
                             ImGui::Render();
                             CompleteHeadlessRenderTextures();
                             IMGEE_TEST_CHECK(!actWait.zoom_committed);
 
-                            io.DeltaTime = 0.35f; // total 0.55s >= 0.45s
+                            io.DeltaTime = 0.20f; // total 0.40s >= 0.325s
                             ImGui::NewFrame();
                             ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
                             ImGui::SetNextWindowSize(ImVec2(920.0f, 360.0f), ImGuiCond_Always);
                             ImGui::Begin("V170ChromePanelWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
-                            ImGui::WindowChromeActions actCommit = ImGui::DrawWindowChromeBar(pCfg, hDesktop, pState);
+                            ImGui::WindowChromeActions actCommit = ImGui::DrawWindowChromeBar(pCfg, hDeb, pState);
                             ImGui::End();
                             ImGui::Render();
                             CompleteHeadlessRenderTextures();
                             IMGEE_TEST_CHECK(actCommit.zoom_committed);
                             IMGEE_TEST_CHECK(std::fabs(actCommit.from_zoom - 1.00f) < 0.001f);
                             IMGEE_TEST_CHECK(std::fabs(actCommit.to_zoom   - 1.25f) < 0.001f);
+
+                            // Instant (0ms) 1-click Reset / Restore Zoom commit even when host.debounce_zoom_resize == true
+                            ImGui::WindowChromeConfig rstCfg = pCfg;
+                            rstCfg.enable_row1          = false;
+                            rstCfg.enable_fit           = false;
+                            rstCfg.enable_theme         = false;
+                            rstCfg.enable_glass         = false;
+                            rstCfg.enable_opacity       = false;
+                            rstCfg.enable_cursor_toggle = false;
+                            ImVec2 wcRstCenter(0.0f, 0.0f);
+                            auto runWcRstFrame = [&](ImVec2 mpos, bool lmb, bool captureRect) -> ImGui::WindowChromeActions {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                                io.AddMousePosEvent(mpos.x, mpos.y);
+                                io.AddMouseButtonEvent(0, lmb);
+#else
+                                io.MousePos = mpos;
+                                io.MouseDown[0] = lmb;
+#endif
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(520.0f, 160.0f), ImGuiCond_Always);
+                                ImGui::Begin("V170ChromeRstWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                ImGui::WindowChromeActions act;
+                                ImGui::DrawWindowChromeZoomSuite(rstCfg, hDeb, pState, act, false);
+                                if (captureRect) {
+                                    const ImVec2 rMin = ImGui::GetItemRectMin();
+                                    const ImVec2 rMax = ImGui::GetItemRectMax();
+                                    wcRstCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                                }
+                                ImGui::WindowChromeDetail::FlushZoomCommit(rstCfg, hDeb, pState, act);
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                                return act;
+                            };
+                            (void)runWcRstFrame(ImVec2(5.0f, 5.0f), false, true);
+                            (void)runWcRstFrame(wcRstCenter, false, false);
+                            (void)runWcRstFrame(wcRstCenter, true,  false);
+                            ImGui::WindowChromeActions actWcRst = runWcRstFrame(wcRstCenter, false, false);
+                            IMGEE_TEST_CHECK(actWcRst.zoom_changed);
+                            IMGEE_TEST_CHECK(actWcRst.zoom_committed); // 0ms immediate commit!
+                            IMGEE_TEST_CHECK(std::fabs(actWcRst.from_zoom - 1.25f) < 0.001f);
+                            IMGEE_TEST_CHECK(std::fabs(actWcRst.to_zoom   - 1.00f) < 0.001f);
+                            (void)runWcRstFrame(ImVec2(0.0f, 0.0f), false, false);
                         }
 
                         // 2. Level-2 Widget / [Gear] Configurator Popover hygiene (never opens while moving,
