@@ -1973,15 +1973,22 @@ class ManualDocTemplate(SimpleDocTemplate):
 def _build_toc_flowables(styles) -> List:
     toc = TableOfContents()
     toc.dotsMinLevel = 0
+    toc.tableStyle = TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 0),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+    ])
     toc.levelStyles = [
         ParagraphStyle(
             name='ImGeeTOCHeading1',
             fontName='Helvetica-Bold',
             fontSize=10,
-            leading=14,
+            leading=13,
             leftIndent=4,
             firstLineIndent=0,
-            spaceBefore=4,
+            spaceBefore=5,
             spaceAfter=1,
             textColor=colors.HexColor("#0F172A"),
         ),
@@ -1989,22 +1996,22 @@ def _build_toc_flowables(styles) -> List:
             name='ImGeeTOCHeading2',
             fontName='Helvetica',
             fontSize=9,
-            leading=12.5,
+            leading=11.5,
             leftIndent=18,
             firstLineIndent=0,
-            spaceBefore=1,
-            spaceAfter=1,
+            spaceBefore=0.5,
+            spaceAfter=0.5,
             textColor=colors.HexColor("#334155"),
         ),
         ParagraphStyle(
             name='ImGeeTOCHeading3',
             fontName='Helvetica',
             fontSize=8.5,
-            leading=11.5,
+            leading=10.5,
             leftIndent=32,
             firstLineIndent=0,
-            spaceBefore=0.5,
-            spaceAfter=0.5,
+            spaceBefore=0,
+            spaceAfter=0,
             textColor=colors.HexColor("#475569"),
         ),
     ]
