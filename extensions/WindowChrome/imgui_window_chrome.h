@@ -652,8 +652,9 @@ inline ImVec4 GetWindowChromeBackdropColor(const ImGuiStyle* style_override = nu
     return ImVec4(0.11f, 0.12f, 0.14f, 1.00f);
 }
 
-// Paints a 100% opaque neutral backdrop behind the current window when effective_glass is false
-// (opaque mode or popped-out OS window), keeping light themes crisp at low Saturation.
+// Paints a 100% opaque neutral backdrop and composites ImGuiCol_WindowBg over it at
+// alpha = opaque_saturation when effective_glass is false (opaque mode or popped-out OS
+// window), keeping light themes crisp at low Saturation and making the slider responsive.
 inline void DrawWindowChromeBackdrop(const WindowChromeHost& host,
                                      const WindowChromeState& state,
                                      float rounding = -1.0f) {
@@ -666,8 +667,15 @@ inline void DrawWindowChromeBackdrop(const WindowChromeHost& host,
     const ImVec2 win_size = ImGui::GetWindowSize();
     const ImVec2 win_max(win_pos.x + win_size.x, win_pos.y + win_size.y);
     const float eff_rounding = (rounding >= 0.0f) ? rounding : ImGui::GetStyle().WindowRounding;
-    const ImVec4 col = GetWindowChromeBackdropColor();
-    dl->AddRectFilled(win_pos, win_max, ImGui::ColorConvertFloat4ToU32(col), eff_rounding);
+    const ImVec4 neutral = GetWindowChromeBackdropColor();
+    dl->AddRectFilled(win_pos, win_max, ImGui::ColorConvertFloat4ToU32(neutral), eff_rounding);
+
+    const float sat = WindowChromeDetail::ClampFloat(state.opaque_saturation, 0.0f, 1.0f);
+    if (sat > 0.001f) {
+        ImVec4 tinted = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+        tinted.w = sat;
+        dl->AddRectFilled(win_pos, win_max, ImGui::ColorConvertFloat4ToU32(tinted), eff_rounding);
+    }
 }
 
 // ============================================================================
@@ -1204,7 +1212,9 @@ inline void DrawWindowChromeAppearanceSuite(const WindowChromeConfig& cfg,
     // 2. Split Opacity / Saturation slider (same slot, two independent settings & distinct ImGui IDs!)
     if (cfg.enable_opacity) {
         const bool effective_glass = state.IsEffectiveGlass(host);
-        const char* slot_label     = effective_glass ? "Opacity" : "Saturation";
+        const char* slot_label     = effective_glass
+            ? "Opacity"
+            : (stacked_in_popup ? "Tint" : "Saturation");
         const char* slider_id      = effective_glass ? "##wc_glass_opacity" : "##wc_opaque_sat";
         float*      val_ptr        = effective_glass ? &state.glass_opacity : &state.opaque_saturation;
         const float v_min          = effective_glass ? cfg.glass_opacity_min : cfg.opaque_sat_min;

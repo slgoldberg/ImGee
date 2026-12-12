@@ -2054,7 +2054,7 @@ inline bool DocumentViewer(
             : pz;
         ImGui::ImGeeCompat::SetWindowFontScale(r2_scale);
 
-        const char* toggle_label = cfg.isPoppedOut ? "Custom##dv_trans" : "Transparent##dv_trans";
+        const char* toggle_label = cfg.isPoppedOut ? "Custom##dv_trans" : "Glass##dv_trans";
         const char* opac_label   = cfg.isPoppedOut ? "Saturation:" : "Opacity:";
         const float section_gap  = 10.0f * r2_scale;
         const float opac_slider_w = 88.0f * r2_scale;
@@ -2225,10 +2225,10 @@ inline bool DocumentViewer(
 
                 const char* off_tip = cfg.isPoppedOut
                     ? "Custom HUD: <pill color=#7f8c8d>OFF</pill>\n\nStandard opaque window styling. Click to enable saturation control."
-                    : "Transparent HUD: <pill color=#7f8c8d>OFF</pill>\n\nOpaque window background. Click to enable continuous glass opacity.";
+                    : "Glass: <pill color=#7f8c8d>OFF</pill>\n\nOpaque window background. Click to enable translucent glass opacity.";
                 const char* on_tip = cfg.isPoppedOut
                     ? "Custom HUD: <pill color=#2ecc71>ON</pill>\n\nContinuous backdrop saturation active. Click to restore opaque background."
-                    : "Transparent HUD: <pill color=#2ecc71>ON</pill>\n\nGlass HUD backdrop active. Click to restore opaque background.";
+                    : "Glass: <pill color=#2ecc71>ON</pill>\n\nTranslucent glass backdrop active. Click to restore opaque background.";
                 const char* toggle_tips[2] = { off_tip, on_tip };
 
                 bool trans_toggled = false;

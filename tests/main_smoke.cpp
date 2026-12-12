@@ -10320,9 +10320,11 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(std::fabs(lightCol.w - 1.0f) < 0.001f);
                             IMGEE_TEST_CHECK(lightLum > 0.85f);
 
-                            // Verify DrawWindowChromeBackdrop emits geometry ONLY when !IsEffectiveGlass
-                            int vtxGlassDelta  = 0;
-                            int vtxOpaqueDelta = 0;
+                            // Verify DrawWindowChromeBackdrop emits 0 rects when glass is active,
+                            // 1 neutral rect at saturation == 0%, and 2 rects (neutral + WindowBg tint) at saturation > 0%
+                            int vtxGlassDelta      = 0;
+                            int vtxOpaqueZeroDelta = 0;
+                            int vtxOpaqueSatDelta  = 0;
                             io.DeltaTime = 1.0f / 60.0f;
                             ImGui::NewFrame();
                             ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
@@ -10336,15 +10338,22 @@ int main(int argc, char** argv) {
                             vtxGlassDelta = bdl->VtxBuffer.Size - v0;
 
                             bState.glass_on = false;
+                            bState.opaque_saturation = 0.0f;
                             const int v1 = bdl->VtxBuffer.Size;
                             ImGui::DrawWindowChromeBackdrop(bHost, bState);
-                            vtxOpaqueDelta = bdl->VtxBuffer.Size - v1;
+                            vtxOpaqueZeroDelta = bdl->VtxBuffer.Size - v1;
+
+                            bState.opaque_saturation = 0.60f;
+                            const int v2 = bdl->VtxBuffer.Size;
+                            ImGui::DrawWindowChromeBackdrop(bHost, bState);
+                            vtxOpaqueSatDelta = bdl->VtxBuffer.Size - v2;
                             ImGui::End();
                             ImGui::Render();
                             CompleteHeadlessRenderTextures();
 
                             IMGEE_TEST_CHECK(vtxGlassDelta == 0);
-                            IMGEE_TEST_CHECK(vtxOpaqueDelta > 0);
+                            IMGEE_TEST_CHECK(vtxOpaqueZeroDelta > 0);
+                            IMGEE_TEST_CHECK(vtxOpaqueSatDelta == vtxOpaqueZeroDelta * 2);
 
                             // Restore default Charcoal theme for subsequent checks
                             ImGui::ApplyDefaultTheme();
