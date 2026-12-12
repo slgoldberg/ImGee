@@ -1203,6 +1203,251 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
         in_table = False
         table_rows = []
 
+    # Standalone Markdown Images (![Caption](path){attrs}) & HTML <img .../> parser
+    def parse_image_spec(raw_ln: str):
+        html_m = re.match(
+            r'^\s*(?:<(?:p|div|center)(?:\s+[^>]*)?>\s*)?<img\b([^>]*?)/?>\s*(?:</(?:p|div|center)>\s*)?$',
+            raw_ln,
+            re.IGNORECASE,
+        )
+        if html_m:
+            attrs_str = html_m.group(1)
+            spec = {
+                'src': '',
+                'caption': '',
+                'suppress_caption': False,
+                'pct_mod': None,
+                'px_w_mod': None,
+                'px_h_mod': None,
+                'float_side': None,
+            }
+            align_val = None
+            explicit_float = False
+            for am in re.finditer(r'([a-zA-Z0-9_\-]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s/>]+)))?', attrs_str):
+                k = am.group(1).lower()
+                has_eq = (am.group(2) is not None or am.group(3) is not None or am.group(4) is not None)
+                v = (am.group(2) if am.group(2) is not None else (am.group(3) if am.group(3) is not None else (am.group(4) or ""))).strip()
+                vl = v.lower()
+                if k == 'src':
+                    spec['src'] = v
+                elif k in ('alt', 'title') and has_eq and not spec['caption']:
+                    spec['caption'] = v
+                elif k in ('caption', 'figcaption'):
+                    if has_eq and vl in ('0', 'false', 'none', 'off'):
+                        spec['suppress_caption'] = True
+                    elif has_eq and v and vl not in ('1', 'true', 'on', 'auto'):
+                        spec['caption'] = v
+                elif k in ('nocaption', 'no-caption', 'no_caption'):
+                    spec['suppress_caption'] = True
+                elif k in ('width', 'w') and v:
+                    if v.endswith('%'):
+                        try:
+                            spec['pct_mod'] = float(v[:-1]) / 100.0
+                        except ValueError:
+                            pass
+                    else:
+                        v_clean = re.sub(r'px$', '', v, flags=re.IGNORECASE)
+                        try:
+                            spec['px_w_mod'] = float(v_clean)
+                        except ValueError:
+                            pass
+                elif k in ('height', 'h') and v:
+                    v_clean = re.sub(r'px$', '', v, flags=re.IGNORECASE)
+                    try:
+                        spec['px_h_mod'] = float(v_clean)
+                    except ValueError:
+                        pass
+                elif k == 'align' and vl in ('left', 'right', 'center', 'centered', 'centre', 'none', 'inline'):
+                    align_val = vl
+                elif k in ('float-left', 'float_left', 'wrap-left', 'wrap_left'):
+                    spec['float_side'] = 'left'
+                    explicit_float = True
+                elif k in ('float-right', 'float_right', 'wrap-right', 'wrap_right'):
+                    spec['float_side'] = 'right'
+                    explicit_float = True
+                elif k in ('nofloat', 'no-float', 'no_float', 'nowrap', 'no-wrap'):
+                    spec['float_side'] = None
+                    explicit_float = True
+                elif k in ('float', 'wrap'):
+                    if vl in ('left', 'right'):
+                        spec['float_side'] = vl
+                        explicit_float = True
+                    elif vl in ('none', 'off', 'false', '0'):
+                        spec['float_side'] = None
+                        explicit_float = True
+            if not explicit_float and align_val in ('left', 'right'):
+                spec['float_side'] = align_val
+            return spec if spec['src'] else None
+
+        md_m = re.match(
+            r'^\s*(?:<center>\s*)?!\[([^\]]*)\]\(([^)]+)\)(?:\{([^}]*)\})?\s*(?:</center>\s*)?$',
+            raw_ln,
+            re.IGNORECASE,
+        )
+        if not md_m:
+            return None
+
+        caption_text = md_m.group(1).strip()
+        img_target = md_m.group(2).strip()
+        attr_block = (md_m.group(3) or "").strip()
+
+        extra_attr_str = ""
+        if img_target.startswith('<') and '>' in img_target:
+            gt_idx = img_target.find('>')
+            inner_target = img_target[1:gt_idx].strip()
+            after_gt = img_target[gt_idx + 1:].strip()
+            if after_gt:
+                extra_attr_str += " " + after_gt
+            img_target = inner_target
+
+        raw_parts = img_target.split()
+        tail_mods = []
+        mod_prefixes = (
+            '=', 'width=', 'w=', 'height=', 'h=', 'align=', 'float=', 'wrap=',
+            'gap=', 'margin=', 'hgap=', 'vgap=', 'border=', 'scale=', 'caption=', 'figcaption='
+        )
+        mod_flags = {
+            'left', 'right', 'center', 'centered', 'centre',
+            'float-left', 'float_left', 'wrap-left', 'wrap_left',
+            'float-right', 'float_right', 'wrap-right', 'wrap_right',
+            'nofloat', 'no-float', 'no_float', 'nowrap', 'no-wrap',
+            'caption', 'figcaption', 'nocaption', 'no-caption', 'no_caption',
+            'lightbox', 'nolightbox', 'no-lightbox', 'zoom', 'expand', 'nozoom', 'fixed', 'border'
+        }
+        while len(raw_parts) > 1 and (
+            raw_parts[-1].lower().startswith(mod_prefixes)
+            or raw_parts[-1].lower() in mod_flags
+        ):
+            tail_mods.insert(0, raw_parts.pop())
+        img_rel_path = " ".join(raw_parts) if raw_parts else ""
+        combined_mods = " ".join(tail_mods) + " " + extra_attr_str + " " + attr_block
+
+        spec = {
+            'src': img_rel_path,
+            'caption': caption_text,
+            'suppress_caption': False,
+            'pct_mod': None,
+            'px_w_mod': None,
+            'px_h_mod': None,
+            'float_side': None,
+        }
+        for am in re.finditer(r'(=[^\s}]+|[a-zA-Z0-9_\-]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s}]+)))?', combined_mods):
+            tok_k = am.group(1)
+            k = tok_k.lower()
+            has_eq = (am.group(2) is not None or am.group(3) is not None or am.group(4) is not None)
+            v = (am.group(2) if am.group(2) is not None else (am.group(3) if am.group(3) is not None else (am.group(4) or ""))).strip()
+            vl = v.lower()
+            if tok_k.startswith('='):
+                dim = tok_k[1:].strip()
+                if dim.endswith('%'):
+                    try:
+                        spec['pct_mod'] = float(dim[:-1]) / 100.0
+                    except ValueError:
+                        pass
+                elif 'x' in dim.lower():
+                    sw, sh = dim.lower().split('x', 1)
+                    try:
+                        if sw: spec['px_w_mod'] = float(sw)
+                        if sh: spec['px_h_mod'] = float(sh)
+                    except ValueError:
+                        pass
+                else:
+                    try:
+                        spec['px_w_mod'] = float(dim)
+                    except ValueError:
+                        pass
+            elif k in ('width', 'w') and v:
+                if v.endswith('%'):
+                    try:
+                        spec['pct_mod'] = float(v[:-1]) / 100.0
+                    except ValueError:
+                        pass
+                else:
+                    v_clean = re.sub(r'px$', '', v, flags=re.IGNORECASE)
+                    try:
+                        spec['px_w_mod'] = float(v_clean)
+                    except ValueError:
+                        pass
+            elif k in ('height', 'h') and v:
+                v_clean = re.sub(r'px$', '', v, flags=re.IGNORECASE)
+                try:
+                    spec['px_h_mod'] = float(v_clean)
+                except ValueError:
+                    pass
+            elif k in ('caption', 'figcaption'):
+                if has_eq and vl in ('0', 'false', 'none', 'off'):
+                    spec['suppress_caption'] = True
+                elif has_eq and v and vl not in ('1', 'true', 'on', 'auto'):
+                    spec['caption'] = v
+            elif k in ('nocaption', 'no-caption', 'no_caption'):
+                spec['suppress_caption'] = True
+            elif k in ('float-left', 'float_left', 'wrap-left', 'wrap_left'):
+                spec['float_side'] = 'left'
+            elif k in ('float-right', 'float_right', 'wrap-right', 'wrap_right'):
+                spec['float_side'] = 'right'
+            elif k in ('nofloat', 'no-float', 'no_float', 'nowrap', 'no-wrap'):
+                spec['float_side'] = None
+            elif k in ('float', 'wrap'):
+                if vl in ('left', 'right'):
+                    spec['float_side'] = vl
+                elif vl in ('none', 'off', 'false', '0'):
+                    spec['float_side'] = None
+        return spec if spec['src'] else None
+
+    def is_paragraph_boundary(raw_ln: str) -> bool:
+        s = raw_ln.strip()
+        if not s:
+            return True
+        if re.match(r'^\s*(`{3,}|~{3,})', raw_ln):
+            return True
+        if re.match(r'^\s*>', raw_ln):
+            return True
+        if s.startswith("|") and s.endswith("|"):
+            return True
+        if s.startswith("<!--"):
+            return True
+        if re.match(r'^\s*(?:\\pagebreak|\\newpage|<pagebreak\s*/?>|[-*_]{3,}\s*<new\s*page.*?>)\s*$', raw_ln, re.IGNORECASE):
+            return True
+        if re.match(r'^\s*<(?:br|clear|img|div|p|center|table|hr)\b', raw_ln, re.IGNORECASE):
+            return True
+        if re.match(r'^\s*[-*_]{3,}\s*$', raw_ln):
+            return True
+        if re.match(r'^\s*#{1,6}\s+', raw_ln):
+            return True
+        if re.match(r'^\s*[\*\-\+]\s+', raw_ln):
+            return True
+        if re.match(r'^\s*\d+[\.\)]\s+', raw_ln):
+            return True
+        if parse_image_spec(raw_ln) is not None:
+            return True
+        return False
+
+    def collect_paragraph_text(start_idx: int) -> Tuple[str, int]:
+        """Joins CommonMark soft-wrapped prose lines into one paragraph while honoring
+        explicit hard line breaks (2+ trailing spaces or a trailing backslash before
+        a continuation line -> <br/>)."""
+        parts = []
+        k = start_idx
+        while k < total_lines:
+            cur = lines[k]
+            if k > start_idx and is_paragraph_boundary(cur):
+                break
+            next_is_cont = (k + 1 < total_lines) and (not is_paragraph_boundary(lines[k + 1]))
+            has_hard_break = False
+            if cur.endswith("  "):
+                has_hard_break = True
+                cleaned = cur.strip()
+            elif next_is_cont and cur.endswith("\\") and not cur.endswith("\\\\"):
+                has_hard_break = True
+                cleaned = cur[:-1].strip()
+            else:
+                cleaned = cur.strip()
+            parts.append(cleaned)
+            k += 1
+            if next_is_cont:
+                parts.append("<br/>" if has_hard_break else " ")
+        return "".join(parts), k
+
     while i < total_lines:
         line = lines[i]
 
@@ -1503,196 +1748,6 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
             continue
 
         # Markdown Images (![Caption](path){attrs}) & Standalone HTML <img .../> tags
-        def parse_image_spec(raw_ln: str):
-            html_m = re.match(
-                r'^\s*(?:<(?:p|div|center)(?:\s+[^>]*)?>\s*)?<img\b([^>]*?)/?>\s*(?:</(?:p|div|center)>\s*)?$',
-                raw_ln,
-                re.IGNORECASE,
-            )
-            if html_m:
-                attrs_str = html_m.group(1)
-                spec = {
-                    'src': '',
-                    'caption': '',
-                    'suppress_caption': False,
-                    'pct_mod': None,
-                    'px_w_mod': None,
-                    'px_h_mod': None,
-                    'float_side': None,
-                }
-                align_val = None
-                explicit_float = False
-                for am in re.finditer(r'([a-zA-Z0-9_\-]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s/>]+)))?', attrs_str):
-                    k = am.group(1).lower()
-                    has_eq = (am.group(2) is not None or am.group(3) is not None or am.group(4) is not None)
-                    v = (am.group(2) if am.group(2) is not None else (am.group(3) if am.group(3) is not None else (am.group(4) or ""))).strip()
-                    vl = v.lower()
-                    if k == 'src':
-                        spec['src'] = v
-                    elif k in ('alt', 'title') and has_eq and not spec['caption']:
-                        spec['caption'] = v
-                    elif k in ('caption', 'figcaption'):
-                        if has_eq and vl in ('0', 'false', 'none', 'off'):
-                            spec['suppress_caption'] = True
-                        elif has_eq and v and vl not in ('1', 'true', 'on', 'auto'):
-                            spec['caption'] = v
-                    elif k in ('nocaption', 'no-caption', 'no_caption'):
-                        spec['suppress_caption'] = True
-                    elif k in ('width', 'w') and v:
-                        if v.endswith('%'):
-                            try:
-                                spec['pct_mod'] = float(v[:-1]) / 100.0
-                            except ValueError:
-                                pass
-                        else:
-                            v_clean = re.sub(r'px$', '', v, flags=re.IGNORECASE)
-                            try:
-                                spec['px_w_mod'] = float(v_clean)
-                            except ValueError:
-                                pass
-                    elif k in ('height', 'h') and v:
-                        v_clean = re.sub(r'px$', '', v, flags=re.IGNORECASE)
-                        try:
-                            spec['px_h_mod'] = float(v_clean)
-                        except ValueError:
-                            pass
-                    elif k == 'align' and vl in ('left', 'right', 'center', 'centered', 'centre', 'none', 'inline'):
-                        align_val = vl
-                    elif k in ('float-left', 'float_left', 'wrap-left', 'wrap_left'):
-                        spec['float_side'] = 'left'
-                        explicit_float = True
-                    elif k in ('float-right', 'float_right', 'wrap-right', 'wrap_right'):
-                        spec['float_side'] = 'right'
-                        explicit_float = True
-                    elif k in ('nofloat', 'no-float', 'no_float', 'nowrap', 'no-wrap'):
-                        spec['float_side'] = None
-                        explicit_float = True
-                    elif k in ('float', 'wrap'):
-                        if vl in ('left', 'right'):
-                            spec['float_side'] = vl
-                            explicit_float = True
-                        elif vl in ('none', 'off', 'false', '0'):
-                            spec['float_side'] = None
-                            explicit_float = True
-                if not explicit_float and align_val in ('left', 'right'):
-                    spec['float_side'] = align_val
-                return spec if spec['src'] else None
-
-            md_m = re.match(
-                r'^\s*(?:<center>\s*)?!\[([^\]]*)\]\(([^)]+)\)(?:\{([^}]*)\})?\s*(?:</center>\s*)?$',
-                raw_ln,
-                re.IGNORECASE,
-            )
-            if not md_m:
-                return None
-
-            caption_text = md_m.group(1).strip()
-            img_target = md_m.group(2).strip()
-            attr_block = (md_m.group(3) or "").strip()
-
-            extra_attr_str = ""
-            if img_target.startswith('<') and '>' in img_target:
-                gt_idx = img_target.find('>')
-                inner_target = img_target[1:gt_idx].strip()
-                after_gt = img_target[gt_idx + 1:].strip()
-                if after_gt:
-                    extra_attr_str += " " + after_gt
-                img_target = inner_target
-
-            raw_parts = img_target.split()
-            tail_mods = []
-            mod_prefixes = (
-                '=', 'width=', 'w=', 'height=', 'h=', 'align=', 'float=', 'wrap=',
-                'gap=', 'margin=', 'hgap=', 'vgap=', 'border=', 'scale=', 'caption=', 'figcaption='
-            )
-            mod_flags = {
-                'left', 'right', 'center', 'centered', 'centre',
-                'float-left', 'float_left', 'wrap-left', 'wrap_left',
-                'float-right', 'float_right', 'wrap-right', 'wrap_right',
-                'nofloat', 'no-float', 'no_float', 'nowrap', 'no-wrap',
-                'caption', 'figcaption', 'nocaption', 'no-caption', 'no_caption',
-                'lightbox', 'nolightbox', 'no-lightbox', 'zoom', 'expand', 'nozoom', 'fixed', 'border'
-            }
-            while len(raw_parts) > 1 and (
-                raw_parts[-1].lower().startswith(mod_prefixes)
-                or raw_parts[-1].lower() in mod_flags
-            ):
-                tail_mods.insert(0, raw_parts.pop())
-            img_rel_path = " ".join(raw_parts) if raw_parts else ""
-            combined_mods = " ".join(tail_mods) + " " + extra_attr_str + " " + attr_block
-
-            spec = {
-                'src': img_rel_path,
-                'caption': caption_text,
-                'suppress_caption': False,
-                'pct_mod': None,
-                'px_w_mod': None,
-                'px_h_mod': None,
-                'float_side': None,
-            }
-            for am in re.finditer(r'(=[^\s}]+|[a-zA-Z0-9_\-]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s}]+)))?', combined_mods):
-                tok_k = am.group(1)
-                k = tok_k.lower()
-                has_eq = (am.group(2) is not None or am.group(3) is not None or am.group(4) is not None)
-                v = (am.group(2) if am.group(2) is not None else (am.group(3) if am.group(3) is not None else (am.group(4) or ""))).strip()
-                vl = v.lower()
-                if tok_k.startswith('='):
-                    dim = tok_k[1:].strip()
-                    if dim.endswith('%'):
-                        try:
-                            spec['pct_mod'] = float(dim[:-1]) / 100.0
-                        except ValueError:
-                            pass
-                    elif 'x' in dim.lower():
-                        sw, sh = dim.lower().split('x', 1)
-                        try:
-                            if sw: spec['px_w_mod'] = float(sw)
-                            if sh: spec['px_h_mod'] = float(sh)
-                        except ValueError:
-                            pass
-                    else:
-                        try:
-                            spec['px_w_mod'] = float(dim)
-                        except ValueError:
-                            pass
-                elif k in ('width', 'w') and v:
-                    if v.endswith('%'):
-                        try:
-                            spec['pct_mod'] = float(v[:-1]) / 100.0
-                        except ValueError:
-                            pass
-                    else:
-                        v_clean = re.sub(r'px$', '', v, flags=re.IGNORECASE)
-                        try:
-                            spec['px_w_mod'] = float(v_clean)
-                        except ValueError:
-                            pass
-                elif k in ('height', 'h') and v:
-                    v_clean = re.sub(r'px$', '', v, flags=re.IGNORECASE)
-                    try:
-                        spec['px_h_mod'] = float(v_clean)
-                    except ValueError:
-                        pass
-                elif k in ('caption', 'figcaption'):
-                    if has_eq and vl in ('0', 'false', 'none', 'off'):
-                        spec['suppress_caption'] = True
-                    elif has_eq and v and vl not in ('1', 'true', 'on', 'auto'):
-                        spec['caption'] = v
-                elif k in ('nocaption', 'no-caption', 'no_caption'):
-                    spec['suppress_caption'] = True
-                elif k in ('float-left', 'float_left', 'wrap-left', 'wrap_left'):
-                    spec['float_side'] = 'left'
-                elif k in ('float-right', 'float_right', 'wrap-right', 'wrap_right'):
-                    spec['float_side'] = 'right'
-                elif k in ('nofloat', 'no-float', 'no_float', 'nowrap', 'no-wrap'):
-                    spec['float_side'] = None
-                elif k in ('float', 'wrap'):
-                    if vl in ('left', 'right'):
-                        spec['float_side'] = vl
-                    elif vl in ('none', 'off', 'false', '0'):
-                        spec['float_side'] = None
-            return spec if spec['src'] else None
-
         img_spec = parse_image_spec(line)
         if img_spec:
             if in_alert: flush_alert()
@@ -1847,18 +1902,20 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
                             if bm:
                                 p_txt = f"• {bm.group(1).strip()}"
                                 p_style = styles['BulletItem']
+                                next_j = j + 1
                             elif nm:
                                 p_txt = f"{nm.group(1)}. {nm.group(2).strip()}"
                                 p_style = styles['NumberedItem']
+                                next_j = j + 1
                             else:
-                                p_txt = nxt_s
+                                p_txt, next_j = collect_paragraph_text(j)
                                 p_style = styles['BodyText']
 
                             p_flow = safe_paragraph(p_txt, p_style)
                             prose_flowables.append(p_flow)
                             _, est_h = safe_paragraph(p_txt, p_style).wrap(prose_col_w, 10000.0)
                             accum_prose_h += est_h + getattr(p_style, 'spaceAfter', 4.0)
-                            j += 1
+                            j = next_j
 
                             # Once wrapped prose reaches the floated figure height, let remaining paragraphs
                             # continue below at full 100% page width (natural wrap-around reflow)!
@@ -1910,9 +1967,10 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
             i += 1
             continue
 
-        # Standard Paragraph
-        flowables.append(safe_paragraph(line.strip(), styles['BodyText']))
-        i += 1
+        # Standard Paragraph (CommonMark soft-wrap joining + explicit hard line breaks)
+        para_text, next_i = collect_paragraph_text(i)
+        flowables.append(safe_paragraph(para_text, styles['BodyText']))
+        i = next_i
 
     if in_alert: flush_alert()
     if in_blockquote: flush_blockquote()
