@@ -5056,6 +5056,7 @@ namespace TimedTooltip {
         MarkdownConfig local_md;
         const MarkdownConfig* base_md = GetDefaultMarkdownConfig();
         if (base_md) local_md = *base_md;
+        local_md.showCodeCopyButton = false; // Tooltips are non-interactive; never draw an unclickable [Copy] button
         if (config->bullet_spacing > 0.0f) local_md.bulletSpacing = config->bullet_spacing * scale;
         if (no_wrap) local_md.wrapWidth = -1.0f;
 

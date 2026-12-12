@@ -8460,7 +8460,7 @@ int main(int argc, char** argv) {
                         ImGui::DocumentViewerState dvSt;
                         ImGui::DocumentViewerConfig dvCfg;
                         IMGEE_TEST_CHECK(dvCfg.showTitle == true);
-                        IMGEE_TEST_CHECK(std::fabs(dvCfg.zoomCommitDelaySec - 0.50f) < 0.001f);
+                        IMGEE_TEST_CHECK(std::fabs(dvCfg.zoomCommitDelaySec - 0.325f) < 0.001f);
                         dvCfg.title            = "Flight Manual";
                         dvCfg.showFitButton    = true;
                         dvCfg.externalPdfPath  = "manual.pdf";
@@ -8536,18 +8536,18 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(std::fabs(dvSt.viewport.zoom - 1.11f) < 0.002f);
                         IMGEE_TEST_CHECK(dvLog.calls == 0);
 
-                        // 0.30s idle (< 0.50s) -> still 0 callbacks:
-                        runDvDebFrame(0.15f, 760.0f, true);
-                        runDvDebFrame(0.15f, 760.0f, true);
+                        // 0.20s idle (< 0.325s) -> still 0 callbacks:
+                        runDvDebFrame(0.10f, 760.0f, true);
+                        runDvDebFrame(0.10f, 760.0f, true);
                         IMGEE_TEST_CHECK(dvLog.calls == 0);
 
-                        // Cross 0.50s -> fires ONCE with (1.00f, 1.11f):
-                        runDvDebFrame(0.25f, 760.0f, true);
+                        // Cross 0.325s -> fires ONCE with (1.00f, 1.11f):
+                        runDvDebFrame(0.20f, 760.0f, true);
                         IMGEE_TEST_CHECK(dvLog.calls == 1);
                         IMGEE_TEST_CHECK(std::fabs(dvLog.oldZ - 1.00f) < 0.002f);
                         IMGEE_TEST_CHECK(std::fabs(dvLog.newZ - 1.11f) < 0.002f);
 
-                        // 2d. Slider drag commits IMMEDIATELY on mouse release (zero 0.50s wait):
+                        // 2d. Slider drag commits IMMEDIATELY on mouse release (zero debounce wait):
                         setDebInput(dvSliderPt.x, dvSliderPt.y, false, 0.0f);
                         runDvDebFrame(1.0f / 60.0f, 760.0f, true);
                         setDebInput(dvSliderPt.x, dvSliderPt.y, true, 0.0f);
@@ -8563,6 +8563,78 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(dvLog.calls == 2);
                         IMGEE_TEST_CHECK(std::fabs(dvLog.oldZ - 1.11f) < 0.002f);
                         IMGEE_TEST_CHECK(std::fabs(dvLog.newZ - dvSt.viewport.zoom) < 0.002f);
+
+                        // 2e. 1-click Reset / Restore Zoom commits IMMEDIATELY (0ms, no 0.325s wait):
+                        const float preResetZ = dvSt.viewport.zoom;
+                        const float incBtnW = dvSt._zoom_inc_rect_max.x - dvSt._zoom_inc_rect_min.x;
+                        const ImVec2 dvRstPt(
+                            dvSt._zoom_inc_rect_max.x + 2.0f + incBtnW * 0.5f,
+                            (dvSt._zoom_inc_rect_min.y + dvSt._zoom_inc_rect_max.y) * 0.5f);
+                        setDebInput(dvRstPt.x, dvRstPt.y, false, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        setDebInput(dvRstPt.x, dvRstPt.y, true, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        setDebInput(dvRstPt.x, dvRstPt.y, false, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        IMGEE_TEST_CHECK(std::fabs(dvSt.viewport.zoom - 1.00f) < 0.002f);
+                        IMGEE_TEST_CHECK(dvLog.calls == 3);
+                        IMGEE_TEST_CHECK(std::fabs(dvLog.oldZ - preResetZ) < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(dvLog.newZ - 1.00f) < 0.002f);
+
+                        // Click again to Restore -> also commits IMMEDIATELY (0ms):
+                        setDebInput(dvRstPt.x, dvRstPt.y, true, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        setDebInput(dvRstPt.x, dvRstPt.y, false, 0.0f);
+                        runDvDebFrame(1.0f / 60.0f, 760.0f, true);
+                        IMGEE_TEST_CHECK(std::fabs(dvSt.viewport.zoom - preResetZ) < 0.002f);
+                        IMGEE_TEST_CHECK(dvLog.calls == 4);
+                        IMGEE_TEST_CHECK(std::fabs(dvLog.oldZ - 1.00f) < 0.002f);
+                        IMGEE_TEST_CHECK(std::fabs(dvLog.newZ - preResetZ) < 0.002f);
+
+                        // 2f. Markdown TimedTooltip suppresses showCodeCopyButton on fenced code blocks:
+                        {
+                            struct TipCopyProbe {
+                                int  codeBlockCalls = 0;
+                                bool observedCopyBtn = true;
+                            } tipCopyProbe;
+
+                            const ImGui::MarkdownConfig* prevDefMd = ImGui::GetDefaultMarkdownConfig();
+                            ImGui::MarkdownConfig probeMd = prevDefMd ? *prevDefMd : ImGui::MarkdownConfig();
+                            probeMd.showCodeCopyButton = true;
+                            probeMd.userData = &tipCopyProbe;
+                            probeMd.codeBlockCallback = [](const ImGui::MarkdownCodeBlockData& data) {
+                                TipCopyProbe* p = static_cast<TipCopyProbe*>(data.userData);
+                                ++p->codeBlockCalls;
+                                const ImGui::MarkdownConfig* active = ImGui::GetActiveMarkdownConfig();
+                                p->observedCopyBtn = active ? active->showCodeCopyButton : true;
+                            };
+                            ImGui::SetDefaultMarkdownConfig(&probeMd);
+
+                            ImGui::TimedTooltip::TooltipConfig instantTipCfg = ImGui::TimedTooltip::GetCurrentTooltipConfig();
+                            instantTipCfg.hover_delay_cycles = 0;
+                            instantTipCfg.max_display_cycles = 120;
+                            const char* tipCodeMd = "Example snippet:\n\n```lua\nlocal x = 42\n```\n";
+
+                            ImGui::TimedTooltip::ClearActiveTooltip();
+                            setDebInput(40.0f, 40.0f, false, 0.0f);
+                            for (int tf = 0; tf < 3; ++tf) {
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                                ImGui::Begin("V161TipNoCopyWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                ImGui::TimedTooltip::TextMDProxy(ImGui::GetID("##v161_tip_nocopy"), true, &instantTipCfg, "%s", tipCodeMd);
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+                            ImGui::TimedTooltip::ClearActiveTooltip();
+                            ImGui::SetDefaultMarkdownConfig(prevDefMd);
+
+                            IMGEE_TEST_CHECK(tipCopyProbe.codeBlockCalls >= 1);
+                            IMGEE_TEST_CHECK(tipCopyProbe.observedCopyBtn == false);
+                            IMGEE_TEST_CHECK(probeMd.showCodeCopyButton == true); // Caller's default config untouched!
+                        }
 
                         ImGui::ClearWheelGestureLock();
                         setDebInput(4.0f, 4.0f, false, 0.0f);

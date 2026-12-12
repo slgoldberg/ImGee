@@ -254,7 +254,7 @@ struct DocumentViewerConfig {
     bool   scaleRow2WithZoom     = false;   // Keep Row 2 at parent zoom scale by default (true = also scale with inner document zoom)
     bool   showHeaderRow1          = true;    // Zoom suite (+ optional title + optional host window buttons)
     bool   showTitle               = true;    // Render book icon + title in Row 1 (set false when host owns an outer Row-1 drag/title bar)
-    float  zoomCommitDelaySec      = 0.50f;   // Debounce delay (seconds) for wheel / stepper / reset onZoomChanged commits (<= 0 commits immediately)
+    float  zoomCommitDelaySec      = 0.325f;  // Debounce delay (seconds) for wheel / stepper onZoomChanged commits (<= 0 commits immediately)
     bool   showHeaderRow2          = true;    // TOC Section Jump + Opacity/Transparent + Theme picker
     bool   showScrollResetButton   = true;    // [Reset / Restore] 1-click jump-to-top / return-to-reading-spot button beside TOC
     bool   showSearchButton        = true;    // [Find] magnifying glass toggle beside TOC/Scroll Reset in Row 2
@@ -1841,7 +1841,7 @@ inline bool DocumentViewer(
         if (rst_hovered) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
         if (rst_clicked) {
             if (state.viewport.ToggleResetZoom()) {
-                markZoomEditedDebounced();
+                markZoomCommitImmediate();
             }
         }
         {
