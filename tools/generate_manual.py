@@ -14,8 +14,10 @@ import os
 import sys
 import re
 import copy
+import html
 import argparse
-from typing import List, Tuple
+from typing import List, Optional, Tuple
+from xml.sax.saxutils import escape as xml_escape
 
 try:
     from reportlab.lib.pagesizes import letter
@@ -24,6 +26,7 @@ try:
     from reportlab.platypus import (
         SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, KeepTogether, HRFlowable, Preformatted, XPreformatted, Image as RLImage
     )
+    from reportlab.platypus.tableofcontents import TableOfContents
     from reportlab.pdfgen import canvas
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -226,15 +229,29 @@ def make_numbered_canvas(header_text: str = "ImGee: Modern Ergonomic UI Toolkit 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._saved_page_states = []
+            self._page_bookmarks = []
+
+        def bookmarkPage(self, key, fit="Fit", left=None, top=None, bottom=None, right=None, zoom=None):
+            # Defer destination registration until save() so self._doc.thisPageRef()
+            # binds each bookmark to its real page object instead of always Page 1.
+            self._page_bookmarks.append((key, fit, left, top, bottom, right, zoom))
 
         def showPage(self):
-            self._saved_page_states.append(dict(self.__dict__))
+            state = dict(self.__dict__)
+            state["_deferred_bookmarks"] = list(self._page_bookmarks)
+            self._saved_page_states.append(state)
+            self._page_bookmarks = []
             self._startPage()
 
         def save(self):
             num_pages = len(self._saved_page_states)
             for state in self._saved_page_states:
+                bookmarks = state.pop("_deferred_bookmarks", ())
                 self.__dict__.update(state)
+                for key, fit, left, top, bottom, right, zoom in bookmarks:
+                    canvas.Canvas.bookmarkPage(
+                        self, key, fit=fit, left=left, top=top, bottom=bottom, right=right, zoom=zoom
+                    )
                 self.draw_page_decorations(num_pages)
                 canvas.Canvas.showPage(self)
             canvas.Canvas.save(self)
@@ -889,9 +906,28 @@ def build_styles():
 
 _DOC_STYLE_RE = re.compile(r'^\s*<!--\s*(doc-style(?:-(?:pdf|ui))?)(?:[\s:=]+(.*?))?\s*-->\s*$', re.IGNORECASE)
 _VSPACE_RE = re.compile(r'^\s*<!--\s*(vspace(?:-(?:pdf|ui))?)(?:[\s:=]+(.*?))?\s*-->\s*$', re.IGNORECASE)
+_TOC_MARKER_RE = re.compile(r'^\s*<!--\s*toc\s*-->\s*$', re.IGNORECASE)
 
 
-def _apply_doc_style_pdf(directive_body: str, heading_styles: dict, base_heading_styles: dict, body_pt: float) -> None:
+class _TocPlaceholder:
+    """Internal marker inserted where an explicit <!-- toc --> comment appears."""
+    pass
+
+
+def _parse_toc_value(raw_val: str) -> Optional[int]:
+    lv = raw_val.strip().lower()
+    if lv in ('true', 'yes', 'on'):
+        return 2
+    if lv in ('false', 'no', 'off', '0'):
+        return 0
+    try:
+        n = int(lv)
+        return max(0, min(3, n))
+    except ValueError:
+        return None
+
+
+def _apply_doc_style_pdf(directive_body: str, heading_styles: dict, base_heading_styles: dict, body_pt: float, doc_meta: Optional[dict] = None) -> None:
     """Applies <!-- doc-style: ... --> or <!-- doc-style-pdf: ... --> onto per-document heading styles."""
     if not directive_body:
         return
@@ -932,8 +968,13 @@ def _apply_doc_style_pdf(directive_body: str, heading_styles: dict, base_heading
                 st.leading = round(st.fontSize * 1.28, 2)
                 heading_styles[lvl] = st
 
-    # Pass 2: explicit h1..h4 spacing and scale overrides with safe clamping
+    # Pass 2: explicit h1..h4 spacing/scale overrides and optional toc=N directive
     for k, v in pairs:
+        if k == 'toc' and doc_meta is not None:
+            parsed_toc = _parse_toc_value(v)
+            if parsed_toc is not None:
+                doc_meta['toc_depth'] = parsed_toc
+            continue
         m = re.match(r'^h([1-4])-(space|scale)$', k)
         if not m:
             continue
@@ -953,7 +994,7 @@ def _apply_doc_style_pdf(directive_body: str, heading_styles: dict, base_heading
         heading_styles[lvl] = st
 
 
-def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = False, has_title_banner: bool = False, base_dir: str = "") -> List:
+def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = False, has_title_banner: bool = False, base_dir: str = "", doc_meta: Optional[dict] = None) -> List:
     root_flowables = []
     flowables = root_flowables
     in_keep_together = False
@@ -970,9 +1011,13 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
     }
     doc_heading_styles = {lvl: copy.copy(st) for lvl, st in base_heading_styles.items()}
 
-    # If first document and a title banner was emitted, skip redundant leading title/subtitle/hr
-    # while still honoring any leading <!-- doc-style... --> directives.
+    # If first document and a title banner was emitted, skip at most one redundant leading
+    # title (# ), subtitle (## ), and horizontal rule (---) while still honoring any leading
+    # <!-- doc-style... --> directives -- never swallowing the first real ## chapter after ---.
     if is_first_doc and has_title_banner:
+        seen_title = False
+        seen_subtitle = False
+        seen_hr = False
         while i < total_lines:
             line_s = lines[i].strip()
             if not line_s:
@@ -980,9 +1025,16 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
             elif (ds_m := _DOC_STYLE_RE.match(lines[i])) is not None:
                 tag = ds_m.group(1).lower()
                 if tag in ('doc-style', 'doc-style-pdf'):
-                    _apply_doc_style_pdf(ds_m.group(2) or "", doc_heading_styles, base_heading_styles, body_pt)
+                    _apply_doc_style_pdf(ds_m.group(2) or "", doc_heading_styles, base_heading_styles, body_pt, doc_meta)
                 i += 1
-            elif line_s.startswith("# ") or line_s.startswith("## ") or re.match(r'^\s*[-*_]{3,}\s*$', line_s):
+            elif line_s.startswith("# ") and not seen_title and not seen_hr:
+                seen_title = True
+                i += 1
+            elif line_s.startswith("## ") and not seen_subtitle and not seen_hr:
+                seen_subtitle = True
+                i += 1
+            elif re.match(r'^\s*[-*_]{3,}\s*$', line_s) and not seen_hr:
+                seen_hr = True
                 i += 1
             else:
                 break
@@ -1363,7 +1415,13 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
         if ds_match:
             tag = ds_match.group(1).lower()
             if tag in ('doc-style', 'doc-style-pdf'):
-                _apply_doc_style_pdf(ds_match.group(2) or "", doc_heading_styles, base_heading_styles, body_pt)
+                _apply_doc_style_pdf(ds_match.group(2) or "", doc_heading_styles, base_heading_styles, body_pt, doc_meta)
+            i += 1
+            continue
+
+        # Explicit Printed Table of Contents Placement Marker (<!-- toc -->)
+        if _TOC_MARKER_RE.match(line):
+            flowables.append(_TocPlaceholder())
             i += 1
             continue
 
@@ -1402,21 +1460,30 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
             i += 1
             continue
 
-        # Headings
+        # Headings (stamped with _heading_level so ManualDocTemplate.afterFlowable can
+        # generate native PDF sidebar bookmarks and optional printed Table of Contents entries)
         if line.startswith("# "):
-            flowables.append(safe_paragraph(line[2:].strip(), doc_heading_styles[1]))
+            p = safe_paragraph(line[2:].strip(), doc_heading_styles[1])
+            p._heading_level = 1
+            flowables.append(p)
             i += 1
             continue
         elif line.startswith("## "):
-            flowables.append(safe_paragraph(line[3:].strip(), doc_heading_styles[2]))
+            p = safe_paragraph(line[3:].strip(), doc_heading_styles[2])
+            p._heading_level = 2
+            flowables.append(p)
             i += 1
             continue
         elif line.startswith("### "):
-            flowables.append(safe_paragraph(line[4:].strip(), doc_heading_styles[3]))
+            p = safe_paragraph(line[4:].strip(), doc_heading_styles[3])
+            p._heading_level = 3
+            flowables.append(p)
             i += 1
             continue
         elif line.startswith("#### "):
-            flowables.append(safe_paragraph(line[5:].strip(), doc_heading_styles[4]))
+            p = safe_paragraph(line[5:].strip(), doc_heading_styles[4])
+            p._heading_level = 4
+            flowables.append(p)
             i += 1
             continue
 
@@ -1859,13 +1926,109 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
 
 
 # ------------------------------------------------------------------------------
-# 4. Main Document Orchestrator
+# 4. Main Document Orchestrator (Outline Bookmarks & Optional Printed TOC)
 # ------------------------------------------------------------------------------
+class ManualDocTemplate(SimpleDocTemplate):
+    """SimpleDocTemplate subclass adding native PDF sidebar bookmarks for all manuals
+    and optional multi-pass TableOfContents entries with clickable internal links."""
+
+    def __init__(self, *args, toc_depth: int = 0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._toc_depth = max(0, int(toc_depth))
+        self._bookmark_counter = 0
+        self._last_outline_level = -1
+
+    def handle_documentBegin(self):
+        super().handle_documentBegin()
+        # Reset per-pass bookmark state so multiBuild() produces identical keys on every pass
+        self._bookmark_counter = 0
+        self._last_outline_level = -1
+
+    def _index_heading_paragraph(self, para: Paragraph):
+        lvl = getattr(para, "_heading_level", 0)
+        if lvl not in (2, 3, 4):
+            return
+        plain = html.unescape(para.getPlainText()).strip()
+        if not plain:
+            return
+        self._bookmark_counter += 1
+        key = f"sec_{self._bookmark_counter}"
+        self.canv.bookmarkPage(key)
+        # Clamp outline depth so docs starting at H3 or skipping H3 never trigger a ReportLab level-jump error
+        outline_lvl = min(lvl - 2, self._last_outline_level + 1)
+        self._last_outline_level = outline_lvl
+        self.canv.addOutlineEntry(plain, key, level=outline_lvl, closed=(lvl > 2))
+        if self._toc_depth > 0 and (lvl - 1) <= self._toc_depth:
+            self.notify("TOCEntry", (lvl - 2, xml_escape(plain), self.page, key))
+
+    def afterFlowable(self, flowable):
+        if isinstance(flowable, Paragraph):
+            self._index_heading_paragraph(flowable)
+        elif isinstance(flowable, KeepTogether):
+            for child in getattr(flowable, "_content", ()):
+                if isinstance(child, Paragraph):
+                    self._index_heading_paragraph(child)
+
+
+def _build_toc_flowables(styles) -> List:
+    toc = TableOfContents()
+    toc.dotsMinLevel = 0
+    toc.levelStyles = [
+        ParagraphStyle(
+            name='ImGeeTOCHeading1',
+            fontName='Helvetica-Bold',
+            fontSize=10,
+            leading=14,
+            leftIndent=4,
+            firstLineIndent=0,
+            spaceBefore=4,
+            spaceAfter=1,
+            textColor=colors.HexColor("#0F172A"),
+        ),
+        ParagraphStyle(
+            name='ImGeeTOCHeading2',
+            fontName='Helvetica',
+            fontSize=9,
+            leading=12.5,
+            leftIndent=18,
+            firstLineIndent=0,
+            spaceBefore=1,
+            spaceAfter=1,
+            textColor=colors.HexColor("#334155"),
+        ),
+        ParagraphStyle(
+            name='ImGeeTOCHeading3',
+            fontName='Helvetica',
+            fontSize=8.5,
+            leading=11.5,
+            leftIndent=32,
+            firstLineIndent=0,
+            spaceBefore=0.5,
+            spaceAfter=0.5,
+            textColor=colors.HexColor("#475569"),
+        ),
+    ]
+    toc_title = Paragraph("Table of Contents", styles['Heading1'])
+    return [toc_title, Spacer(1, 6), toc, PageBreak()]
+
+
+def _flowable_has_heading_level(flowable, target_lvl: int) -> bool:
+    if isinstance(flowable, Paragraph) and getattr(flowable, "_heading_level", 0) == target_lvl:
+        return True
+    if isinstance(flowable, KeepTogether):
+        for child in getattr(flowable, "_content", ()):
+            if isinstance(child, Paragraph) and getattr(child, "_heading_level", 0) == target_lvl:
+                return True
+    return False
+
+
 def generate_pdf(output_path: str, source_files: List[str],
                  title: str = None,
                  subtitle: str = None,
                  header: str = None,
-                 footer: str = None):
+                 footer: str = None,
+                 toc: Optional[bool] = None,
+                 toc_depth: Optional[int] = None):
     print(f"[PDF Generator] Preparing manual: {output_path}")
     styles = build_styles()
     story = []
@@ -1877,7 +2040,9 @@ def generate_pdf(output_path: str, source_files: List[str],
         story.append(safe_paragraph(subtitle, styles['ManualSubtitle']))
     if title or subtitle:
         story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#1E3A8A"), spaceAfter=14))
+    banner_end_idx = len(story)
 
+    doc_meta = {}
     for idx, filepath in enumerate(source_files):
         if not os.path.exists(filepath):
             print(f"[Warning] File not found: {filepath}", file=sys.stderr)
@@ -1895,13 +2060,49 @@ def generate_pdf(output_path: str, source_files: List[str],
             content, styles,
             is_first_doc=(idx == 0),
             has_title_banner=bool(title or subtitle),
-            base_dir=base_dir
+            base_dir=base_dir,
+            doc_meta=doc_meta,
         )
         story.extend(flowables)
 
+    # Resolve effective TOC depth: explicit CLI flags override per-document <!-- doc-style* toc=N -->
+    effective_toc_depth = int(doc_meta.get('toc_depth', 0))
+    if toc is True:
+        effective_toc_depth = max(1, min(3, int(toc_depth))) if toc_depth is not None else 2
+    elif toc is False:
+        effective_toc_depth = 0
+    elif toc_depth is not None:
+        effective_toc_depth = max(0, min(3, int(toc_depth)))
+
+    # Insert printed Table of Contents (at explicit <!-- toc --> marker, or right before first H2 chapter)
+    if effective_toc_depth > 0:
+        toc_block = _build_toc_flowables(styles)
+        placeholder_indices = [i for i, fl in enumerate(story) if isinstance(fl, _TocPlaceholder)]
+        if placeholder_indices:
+            first_idx = placeholder_indices[0]
+            cleaned = []
+            for i, fl in enumerate(story):
+                if i == first_idx:
+                    cleaned.extend(toc_block)
+                elif not isinstance(fl, _TocPlaceholder):
+                    cleaned.append(fl)
+            story = cleaned
+        else:
+            insert_idx = None
+            for i in range(banner_end_idx, len(story)):
+                if _flowable_has_heading_level(story[i], 2):
+                    insert_idx = i
+                    break
+            if insert_idx is None:
+                insert_idx = banner_end_idx
+            story = story[:insert_idx] + toc_block + story[insert_idx:]
+    else:
+        story = [fl for fl in story if not isinstance(fl, _TocPlaceholder)]
+
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    doc = SimpleDocTemplate(
+    doc = ManualDocTemplate(
         output_path,
+        toc_depth=effective_toc_depth,
         pagesize=letter,
         leftMargin=54,
         rightMargin=54,
@@ -1913,7 +2114,10 @@ def generate_pdf(output_path: str, source_files: List[str],
         header_text=header or "ImGee User Guide",
         footer_left=footer or "ImGee for Dear ImGui • Author: Steven L. Goldberg (@slgoldberg)"
     )
-    doc.build(story, canvasmaker=canvas_cls)
+    if effective_toc_depth > 0:
+        doc.multiBuild(story, canvasmaker=canvas_cls)
+    else:
+        doc.build(story, canvasmaker=canvas_cls)
     file_size_kb = os.path.getsize(output_path) / 1024.0
     print(f"[PDF Generator] Manual created successfully: {output_path} ({file_size_kb:.1f} KB)")
 
@@ -1928,9 +2132,13 @@ if __name__ == "__main__":
     parser.add_argument("--subtitle", default=None, help="Manual subtitle")
     parser.add_argument("--header", default=None, help="Running header text")
     parser.add_argument("--footer", default=None, help="Running footer text")
+    parser.add_argument("--toc", action="store_true", default=False, help="Insert a printed Table of Contents with page numbers and clickable links")
+    parser.add_argument("--toc-depth", type=int, default=None, help="Printed TOC heading depth (1 = H2 chapters only, 2 = H2 + H3 [default], 3 = H2 + H3 + H4)")
     parser.add_argument("inputs", nargs="*", help="Markdown files to include")
 
     args = parser.parse_args()
+    cli_toc = True if args.toc else None
+    cli_toc_depth = args.toc_depth
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     docs_dir = os.path.join(repo_root, "docs")
@@ -1963,7 +2171,9 @@ if __name__ == "__main__":
             title=args.title or ("ImGee 2x Retina Widget & Extension Visual Gallery" if is_gallery else "ImGee: Modern Ergonomic UI Toolkit for Dear ImGui"),
             subtitle=args.subtitle or ("Standalone Offscreen 2x Retina Showcase • ImGee v1.1.0" if is_gallery else "Comprehensive Developer & User Manual • ImGee v1.1.0"),
             header=args.header or ("ImGee: Modern Ergonomic UI Toolkit for Dear ImGui -- Visual Gallery" if is_gallery else "ImGee: Modern Ergonomic UI Toolkit for Dear ImGui -- User Guide"),
-            footer=args.footer or default_footer
+            footer=args.footer or default_footer,
+            toc=cli_toc,
+            toc_depth=cli_toc_depth,
         )
         sys.exit(0)
 
@@ -1979,7 +2189,9 @@ if __name__ == "__main__":
             title=args.title or ("The ImGee UX Design Manifesto" if is_manifesto else "ImGee: Modern Ergonomic UI Toolkit for Dear ImGui"),
             subtitle=args.subtitle or ("Ergonomics, Cognitive Affordances, and Human Factors for User Interfaces • ImGee v1.1.0" if is_manifesto else "Comprehensive Developer & User Manual • ImGee v1.1.0"),
             header=args.header or ("The ImGee UX Design Manifesto -- Platform Standard" if is_manifesto else "ImGee: Modern Ergonomic UI Toolkit for Dear ImGui -- User Guide"),
-            footer=args.footer or default_footer
+            footer=args.footer or default_footer,
+            toc=cli_toc,
+            toc_depth=cli_toc_depth,
         )
     else:
         imgee_ver = "1.4.2"
@@ -2001,7 +2213,9 @@ if __name__ == "__main__":
                 title=args.title or "ImGee: Modern Ergonomic UI Toolkit for Dear ImGui",
                 subtitle=args.subtitle or f"Comprehensive Developer & User Manual • ImGee v{imgee_ver}",
                 header=args.header or "ImGee: Modern Ergonomic UI Toolkit for Dear ImGui -- User Guide",
-                footer=args.footer or default_footer
+                footer=args.footer or default_footer,
+                toc=cli_toc,
+                toc_depth=cli_toc_depth,
             )
 
         if build_manifesto and manifesto_docs:
@@ -2012,5 +2226,7 @@ if __name__ == "__main__":
                 title=args.title or "The ImGee UX Design Manifesto",
                 subtitle=args.subtitle or f"Ergonomics, Cognitive Affordances, and Human Factors for User Interfaces • ImGee v{imgee_ver}",
                 header=args.header or "The ImGee UX Design Manifesto -- Platform Standard",
-                footer=args.footer or default_footer
+                footer=args.footer or default_footer,
+                toc=cli_toc,
+                toc_depth=cli_toc_depth,
             )
