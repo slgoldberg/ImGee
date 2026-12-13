@@ -145,14 +145,24 @@ struct ZoomableViewportState {
     float  max_zoom          = 2.50f;                // Maximum clamped zoom (default: 250%)
     float  wheel_step        = 0.05f;                // Zoom increment per mouse-wheel notch (5%)
     float  button_step       = 0.10f;                // Zoom increment per [-]/[+] button press (10%)
-    bool   enable_ctrl_wheel = false;                // Optional opt-in Ctrl+Wheel (and Cmd+Wheel on macOS) zoom
-    bool   border            = false;                // Draw outer border around the content child
-    ImVec2 content_padding   = ImVec2(-1.0f, -1.0f); // Optional inner padding (-1 = inherit style.WindowPadding)
+    bool   enable_ctrl_wheel       = false;                // Optional opt-in Ctrl+Wheel (and Cmd+Wheel on macOS) zoom
+    bool   preserve_scroll_on_zoom = true;                 // Preserve proportional scroll position across zoom/width changes (0=top, 1=bottom tail-follow)
+    bool   border                  = false;                // Draw outer border around the content child
+    ImVec2 content_padding         = ImVec2(-1.0f, -1.0f); // Optional inner padding (-1 = inherit style.WindowPadding)
 
     // Internal scope state managed by BeginZoomedViewport / EndZoomedViewport:
     int    _pushed_style_vars       = 0;
     float  _saved_parent_font_scale = 1.0f;
     bool   _zoom_changed_this_frame = false;
+    bool   _scroll_track_init       = false;
+    bool   _scroll_restore_pending  = false;
+    bool   _scroll_layout_changed   = false;
+    float  _last_scroll_y           = 0.0f;
+    float  _last_scroll_max_y       = 0.0f;
+    float  _last_eff_zoom           = -1.0f;
+    float  _last_avail_w            = -1.0f;
+    float  _scroll_anchor_frac      = -1.0f; // < 0 = unlatched; 0.0 = top pin; 1.0 = bottom tail-follow
+    float  _last_applied_scroll_y   = -1.0f;
 
     float Clamp(float candidate) const {
         const float lo = (min_zoom > 0.05f) ? min_zoom : 0.05f;
@@ -304,10 +314,110 @@ inline bool BeginZoomedViewport(
         ? state.zoom
         : ImClamp(state.zoom * safe_parent_scale, 0.35f, 3.50f);
     ImGui::ImGeeCompat::SetWindowFontScale(effective_zoom);
+
+    state._scroll_layout_changed = false;
+    if (visible && state.preserve_scroll_on_zoom) {
+        const float cur_scroll_y     = ImGui::GetScrollY();
+        const float cur_scroll_max_y = ImGui::GetScrollMaxY();
+        const float cur_avail_w      = ImGui::GetContentRegionAvail().x;
+
+        if (!state._scroll_track_init) {
+            state._scroll_track_init      = true;
+            state._last_eff_zoom          = effective_zoom;
+            state._last_avail_w           = cur_avail_w;
+            state._last_scroll_y          = cur_scroll_y;
+            state._last_scroll_max_y      = cur_scroll_max_y;
+            state._scroll_anchor_frac     = -1.0f;
+            state._scroll_restore_pending = false;
+            state._last_applied_scroll_y  = -1.0f;
+        } else {
+            const bool layout_changed =
+                std::fabs(effective_zoom - state._last_eff_zoom) > 0.001f ||
+                std::fabs(cur_avail_w - state._last_avail_w) > 0.5f;
+
+            if (layout_changed) {
+                // Latch proportional scroll fraction once across consecutive zoom/resize frames (zero drift)
+                if (state._scroll_anchor_frac < 0.0f) {
+                    const float ref_max = (cur_scroll_max_y > 4.0f) ? cur_scroll_max_y : state._last_scroll_max_y;
+                    if (ref_max > 4.0f) {
+                        if (cur_scroll_y <= 2.0f) {
+                            state._scroll_anchor_frac = 0.0f;
+                        } else if (cur_scroll_y >= ref_max - 4.0f) {
+                            state._scroll_anchor_frac = 1.0f;
+                        } else {
+                            state._scroll_anchor_frac = ImClamp(cur_scroll_y / ref_max, 0.0f, 1.0f);
+                        }
+                    }
+                }
+                state._scroll_layout_changed  = true;
+                state._scroll_restore_pending = (state._scroll_anchor_frac >= 0.0f);
+                state._last_eff_zoom          = effective_zoom;
+                state._last_avail_w           = cur_avail_w;
+            } else if (state._scroll_anchor_frac >= 0.0f) {
+                if (state._scroll_restore_pending) {
+                    // Apply exact restoration once ImGui has finalized ScrollMaxY for the new layout
+                    const float target_y = (state._scroll_anchor_frac >= 0.9999f)
+                        ? cur_scroll_max_y
+                        : ImClamp(state._scroll_anchor_frac * cur_scroll_max_y, 0.0f, cur_scroll_max_y);
+                    if (std::fabs(cur_scroll_y - target_y) > 0.5f) {
+                        ImGui::SetScrollY(target_y);
+                    }
+                    state._last_applied_scroll_y  = target_y;
+                    state._scroll_restore_pending = false;
+                } else {
+                    const bool at_pinned_bottom = (state._scroll_anchor_frac >= 0.9999f) &&
+                                                  (cur_scroll_max_y > 4.0f) &&
+                                                  (cur_scroll_y >= cur_scroll_max_y - 4.0f);
+                    const bool at_pinned_top    = (state._scroll_anchor_frac <= 0.0001f) &&
+                                                  (cur_scroll_y <= 2.0f);
+                    const bool user_scrolled =
+                        !at_pinned_bottom && !at_pinned_top &&
+                        ((state._last_applied_scroll_y >= 0.0f)
+                            ? (std::fabs(cur_scroll_y - state._last_applied_scroll_y) > 1.5f)
+                            : (std::fabs(cur_scroll_y - state._last_scroll_y) > 1.5f));
+                    if (user_scrolled) {
+                        state._scroll_anchor_frac    = -1.0f;
+                        state._last_applied_scroll_y = -1.0f;
+                    } else if (std::fabs(cur_scroll_max_y - state._last_scroll_max_y) > 1.0f && cur_scroll_max_y > 4.0f) {
+                        const float target_y = (state._scroll_anchor_frac >= 0.9999f)
+                            ? cur_scroll_max_y
+                            : ImClamp(state._scroll_anchor_frac * cur_scroll_max_y, 0.0f, cur_scroll_max_y);
+                        if (std::fabs(cur_scroll_y - target_y) > 0.5f) {
+                            ImGui::SetScrollY(target_y);
+                        }
+                        state._last_applied_scroll_y = target_y;
+                    }
+                }
+            }
+            state._last_scroll_y     = cur_scroll_y;
+            state._last_scroll_max_y = cur_scroll_max_y;
+        }
+    } else if (!state.preserve_scroll_on_zoom) {
+        state._scroll_anchor_frac     = -1.0f;
+        state._scroll_restore_pending = false;
+        state._last_applied_scroll_y  = -1.0f;
+    }
+
     return visible;
 }
 
 inline void EndZoomedViewport(ZoomableViewportState& state) {
+    // Immediate same-frame scroll estimate on layout-change frames so the very next frame
+    // already opens near the exact target (refined against finalized ScrollMaxY on next Begin).
+    if (state.preserve_scroll_on_zoom && state._scroll_layout_changed && state._scroll_anchor_frac >= 0.0f) {
+        if (ImGuiWindow* w = ImGui::GetCurrentWindow()) {
+            const float content_h = ImMax(0.0f, w->DC.CursorMaxPos.y - w->DC.CursorStartPos.y);
+            const float inner_h   = w->InnerRect.GetHeight();
+            const float est_max   = ImMax(0.0f, content_h + w->WindowPadding.y * 2.0f - inner_h);
+            const float target_y  = (state._scroll_anchor_frac >= 0.9999f)
+                ? est_max
+                : ImClamp(state._scroll_anchor_frac * est_max, 0.0f, est_max);
+            ImGui::SetScrollY(target_y);
+            state._last_applied_scroll_y = target_y;
+        }
+    }
+    state._scroll_layout_changed = false;
+
     std::vector<ZoomableViewportState*>& stack = ZoomViewportDetail::GetActiveViewportStack();
     if (!stack.empty() && stack.back() == &state) {
         stack.pop_back();

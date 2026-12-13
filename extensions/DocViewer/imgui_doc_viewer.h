@@ -292,6 +292,22 @@ struct DocumentViewerConfig {
 #endif
 };
 
+struct DocumentScrollAnchor {
+    enum Mode { None = 0, Top = 1, Bottom = 2, TocInterval = 3, ChunkInterval = 4, Proportional = 5 };
+    int   mode      = None;
+    int   toc_idx   = -1;
+    int   chunk_idx = -1;
+    float frac      = 0.0f;
+
+    void Clear() {
+        mode      = None;
+        toc_idx   = -1;
+        chunk_idx = -1;
+        frac      = 0.0f;
+    }
+    bool IsActive() const { return mode != None; }
+};
+
 struct DocumentViewerState {
 #if defined(IMGUI_ZOOMABLE_VIEWPORT_H) && !defined(IMGEE_DISABLE_ZOOMABLE_VIEWPORT) && !defined(CONTRIB_DISABLE_ZOOMABLE_VIEWPORT) && !defined(IMGUI_DISABLE_ZOOMABLE_VIEWPORT)
     ZoomableViewportState viewport;
@@ -390,12 +406,21 @@ struct DocumentViewerState {
     bool                             _measured_search_case        = false;
     size_t                           _last_frame_rendered_chunks  = 0;
 
+    // Zoom- & resize-invariant scroll anchoring (v1.7.0)
+    DocumentScrollAnchor             _scroll_anchor;
+    DocumentScrollAnchor             _saved_scroll_anchor;
+    float                            _scroll_anchor_applied_y     = -1.0f;
+    float                            _measured_total_content_y    = 0.0f;
+
     DocumentViewerState() {
         viewport.min_zoom        = 0.50f;
         viewport.max_zoom        = 2.50f;
         viewport.wheel_step      = 0.05f;
         viewport.button_step     = 0.05f;
         viewport.content_padding = ImVec2(20.0f, 14.0f);
+#if defined(IMGUI_ZOOMABLE_VIEWPORT_H) && !defined(IMGEE_DISABLE_ZOOMABLE_VIEWPORT) && !defined(CONTRIB_DISABLE_ZOOMABLE_VIEWPORT) && !defined(IMGUI_DISABLE_ZOOMABLE_VIEWPORT)
+        viewport.preserve_scroll_on_zoom = false; // DocumentViewer owns exact heading/chunk anchoring
+#endif
     }
 
     void InvalidateTocCache() {
@@ -410,6 +435,10 @@ struct DocumentViewerState {
         _chunks.clear();
         _doc_style_directives.clear();
         _last_frame_rendered_chunks = 0;
+        _scroll_anchor.Clear();
+        _saved_scroll_anchor.Clear();
+        _scroll_anchor_applied_y    = -1.0f;
+        _measured_total_content_y   = 0.0f;
     }
 };
 
@@ -1434,6 +1463,8 @@ inline bool JumpToDocumentHeading(DocumentViewerState& state, int toc_index) {
     state.active_toc_index         = toc_index;
     state.pending_scroll_toc_index = toc_index;
     state.pending_anchor_slug.clear();
+    state._scroll_anchor.Clear();
+    state._scroll_anchor_applied_y = -1.0f;
     return true;
 }
 
@@ -1503,16 +1534,21 @@ inline bool ToggleDocumentScrollReset(DocumentViewerState& state) {
     const bool can_restore = !is_scrolled && (state.saved_scroll_y > 4.0f);
     if (is_scrolled) {
         state.saved_scroll_y           = state.last_scroll_y;
+        state._saved_scroll_anchor.Clear(); // Captured lazily against current measured layout before any reflow
         state.pending_raw_scroll_y     = 0.0f;
         state.pending_scroll_toc_index = -1;
         state.pending_anchor_slug.clear();
         state.active_toc_index         = 0;
+        state._scroll_anchor.Clear();
+        state._scroll_anchor_applied_y = -1.0f;
         return true;
     }
     if (can_restore) {
         state.pending_raw_scroll_y     = state.saved_scroll_y;
         state.pending_scroll_toc_index = -1;
         state.pending_anchor_slug.clear();
+        state._scroll_anchor.Clear();
+        state._scroll_anchor_applied_y = -1.0f;
         return true;
     }
     return false;
@@ -2501,6 +2537,7 @@ inline bool DocumentViewer(
     const ImVec2 body_size(0.0f, (footer_reserve_h > 0.0f) ? -footer_reserve_h : 0.0f);
 
 #if defined(IMGUI_ZOOMABLE_VIEWPORT_H) && !defined(IMGEE_DISABLE_ZOOMABLE_VIEWPORT) && !defined(CONTRIB_DISABLE_ZOOMABLE_VIEWPORT) && !defined(IMGUI_DISABLE_ZOOMABLE_VIEWPORT)
+    state.viewport.preserve_scroll_on_zoom = false; // DocumentViewer owns exact heading/chunk anchoring
     const bool body_visible = ImGui::BeginZoomedViewport(
         "##dv_markdown_body", state.viewport, body_size, ImGuiWindowFlags_AlwaysVerticalScrollbar, pz);
     if (state.viewport._zoom_changed_this_frame) {
@@ -2535,10 +2572,129 @@ inline bool DocumentViewer(
             ImGui::SetScrollY(raw_target_y);
             state.last_scroll_y = raw_target_y;
             state.pending_raw_scroll_y = -1.0f;
+            state._scroll_anchor.Clear();
+            state._scroll_anchor_applied_y = -1.0f;
             applied_raw_scroll = true;
         }
 
+        bool applied_anchor_scroll = false;
+        float applied_anchor_y     = 0.0f;
+        float applied_anchor_max_y = 0.0f;
+
 #if defined(IMGUI_MARKDOWN_EXT_H) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+        // Helpers for zoom- & resize-invariant heading/chunk scroll anchoring
+        auto captureScrollAnchor = [&](float src_scroll_y, float src_scroll_max_y) -> DocumentScrollAnchor {
+            DocumentScrollAnchor a;
+            if (src_scroll_y <= 2.0f) {
+                a.mode = DocumentScrollAnchor::Top;
+                return a;
+            }
+            if (src_scroll_max_y > 4.0f && src_scroll_y >= src_scroll_max_y - 4.0f) {
+                a.mode = DocumentScrollAnchor::Bottom;
+                return a;
+            }
+            const float anchor_y = src_scroll_y + top_pad_y;
+            const float total_y  = (state._measured_total_content_y > top_pad_y)
+                ? state._measured_total_content_y
+                : (src_scroll_max_y + ImGui::GetWindowHeight());
+
+            // Primary: TOC-interval anchor (highest precision)
+            int best_toc = -1;
+            for (size_t ti = 0; ti < state.toc.size(); ++ti) {
+                if (state.toc[ti].content_y >= 0.0f && state.toc[ti].content_y <= anchor_y + 0.5f) {
+                    best_toc = static_cast<int>(ti);
+                }
+            }
+            if (best_toc >= 0) {
+                const float start_y = state.toc[static_cast<size_t>(best_toc)].content_y;
+                float end_y = -1.0f;
+                for (size_t tj = static_cast<size_t>(best_toc) + 1; tj < state.toc.size(); ++tj) {
+                    if (state.toc[tj].content_y > start_y + 0.5f) {
+                        end_y = state.toc[tj].content_y;
+                        break;
+                    }
+                }
+                if (end_y < 0.0f) {
+                    end_y = (total_y > start_y + 1.0f) ? total_y : (start_y + 1.0f);
+                }
+                a.mode    = DocumentScrollAnchor::TocInterval;
+                a.toc_idx = best_toc;
+                a.frac    = ImClamp((anchor_y - start_y) / (std::max)(1.0f, end_y - start_y), 0.0f, 1.0f);
+                return a;
+            }
+
+            // Secondary: Chunk-interval fallback (headingless docs or before first heading)
+            if (!state._chunks.empty()) {
+                float cur_y = top_pad_y;
+                for (size_t ci = 0; ci < state._chunks.size(); ++ci) {
+                    const DocumentViewerChunk& ch = state._chunks[ci];
+                    const float ch_h = (ci + 1 == state._chunks.size() && ch.measured_extent_h > 0.0f)
+                        ? ch.measured_extent_h
+                        : ch.measured_h;
+                    if (ch_h > 0.0f && (anchor_y <= cur_y + ch_h + 0.5f || ci + 1 == state._chunks.size())) {
+                        a.mode      = DocumentScrollAnchor::ChunkInterval;
+                        a.chunk_idx = static_cast<int>(ci);
+                        a.frac      = ImClamp((anchor_y - cur_y) / (std::max)(1.0f, ch_h), 0.0f, 1.0f);
+                        return a;
+                    }
+                    cur_y += ch_h;
+                }
+            }
+
+            // Tertiary: Proportional fallback
+            const float denom = (src_scroll_max_y > 4.0f) ? src_scroll_max_y : (std::max)(1.0f, total_y);
+            a.mode = DocumentScrollAnchor::Proportional;
+            a.frac = ImClamp(src_scroll_y / denom, 0.0f, 1.0f);
+            return a;
+        };
+
+        auto resolveScrollAnchor = [&](const DocumentScrollAnchor& a, float new_total_y, float new_max_scroll) -> float {
+            switch (a.mode) {
+                case DocumentScrollAnchor::Top:
+                    return 0.0f;
+                case DocumentScrollAnchor::Bottom:
+                    return new_max_scroll;
+                case DocumentScrollAnchor::TocInterval: {
+                    if (a.toc_idx >= 0 && static_cast<size_t>(a.toc_idx) < state.toc.size()) {
+                        const float start_y = state.toc[static_cast<size_t>(a.toc_idx)].content_y;
+                        if (start_y >= 0.0f) {
+                            float end_y = -1.0f;
+                            for (size_t tj = static_cast<size_t>(a.toc_idx) + 1; tj < state.toc.size(); ++tj) {
+                                if (state.toc[tj].content_y > start_y + 0.5f) {
+                                    end_y = state.toc[tj].content_y;
+                                    break;
+                                }
+                            }
+                            if (end_y < 0.0f) {
+                                end_y = (new_total_y > start_y + 1.0f) ? new_total_y : (start_y + 1.0f);
+                            }
+                            const float new_anchor_y = start_y + a.frac * (std::max)(0.0f, end_y - start_y);
+                            return ImClamp(new_anchor_y - top_pad_y, 0.0f, new_max_scroll);
+                        }
+                    }
+                    return ImClamp(a.frac * new_max_scroll, 0.0f, new_max_scroll);
+                }
+                case DocumentScrollAnchor::ChunkInterval: {
+                    if (a.chunk_idx >= 0 && static_cast<size_t>(a.chunk_idx) < state._chunks.size()) {
+                        float cur_y = top_pad_y;
+                        for (size_t ci = 0; ci < static_cast<size_t>(a.chunk_idx); ++ci) {
+                            cur_y += state._chunks[ci].measured_h;
+                        }
+                        const DocumentViewerChunk& ch = state._chunks[static_cast<size_t>(a.chunk_idx)];
+                        const float ch_h = (static_cast<size_t>(a.chunk_idx) + 1 == state._chunks.size() && ch.measured_extent_h > 0.0f)
+                            ? ch.measured_extent_h
+                            : ch.measured_h;
+                        const float new_anchor_y = cur_y + a.frac * (std::max)(0.0f, ch_h);
+                        return ImClamp(new_anchor_y - top_pad_y, 0.0f, new_max_scroll);
+                    }
+                    return ImClamp(a.frac * new_max_scroll, 0.0f, new_max_scroll);
+                }
+                case DocumentScrollAnchor::Proportional:
+                    return ImClamp(a.frac * new_max_scroll, 0.0f, new_max_scroll);
+                default:
+                    return ImGui::GetScrollY();
+            }
+        };
         const MarkdownConfig* base_md = cfg.markdownConfig ? cfg.markdownConfig : ImGui::GetDefaultMarkdownConfig();
         MarkdownConfig md_cfg = base_md ? *base_md : MarkdownConfig();
         if (cfg.baseDir && cfg.baseDir[0] != '\0') {
@@ -2566,11 +2722,12 @@ inline bool DocumentViewer(
 
         // Preprocess Markdown once per content change and split into section chunks
         const bool gt_is_emphasis = (md_cfg.emphasisChars && std::strchr(md_cfg.emphasisChars, '>') != nullptr);
-        if (!state._preprocessed_valid ||
+        const bool doc_content_changed =
+            !state._preprocessed_valid ||
             state._preprocessed_doc_hash != doc_hash ||
             state._preprocessed_doc_len != markdown_len ||
-            state._preprocessed_gt_emphasis != gt_is_emphasis)
-        {
+            state._preprocessed_gt_emphasis != gt_is_emphasis;
+        if (doc_content_changed) {
             ImGui::PreprocessMarkdownExt(markdown_text, markdown_len, md_cfg, state._preprocessed_md);
             DocViewerDetail::BuildMarkdownChunks(
                 state._preprocessed_md.c_str(),
@@ -2582,6 +2739,10 @@ inline bool DocumentViewer(
             state._preprocessed_gt_emphasis = gt_is_emphasis;
             state._preprocessed_valid       = true;
             state._chunks_measured          = false;
+            state._scroll_anchor.Clear();
+            state._saved_scroll_anchor.Clear();
+            state._scroll_anchor_applied_y  = -1.0f;
+            state._measured_total_content_y = 0.0f;
         }
 
         // Determine whether layout/search metrics require a full measure pass this frame
@@ -2607,6 +2768,45 @@ inline bool DocumentViewer(
             std::fabs(cur_font_size - state._measured_font_size)      > 0.1f ||
             std::fabs(cur_item_sp_y - state._measured_item_spacing_y) > 0.1f ||
             state._measured_regular_font != static_cast<const void*>(md_cfg.regularFont);
+
+        // Lazily anchor saved_scroll_y (for [Top / Return to Reading Spot]) against the valid layout before reflow
+        if (state._chunks_measured && !doc_content_changed &&
+            state.saved_scroll_y > 4.0f && !state._saved_scroll_anchor.IsActive())
+        {
+            state._saved_scroll_anchor = captureScrollAnchor(state.saved_scroll_y, ImGui::GetScrollMaxY());
+        }
+
+        // Release latched scroll anchor once the user manually scrolls on a steady-state frame
+        if (!layout_changed && !applied_raw_scroll && state._scroll_anchor.IsActive()) {
+            const float cur_sy    = ImGui::GetScrollY();
+            const float cur_max_y = ImGui::GetScrollMaxY();
+            const bool still_bot  = (state._scroll_anchor.mode == DocumentScrollAnchor::Bottom) &&
+                                    (cur_max_y > 4.0f && cur_sy >= cur_max_y - 4.0f);
+            const bool still_top  = (state._scroll_anchor.mode == DocumentScrollAnchor::Top) &&
+                                    (cur_sy <= 2.0f);
+            if (still_bot || still_top) {
+                state._scroll_anchor_applied_y = cur_sy;
+            } else if (state._scroll_anchor_applied_y >= 0.0f &&
+                       std::fabs(cur_sy - state._scroll_anchor_applied_y) > 1.5f)
+            {
+                state._scroll_anchor.Clear();
+                state._scroll_anchor_applied_y = -1.0f;
+            }
+        }
+
+        // Capture/preserve reading-spot anchor BEFORE re-measuring when layout changes
+        bool restore_anchor_after_measure = false;
+        if (layout_changed && state._chunks_measured && !doc_content_changed) {
+            if (applied_raw_scroll || state.pending_scroll_toc_index >= 0 || state.search_pending_scroll) {
+                state._scroll_anchor.Clear();
+                state._scroll_anchor_applied_y = -1.0f;
+            } else {
+                if (!state._scroll_anchor.IsActive()) {
+                    state._scroll_anchor = captureScrollAnchor(ImGui::GetScrollY(), ImGui::GetScrollMaxY());
+                }
+                restore_anchor_after_measure = state._scroll_anchor.IsActive();
+            }
+        }
 
         const bool need_measure =
             layout_changed ||
@@ -2804,15 +3004,47 @@ inline bool DocumentViewer(
         }
 
         if (need_measure) {
-            state._measured_avail_w        = cur_avail_w;
-            state._measured_zoom           = cur_eff_zoom;
-            state._measured_font_size      = cur_font_size;
-            state._measured_item_spacing_y = cur_item_sp_y;
-            state._measured_regular_font   = static_cast<const void*>(md_cfg.regularFont);
-            state._measured_search_open    = search_active;
-            state._measured_search_hash    = cur_search_hash;
-            state._measured_search_case    = state.search_case_sensitive;
-            state._chunks_measured         = true;
+            const float new_total_content_y = vp_win
+                ? (vp_win->DC.CursorMaxPos.y - vp_win->Pos.y + vp_win->Scroll.y)
+                : ImGui::GetCursorPosY();
+            const float inner_h = vp_win ? vp_win->InnerRect.GetHeight() : ImGui::GetWindowHeight();
+            const float est_new_max_scroll = (std::max)(0.0f, (new_total_content_y + top_pad_y) - inner_h);
+
+            state._measured_avail_w         = cur_avail_w;
+            state._measured_zoom            = cur_eff_zoom;
+            state._measured_font_size       = cur_font_size;
+            state._measured_item_spacing_y  = cur_item_sp_y;
+            state._measured_regular_font    = static_cast<const void*>(md_cfg.regularFont);
+            state._measured_search_open     = search_active;
+            state._measured_search_hash     = cur_search_hash;
+            state._measured_search_case     = state.search_case_sensitive;
+            state._measured_total_content_y = new_total_content_y;
+            state._chunks_measured          = true;
+
+            // Keep saved_scroll_y ([Top / Return to Reading Spot]) synced across zoom & width reflow
+            if (layout_changed && state._saved_scroll_anchor.IsActive() && state.saved_scroll_y > 0.0f) {
+                state.saved_scroll_y = resolveScrollAnchor(
+                    state._saved_scroll_anchor, new_total_content_y, est_new_max_scroll);
+            }
+
+            // Same-frame scroll restore from latched reading-spot anchor (zero cumulative drift)
+            if (restore_anchor_after_measure &&
+                state.pending_scroll_toc_index < 0 &&
+                !state.search_pending_scroll)
+            {
+                const float restored_y = resolveScrollAnchor(
+                    state._scroll_anchor, new_total_content_y, est_new_max_scroll);
+                if (state._scroll_anchor.mode == DocumentScrollAnchor::Bottom) {
+                    // Slight overshoot lets ImGui clamp to its exact finalized ScrollMaxY on next Begin
+                    ImGui::SetScrollY((est_new_max_scroll > 0.0f) ? (est_new_max_scroll + 64.0f) : 0.0f);
+                } else {
+                    ImGui::SetScrollY(restored_y);
+                }
+                state._scroll_anchor_applied_y = restored_y;
+                applied_anchor_scroll          = true;
+                applied_anchor_y               = restored_y;
+                applied_anchor_max_y           = est_new_max_scroll;
+            }
         } else if (invalidated_by_search_delta) {
             state._chunks_measured = false;
         }
@@ -2861,6 +3093,8 @@ inline bool DocumentViewer(
             if (target_y >= 0.0f) {
                 ImGui::SetScrollY((std::max)(0.0f, target_y - top_pad_y));
                 state.pending_scroll_toc_index = -1;
+                state._scroll_anchor.Clear();
+                state._scroll_anchor_applied_y = -1.0f;
             }
         }
 
@@ -2874,13 +3108,15 @@ inline bool DocumentViewer(
             const float target_scroll_y = (std::max)(0.0f, match_y - vp_h * 0.35f);
             ImGui::SetScrollY(target_scroll_y);
             state.search_pending_scroll = false;
+            state._scroll_anchor.Clear();
+            state._scroll_anchor_applied_y = -1.0f;
         }
 
-        // Sync active_toc_index with manual user scrolling
+        // Sync active_toc_index with manual user scrolling (or same-frame anchored restore with zero 1-frame flicker)
         if (!applied_raw_scroll) {
-            state.last_scroll_y = ImGui::GetScrollY();
+            state.last_scroll_y = applied_anchor_scroll ? applied_anchor_y : ImGui::GetScrollY();
             if (state.pending_scroll_toc_index < 0 && !state.toc.empty()) {
-                const float max_scroll = ImGui::GetScrollMaxY();
+                const float max_scroll = applied_anchor_scroll ? applied_anchor_max_y : ImGui::GetScrollMaxY();
                 if (max_scroll > 4.0f && state.last_scroll_y >= max_scroll - 4.0f) {
                     state.active_toc_index = static_cast<int>(state.toc.size()) - 1;
                 } else {

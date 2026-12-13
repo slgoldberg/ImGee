@@ -9961,6 +9961,185 @@ int main(int argc, char** argv) {
                         runVirtFrame(460.0f, 520.0f, &scrollMaxZoomed);
                         IMGEE_TEST_CHECK(vState._last_frame_rendered_chunks < vState._chunks.size() / 3u);
                         IMGEE_TEST_CHECK(scrollMaxZoomed > scrollMaxNarrow + 50.0f);
+
+                        // v1.7.0 Zoom- & Resize-Invariant Scroll Anchoring (DocumentViewer)
+                        auto readVirtScroll = [&](float& outScrollY, float& outScrollMaxY) {
+                            outScrollY    = -1.0f;
+                            outScrollMaxY = -1.0f;
+                            if (ImGuiContext* gctx = ImGui::GetCurrentContext()) {
+                                for (int wi = 0; wi < gctx->Windows.Size; ++wi) {
+                                    ImGuiWindow* w = gctx->Windows[wi];
+                                    if (w && w->Name && std::strstr(w->Name, "V161VirtDocWin") != nullptr &&
+                                        std::strstr(w->Name, "##dv_markdown_body") != nullptr) {
+                                        outScrollY    = w->Scroll.y;
+                                        outScrollMaxY = w->ScrollMax.y;
+                                        break;
+                                    }
+                                }
+                            }
+                        };
+
+                        // Return to 1.0x @ 720px and scroll deep into Section 20 (+24px past heading top)
+                        vState.viewport.SetZoom(1.00f);
+                        vState.pending_raw_scroll_y = 0.0f;
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        const float sec20TargetY = (std::max)(0.0f, vState.toc[20].content_y - 14.0f + 24.0f);
+                        vState.pending_raw_scroll_y = sec20TargetY;
+                        runVirtFrame(720.0f, 520.0f, nullptr); // schedules SetScrollY
+                        runVirtFrame(720.0f, 520.0f, nullptr); // settles Scroll.y == sec20TargetY
+                        float origScrollY = 0.0f, origScrollMax = 0.0f;
+                        readVirtScroll(origScrollY, origScrollMax);
+                        IMGEE_TEST_CHECK(std::fabs(origScrollY - sec20TargetY) < 1.5f);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+
+                        // Zoom 1.0x -> 1.5x -> 1.75x: active_toc_index stays locked to Section 20 on every frame (zero 1-frame flicker!)
+                        vState.viewport.SetZoom(1.50f);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+
+                        vState.viewport.SetZoom(1.75f);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+
+                        // Simulate 325ms debounced width resize (720 -> 500) while latched: stays on Section 20!
+                        runVirtFrame(500.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+                        runVirtFrame(500.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+
+                        // Return to 720px and 1.0x: final Scroll.y returns within < 2px of original reading spot (zero drift!)
+                        vState.viewport.SetZoom(1.00f);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        float roundTripY = 0.0f, roundTripMax = 0.0f;
+                        readVirtScroll(roundTripY, roundTripMax);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+                        IMGEE_TEST_CHECK(std::fabs(roundTripY - origScrollY) < 2.0f);
+
+                        // Top-pin + saved_scroll_y bonus anchoring: Jump to Top -> Zoom 1.0x -> 1.5x -> stays at 0, Return lands on Section 20!
+                        IMGEE_TEST_CHECK(ImGui::ToggleDocumentScrollReset(vState));
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        float topY = 0.0f, topMax = 0.0f;
+                        readVirtScroll(topY, topMax);
+                        IMGEE_TEST_CHECK(topY <= 1.0f);
+
+                        vState.viewport.SetZoom(1.50f);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        readVirtScroll(topY, topMax);
+                        IMGEE_TEST_CHECK(topY <= 1.0f); // Top pin preserved across zoom!
+
+                        IMGEE_TEST_CHECK(ImGui::ToggleDocumentScrollReset(vState)); // Return to Reading Spot at 1.5x!
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == 20);
+
+                        // Bottom-pin check: scroll to ScrollMaxY -> zoom 1.5x -> 1.0x -> 1.4x stays pinned at bottom
+                        float preBotY = 0.0f, preBotMax = 0.0f;
+                        readVirtScroll(preBotY, preBotMax);
+                        vState.pending_raw_scroll_y = preBotMax;
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        vState.viewport.SetZoom(1.00f);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        float botY1 = 0.0f, botMax1 = 0.0f;
+                        readVirtScroll(botY1, botMax1);
+                        IMGEE_TEST_CHECK(botMax1 > 500.0f);
+                        IMGEE_TEST_CHECK(std::fabs(botY1 - botMax1) <= 4.0f);
+                        IMGEE_TEST_CHECK(vState.active_toc_index == static_cast<int>(vState.toc.size()) - 1);
+
+                        vState.viewport.SetZoom(1.40f);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        runVirtFrame(720.0f, 520.0f, nullptr);
+                        float botY2 = 0.0f, botMax2 = 0.0f;
+                        readVirtScroll(botY2, botMax2);
+                        IMGEE_TEST_CHECK(botMax2 > botMax1 + 100.0f);
+                        IMGEE_TEST_CHECK(std::fabs(botY2 - botMax2) <= 4.0f);
+
+                        // Standalone BeginZoomedViewport proportional scroll preservation (50% mid + 100% bottom tail-follow + 0% top pin)
+                        {
+                            ImGui::ZoomableViewportState zvState;
+                            IMGEE_TEST_CHECK(zvState.preserve_scroll_on_zoom == true);
+                            float zvScrollY = 0.0f;
+                            float zvScrollMaxY = 0.0f;
+                            float zvPendingSetY = -1.0f;
+
+                            auto runStandaloneZoomVp = [&](float winW) {
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(winW, 240.0f), ImGuiCond_Always);
+                                ImGui::Begin("V170ZoomVpScrollWin", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                                if (ImGui::BeginZoomedViewport("##standalone_zv_body", zvState, ImVec2(0.0f, 0.0f), ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
+                                    if (zvPendingSetY >= 0.0f) {
+                                        ImGui::SetScrollY(zvPendingSetY);
+                                        zvPendingSetY = -1.0f;
+                                    }
+                                    for (int li = 0; li < 70; ++li) {
+                                        ImGui::Text("Console log line %02d: telemetry sample alpha beta gamma", li);
+                                    }
+                                    zvScrollY    = ImGui::GetScrollY();
+                                    zvScrollMaxY = ImGui::GetScrollMaxY();
+                                }
+                                ImGui::EndZoomedViewport(zvState);
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            // Settle 1.0x layout and scroll to 50%
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            IMGEE_TEST_CHECK(zvScrollMaxY > 400.0f);
+                            const float zvMidOrigY = zvScrollMaxY * 0.50f;
+                            zvPendingSetY = zvMidOrigY;
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            IMGEE_TEST_CHECK(std::fabs(zvScrollY - zvMidOrigY) < 2.0f);
+
+                            // Zoom 1.0x -> 1.6x: stays right at ~50% of new larger ScrollMaxY
+                            zvState.SetZoom(1.60f);
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            const float fracZoomed = zvScrollY / (std::max)(1.0f, zvScrollMaxY);
+                            IMGEE_TEST_CHECK(std::fabs(fracZoomed - 0.50f) < 0.03f);
+
+                            // Zoom back 1.6x -> 1.0x: returns within < 2px of original 50% spot
+                            zvState.SetZoom(1.00f);
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            IMGEE_TEST_CHECK(std::fabs(zvScrollY - zvMidOrigY) < 2.0f);
+
+                            // Bottom tail-follow: scroll to ScrollMaxY -> zoom 1.0x -> 1.5x stays pinned to bottom
+                            zvPendingSetY = zvScrollMaxY;
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            zvState.SetZoom(1.50f);
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            IMGEE_TEST_CHECK(std::fabs(zvScrollY - zvScrollMaxY) <= 4.0f);
+
+                            // Top-pin: scroll to 0 -> zoom 1.5x -> 0.8x stays at 0
+                            zvPendingSetY = 0.0f;
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            zvState.SetZoom(0.80f);
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            runStandaloneZoomVp(480.0f);
+                            IMGEE_TEST_CHECK(zvScrollY <= 1.0f);
+                        }
                     }
 
                     // ------------------------------------------------------------------------
