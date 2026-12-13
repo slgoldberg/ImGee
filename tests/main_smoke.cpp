@@ -10429,6 +10429,102 @@ int main(int argc, char** argv) {
                             ImGui::ClearWheelGestureLock();
                             io.MousePos = ImVec2(0.0f, 0.0f);
                         }
+
+                        // 7. Row-2 right-justification, non-overlap at exact min_w, popped-out [Pop-In] width & extra_left_w
+                        {
+                            ImGui::WindowChromeConfig r2Cfg;
+                            r2Cfg.tier           = ImGui::WindowChromeTier::Panel;
+                            r2Cfg.title          = "Right-Justified Panel";
+                            r2Cfg.show_separator = false; // So GetItemRectMax() right after DrawWindowChromeBar() is the rightmost Row-2 control
+
+                            ImGui::WindowChromeHost hInSim;
+                            hInSim.is_self_decorated     = true;
+                            hInSim.is_popped_out         = false;
+                            hInSim.supports_transparency = true;
+                            hInSim.is_in_vr              = false;
+
+                            ImGui::WindowChromeHost hPopout = hInSim;
+                            hPopout.is_popped_out         = true;
+                            hPopout.supports_transparency = false;
+                            hPopout.is_self_decorated     = false;
+
+                            ImGui::WindowChromeHost hPopoutVr = hPopout;
+                            hPopoutVr.is_in_vr = true;
+
+                            ImGui::WindowChromeState r2St;
+                            r2St.glass_on = true;
+
+                            float minWInSim    = 0.0f;
+                            float minWPopout   = 0.0f;
+                            float minWPopoutVr = 0.0f;
+                            float minWExtra    = 0.0f;
+                            float outerWInSim  = 0.0f;
+                            float padX2        = 0.0f;
+
+                            // 7a. Wide panel (1040px): right group lands flush at content right edge (in-sim Glass ON)
+                            float wideInSimRightEdge = 0.0f;
+                            float wideInSimContentR  = 0.0f;
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(1040.0f, 200.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170R2WideInSim", nullptr,
+                                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            padX2        = ImGui::GetStyle().WindowPadding.x * 2.0f;
+                            minWInSim    = ImGui::CalcChromeMinWidth(r2Cfg, &hInSim);
+                            minWPopout   = ImGui::CalcChromeMinWidth(r2Cfg, &hPopout);
+                            minWPopoutVr = ImGui::CalcChromeMinWidth(r2Cfg, &hPopoutVr);
+                            minWExtra    = ImGui::CalcChromeMinWidth(r2Cfg, &hInSim, 96.0f);
+                            outerWInSim  = ImGui::CalcChromeOuterMinWidth(r2Cfg, &hInSim);
+                            wideInSimContentR = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x;
+                            (void)ImGui::DrawWindowChromeBar(r2Cfg, hInSim, r2St);
+                            wideInSimRightEdge = ImGui::GetItemRectMax().x;
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+
+                            IMGEE_TEST_CHECK(minWPopout > minWInSim + 5.0f);
+                            IMGEE_TEST_CHECK(minWPopoutVr < minWPopout - 5.0f);
+                            IMGEE_TEST_CHECK(std::fabs(minWExtra - (minWInSim + 96.0f)) <= 1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(outerWInSim - std::ceil(minWInSim + padX2)) <= 0.5f);
+                            IMGEE_TEST_CHECK(std::fabs(wideInSimRightEdge - wideInSimContentR) <= 2.5f);
+
+                            // 7b. Wide popped-out panel (1040px, Saturation label + [Pop-In]): [Pop-In] lands flush at right edge
+                            float widePopRightEdge = 0.0f;
+                            float widePopContentR  = 0.0f;
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(1040.0f, 200.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170R2WidePop", nullptr,
+                                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            widePopContentR = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x;
+                            (void)ImGui::DrawWindowChromeBar(r2Cfg, hPopout, r2St);
+                            widePopRightEdge = ImGui::GetItemRectMax().x;
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                            IMGEE_TEST_CHECK(std::fabs(widePopRightEdge - widePopContentR) <= 2.5f);
+
+                            // 7c. Exact min_w panel (outerW = CalcChromeOuterMinWidth): zero overlap & fits inside right edge
+                            float exactRightEdge = 0.0f;
+                            float exactContentR  = 0.0f;
+                            r2St.glass_on = false; // Use widest ("Saturation") label
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(outerWInSim, 200.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170R2ExactMin", nullptr,
+                                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            exactContentR = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x;
+                            (void)ImGui::DrawWindowChromeBar(r2Cfg, hInSim, r2St);
+                            exactRightEdge = ImGui::GetItemRectMax().x;
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                            IMGEE_TEST_CHECK(exactRightEdge <= exactContentR + 2.5f);
+                            IMGEE_TEST_CHECK(exactRightEdge >= exactContentR - 4.0f);
+                        }
                     }
                 }
             }

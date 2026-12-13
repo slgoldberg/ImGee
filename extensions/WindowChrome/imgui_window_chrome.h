@@ -847,90 +847,193 @@ namespace WindowChromeDetail {
         return clicked;
     }
 
+    inline float CalcRow2LeftGroupWidth(const WindowChromeConfig& cfg,
+                                        const WindowChromeHost* host) {
+        if (!cfg.enable_zoom) return 0.0f;
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float fh       = ImGui::GetFrameHeight();
+        const float isp      = st.ItemInnerSpacing.x;
+        const float pad_x    = st.FramePadding.x;
+
+        const float lbl_w    = ImGui::CalcTextSize("Zoom:").x;
+        const float step_w   = fh;
+        const float slider_w = (std::max)(fh * 2.5f, ImGui::CalcTextSize("200%").x + pad_x * 4.0f + fh * 0.75f);
+        const float reset_w  = fh;
+        float zw = lbl_w + isp + step_w + isp + slider_w + isp + step_w + isp + reset_w;
+        const bool show_fit = host ? ShouldShowFitButton(cfg, *host) : cfg.enable_fit;
+        if (show_fit) {
+            const float fit_w = ImGui::CalcTextSize("Fit").x + pad_x * 2.0f;
+            zw += isp + fit_w;
+        }
+        return zw;
+    }
+
+    // Computes exact 1.0x rendered width of the Row-2 right group:
+    // Theme | Glass + Opacity/Saturation | Cursor | popped-out [Pop-In].
+    // When live_effective_glass >= 0, uses the active label ("Opacity" vs "Saturation")
+    // so live right-justification lands flush to the exact pixel; when < 0 (min-width
+    // queries), uses max("Opacity", "Saturation") so min-width never shifts on Glass toggle.
+    inline float CalcRow2RightGroupWidth(const WindowChromeConfig& cfg,
+                                         const WindowChromeHost* host,
+                                         int live_effective_glass = -1) {
+        const ImGuiStyle& st  = ImGui::GetStyle();
+        const float fh        = ImGui::GetFrameHeight();
+        const float sp        = st.ItemSpacing.x;
+        const float isp       = st.ItemInnerSpacing.x;
+        const float pad_x     = st.FramePadding.x;
+        const float group_gap = sp * 2.0f;
+
+        float rw = 0.0f;
+        auto addSub = [&](float w, float gap) {
+            if (w <= 0.0f) return;
+            if (rw > 0.0f) rw += gap;
+            rw += w;
+        };
+
+        // 1. Theme picker: "Theme:" + combo sized to longest theme label + arrow box
+        if (cfg.enable_theme) {
+            int theme_count = 0;
+            const char* const* names = ResolveThemeNames(cfg, theme_count);
+            if (theme_count > 0) {
+                float max_name_w = ImGui::CalcTextSize("Paper Light").x;
+                for (int i = 0; i < theme_count; ++i) {
+                    if (names[i]) {
+                        max_name_w = (std::max)(max_name_w, ImGui::CalcTextSize(names[i]).x);
+                    }
+                }
+                const float lbl_w   = ImGui::CalcTextSize("Theme:").x;
+                const float combo_w = max_name_w + pad_x * 2.0f + fh;
+                addSub(lbl_w + isp + combo_w, group_gap);
+            }
+        }
+
+        // 2. Appearance suite: [Glass] toggle + Opacity/Saturation slider + reset
+        if (cfg.enable_glass || cfg.enable_opacity) {
+            float aw = 0.0f;
+            if (cfg.enable_glass) {
+#if defined(IMGUI_TOGGLE_BUTTONS_H) && !defined(IMGEE_DISABLE_TOGGLE_BUTTONS) && !defined(CONTRIB_DISABLE_TOGGLE_BUTTONS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+                float scale_mult = ImGui::ToggleButtonDetail::GetToggleConfig().scale;
+                if (scale_mult <= 0.0f) scale_mult = 0.78f;
+                const float pill_h = std::floor(ImGui::GetFontSize() * scale_mult + 0.5f);
+                const float pill_w = std::floor(pill_h * 1.90f + 0.5f);
+                aw += pill_w + isp + ImGui::CalcTextSize("Glass").x;
+#else
+                aw += fh + isp + ImGui::CalcTextSize("Glass").x;
+#endif
+            }
+            if (cfg.enable_opacity) {
+                float op_lbl = 0.0f;
+                if (live_effective_glass == 1) {
+                    op_lbl = ImGui::CalcTextSize("Opacity").x;
+                } else if (live_effective_glass == 0) {
+                    op_lbl = ImGui::CalcTextSize("Saturation").x;
+                } else {
+                    op_lbl = (std::max)(ImGui::CalcTextSize("Opacity").x,
+                                        ImGui::CalcTextSize("Saturation").x);
+                }
+                const float slider_req = ImGui::CalcTextSize("100%").x + pad_x * 4.0f + fh * 0.75f;
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+                const float rst_w = ImGui::WheelSliderDetail::CalcResetButtonWidth(fh, true);
+                const float ctrl_w = (std::max)(50.0f, slider_req - rst_w) + rst_w;
+#else
+                const float ctrl_w = slider_req + isp + fh;
+#endif
+                if (aw > 0.0f) aw += sp;
+                aw += op_lbl + isp + ctrl_w;
+            }
+            addSub(aw, group_gap);
+        }
+
+        // 3. Dynamic cursor toggle [↗]
+        if (cfg.enable_cursor_toggle) {
+            addSub(fh, group_gap);
+        }
+
+        // 4. Popped-out [Pop-In] button (strictly hidden in VR)
+        if (host && host->is_popped_out && cfg.enable_popout_button && !host->is_in_vr) {
+            addSub(fh, cfg.enable_cursor_toggle ? sp : group_gap);
+        }
+
+        return rw;
+    }
+
+    inline float CalcRow1MinWidth(const WindowChromeConfig& cfg,
+                                  const WindowChromeHost* host,
+                                  bool include_gear) {
+        if (!cfg.enable_row1) return 0.0f;
+        if (host && (!host->is_self_decorated || host->is_popped_out)) return 0.0f;
+
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float fh       = ImGui::GetFrameHeight();
+        const float sp       = st.ItemSpacing.x;
+        const float isp      = st.ItemInnerSpacing.x;
+
+        float w = 0.0f;
+        if (cfg.enable_close_button) {
+            w += fh;
+        }
+        if (include_gear) {
+            if (w > 0.0f) w += isp;
+            w += fh;
+        }
+        const bool show_popout = cfg.enable_popout_button && (!host || !host->is_in_vr);
+        if (show_popout) {
+            if (w > 0.0f) w += sp;
+            w += fh;
+        }
+        if (host && host->top_right_inset > 0.0f) {
+            w += host->top_right_inset + sp;
+        }
+        return w;
+    }
+
 } // namespace WindowChromeDetail
 
 // ============================================================================
 // 5. Dynamic Live Minimum-Width Computation (Zero Hardcoded Pixel Constants)
 // ============================================================================
 
+// Returns exact 1.0x INNER content minimum width (excluding WindowPadding.x * 2.0f)
+// so AdaptiveCollapse (avail_w < min_w) and host SetWindowSizeLimits (+ WindowPadding.x * 2)
+// never double-count WindowPadding.
 inline float CalcChromeMinWidth(const WindowChromeConfig& cfg,
-                                const WindowChromeHost* host = nullptr) {
+                                const WindowChromeHost* host = nullptr,
+                                float extra_left_w = 0.0f) {
     WindowChromeDetail::ScopedChrome1xFont font_scope;
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float fh       = ImGui::GetFrameHeight();
-    const float sp       = st.ItemSpacing.x;
-    const float isp      = st.ItemInnerSpacing.x;
-    const float pad_x    = st.FramePadding.x;
-
-    // Group gap between major suites (Zoom | Theme | Glass+Opacity | Cursor)
+    const ImGuiStyle& st  = ImGui::GetStyle();
+    const float sp        = st.ItemSpacing.x;
     const float group_gap = sp * 2.0f;
 
-    float total_w = 0.0f;
-    auto addGroup = [&](float group_w) {
-        if (group_w <= 0.0f) return;
-        if (total_w > 0.0f) total_w += group_gap;
-        total_w += group_w;
-    };
+    const float pre_left_w    = (extra_left_w > 0.0f) ? extra_left_w : 0.0f;
+    const float left_group_w  = WindowChromeDetail::CalcRow2LeftGroupWidth(cfg, host);
+    const float right_group_w = WindowChromeDetail::CalcRow2RightGroupWidth(cfg, host, -1);
 
-    // 1. Zoom suite: "Zoom:" + [-] + [200%] slider + [+] + [Reset] + optional [Fit]
-    if (cfg.enable_zoom) {
-        const float lbl_w    = ImGui::CalcTextSize("Zoom:").x;
-        const float step_w   = fh;
-        const float slider_w = ImGui::CalcTextSize("200%").x + pad_x * 4.0f + fh * 0.75f;
-        const float reset_w  = fh;
-        float zw = lbl_w + isp + step_w + isp + slider_w + isp + step_w + isp + reset_w;
-        const bool show_fit = host ? WindowChromeDetail::ShouldShowFitButton(cfg, *host) : cfg.enable_fit;
-        if (show_fit) {
-            const float fit_w = ImGui::CalcTextSize("Fit").x + pad_x * 2.0f;
-            zw += isp + fit_w;
-        }
-        addGroup(zw);
+    float row2_w = pre_left_w;
+    if (left_group_w > 0.0f) {
+        row2_w += left_group_w;
+    }
+    if (right_group_w > 0.0f) {
+        if (row2_w > 0.0f) row2_w += group_gap;
+        row2_w += right_group_w;
+    }
+    if (host && host->top_right_inset > 0.0f && row2_w > 0.0f) {
+        row2_w += host->top_right_inset + sp;
     }
 
-    // 2. Theme picker: "Theme:" + combo sized to longest theme label + arrow box
-    if (cfg.enable_theme) {
-        int theme_count = 0;
-        const char* const* names = WindowChromeDetail::ResolveThemeNames(cfg, theme_count);
-        float max_name_w = ImGui::CalcTextSize("Paper Light").x;
-        for (int i = 0; i < theme_count; ++i) {
-            if (names[i]) {
-                max_name_w = (std::max)(max_name_w, ImGui::CalcTextSize(names[i]).x);
-            }
-        }
-        const float lbl_w   = ImGui::CalcTextSize("Theme:").x;
-        const float combo_w = max_name_w + pad_x * 2.0f + fh;
-        addGroup(lbl_w + isp + combo_w);
-    }
+    const bool include_gear = (cfg.tier == WindowChromeTier::Widget);
+    const float row1_w = WindowChromeDetail::CalcRow1MinWidth(cfg, host, include_gear);
 
-    // 3. Appearance suite: [Glass] toggle + Opacity/Saturation slider + reset
-    {
-        float aw = 0.0f;
-        if (cfg.enable_glass) {
-            const float pill_w = fh * 1.85f;
-            const float g_lbl  = ImGui::CalcTextSize("Glass").x;
-            aw += pill_w + isp + g_lbl;
-        }
-        if (cfg.enable_opacity) {
-            const float op_lbl = (std::max)(ImGui::CalcTextSize("Opacity").x,
-                                            ImGui::CalcTextSize("Saturation").x);
-            const float op_sl  = ImGui::CalcTextSize("100%").x + pad_x * 4.0f + fh * 0.75f;
-            const float op_rst = fh;
-            if (aw > 0.0f) aw += sp;
-            aw += op_lbl + isp + op_sl + isp + op_rst;
-        }
-        addGroup(aw);
-    }
+    const float min_w = (cfg.tier == WindowChromeTier::Widget)
+        ? row1_w
+        : (std::max)(row1_w, row2_w);
+    return std::ceil(min_w);
+}
 
-    // 4. Dynamic cursor toggle [↗]
-    if (cfg.enable_cursor_toggle) {
-        addGroup(fh);
-    }
-
-    if (host && host->top_right_inset > 0.0f) {
-        total_w += host->top_right_inset + sp;
-    }
-
-    return std::ceil(total_w);
+// Convenience helper returning the 1.0x OUTER window minimum width (including WindowPadding.x * 2.0f).
+inline float CalcChromeOuterMinWidth(const WindowChromeConfig& cfg,
+                                     const WindowChromeHost* host = nullptr,
+                                     float extra_left_w = 0.0f) {
+    return std::ceil(CalcChromeMinWidth(cfg, host, extra_left_w) + ImGui::GetStyle().WindowPadding.x * 2.0f);
 }
 
 // ============================================================================
@@ -1521,12 +1624,17 @@ inline WindowChromeActions DrawWindowChromeBar(const WindowChromeConfig& cfg,
     // Snapshot whether popup was actively open at start of frame (before Row-1 [Gear] click runs)
     state._popup_was_open = state._popup_is_open_imgui;
 
+    const bool has_row1 = cfg.enable_row1 && host.is_self_decorated && !host.is_popped_out;
+    const float pre_left_w = (!has_row1)
+        ? (std::max)(0.0f, ImGui::GetCursorPosX() - ImGui::GetStyle().WindowPadding.x)
+        : 0.0f;
+
     // Decide binary collapsed vs. full inline Row-2 mode (with ~16px deadband hysteresis)
     bool is_collapsed = (cfg.tier == WindowChromeTier::Widget);
     if (cfg.tier == WindowChromeTier::Panel && cfg.width_policy == WindowChromeWidthPolicy::AdaptiveCollapse) {
-        const float min_w   = CalcChromeMinWidth(cfg, &host);
+        const float min_w   = CalcChromeMinWidth(cfg, &host, pre_left_w);
         state._last_min_width = min_w;
-        const float avail_w = ImGui::GetContentRegionAvail().x;
+        const float avail_w = ImGui::GetContentRegionAvail().x + pre_left_w;
         const float hyst    = (cfg.collapse_hysteresis_px >= 0.0f) ? cfg.collapse_hysteresis_px : 16.0f;
         if (!state._was_collapsed_init) {
             state._collapsed_to_popover = (avail_w < min_w);
@@ -1547,7 +1655,6 @@ inline WindowChromeActions DrawWindowChromeBar(const WindowChromeConfig& cfg,
     }
     actions.is_collapsed = is_collapsed;
 
-    const bool has_row1 = cfg.enable_row1 && host.is_self_decorated && !host.is_popped_out;
     const bool need_gear_button = is_collapsed &&
         (cfg.enable_zoom || cfg.enable_theme || cfg.enable_glass || cfg.enable_opacity || cfg.enable_cursor_toggle);
 
@@ -1578,47 +1685,68 @@ inline WindowChromeActions DrawWindowChromeBar(const WindowChromeConfig& cfg,
         }
     }
 
-    // 2. Level-1 Full Row 2 (Top-Left Zoom | Theme | Glass + Split Slider | Cursor Toggle)
+    // 2. Level-1 Full Row 2: Left group (Zoom + [Fit]) pinned left; Right group
+    //    (Theme + Glass/Opacity/Saturation + Cursor + popped-out [Pop-In]) right-justified
+    //    flush to the content right edge without ever overlapping the left group.
     if (!is_collapsed && cfg.tier == WindowChromeTier::Panel) {
         const ImGuiStyle& st  = ImGui::GetStyle();
-        const float group_gap = st.ItemSpacing.x * 2.0f;
-        bool has_any_r2 = false;
+        const float sp        = st.ItemSpacing.x;
+        const float group_gap = sp * 2.0f;
+        const float content_right_x = (ImGui::GetCursorScreenPos().x - win_pos.x) + ImGui::GetContentRegionAvail().x;
+        const float right_inset = (host.top_right_inset > 0.0f) ? (host.top_right_inset + sp) : 0.0f;
 
-        // Top-Left Zoom suite (0.0px horizontal drift against default TopLeft anchor)
+        bool has_left = false;
+        // Left group: Top-Left Zoom suite + optional [Fit] (0.0px drift against TopLeft anchor)
         if (cfg.enable_zoom) {
             DrawWindowChromeZoomSuite(cfg, host, state, actions, false);
-            has_any_r2 = true;
+            has_left = true;
         }
 
-        if (cfg.enable_theme) {
-            if (has_any_r2) ImGui::SameLine(0.0f, group_gap);
-            DrawWindowChromeThemePicker(cfg, state, actions, 0.0f);
-            has_any_r2 = true;
-        }
+        const bool show_popin = host.is_popped_out && cfg.enable_popout_button && !host.is_in_vr;
+        const bool has_right = cfg.enable_theme || cfg.enable_glass || cfg.enable_opacity ||
+                               cfg.enable_cursor_toggle || show_popin;
+        if (has_right) {
+            const int eff_glass_flag = state.IsEffectiveGlass(host) ? 1 : 0;
+            const float right_group_w = WindowChromeDetail::CalcRow2RightGroupWidth(cfg, &host, eff_glass_flag);
 
-        if (cfg.enable_glass || cfg.enable_opacity) {
-            if (has_any_r2) ImGui::SameLine(0.0f, group_gap);
-            DrawWindowChromeAppearanceSuite(cfg, host, state, actions, false);
-            has_any_r2 = true;
-        }
-
-        if (cfg.enable_cursor_toggle) {
-            if (has_any_r2) ImGui::SameLine(0.0f, group_gap);
-            DrawWindowChromeCursorToggle(state, actions);
-            has_any_r2 = true;
-        }
-
-        if (host.is_popped_out && cfg.enable_popout_button && !host.is_in_vr) {
-            const float fh = ImGui::GetFrameHeight();
-            if (has_any_r2) ImGui::SameLine(0.0f, group_gap);
-            if (WindowChromeDetail::ChromeGlyphButton(
-                    "##wc_row2_popin", WindowChromeGlyph_PopIn, state,
-                    "Pop window back into simulator", ImVec2(fh, fh)))
-            {
-                actions.popout_toggled = true;
-                actions.want_popout    = false;
+            if (has_left) {
+                ImGui::SameLine(0.0f, group_gap);
             }
-            has_any_r2 = true;
+            const float min_right_x    = ImGui::GetCursorScreenPos().x - win_pos.x;
+            const float target_right_x = content_right_x - right_inset - right_group_w;
+            if (target_right_x > min_right_x) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (target_right_x - min_right_x));
+            }
+
+            bool placed_right = false;
+            if (cfg.enable_theme) {
+                DrawWindowChromeThemePicker(cfg, state, actions, 0.0f);
+                placed_right = true;
+            }
+
+            if (cfg.enable_glass || cfg.enable_opacity) {
+                if (placed_right) ImGui::SameLine(0.0f, group_gap);
+                DrawWindowChromeAppearanceSuite(cfg, host, state, actions, false);
+                placed_right = true;
+            }
+
+            if (cfg.enable_cursor_toggle) {
+                if (placed_right) ImGui::SameLine(0.0f, group_gap);
+                DrawWindowChromeCursorToggle(state, actions);
+                placed_right = true;
+            }
+
+            if (show_popin) {
+                const float fh = ImGui::GetFrameHeight();
+                if (placed_right) ImGui::SameLine(0.0f, cfg.enable_cursor_toggle ? sp : group_gap);
+                if (WindowChromeDetail::ChromeGlyphButton(
+                        "##wc_row2_popin", WindowChromeGlyph_PopIn, state,
+                        "Pop window back into simulator", ImVec2(fh, fh)))
+                {
+                    actions.popout_toggled = true;
+                    actions.want_popout    = false;
+                }
+            }
         }
 
         // If previously collapsed popover was open and we expanded back to Full Row 2, close it cleanly

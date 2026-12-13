@@ -2356,22 +2356,84 @@ int main(int argc, char** argv) {
             ? ImGui::WindowChromeTheme_Light
             : ImGui::WindowChromeTheme_Charcoal;
 
-        auto drawCenteredPlaceholderBody = [](const char* primaryLabel, const char* secondaryLabel = nullptr) {
+        auto exportSceneToDir = [&](const std::string& destDir, const std::string& fileName,
+                                    SceneReport* optReport = nullptr) {
+            EnsureDirExists(destDir);
+            ImDrawData* dd = ImGui::GetDrawData();
+            gl.RenderImDrawData(dd);
+            const std::string fullPng = destDir + "/" + fileName;
+            int pxW = 0, pxH = 0;
+            ImVec2 logSz(0.0f, 0.0f);
+            if (!gl.ExportCroppedPng(dd, fullPng, 4, pxW, pxH, logSz)) {
+                std::fprintf(stderr, "[ERROR] Failed exporting '%s'\n", fullPng.c_str());
+                std::exit(1);
+            }
+            if (optReport) {
+                optReport->pxW = pxW;
+                optReport->pxH = pxH;
+                optReport->logicalSize = logSz;
+                currentReports.push_back(*optReport);
+            }
+            ImGui::TimedTooltip::ClearActiveTooltip();
+            SetSimMouse(io, 2.0f, 2.0f, false);
+        };
+
+        auto drawCenteredPlaceholderBody = [](const char* primaryLabel,
+                                              const char* secondaryLabel = nullptr,
+                                              bool drawInsetFrame = true) {
             const ImVec2 avail = ImGui::GetContentRegionAvail();
             const ImVec2 p0    = ImGui::GetCursorScreenPos();
-            const float  lh    = ImGui::GetTextLineHeight();
-            const float  subH  = (secondaryLabel && *secondaryLabel) ? (lh * 0.90f + 4.0f) : 0.0f;
-            const float  totH  = lh + subH;
-            const float  startY = p0.y + std::max(6.0f, (avail.y - totH) * 0.5f);
+            ImVec2 boxMin = p0;
+            ImVec2 boxMax(p0.x + avail.x, p0.y + avail.y);
+
+            if (drawInsetFrame && avail.x > 24.0f && avail.y > 20.0f) {
+                boxMin = ImVec2(std::floor(p0.x + 1.0f), std::floor(p0.y + 4.0f));
+                boxMax = ImVec2(std::floor(p0.x + avail.x - 1.0f), std::floor(p0.y + avail.y - 1.0f));
+
+                const ImGuiStyle& st = ImGui::GetStyle();
+                const ImVec4 winBg   = st.Colors[ImGuiCol_WindowBg];
+                const float  winLum  = 0.2126f * winBg.x + 0.7152f * winBg.y + 0.0722f * winBg.z;
+                ImVec4 childFill = st.Colors[ImGuiCol_ChildBg];
+                if (childFill.w < 0.25f) {
+                    // Synthesize subtle recessed contrast for themes with transparent ChildBg (Dark, Classic, Paper Light)
+                    if (winLum >= 0.50f) {
+                        childFill = ImVec4(std::max(0.0f, winBg.x - 0.045f),
+                                           std::max(0.0f, winBg.y - 0.042f),
+                                           std::max(0.0f, winBg.z - 0.035f),
+                                           0.92f);
+                    } else {
+                        childFill = ImVec4(std::max(0.0f, winBg.x - 0.045f),
+                                           std::max(0.0f, winBg.y - 0.045f),
+                                           std::max(0.0f, winBg.z - 0.045f),
+                                           0.85f);
+                    }
+                } else {
+                    childFill.w = std::max(childFill.w, 0.78f);
+                }
+
+                ImVec4 borderCol = st.Colors[ImGuiCol_Border];
+                borderCol.w = std::max(0.45f, borderCol.w * 0.85f);
+
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddRectFilled(boxMin, boxMax, ImGui::ColorConvertFloat4ToU32(childFill), 5.0f);
+                dl->AddRect(boxMin, boxMax, ImGui::ColorConvertFloat4ToU32(borderCol), 5.0f, 0, 1.0f);
+            }
+
+            const float boxW = std::max(0.0f, boxMax.x - boxMin.x);
+            const float boxH = std::max(0.0f, boxMax.y - boxMin.y);
+            const float lh   = ImGui::GetTextLineHeight();
+            const float subH = (secondaryLabel && *secondaryLabel) ? (lh * 0.90f + 4.0f) : 0.0f;
+            const float totH = lh + subH;
+            const float startY = boxMin.y + std::max(4.0f, (boxH - totH) * 0.5f);
 
             const ImVec2 sz1 = ImGui::CalcTextSize(primaryLabel);
-            ImGui::SetCursorScreenPos(ImVec2(p0.x + std::max(0.0f, (avail.x - sz1.x) * 0.5f), startY));
+            ImGui::SetCursorScreenPos(ImVec2(boxMin.x + std::max(0.0f, (boxW - sz1.x) * 0.5f), startY));
             ImGui::TextDisabled("%s", primaryLabel);
 
             if (secondaryLabel && *secondaryLabel) {
                 ImGui::PushFontRole(ImGui::ImFontRole::Small);
                 const ImVec2 sz2 = ImGui::CalcTextSize(secondaryLabel);
-                ImGui::SetCursorScreenPos(ImVec2(p0.x + std::max(0.0f, (avail.x - sz2.x) * 0.5f), startY + lh + 4.0f));
+                ImGui::SetCursorScreenPos(ImVec2(boxMin.x + std::max(0.0f, (boxW - sz2.x) * 0.5f), startY + lh + 4.0f));
                 ImGui::TextDisabled("%s", secondaryLabel);
                 ImGui::PopFontRole();
             }
@@ -2412,207 +2474,392 @@ int main(int argc, char** argv) {
             ImGui::PopStyleVar(3);
         };
 
-        // Measure auto-fit Panel width once using live CalcChromeMinWidth()
-        float autoPanelW = 660.0f;
-        {
-            ImGui::WindowChromeConfig mCfg;
-            mCfg.tier         = ImGui::WindowChromeTier::Panel;
-            mCfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
-            mCfg.title        = "My Window";
-            ImGui::WindowChromeHost mHost;
-            io.DeltaTime = 1.0f / 60.0f;
-            ImGui::NewFrame();
-            ImGui::ApplyWindowChromeTheme(activeChromeTheme);
-            autoPanelW = std::max(660.0f, std::ceil(ImGui::CalcChromeMinWidth(mCfg, &mHost) + 48.0f));
-            ImGui::Render();
-        }
-
-        // --- SCENE 27: Full Level-1 Panel Chrome (fig_chrome_panel.png) ---
-        {
-            ImGui::WindowChromeConfig cfg;
-            cfg.tier         = ImGui::WindowChromeTier::Panel;
-            cfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
-            cfg.title        = "My Window";
-            cfg.id_prefix    = "##sc27_panel";
-            ImGui::WindowChromeHost host;
-            ImGui::WindowChromeState st;
-            st.theme_index   = activeChromeTheme;
-            st.glass_on      = true;
-            st.glass_opacity = 0.94f;
-            st.SetZoom(1.00f);
-
-            for (int f = 0; f < 3; ++f) {
+        // Renders the 7 standalone chrome exemplars for any given theme into targetDir
+        auto renderSevenStandaloneChromeScenes = [&](int themeIdx, const char* tag,
+                                                     const std::string& targetDir, bool recordReports) {
+            // Measure auto-fit Panel width using exact CalcChromeOuterMinWidth() + breathing room
+            // so the Left (Zoom + [Fit]) and Right (Theme + Glass/Opacity + Cursor) split is clear
+            float autoPanelW = 680.0f;
+            {
+                ImGui::WindowChromeConfig mCfg;
+                mCfg.tier         = ImGui::WindowChromeTier::Panel;
+                mCfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+                mCfg.title        = "My Window";
+                ImGui::WindowChromeHost mHost;
                 io.DeltaTime = 1.0f / 60.0f;
                 ImGui::NewFrame();
-                beginNeutralChromeWindow("##sc27_chrome_panel", ImVec2(60.0f, 60.0f), ImVec2(autoPanelW, 195.0f), host, st);
-                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
-                drawCenteredPlaceholderBody("Window content area");
-                endNeutralChromeWindow();
-                ApplyGalleryTheme();
+                ImGui::ApplyWindowChromeTheme(themeIdx);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 9.0f));
+                autoPanelW = std::max(680.0f, std::ceil(ImGui::CalcChromeOuterMinWidth(mCfg, &mHost) + 56.0f));
+                ImGui::PopStyleVar();
                 ImGui::Render();
             }
 
-            finishAndExportScene({
-                27,
-                "WindowChrome -- Full Level-1 Panel",
-                "extensions/WindowChrome/imgui_window_chrome.h",
-                "`ImGui::DrawWindowChromeBar`, `ImGui::WindowChromeTier::Panel`, `ImGui::CalcChromeMinWidth`",
-                "fig_chrome_panel.png",
-                "ImGui::WindowChromeConfig cfg;\n"
-                "cfg.tier  = ImGui::WindowChromeTier::Panel;\n"
-                "cfg.title = \"My Window\";\n"
-                "auto actions = ImGui::DrawWindowChromeBar(cfg, host, state);",
-                ImVec2(0, 0), 0, 0
-            });
-        }
+            auto makeId = [&](const char* base) -> std::string {
+                return std::string(base) + "_" + tag;
+            };
 
-        // --- SCENE 28: Panel Header-Only Close-Up (fig_chrome_panel_header.png) ---
-        {
-            ImGui::WindowChromeConfig cfg;
-            cfg.tier         = ImGui::WindowChromeTier::Panel;
-            cfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
-            cfg.title        = "My Window";
-            cfg.id_prefix    = "##sc28_hdr";
-            ImGui::WindowChromeHost host;
-            ImGui::WindowChromeState st;
-            st.theme_index   = activeChromeTheme;
-            st.glass_on      = true;
-            st.glass_opacity = 0.94f;
-            st.SetZoom(1.00f);
+            // 1/7: Full Level-1 Panel Chrome (fig_chrome_panel.png)
+            {
+                const std::string idPfx = makeId("##sc27_panel");
+                const std::string winId = makeId("##sc27_chrome_panel");
+                ImGui::WindowChromeConfig cfg;
+                cfg.tier         = ImGui::WindowChromeTier::Panel;
+                cfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+                cfg.title        = "My Window";
+                cfg.id_prefix    = idPfx.c_str();
+                ImGui::WindowChromeHost host;
+                ImGui::WindowChromeState st;
+                st.theme_index   = themeIdx;
+                st.glass_on      = true;
+                st.glass_opacity = 0.94f;
+                st.SetZoom(1.00f);
 
-            float hdrH = 76.0f;
-            for (int f = 0; f < 3; ++f) {
-                io.DeltaTime = 1.0f / 60.0f;
-                ImGui::NewFrame();
-                beginNeutralChromeWindow("##sc28_chrome_hdr", ImVec2(60.0f, 60.0f), ImVec2(autoPanelW, hdrH), host, st);
-                const ImGui::WindowChromeActions act = ImGui::DrawWindowChromeBar(cfg, host, st);
-                if (f == 0 && act.measured_chrome_h > 20.0f) {
-                    hdrH = std::ceil(act.measured_chrome_h + 6.0f);
+                for (int f = 0; f < 3; ++f) {
+                    io.DeltaTime = 1.0f / 60.0f;
+                    ImGui::NewFrame();
+                    beginNeutralChromeWindow(winId.c_str(), ImVec2(60.0f, 60.0f), ImVec2(autoPanelW, 195.0f), host, st);
+                    (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                    drawCenteredPlaceholderBody("Window content area", nullptr, true);
+                    endNeutralChromeWindow();
+                    ApplyGalleryTheme();
+                    ImGui::Render();
                 }
-                endNeutralChromeWindow();
-                ApplyGalleryTheme();
-                ImGui::Render();
+
+                SceneReport rep{
+                    27,
+                    "WindowChrome -- Full Level-1 Panel",
+                    "extensions/WindowChrome/imgui_window_chrome.h",
+                    "`ImGui::DrawWindowChromeBar`, `ImGui::WindowChromeTier::Panel`, `ImGui::CalcChromeMinWidth`",
+                    "fig_chrome_panel.png",
+                    "ImGui::WindowChromeConfig cfg;\n"
+                    "cfg.tier  = ImGui::WindowChromeTier::Panel;\n"
+                    "cfg.title = \"My Window\";\n"
+                    "auto actions = ImGui::DrawWindowChromeBar(cfg, host, state);",
+                    ImVec2(0, 0), 0, 0
+                };
+                exportSceneToDir(targetDir, rep.fileName, recordReports ? &rep : nullptr);
             }
 
-            finishAndExportScene({
-                28,
-                "WindowChrome -- Level-1 Panel Header Close-Up",
-                "extensions/WindowChrome/imgui_window_chrome.h",
-                "`ImGui::DrawWindowChromeRow1`, `ImGui::DrawWindowChromeZoomSuite`, `ImGui::DrawWindowChromeAppearanceSuite`",
-                "fig_chrome_panel_header.png",
-                "auto actions = ImGui::DrawWindowChromeBar(cfg, host, state);\n"
-                "// actions.measured_chrome_h gives exact 1.0x chrome height",
-                ImVec2(0, 0), 0, 0
-            });
-        }
+            // 2/7: Panel Header-Only Close-Up (fig_chrome_panel_header.png)
+            {
+                const std::string idPfx = makeId("##sc28_hdr");
+                const std::string winId = makeId("##sc28_chrome_hdr");
+                ImGui::WindowChromeConfig cfg;
+                cfg.tier         = ImGui::WindowChromeTier::Panel;
+                cfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+                cfg.title        = "My Window";
+                cfg.id_prefix    = idPfx.c_str();
+                ImGui::WindowChromeHost host;
+                ImGui::WindowChromeState st;
+                st.theme_index   = themeIdx;
+                st.glass_on      = true;
+                st.glass_opacity = 0.94f;
+                st.SetZoom(1.00f);
 
-        // --- SCENE 29: Narrowed Panel with AdaptiveCollapse (fig_chrome_panel_collapsed.png) ---
-        {
-            ImGui::WindowChromeConfig cfg;
-            cfg.tier         = ImGui::WindowChromeTier::Panel;
-            cfg.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;
-            cfg.title        = "My Window";
-            cfg.id_prefix    = "##sc29_collapsed";
-            ImGui::WindowChromeHost host;
-            ImGui::WindowChromeState st;
-            st.theme_index   = activeChromeTheme;
-            st.glass_on      = true;
-            st.glass_opacity = 0.94f;
+                float hdrH = 76.0f;
+                for (int f = 0; f < 3; ++f) {
+                    io.DeltaTime = 1.0f / 60.0f;
+                    ImGui::NewFrame();
+                    beginNeutralChromeWindow(winId.c_str(), ImVec2(60.0f, 60.0f), ImVec2(autoPanelW, hdrH), host, st);
+                    const ImGui::WindowChromeActions act = ImGui::DrawWindowChromeBar(cfg, host, st);
+                    if (f == 0 && act.measured_chrome_h > 20.0f) {
+                        hdrH = std::ceil(act.measured_chrome_h + 6.0f);
+                    }
+                    endNeutralChromeWindow();
+                    ApplyGalleryTheme();
+                    ImGui::Render();
+                }
 
-            for (int f = 0; f < 3; ++f) {
-                io.DeltaTime = 1.0f / 60.0f;
-                ImGui::NewFrame();
-                beginNeutralChromeWindow("##sc29_chrome_col", ImVec2(60.0f, 60.0f), ImVec2(320.0f, 170.0f), host, st);
-                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
-                drawCenteredPlaceholderBody("Window content area");
-                endNeutralChromeWindow();
-                ApplyGalleryTheme();
-                ImGui::Render();
+                SceneReport rep{
+                    28,
+                    "WindowChrome -- Level-1 Panel Header Close-Up",
+                    "extensions/WindowChrome/imgui_window_chrome.h",
+                    "`ImGui::DrawWindowChromeRow1`, `ImGui::DrawWindowChromeZoomSuite`, `ImGui::DrawWindowChromeAppearanceSuite`",
+                    "fig_chrome_panel_header.png",
+                    "auto actions = ImGui::DrawWindowChromeBar(cfg, host, state);\n"
+                    "// actions.measured_chrome_h gives exact 1.0x chrome height",
+                    ImVec2(0, 0), 0, 0
+                };
+                exportSceneToDir(targetDir, rep.fileName, recordReports ? &rep : nullptr);
             }
 
-            finishAndExportScene({
-                29,
-                "WindowChrome -- Panel with AdaptiveCollapse",
-                "extensions/WindowChrome/imgui_window_chrome.h",
-                "`ImGui::WindowChromeWidthPolicy::AdaptiveCollapse`",
-                "fig_chrome_panel_collapsed.png",
-                "cfg.tier         = ImGui::WindowChromeTier::Panel;\n"
-                "cfg.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;",
-                ImVec2(0, 0), 0, 0
-            });
-        }
+            // 3/7: Narrowed Panel with AdaptiveCollapse (fig_chrome_panel_collapsed.png)
+            {
+                const std::string idPfx = makeId("##sc29_collapsed");
+                const std::string winId = makeId("##sc29_chrome_col");
+                ImGui::WindowChromeConfig cfg;
+                cfg.tier         = ImGui::WindowChromeTier::Panel;
+                cfg.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;
+                cfg.title        = "My Window";
+                cfg.id_prefix    = idPfx.c_str();
+                ImGui::WindowChromeHost host;
+                ImGui::WindowChromeState st;
+                st.theme_index   = themeIdx;
+                st.glass_on      = true;
+                st.glass_opacity = 0.94f;
 
-        // --- SCENE 30: Level-2 Widget Chrome -- Popover Closed (fig_chrome_widget_closed.png) ---
-        {
-            ImGui::WindowChromeConfig cfg;
-            cfg.tier      = ImGui::WindowChromeTier::Widget;
-            cfg.title     = "My Widget";
-            cfg.id_prefix = "##sc30_widget_closed";
-            ImGui::WindowChromeHost host;
-            ImGui::WindowChromeState st;
-            st.theme_index       = activeChromeTheme;
-            st.glass_on          = true;
-            st.glass_opacity     = 0.94f;
-            st.configurator_open = false;
+                for (int f = 0; f < 3; ++f) {
+                    io.DeltaTime = 1.0f / 60.0f;
+                    ImGui::NewFrame();
+                    beginNeutralChromeWindow(winId.c_str(), ImVec2(60.0f, 60.0f), ImVec2(320.0f, 170.0f), host, st);
+                    (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                    drawCenteredPlaceholderBody("Window content area", nullptr, true);
+                    endNeutralChromeWindow();
+                    ApplyGalleryTheme();
+                    ImGui::Render();
+                }
 
-            for (int f = 0; f < 3; ++f) {
-                io.DeltaTime = 1.0f / 60.0f;
-                ImGui::NewFrame();
-                beginNeutralChromeWindow("##sc30_chrome_wc", ImVec2(60.0f, 60.0f), ImVec2(320.0f, 160.0f), host, st);
-                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
-                drawCenteredPlaceholderBody("Window content area");
-                endNeutralChromeWindow();
-                ApplyGalleryTheme();
-                ImGui::Render();
+                SceneReport rep{
+                    29,
+                    "WindowChrome -- Panel with AdaptiveCollapse",
+                    "extensions/WindowChrome/imgui_window_chrome.h",
+                    "`ImGui::WindowChromeWidthPolicy::AdaptiveCollapse`",
+                    "fig_chrome_panel_collapsed.png",
+                    "cfg.tier         = ImGui::WindowChromeTier::Panel;\n"
+                    "cfg.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;",
+                    ImVec2(0, 0), 0, 0
+                };
+                exportSceneToDir(targetDir, rep.fileName, recordReports ? &rep : nullptr);
             }
 
-            finishAndExportScene({
-                30,
-                "WindowChrome -- Level-2 Widget (Closed)",
-                "extensions/WindowChrome/imgui_window_chrome.h",
-                "`ImGui::WindowChromeTier::Widget`, `ImGui::DrawWindowChromeBar`",
-                "fig_chrome_widget_closed.png",
-                "ImGui::WindowChromeConfig cfg;\n"
-                "cfg.tier  = ImGui::WindowChromeTier::Widget;\n"
-                "cfg.title = \"My Widget\";",
-                ImVec2(0, 0), 0, 0
-            });
-        }
+            // 4/7: Level-2 Widget Chrome -- Popover Closed (fig_chrome_widget_closed.png)
+            {
+                const std::string idPfx = makeId("##sc30_widget_closed");
+                const std::string winId = makeId("##sc30_chrome_wc");
+                ImGui::WindowChromeConfig cfg;
+                cfg.tier      = ImGui::WindowChromeTier::Widget;
+                cfg.title     = "My Widget";
+                cfg.id_prefix = idPfx.c_str();
+                ImGui::WindowChromeHost host;
+                ImGui::WindowChromeState st;
+                st.theme_index       = themeIdx;
+                st.glass_on          = true;
+                st.glass_opacity     = 0.94f;
+                st.configurator_open = false;
 
-        // --- SCENE 31: Level-2 Widget Chrome -- Configurator Popover Open (fig_chrome_widget_open.png) ---
-        {
-            ImGui::WindowChromeConfig cfg;
-            cfg.tier      = ImGui::WindowChromeTier::Widget;
-            cfg.title     = "My Widget";
-            cfg.id_prefix = "##sc31_widget_open";
-            ImGui::WindowChromeHost host;
-            ImGui::WindowChromeState st;
-            st.theme_index       = activeChromeTheme;
-            st.glass_on          = false;
-            st.opaque_saturation = 0.80f;
-            st.configurator_open = true;
+                for (int f = 0; f < 3; ++f) {
+                    io.DeltaTime = 1.0f / 60.0f;
+                    ImGui::NewFrame();
+                    beginNeutralChromeWindow(winId.c_str(), ImVec2(60.0f, 60.0f), ImVec2(320.0f, 160.0f), host, st);
+                    (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                    drawCenteredPlaceholderBody("Window content area", nullptr, true);
+                    endNeutralChromeWindow();
+                    ApplyGalleryTheme();
+                    ImGui::Render();
+                }
 
-            for (int f = 0; f < 4; ++f) {
-                io.DeltaTime = 1.0f / 60.0f;
-                ImGui::NewFrame();
-                beginNeutralChromeWindow("##sc31_chrome_wo", ImVec2(60.0f, 60.0f), ImVec2(340.0f, 270.0f), host, st);
-                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
-                drawCenteredPlaceholderBody("Window content area");
-                endNeutralChromeWindow();
-                ApplyGalleryTheme();
-                ImGui::Render();
+                SceneReport rep{
+                    30,
+                    "WindowChrome -- Level-2 Widget (Closed)",
+                    "extensions/WindowChrome/imgui_window_chrome.h",
+                    "`ImGui::WindowChromeTier::Widget`, `ImGui::DrawWindowChromeBar`",
+                    "fig_chrome_widget_closed.png",
+                    "ImGui::WindowChromeConfig cfg;\n"
+                    "cfg.tier  = ImGui::WindowChromeTier::Widget;\n"
+                    "cfg.title = \"My Widget\";",
+                    ImVec2(0, 0), 0, 0
+                };
+                exportSceneToDir(targetDir, rep.fileName, recordReports ? &rep : nullptr);
             }
 
-            finishAndExportScene({
-                31,
-                "WindowChrome -- Level-2 Widget Configurator Open",
-                "extensions/WindowChrome/imgui_window_chrome.h",
-                "`ImGui::DrawWindowChromeConfiguratorPopup`, `ImGui::WindowChromeTier::Widget`",
-                "fig_chrome_widget_open.png",
-                "cfg.tier = ImGui::WindowChromeTier::Widget;\n"
-                "// Clicking [Gear] opens the 100% opaque Configurator popover",
-                ImVec2(0, 0), 0, 0
-            });
+            // 5/7: Level-2 Widget Chrome -- Configurator Popover Open (fig_chrome_widget_open.png)
+            {
+                const std::string idPfx = makeId("##sc31_widget_open");
+                const std::string winId = makeId("##sc31_chrome_wo");
+                ImGui::WindowChromeConfig cfg;
+                cfg.tier      = ImGui::WindowChromeTier::Widget;
+                cfg.title     = "My Widget";
+                cfg.id_prefix = idPfx.c_str();
+                ImGui::WindowChromeHost host;
+                ImGui::WindowChromeState st;
+                st.theme_index       = themeIdx;
+                st.glass_on          = false;
+                st.opaque_saturation = 0.80f;
+                st.configurator_open = true;
+
+                for (int f = 0; f < 4; ++f) {
+                    io.DeltaTime = 1.0f / 60.0f;
+                    ImGui::NewFrame();
+                    beginNeutralChromeWindow(winId.c_str(), ImVec2(60.0f, 60.0f), ImVec2(340.0f, 270.0f), host, st);
+                    (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                    drawCenteredPlaceholderBody("Window content area", nullptr, true);
+                    endNeutralChromeWindow();
+                    ApplyGalleryTheme();
+                    ImGui::Render();
+                }
+
+                SceneReport rep{
+                    31,
+                    "WindowChrome -- Level-2 Widget Configurator Open",
+                    "extensions/WindowChrome/imgui_window_chrome.h",
+                    "`ImGui::DrawWindowChromeConfiguratorPopup`, `ImGui::WindowChromeTier::Widget`",
+                    "fig_chrome_widget_open.png",
+                    "cfg.tier = ImGui::WindowChromeTier::Widget;\n"
+                    "// Clicking [Gear] opens the 100% opaque Configurator popover",
+                    ImVec2(0, 0), 0, 0
+                };
+                exportSceneToDir(targetDir, rep.fileName, recordReports ? &rep : nullptr);
+            }
+
+            // 6/7: Popped-Out OS Window with Disabled Glass Tooltip (fig_chrome_popped_out.png)
+            {
+                const std::string idPfx = makeId("##sc33_popout");
+                const std::string winId = std::string("My Window##sc33_popout_win_") + tag;
+                ImGui::WindowChromeConfig cfg;
+                cfg.tier         = ImGui::WindowChromeTier::Panel;
+                cfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+                cfg.title        = "My Window";
+                cfg.id_prefix    = idPfx.c_str();
+
+                ImGui::WindowChromeHost host;
+                host.is_popped_out         = true;
+                host.supports_transparency = false;
+                host.is_self_decorated     = false;
+
+                ImGui::WindowChromeState st;
+                st.theme_index       = themeIdx;
+                st.glass_on          = true;  // Preserved in-sim preference (visually OFF while popped out!)
+                st.opaque_saturation = 0.80f;
+
+                ImGui::TimedTooltip::TooltipConfig fastTip = ImGui::TimedTooltip::GetConfig();
+                fastTip.hover_delay_cycles = 5;
+                fastTip.default_wrap_width = 250.0f;
+                ImGui::TimedTooltip::SetDefaultTooltipConfig(&fastTip);
+
+                ImVec2 glassHoverPos(0.0f, 0.0f);
+                float popoutW = autoPanelW;
+                {
+                    io.DeltaTime = 1.0f / 60.0f;
+                    ImGui::NewFrame();
+                    ImGui::ApplyWindowChromeTheme(themeIdx);
+                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 9.0f));
+                    popoutW = std::max(autoPanelW, std::ceil(ImGui::CalcChromeOuterMinWidth(cfg, &host) + 56.0f));
+                    ImGui::PopStyleVar();
+                    ImGui::Render();
+                }
+
+                for (int f = 0; f < 12; ++f) {
+                    if (f >= 1) {
+                        SetSimMouse(io, glassHoverPos.x, glassHoverPos.y, false);
+                    }
+                    io.DeltaTime = 1.0f / 60.0f;
+                    ImGui::NewFrame();
+                    const ImVec2 winPos(60.0f, 60.0f);
+                    beginNeutralChromeWindow(winId.c_str(), winPos, ImVec2(popoutW, 185.0f), host, st, true);
+
+                    if (f == 0) {
+                        // Compute exact screen position of the right-justified disabled Glass toggle
+                        const ImGuiStyle& is   = ImGui::GetStyle();
+                        const float fh         = ImGui::GetFrameHeight();
+                        const float padX       = is.FramePadding.x;
+                        const float sp         = is.ItemSpacing.x;
+                        const float isp        = is.ItemInnerSpacing.x;
+                        const float groupGap   = sp * 2.0f;
+                        const ImVec2 c0        = ImGui::GetCursorScreenPos();
+                        const float contentR   = (c0.x - winPos.x) + ImGui::GetContentRegionAvail().x;
+                        const float leftW      = ImGui::WindowChromeDetail::CalcRow2LeftGroupWidth(cfg, &host);
+                        const float rightW     = ImGui::WindowChromeDetail::CalcRow2RightGroupWidth(cfg, &host, 0);
+                        const float minRightX  = (c0.x - winPos.x) + leftW + groupGap;
+                        const float rightStart = std::max(minRightX, contentR - rightW);
+                        const float themeW     = ImGui::CalcTextSize("Theme:").x + isp
+                                               + (ImGui::CalcTextSize("Paper Light").x + padX * 2.0f + fh);
+                        glassHoverPos = ImVec2(winPos.x + rightStart + themeW + groupGap + 18.0f, c0.y + fh * 0.5f);
+                    }
+
+                    (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                    drawCenteredPlaceholderBody("Window content area", nullptr, true);
+
+                    if (f == 11) {
+                        DrawShowcaseCursor(ImGui::GetForegroundDrawList(),
+                                           ImVec2(glassHoverPos.x + 6.0f, glassHoverPos.y + 4.0f),
+                                           ImGuiMouseCursor_Hand);
+                    }
+                    endNeutralChromeWindow();
+                    ApplyGalleryTheme();
+                    ImGui::Render();
+                }
+                ImGui::TimedTooltip::SetDefaultTooltipConfig(nullptr);
+                SetSimMouse(io, -100.0f, -100.0f, false);
+
+                SceneReport rep{
+                    33,
+                    "WindowChrome -- Popped-Out OS Window (Disabled Glass + Pop-In)",
+                    "extensions/WindowChrome/imgui_window_chrome.h",
+                    "`WindowChromeHost::is_popped_out`, `supports_transparency`, `WindowChromeGlyph_PopIn`",
+                    "fig_chrome_popped_out.png",
+                    "host.is_popped_out         = true;\n"
+                    "host.supports_transparency = false; // Glass disabled; Saturation active",
+                    ImVec2(0, 0), 0, 0
+                };
+                exportSceneToDir(targetDir, rep.fileName, recordReports ? &rep : nullptr);
+            }
+
+            // 7/7: VR Mode Chrome Invariant (fig_chrome_vr_mode.png)
+            {
+                const std::string idPfx = makeId("##sc35_vr");
+                const std::string winId = makeId("##sc35_chrome_vr");
+                ImGui::WindowChromeConfig cfg;
+                cfg.tier         = ImGui::WindowChromeTier::Panel;
+                cfg.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;
+                cfg.title        = "My Window (VR Headset)";
+                cfg.id_prefix    = idPfx.c_str();
+
+                ImGui::WindowChromeHost host;
+                host.is_in_vr = true; // VR Chrome Invariant: [X] & title stay; [Pop-Out] automatically hidden
+
+                ImGui::WindowChromeState st;
+                st.theme_index   = themeIdx;
+                st.glass_on      = true;
+                st.glass_opacity = 0.94f;
+
+                for (int f = 0; f < 3; ++f) {
+                    io.DeltaTime = 1.0f / 60.0f;
+                    ImGui::NewFrame();
+                    beginNeutralChromeWindow(winId.c_str(), ImVec2(60.0f, 60.0f), ImVec2(460.0f, 165.0f), host, st);
+                    (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                    drawCenteredPlaceholderBody("Window content area",
+                                                "VR mode: [X] & title preserved -- [Pop-Out] automatically hidden",
+                                                true);
+                    endNeutralChromeWindow();
+                    ApplyGalleryTheme();
+                    ImGui::Render();
+                }
+
+                SceneReport rep{
+                    35,
+                    "WindowChrome -- VR Mode Invariant ([Pop-Out] Hidden)",
+                    "extensions/WindowChrome/imgui_window_chrome.h",
+                    "`WindowChromeHost::is_in_vr`, `ImGui::DrawWindowChromeRow1`",
+                    "fig_chrome_vr_mode.png",
+                    "host.is_in_vr = true;\n"
+                    "// Row 1 keeps [X] and monospace title; [Pop-Out] is hidden in VR",
+                    ImVec2(0, 0), 0, 0
+                };
+                exportSceneToDir(targetDir, rep.fileName, recordReports ? &rep : nullptr);
+            }
+        };
+
+        // Emit the 7 standalone chrome exemplars for the active gallery pass (Charcoal -> docs/images/, Paper Light -> docs/images/light/)
+        renderSevenStandaloneChromeScenes(activeChromeTheme, s_GalleryLightPass ? "pass_light" : "pass_dark", currentOutDir, true);
+
+        // Emit all 5 built-in theme variants under docs/images/themes/{charcoal,rusty,dark,classic,paper_light}/
+        if (!s_GalleryLightPass) {
+            struct ChromeThemeExport {
+                int         themeIdx;
+                const char* dirName;
+            };
+            const ChromeThemeExport themeExports[5] = {
+                { ImGui::WindowChromeTheme_Charcoal, "charcoal"    },
+                { ImGui::WindowChromeTheme_Rusty,    "rusty"       },
+                { ImGui::WindowChromeTheme_Dark,     "dark"        },
+                { ImGui::WindowChromeTheme_Classic,  "classic"     },
+                { ImGui::WindowChromeTheme_Light,    "paper_light" }
+            };
+            for (int t = 0; t < 5; ++t) {
+                const std::string themeDir = currentOutDir + "/themes/" + themeExports[t].dirName;
+                renderSevenStandaloneChromeScenes(themeExports[t].themeIdx, themeExports[t].dirName, themeDir, false);
+            }
         }
 
         // --- SCENE 32: Glass ON vs Opaque Saturation 2x2 (Charcoal + Paper Light, palette-invariant) ---
@@ -2669,7 +2916,6 @@ int main(int argc, char** argv) {
                     const ImVec2 p0 = canvasPos;
                     const ImVec2 p1(canvasPos.x + canvasSz.x, canvasPos.y + canvasSz.y);
 
-                    // Rich horizon gradient (sky slate-blue top -> warm horizon amber -> deep teal-slate bottom)
                     const ImVec2 midL(p0.x, p0.y + canvasSz.y * 0.52f);
                     const ImVec2 midR(p1.x, p0.y + canvasSz.y * 0.52f);
                     dl->AddRectFilledMultiColor(p0, midR,
@@ -2679,7 +2925,6 @@ int main(int argc, char** argv) {
                                                 IM_COL32(142, 118, 148, 255), IM_COL32(196, 152, 108, 255),
                                                 IM_COL32(44, 78, 92, 255), IM_COL32(34, 58, 80, 255));
 
-                    // Crisp geometric grid + bold diagonal texture bands so Glass translucency pops immediately
                     dl->PushClipRect(p0, p1, true);
                     for (float x = p0.x - canvasSz.y; x < p1.x + canvasSz.y; x += 28.0f) {
                         dl->AddLine(ImVec2(x, p0.y), ImVec2(x + canvasSz.y * 0.65f, p1.y), IM_COL32(255, 255, 255, 38), 2.0f);
@@ -2690,7 +2935,6 @@ int main(int argc, char** argv) {
                     for (float gy = p0.y + 24.0f; gy < p1.y; gy += 48.0f) {
                         dl->AddLine(ImVec2(p0.x, gy), ImVec2(p1.x, gy), IM_COL32(255, 255, 255, 28), 1.0f);
                     }
-                    // Subtle accent discs behind each quadrant so Glass vs Opaque contrast is unmistakable
                     dl->AddCircleFilled(ImVec2(p0.x + 170.0f, p0.y + 115.0f), 54.0f, IM_COL32(250, 206, 120, 110), 36);
                     dl->AddCircleFilled(ImVec2(p0.x + 510.0f, p0.y + 115.0f), 54.0f, IM_COL32(250, 206, 120, 110), 36);
                     dl->AddCircleFilled(ImVec2(p0.x + 170.0f, p0.y + 275.0f), 54.0f, IM_COL32(72, 168, 224, 125), 36);
@@ -2720,7 +2964,7 @@ int main(int argc, char** argv) {
                                       canvasPos.y + pad + static_cast<float>(qs.row) * (cellH + gap));
                     beginNeutralChromeWindow(qs.winId, qPos, ImVec2(cellW, cellH), host, qStates[q]);
                     (void)ImGui::DrawWindowChromeBar(cfg, host, qStates[q]);
-                    drawCenteredPlaceholderBody("Window content area", qs.bodyNote);
+                    drawCenteredPlaceholderBody("Window content area", qs.bodyNote, false);
                     endNeutralChromeWindow();
                 }
 
@@ -2740,96 +2984,9 @@ int main(int argc, char** argv) {
             });
         }
 
-        // --- SCENE 33: Popped-Out OS Window with Disabled Glass Tooltip (fig_chrome_popped_out.png) ---
-        {
-            ImGui::WindowChromeConfig cfg;
-            cfg.tier         = ImGui::WindowChromeTier::Panel;
-            cfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
-            cfg.title        = "My Window";
-            cfg.id_prefix    = "##sc33_popout";
-
-            ImGui::WindowChromeHost host;
-            host.is_popped_out         = true;
-            host.supports_transparency = false;
-            host.is_self_decorated     = false;
-
-            ImGui::WindowChromeState st;
-            st.theme_index       = activeChromeTheme;
-            st.glass_on          = true;  // Preserved in-sim preference (visually OFF while popped out!)
-            st.opaque_saturation = 0.80f;
-
-            ImGui::TimedTooltip::TooltipConfig fastTip = ImGui::TimedTooltip::GetConfig();
-            fastTip.hover_delay_cycles = 5;
-            fastTip.default_wrap_width = 250.0f;
-            ImGui::TimedTooltip::SetDefaultTooltipConfig(&fastTip);
-
-            ImVec2 glassHoverPos(0.0f, 0.0f);
-            float popoutW = autoPanelW;
-            {
-                io.DeltaTime = 1.0f / 60.0f;
-                ImGui::NewFrame();
-                ImGui::ApplyWindowChromeTheme(activeChromeTheme);
-                popoutW = std::max(autoPanelW, std::ceil(ImGui::CalcChromeMinWidth(cfg, &host) + 56.0f));
-                ImGui::Render();
-            }
-
-            for (int f = 0; f < 12; ++f) {
-                if (f >= 1) {
-                    SetSimMouse(io, glassHoverPos.x, glassHoverPos.y, false);
-                }
-                io.DeltaTime = 1.0f / 60.0f;
-                ImGui::NewFrame();
-                const ImVec2 winPos(60.0f, 60.0f);
-                beginNeutralChromeWindow("My Window##sc33_popout_win", winPos, ImVec2(popoutW, 185.0f), host, st, true);
-
-                if (f == 0) {
-                    // Measure exact X coordinate of the disabled Glass toggle by summing Zoom + Theme widths
-                    const ImGuiStyle& is = ImGui::GetStyle();
-                    const float fh       = ImGui::GetFrameHeight();
-                    const float padX     = is.FramePadding.x;
-                    const float sp       = is.ItemSpacing.x;
-                    const float isp      = is.ItemInnerSpacing.x;
-                    const float groupGap = sp * 2.0f;
-                    const float zoomW    = ImGui::CalcTextSize("Zoom:").x + isp + fh + isp
-                                         + (ImGui::CalcTextSize("200%").x + padX * 4.0f + fh * 0.65f)
-                                         + isp + fh + isp + fh + isp
-                                         + (ImGui::CalcTextSize("Fit").x + padX * 2.0f);
-                    const float themeW   = ImGui::CalcTextSize("Theme:").x + isp
-                                         + (ImGui::CalcTextSize("Paper Light").x + padX * 2.0f + fh + 6.0f);
-                    const ImVec2 c0      = ImGui::GetCursorScreenPos();
-                    glassHoverPos = ImVec2(c0.x + zoomW + groupGap + themeW + groupGap + 18.0f, c0.y + fh * 0.5f);
-                }
-
-                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
-                drawCenteredPlaceholderBody("Window content area");
-
-                if (f == 11) {
-                    DrawShowcaseCursor(ImGui::GetForegroundDrawList(),
-                                       ImVec2(glassHoverPos.x + 6.0f, glassHoverPos.y + 4.0f),
-                                       ImGuiMouseCursor_Hand);
-                }
-                endNeutralChromeWindow();
-                ApplyGalleryTheme();
-                ImGui::Render();
-            }
-            ImGui::TimedTooltip::SetDefaultTooltipConfig(nullptr);
-            SetSimMouse(io, -100.0f, -100.0f, false);
-
-            finishAndExportScene({
-                33,
-                "WindowChrome -- Popped-Out OS Window (Disabled Glass + Pop-In)",
-                "extensions/WindowChrome/imgui_window_chrome.h",
-                "`WindowChromeHost::is_popped_out`, `supports_transparency`, `WindowChromeGlyph_PopIn`",
-                "fig_chrome_popped_out.png",
-                "host.is_popped_out         = true;\n"
-                "host.supports_transparency = false; // Glass disabled; Saturation active",
-                ImVec2(0, 0), 0, 0
-            });
-        }
-
         // --- SCENE 34: Fixed 1.0x Chrome with Scaled Body 100% vs 135% (fig_chrome_zoom_and_fit.png) ---
         {
-            const float cardW = 332.0f;
+            const float cardW = 342.0f;
             const float cardH = 210.0f;
             const float gap   = 16.0f;
             const ImVec2 pLeft(50.0f, 55.0f);
@@ -2859,10 +3016,11 @@ int main(int argc, char** argv) {
             hostR.has_fit_undo = false;
 
             ImGui::WindowChromeState stL;
-            stL.theme_index     = activeChromeTheme;
-            stL.glass_on        = true;
-            stL.glass_opacity   = 0.95f;
-            stL.viewport.border = false;
+            stL.theme_index              = activeChromeTheme;
+            stL.glass_on                 = true;
+            stL.glass_opacity            = 0.95f;
+            stL.viewport.border          = true;
+            stL.viewport.content_padding = ImVec2(14.0f, 10.0f);
             stL.SetZoom(1.00f);
 
             ImGui::WindowChromeState stR = stL;
@@ -2879,13 +3037,22 @@ int main(int argc, char** argv) {
                                           const char* childId, const char* bodyCaption) {
                     beginNeutralChromeWindow(winId, pos, ImVec2(cardW, cardH), h, s);
                     (void)ImGui::DrawWindowChromeBar(c, h, s);
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f));
                     if (ImGui::BeginZoomedViewport(childId, s.viewport, ImVec2(0.0f, 0.0f),
                                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-                        ImGui::Spacing();
+                        // Uniform line spacing & vertical centering inside the padded inner content box
+                        const float lh    = ImGui::GetTextLineHeight();
+                        const float spY   = std::floor(lh * 0.35f + 0.5f);
+                        const float totH  = lh * 3.0f + spY * 2.0f;
+                        const float availY = ImGui::GetContentRegionAvail().y;
+                        if (availY > totH) {
+                            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::floor((availY - totH) * 0.5f));
+                        }
+                        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, spY));
                         ImGui::TextUnformatted("Window content area");
                         ImGui::TextDisabled("%s", bodyCaption);
-                        ImGui::Spacing();
                         ImGui::TextUnformatted("Header chrome stays fixed at 1.0x.");
+                        ImGui::PopStyleVar();
                     }
                     ImGui::EndZoomedViewport();
                     endNeutralChromeWindow();
@@ -2906,45 +3073,6 @@ int main(int argc, char** argv) {
                 "fig_chrome_zoom_and_fit.png",
                 "auto actions = ImGui::DrawWindowChromeBar(cfg, host, state);\n"
                 "ImGui::BeginZoomedViewport(\"##body\", state.viewport);",
-                ImVec2(0, 0), 0, 0
-            });
-        }
-
-        // --- SCENE 35: VR Mode Chrome Invariant (fig_chrome_vr_mode.png) ---
-        {
-            ImGui::WindowChromeConfig cfg;
-            cfg.tier         = ImGui::WindowChromeTier::Panel;
-            cfg.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;
-            cfg.title        = "My Window (VR Headset)";
-            cfg.id_prefix    = "##sc35_vr";
-
-            ImGui::WindowChromeHost host;
-            host.is_in_vr = true; // VR Chrome Invariant: [X] & title stay; [Pop-Out] automatically hidden
-
-            ImGui::WindowChromeState st;
-            st.theme_index   = activeChromeTheme;
-            st.glass_on      = true;
-            st.glass_opacity = 0.94f;
-
-            for (int f = 0; f < 3; ++f) {
-                io.DeltaTime = 1.0f / 60.0f;
-                ImGui::NewFrame();
-                beginNeutralChromeWindow("##sc35_chrome_vr", ImVec2(60.0f, 60.0f), ImVec2(460.0f, 165.0f), host, st);
-                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
-                drawCenteredPlaceholderBody("Window content area", "VR mode: [X] & title preserved -- [Pop-Out] automatically hidden");
-                endNeutralChromeWindow();
-                ApplyGalleryTheme();
-                ImGui::Render();
-            }
-
-            finishAndExportScene({
-                35,
-                "WindowChrome -- VR Mode Invariant ([Pop-Out] Hidden)",
-                "extensions/WindowChrome/imgui_window_chrome.h",
-                "`WindowChromeHost::is_in_vr`, `ImGui::DrawWindowChromeRow1`",
-                "fig_chrome_vr_mode.png",
-                "host.is_in_vr = true;\n"
-                "// Row 1 keeps [X] and monospace title; [Pop-Out] is hidden in VR",
                 ImVec2(0, 0), 0, 0
             });
         }
