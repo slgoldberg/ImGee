@@ -2348,6 +2348,820 @@ int main(int argc, char** argv) {
         ApplyGalleryTheme();
     }
 
+    // ========================================================================
+    // SCENES 27..35: Neutral WindowChrome Exemplars (v1.7.0)
+    // ========================================================================
+    {
+        const int activeChromeTheme = s_GalleryLightPass
+            ? ImGui::WindowChromeTheme_Light
+            : ImGui::WindowChromeTheme_Charcoal;
+
+        auto drawCenteredPlaceholderBody = [](const char* primaryLabel, const char* secondaryLabel = nullptr) {
+            const ImVec2 avail = ImGui::GetContentRegionAvail();
+            const ImVec2 p0    = ImGui::GetCursorScreenPos();
+            const float  lh    = ImGui::GetTextLineHeight();
+            const float  subH  = (secondaryLabel && *secondaryLabel) ? (lh * 0.90f + 4.0f) : 0.0f;
+            const float  totH  = lh + subH;
+            const float  startY = p0.y + std::max(6.0f, (avail.y - totH) * 0.5f);
+
+            const ImVec2 sz1 = ImGui::CalcTextSize(primaryLabel);
+            ImGui::SetCursorScreenPos(ImVec2(p0.x + std::max(0.0f, (avail.x - sz1.x) * 0.5f), startY));
+            ImGui::TextDisabled("%s", primaryLabel);
+
+            if (secondaryLabel && *secondaryLabel) {
+                ImGui::PushFontRole(ImGui::ImFontRole::Small);
+                const ImVec2 sz2 = ImGui::CalcTextSize(secondaryLabel);
+                ImGui::SetCursorScreenPos(ImVec2(p0.x + std::max(0.0f, (avail.x - sz2.x) * 0.5f), startY + lh + 4.0f));
+                ImGui::TextDisabled("%s", secondaryLabel);
+                ImGui::PopFontRole();
+            }
+        };
+
+        auto beginNeutralChromeWindow = [](const char* winId, const ImVec2& pos, const ImVec2& size,
+                                           const ImGui::WindowChromeHost& host,
+                                           const ImGui::WindowChromeState& st,
+                                           bool nativeTitleBar = false) {
+            ImGui::ApplyWindowChromeTheme(st.theme_index);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 9.0f));
+            ImVec4 bgCol = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+            if (st.IsEffectiveGlass(host)) {
+                bgCol.w = st.glass_opacity;
+            } else {
+                bgCol.w = 1.0f;
+            }
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, bgCol);
+
+            ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+            ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+            ImGuiWindowFlags wf =
+                ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse;
+            if (!nativeTitleBar) {
+                wf |= ImGuiWindowFlags_NoTitleBar;
+            }
+            ImGui::Begin(winId, nullptr, wf);
+            ImGui::DrawWindowChromeBackdrop(host, st, 8.0f);
+        };
+
+        auto endNeutralChromeWindow = []() {
+            ImGui::End();
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar(3);
+        };
+
+        // Measure auto-fit Panel width once using live CalcChromeMinWidth()
+        float autoPanelW = 660.0f;
+        {
+            ImGui::WindowChromeConfig mCfg;
+            mCfg.tier         = ImGui::WindowChromeTier::Panel;
+            mCfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+            mCfg.title        = "My Window";
+            ImGui::WindowChromeHost mHost;
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::ApplyWindowChromeTheme(activeChromeTheme);
+            autoPanelW = std::max(660.0f, std::ceil(ImGui::CalcChromeMinWidth(mCfg, &mHost) + 48.0f));
+            ImGui::Render();
+        }
+
+        // --- SCENE 27: Full Level-1 Panel Chrome (fig_chrome_panel.png) ---
+        {
+            ImGui::WindowChromeConfig cfg;
+            cfg.tier         = ImGui::WindowChromeTier::Panel;
+            cfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+            cfg.title        = "My Window";
+            cfg.id_prefix    = "##sc27_panel";
+            ImGui::WindowChromeHost host;
+            ImGui::WindowChromeState st;
+            st.theme_index   = activeChromeTheme;
+            st.glass_on      = true;
+            st.glass_opacity = 0.94f;
+            st.SetZoom(1.00f);
+
+            for (int f = 0; f < 3; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                beginNeutralChromeWindow("##sc27_chrome_panel", ImVec2(60.0f, 60.0f), ImVec2(autoPanelW, 195.0f), host, st);
+                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                drawCenteredPlaceholderBody("Window content area");
+                endNeutralChromeWindow();
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+
+            finishAndExportScene({
+                27,
+                "WindowChrome -- Full Level-1 Panel",
+                "extensions/WindowChrome/imgui_window_chrome.h",
+                "`ImGui::DrawWindowChromeBar`, `ImGui::WindowChromeTier::Panel`, `ImGui::CalcChromeMinWidth`",
+                "fig_chrome_panel.png",
+                "ImGui::WindowChromeConfig cfg;\n"
+                "cfg.tier  = ImGui::WindowChromeTier::Panel;\n"
+                "cfg.title = \"My Window\";\n"
+                "auto actions = ImGui::DrawWindowChromeBar(cfg, host, state);",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+
+        // --- SCENE 28: Panel Header-Only Close-Up (fig_chrome_panel_header.png) ---
+        {
+            ImGui::WindowChromeConfig cfg;
+            cfg.tier         = ImGui::WindowChromeTier::Panel;
+            cfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+            cfg.title        = "My Window";
+            cfg.id_prefix    = "##sc28_hdr";
+            ImGui::WindowChromeHost host;
+            ImGui::WindowChromeState st;
+            st.theme_index   = activeChromeTheme;
+            st.glass_on      = true;
+            st.glass_opacity = 0.94f;
+            st.SetZoom(1.00f);
+
+            float hdrH = 76.0f;
+            for (int f = 0; f < 3; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                beginNeutralChromeWindow("##sc28_chrome_hdr", ImVec2(60.0f, 60.0f), ImVec2(autoPanelW, hdrH), host, st);
+                const ImGui::WindowChromeActions act = ImGui::DrawWindowChromeBar(cfg, host, st);
+                if (f == 0 && act.measured_chrome_h > 20.0f) {
+                    hdrH = std::ceil(act.measured_chrome_h + 6.0f);
+                }
+                endNeutralChromeWindow();
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+
+            finishAndExportScene({
+                28,
+                "WindowChrome -- Level-1 Panel Header Close-Up",
+                "extensions/WindowChrome/imgui_window_chrome.h",
+                "`ImGui::DrawWindowChromeRow1`, `ImGui::DrawWindowChromeZoomSuite`, `ImGui::DrawWindowChromeAppearanceSuite`",
+                "fig_chrome_panel_header.png",
+                "auto actions = ImGui::DrawWindowChromeBar(cfg, host, state);\n"
+                "// actions.measured_chrome_h gives exact 1.0x chrome height",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+
+        // --- SCENE 29: Narrowed Panel with AdaptiveCollapse (fig_chrome_panel_collapsed.png) ---
+        {
+            ImGui::WindowChromeConfig cfg;
+            cfg.tier         = ImGui::WindowChromeTier::Panel;
+            cfg.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;
+            cfg.title        = "My Window";
+            cfg.id_prefix    = "##sc29_collapsed";
+            ImGui::WindowChromeHost host;
+            ImGui::WindowChromeState st;
+            st.theme_index   = activeChromeTheme;
+            st.glass_on      = true;
+            st.glass_opacity = 0.94f;
+
+            for (int f = 0; f < 3; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                beginNeutralChromeWindow("##sc29_chrome_col", ImVec2(60.0f, 60.0f), ImVec2(320.0f, 170.0f), host, st);
+                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                drawCenteredPlaceholderBody("Window content area");
+                endNeutralChromeWindow();
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+
+            finishAndExportScene({
+                29,
+                "WindowChrome -- Panel with AdaptiveCollapse",
+                "extensions/WindowChrome/imgui_window_chrome.h",
+                "`ImGui::WindowChromeWidthPolicy::AdaptiveCollapse`",
+                "fig_chrome_panel_collapsed.png",
+                "cfg.tier         = ImGui::WindowChromeTier::Panel;\n"
+                "cfg.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+
+        // --- SCENE 30: Level-2 Widget Chrome -- Popover Closed (fig_chrome_widget_closed.png) ---
+        {
+            ImGui::WindowChromeConfig cfg;
+            cfg.tier      = ImGui::WindowChromeTier::Widget;
+            cfg.title     = "My Widget";
+            cfg.id_prefix = "##sc30_widget_closed";
+            ImGui::WindowChromeHost host;
+            ImGui::WindowChromeState st;
+            st.theme_index       = activeChromeTheme;
+            st.glass_on          = true;
+            st.glass_opacity     = 0.94f;
+            st.configurator_open = false;
+
+            for (int f = 0; f < 3; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                beginNeutralChromeWindow("##sc30_chrome_wc", ImVec2(60.0f, 60.0f), ImVec2(320.0f, 160.0f), host, st);
+                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                drawCenteredPlaceholderBody("Window content area");
+                endNeutralChromeWindow();
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+
+            finishAndExportScene({
+                30,
+                "WindowChrome -- Level-2 Widget (Closed)",
+                "extensions/WindowChrome/imgui_window_chrome.h",
+                "`ImGui::WindowChromeTier::Widget`, `ImGui::DrawWindowChromeBar`",
+                "fig_chrome_widget_closed.png",
+                "ImGui::WindowChromeConfig cfg;\n"
+                "cfg.tier  = ImGui::WindowChromeTier::Widget;\n"
+                "cfg.title = \"My Widget\";",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+
+        // --- SCENE 31: Level-2 Widget Chrome -- Configurator Popover Open (fig_chrome_widget_open.png) ---
+        {
+            ImGui::WindowChromeConfig cfg;
+            cfg.tier      = ImGui::WindowChromeTier::Widget;
+            cfg.title     = "My Widget";
+            cfg.id_prefix = "##sc31_widget_open";
+            ImGui::WindowChromeHost host;
+            ImGui::WindowChromeState st;
+            st.theme_index       = activeChromeTheme;
+            st.glass_on          = false;
+            st.opaque_saturation = 0.80f;
+            st.configurator_open = true;
+
+            for (int f = 0; f < 4; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                beginNeutralChromeWindow("##sc31_chrome_wo", ImVec2(60.0f, 60.0f), ImVec2(340.0f, 270.0f), host, st);
+                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                drawCenteredPlaceholderBody("Window content area");
+                endNeutralChromeWindow();
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+
+            finishAndExportScene({
+                31,
+                "WindowChrome -- Level-2 Widget Configurator Open",
+                "extensions/WindowChrome/imgui_window_chrome.h",
+                "`ImGui::DrawWindowChromeConfiguratorPopup`, `ImGui::WindowChromeTier::Widget`",
+                "fig_chrome_widget_open.png",
+                "cfg.tier = ImGui::WindowChromeTier::Widget;\n"
+                "// Clicking [Gear] opens the 100% opaque Configurator popover",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+
+        // --- SCENE 32: Glass ON vs Opaque Saturation 2x2 (Charcoal + Paper Light, palette-invariant) ---
+        if (!s_GalleryLightPass) {
+            const ImVec2 canvasPos(50.0f, 50.0f);
+            const ImVec2 canvasSz(680.0f, 360.0f);
+            const float  pad = 16.0f;
+            const float  gap = 12.0f;
+            const float  cellW = (canvasSz.x - pad * 2.0f - gap) * 0.5f; // 318
+            const float  cellH = (canvasSz.y - pad * 2.0f - gap) * 0.5f; // 158
+
+            struct QuadSpec {
+                const char* winId;
+                const char* idPrefix;
+                const char* title;
+                const char* bodyNote;
+                int         themeIdx;
+                bool        glassOn;
+                float       opacity;
+                float       saturation;
+                int         col;
+                int         row;
+            };
+            const QuadSpec quads[4] = {
+                { "##sc32_q0", "##sc32_p0", "Charcoal -- Glass ON",    "Translucent backdrop (75% Opacity)",     ImGui::WindowChromeTheme_Charcoal, true,  0.75f, 0.60f, 0, 0 },
+                { "##sc32_q1", "##sc32_p1", "Charcoal -- Opaque",      "Dark neutral + 60% Charcoal tint",       ImGui::WindowChromeTheme_Charcoal, false, 0.75f, 0.60f, 1, 0 },
+                { "##sc32_q2", "##sc32_p2", "Paper Light -- Glass ON", "Frosted glass backdrop (75% Opacity)",   ImGui::WindowChromeTheme_Light,    true,  0.75f, 0.60f, 0, 1 },
+                { "##sc32_q3", "##sc32_p3", "Paper Light -- Opaque",   "Light neutral + 60% Paper Light tint",   ImGui::WindowChromeTheme_Light,    false, 0.75f, 0.60f, 1, 1 }
+            };
+
+            ImGui::WindowChromeState qStates[4];
+            for (int q = 0; q < 4; ++q) {
+                qStates[q].theme_index       = quads[q].themeIdx;
+                qStates[q].glass_on          = quads[q].glassOn;
+                qStates[q].glass_opacity     = quads[q].opacity;
+                qStates[q].opaque_saturation = quads[q].saturation;
+            }
+
+            for (int f = 0; f < 3; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+
+                // Textured sky/horizon + crisp geometric grid backdrop behind all 4 windows
+                ImGui::SetNextWindowPos(canvasPos, ImGuiCond_Always);
+                ImGui::SetNextWindowSize(canvasSz, ImGuiCond_Always);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+                ImGui::Begin("##sc32_backdrop", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
+                {
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    const ImVec2 p0 = canvasPos;
+                    const ImVec2 p1(canvasPos.x + canvasSz.x, canvasPos.y + canvasSz.y);
+
+                    // Rich horizon gradient (sky slate-blue top -> warm horizon amber -> deep teal-slate bottom)
+                    const ImVec2 midL(p0.x, p0.y + canvasSz.y * 0.52f);
+                    const ImVec2 midR(p1.x, p0.y + canvasSz.y * 0.52f);
+                    dl->AddRectFilledMultiColor(p0, midR,
+                                                IM_COL32(46, 86, 138, 255), IM_COL32(68, 126, 168, 255),
+                                                IM_COL32(196, 152, 108, 255), IM_COL32(142, 118, 148, 255));
+                    dl->AddRectFilledMultiColor(midL, p1,
+                                                IM_COL32(142, 118, 148, 255), IM_COL32(196, 152, 108, 255),
+                                                IM_COL32(44, 78, 92, 255), IM_COL32(34, 58, 80, 255));
+
+                    // Crisp geometric grid + bold diagonal texture bands so Glass translucency pops immediately
+                    dl->PushClipRect(p0, p1, true);
+                    for (float x = p0.x - canvasSz.y; x < p1.x + canvasSz.y; x += 28.0f) {
+                        dl->AddLine(ImVec2(x, p0.y), ImVec2(x + canvasSz.y * 0.65f, p1.y), IM_COL32(255, 255, 255, 38), 2.0f);
+                    }
+                    for (float gx = p0.x + 24.0f; gx < p1.x; gx += 48.0f) {
+                        dl->AddLine(ImVec2(gx, p0.y), ImVec2(gx, p1.y), IM_COL32(255, 255, 255, 28), 1.0f);
+                    }
+                    for (float gy = p0.y + 24.0f; gy < p1.y; gy += 48.0f) {
+                        dl->AddLine(ImVec2(p0.x, gy), ImVec2(p1.x, gy), IM_COL32(255, 255, 255, 28), 1.0f);
+                    }
+                    // Subtle accent discs behind each quadrant so Glass vs Opaque contrast is unmistakable
+                    dl->AddCircleFilled(ImVec2(p0.x + 170.0f, p0.y + 115.0f), 54.0f, IM_COL32(250, 206, 120, 110), 36);
+                    dl->AddCircleFilled(ImVec2(p0.x + 510.0f, p0.y + 115.0f), 54.0f, IM_COL32(250, 206, 120, 110), 36);
+                    dl->AddCircleFilled(ImVec2(p0.x + 170.0f, p0.y + 275.0f), 54.0f, IM_COL32(72, 168, 224, 125), 36);
+                    dl->AddCircleFilled(ImVec2(p0.x + 510.0f, p0.y + 275.0f), 54.0f, IM_COL32(72, 168, 224, 125), 36);
+                    dl->PopClipRect();
+                    dl->AddRect(p0, p1, IM_COL32(92, 108, 130, 210), 0.0f, 0, 1.0f);
+                }
+                ImGui::End();
+                ImGui::PopStyleVar(2);
+
+                for (int q = 0; q < 4; ++q) {
+                    const QuadSpec& qs = quads[q];
+                    ImGui::WindowChromeConfig cfg;
+                    cfg.tier                 = ImGui::WindowChromeTier::Panel;
+                    cfg.width_policy         = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+                    cfg.title                = qs.title;
+                    cfg.id_prefix            = qs.idPrefix;
+                    cfg.enable_zoom          = false;
+                    cfg.enable_fit           = false;
+                    cfg.enable_theme         = false;
+                    cfg.enable_cursor_toggle = false;
+                    cfg.enable_glass         = true;
+                    cfg.enable_opacity       = true;
+
+                    ImGui::WindowChromeHost host;
+                    const ImVec2 qPos(canvasPos.x + pad + static_cast<float>(qs.col) * (cellW + gap),
+                                      canvasPos.y + pad + static_cast<float>(qs.row) * (cellH + gap));
+                    beginNeutralChromeWindow(qs.winId, qPos, ImVec2(cellW, cellH), host, qStates[q]);
+                    (void)ImGui::DrawWindowChromeBar(cfg, host, qStates[q]);
+                    drawCenteredPlaceholderBody("Window content area", qs.bodyNote);
+                    endNeutralChromeWindow();
+                }
+
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+
+            finishAndExportScene({
+                32,
+                "WindowChrome -- Glass Opacity vs. Opaque Saturation (2x2 Polarity)",
+                "extensions/WindowChrome/imgui_window_chrome.h",
+                "`ImGui::DrawWindowChromeBackdrop`, `ImGui::GetWindowChromeBackdropColor`, `WindowChromeState::glass_opacity`, `opaque_saturation`",
+                "fig_chrome_glass_vs_opaque.png",
+                "ImGui::DrawWindowChromeBackdrop(host, state, 8.0f);\n"
+                "// Dark neutral backdrop for Charcoal; light neutral for Paper Light",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+
+        // --- SCENE 33: Popped-Out OS Window with Disabled Glass Tooltip (fig_chrome_popped_out.png) ---
+        {
+            ImGui::WindowChromeConfig cfg;
+            cfg.tier         = ImGui::WindowChromeTier::Panel;
+            cfg.width_policy = ImGui::WindowChromeWidthPolicy::MinWidthLock;
+            cfg.title        = "My Window";
+            cfg.id_prefix    = "##sc33_popout";
+
+            ImGui::WindowChromeHost host;
+            host.is_popped_out         = true;
+            host.supports_transparency = false;
+            host.is_self_decorated     = false;
+
+            ImGui::WindowChromeState st;
+            st.theme_index       = activeChromeTheme;
+            st.glass_on          = true;  // Preserved in-sim preference (visually OFF while popped out!)
+            st.opaque_saturation = 0.80f;
+
+            ImGui::TimedTooltip::TooltipConfig fastTip = ImGui::TimedTooltip::GetConfig();
+            fastTip.hover_delay_cycles = 5;
+            fastTip.default_wrap_width = 250.0f;
+            ImGui::TimedTooltip::SetDefaultTooltipConfig(&fastTip);
+
+            ImVec2 glassHoverPos(0.0f, 0.0f);
+            float popoutW = autoPanelW;
+            {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                ImGui::ApplyWindowChromeTheme(activeChromeTheme);
+                popoutW = std::max(autoPanelW, std::ceil(ImGui::CalcChromeMinWidth(cfg, &host) + 56.0f));
+                ImGui::Render();
+            }
+
+            for (int f = 0; f < 12; ++f) {
+                if (f >= 1) {
+                    SetSimMouse(io, glassHoverPos.x, glassHoverPos.y, false);
+                }
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                const ImVec2 winPos(60.0f, 60.0f);
+                beginNeutralChromeWindow("My Window##sc33_popout_win", winPos, ImVec2(popoutW, 185.0f), host, st, true);
+
+                if (f == 0) {
+                    // Measure exact X coordinate of the disabled Glass toggle by summing Zoom + Theme widths
+                    const ImGuiStyle& is = ImGui::GetStyle();
+                    const float fh       = ImGui::GetFrameHeight();
+                    const float padX     = is.FramePadding.x;
+                    const float sp       = is.ItemSpacing.x;
+                    const float isp      = is.ItemInnerSpacing.x;
+                    const float groupGap = sp * 2.0f;
+                    const float zoomW    = ImGui::CalcTextSize("Zoom:").x + isp + fh + isp
+                                         + (ImGui::CalcTextSize("200%").x + padX * 4.0f + fh * 0.65f)
+                                         + isp + fh + isp + fh + isp
+                                         + (ImGui::CalcTextSize("Fit").x + padX * 2.0f);
+                    const float themeW   = ImGui::CalcTextSize("Theme:").x + isp
+                                         + (ImGui::CalcTextSize("Paper Light").x + padX * 2.0f + fh + 6.0f);
+                    const ImVec2 c0      = ImGui::GetCursorScreenPos();
+                    glassHoverPos = ImVec2(c0.x + zoomW + groupGap + themeW + groupGap + 18.0f, c0.y + fh * 0.5f);
+                }
+
+                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                drawCenteredPlaceholderBody("Window content area");
+
+                if (f == 11) {
+                    DrawShowcaseCursor(ImGui::GetForegroundDrawList(),
+                                       ImVec2(glassHoverPos.x + 6.0f, glassHoverPos.y + 4.0f),
+                                       ImGuiMouseCursor_Hand);
+                }
+                endNeutralChromeWindow();
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+            ImGui::TimedTooltip::SetDefaultTooltipConfig(nullptr);
+            SetSimMouse(io, -100.0f, -100.0f, false);
+
+            finishAndExportScene({
+                33,
+                "WindowChrome -- Popped-Out OS Window (Disabled Glass + Pop-In)",
+                "extensions/WindowChrome/imgui_window_chrome.h",
+                "`WindowChromeHost::is_popped_out`, `supports_transparency`, `WindowChromeGlyph_PopIn`",
+                "fig_chrome_popped_out.png",
+                "host.is_popped_out         = true;\n"
+                "host.supports_transparency = false; // Glass disabled; Saturation active",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+
+        // --- SCENE 34: Fixed 1.0x Chrome with Scaled Body 100% vs 135% (fig_chrome_zoom_and_fit.png) ---
+        {
+            const float cardW = 332.0f;
+            const float cardH = 210.0f;
+            const float gap   = 16.0f;
+            const ImVec2 pLeft(50.0f, 55.0f);
+            const ImVec2 pRight(pLeft.x + cardW + gap, pLeft.y);
+
+            ImGui::WindowChromeConfig cfgL;
+            cfgL.tier                 = ImGui::WindowChromeTier::Panel;
+            cfgL.title                = "Zoom 100% (Default)";
+            cfgL.id_prefix            = "##sc34_z100";
+            cfgL.enable_zoom          = true;
+            cfgL.enable_fit           = true;
+            cfgL.enable_theme         = false;
+            cfgL.enable_glass         = false;
+            cfgL.enable_opacity       = false;
+            cfgL.enable_cursor_toggle = false;
+
+            ImGui::WindowChromeConfig cfgR = cfgL;
+            cfgR.title     = "Zoom 135% (Scaled Body)";
+            cfgR.id_prefix = "##sc34_z135";
+
+            ImGui::WindowChromeHost hostL;
+            hostL.can_fit      = false;
+            hostL.has_fit_undo = false;
+
+            ImGui::WindowChromeHost hostR;
+            hostR.can_fit      = true;
+            hostR.has_fit_undo = false;
+
+            ImGui::WindowChromeState stL;
+            stL.theme_index     = activeChromeTheme;
+            stL.glass_on        = true;
+            stL.glass_opacity   = 0.95f;
+            stL.viewport.border = false;
+            stL.SetZoom(1.00f);
+
+            ImGui::WindowChromeState stR = stL;
+            stR.SetZoom(1.35f);
+
+            for (int f = 0; f < 3; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+
+                auto renderZoomCard = [&](const char* winId, const ImVec2& pos,
+                                          const ImGui::WindowChromeConfig& c,
+                                          const ImGui::WindowChromeHost& h,
+                                          ImGui::WindowChromeState& s,
+                                          const char* childId, const char* bodyCaption) {
+                    beginNeutralChromeWindow(winId, pos, ImVec2(cardW, cardH), h, s);
+                    (void)ImGui::DrawWindowChromeBar(c, h, s);
+                    if (ImGui::BeginZoomedViewport(childId, s.viewport, ImVec2(0.0f, 0.0f),
+                                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                        ImGui::Spacing();
+                        ImGui::TextUnformatted("Window content area");
+                        ImGui::TextDisabled("%s", bodyCaption);
+                        ImGui::Spacing();
+                        ImGui::TextUnformatted("Header chrome stays fixed at 1.0x.");
+                    }
+                    ImGui::EndZoomedViewport();
+                    endNeutralChromeWindow();
+                };
+
+                renderZoomCard("##sc34_left",  pLeft,  cfgL, hostL, stL, "##sc34_vp_l", "Body text scaled at 100% (1.00x)");
+                renderZoomCard("##sc34_right", pRight, cfgR, hostR, stR, "##sc34_vp_r", "Body text scaled at 135% (1.35x)");
+
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+
+            finishAndExportScene({
+                34,
+                "WindowChrome -- Fixed 1.0x Chrome vs. Scaled Body (100% / 135%)",
+                "extensions/WindowChrome/imgui_window_chrome.h",
+                "`ImGui::DrawWindowChromeZoomSuite`, `ImGui::BeginZoomedViewport`, `[Fit]`",
+                "fig_chrome_zoom_and_fit.png",
+                "auto actions = ImGui::DrawWindowChromeBar(cfg, host, state);\n"
+                "ImGui::BeginZoomedViewport(\"##body\", state.viewport);",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+
+        // --- SCENE 35: VR Mode Chrome Invariant (fig_chrome_vr_mode.png) ---
+        {
+            ImGui::WindowChromeConfig cfg;
+            cfg.tier         = ImGui::WindowChromeTier::Panel;
+            cfg.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;
+            cfg.title        = "My Window (VR Headset)";
+            cfg.id_prefix    = "##sc35_vr";
+
+            ImGui::WindowChromeHost host;
+            host.is_in_vr = true; // VR Chrome Invariant: [X] & title stay; [Pop-Out] automatically hidden
+
+            ImGui::WindowChromeState st;
+            st.theme_index   = activeChromeTheme;
+            st.glass_on      = true;
+            st.glass_opacity = 0.94f;
+
+            for (int f = 0; f < 3; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                beginNeutralChromeWindow("##sc35_chrome_vr", ImVec2(60.0f, 60.0f), ImVec2(460.0f, 165.0f), host, st);
+                (void)ImGui::DrawWindowChromeBar(cfg, host, st);
+                drawCenteredPlaceholderBody("Window content area", "VR mode: [X] & title preserved -- [Pop-Out] automatically hidden");
+                endNeutralChromeWindow();
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+
+            finishAndExportScene({
+                35,
+                "WindowChrome -- VR Mode Invariant ([Pop-Out] Hidden)",
+                "extensions/WindowChrome/imgui_window_chrome.h",
+                "`WindowChromeHost::is_in_vr`, `ImGui::DrawWindowChromeRow1`",
+                "fig_chrome_vr_mode.png",
+                "host.is_in_vr = true;\n"
+                "// Row 1 keeps [X] and monospace title; [Pop-Out] is hidden in VR",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+    }
+
+    // ========================================================================
+    // SCENES 36..41: Self-Documenting Theme Swatch Cards (Palette-Invariant)
+    // ========================================================================
+    if (!s_GalleryLightPass) {
+        struct SwatchThemeSpec {
+            const char* label;
+            const char* fileName;
+            int         themeIdx;
+        };
+        const SwatchThemeSpec swatches[5] = {
+            { "Charcoal (Default)", "fig_theme_swatch_charcoal.png",    ImGui::WindowChromeTheme_Charcoal },
+            { "Rusty",              "fig_theme_swatch_rusty.png",       ImGui::WindowChromeTheme_Rusty    },
+            { "Dark",               "fig_theme_swatch_dark.png",        ImGui::WindowChromeTheme_Dark     },
+            { "Classic",            "fig_theme_swatch_classic.png",     ImGui::WindowChromeTheme_Classic  },
+            { "Paper Light",        "fig_theme_swatch_paper_light.png", ImGui::WindowChromeTheme_Light    }
+        };
+
+        auto blendOver = [](const ImVec4& fg, const ImVec4& bg) -> ImVec4 {
+            const float a = std::max(0.0f, std::min(1.0f, fg.w));
+            return ImVec4(fg.x * a + bg.x * (1.0f - a),
+                          fg.y * a + bg.y * (1.0f - a),
+                          fg.z * a + bg.z * (1.0f - a),
+                          1.0f);
+        };
+
+        auto contrastInkFor = [&](const ImVec4& tileCol, const ImVec4& baseBg) -> ImU32 {
+            const ImVec4 eff = blendOver(tileCol, baseBg);
+            const float lum = 0.2126f * eff.x + 0.7152f * eff.y + 0.0722f * eff.z;
+            return (lum >= 0.50f) ? IM_COL32(20, 24, 32, 255) : IM_COL32(246, 248, 252, 255);
+        };
+
+        auto drawThemeSwatchCard = [&](const char* winId, const SwatchThemeSpec& spec, const ImVec2& pos) {
+            const float cardW = 240.0f;
+            const float cardH = 136.0f;
+
+            ImGuiStyle ts;
+            ImGui::ApplyWindowChromeTheme(spec.themeIdx, &ts);
+            const ImVec4 winBg      = ImVec4(ts.Colors[ImGuiCol_WindowBg].x, ts.Colors[ImGuiCol_WindowBg].y, ts.Colors[ImGuiCol_WindowBg].z, 1.0f);
+            const ImVec4 titleBg    = blendOver(ts.Colors[ImGuiCol_TitleBgActive], winBg);
+            const ImVec4 borderCol  = blendOver(ts.Colors[ImGuiCol_Border], winBg);
+            const ImVec4 frameCol   = blendOver(ts.Colors[ImGuiCol_FrameBg], winBg);
+            const ImVec4 buttonCol  = blendOver(ts.Colors[ImGuiCol_Button], winBg);
+            const ImVec4 buttonHov  = blendOver(ts.Colors[ImGuiCol_ButtonHovered], winBg);
+            const ImVec4 activeCol  = blendOver(ts.Colors[ImGuiCol_SliderGrabActive], winBg);
+            const ImVec4 checkCol   = blendOver(ts.Colors[ImGuiCol_CheckMark], winBg);
+            const ImVec4 textCol    = ts.Colors[ImGuiCol_Text];
+            const ImVec4 mutedCol   = ts.Colors[ImGuiCol_TextDisabled];
+
+            ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(cardW, cardH), ImGuiCond_Always);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::Begin(winId, nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 p0 = pos;
+            const ImVec2 p1(pos.x + cardW, pos.y + cardH);
+            const float  r  = 7.0f;
+            const float  titleH = 24.0f;
+
+            // Card WindowBg fill + TitleBgActive rounded top header strip
+            dl->AddRectFilled(p0, p1, ImGui::ColorConvertFloat4ToU32(winBg), r);
+            dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + titleH),
+                              ImGui::ColorConvertFloat4ToU32(titleBg), r, ImDrawFlags_RoundCornersTop);
+            dl->AddLine(ImVec2(p0.x, p0.y + titleH), ImVec2(p1.x, p0.y + titleH),
+                        ImGui::ColorConvertFloat4ToU32(borderCol), 1.0f);
+
+            // Title text in Bold using theme's own ImGuiCol_Text
+            ImGui::PushFontRole(ImGui::ImFontRole::Bold);
+            const ImVec2 titleSz = ImGui::CalcTextSize(spec.label);
+            dl->AddText(ImVec2(p0.x + 10.0f, p0.y + std::floor((titleH - titleSz.y) * 0.5f)),
+                        ImGui::ColorConvertFloat4ToU32(textCol), spec.label);
+            ImGui::PopFontRole();
+
+            // Self-labeled role tiles strictly in theme's own palette
+            const float padX  = 10.0f;
+            const float innerW = cardW - padX * 2.0f; // 220
+            const float gapX  = 6.0f;
+            const float row1Y = p0.y + titleH + 8.0f;
+            const float row1H = 32.0f;
+            const float tile3W = (innerW - gapX * 2.0f) / 3.0f; // ~69.3
+
+            auto drawRoleTile = [&](float x, float y, float w, float h, const ImVec4& fill,
+                                    const char* roleName, const ImVec4* accentStrip = nullptr) {
+                const ImVec2 t0(std::floor(x), std::floor(y));
+                const ImVec2 t1(std::floor(x + w), std::floor(y + h));
+                dl->AddRectFilled(t0, t1, ImGui::ColorConvertFloat4ToU32(fill), 4.0f);
+                if (accentStrip) {
+                    dl->AddRectFilled(ImVec2(t1.x - 10.0f, t0.y), t1,
+                                      ImGui::ColorConvertFloat4ToU32(*accentStrip), 4.0f, ImDrawFlags_RoundCornersRight);
+                }
+                dl->AddRect(t0, t1, ImGui::ColorConvertFloat4ToU32(borderCol), 4.0f, 0, 1.0f);
+
+                ImGui::PushFontRole(ImGui::ImFontRole::Small);
+                const ImVec2 lblSz = ImGui::CalcTextSize(roleName);
+                const float  tx    = t0.x + std::max(4.0f, ((accentStrip ? (w - 10.0f) : w) - lblSz.x) * 0.5f);
+                const float  ty    = t0.y + (h - lblSz.y) * 0.5f;
+                dl->AddText(ImVec2(std::floor(tx), std::floor(ty)), contrastInkFor(fill, winBg), roleName);
+                ImGui::PopFontRole();
+            };
+
+            // Row 1: Window | Border | Frame
+            drawRoleTile(p0.x + padX + 0.0f * (tile3W + gapX), row1Y, tile3W, row1H, winBg,     "Window");
+            drawRoleTile(p0.x + padX + 1.0f * (tile3W + gapX), row1Y, tile3W, row1H, borderCol, "Border");
+            drawRoleTile(p0.x + padX + 2.0f * (tile3W + gapX), row1Y, tile3W, row1H, frameCol,  "Frame");
+
+            // Row 2: Button / Accent | Active / Grab
+            const float row2Y  = row1Y + row1H + 7.0f;
+            const float row2H  = 32.0f;
+            const float tile2W = (innerW - gapX) * 0.5f; // 107
+            drawRoleTile(p0.x + padX,                row2Y, tile2W, row2H, buttonCol, "Button / Accent", &buttonHov);
+            drawRoleTile(p0.x + padX + tile2W + gapX, row2Y, tile2W, row2H, activeCol, "Active / Grab",   &checkCol);
+
+            // Row 3: Live Text & Muted contrast strip directly on WindowBg
+            const float row3Y = row2Y + row2H + 8.0f;
+            ImGui::PushFontRole(ImGui::ImFontRole::Small);
+            const char* txtLbl   = "Text";
+            const char* sepLbl   = "  |  ";
+            const char* mutedLbl = "Muted";
+            const ImVec2 szTxt   = ImGui::CalcTextSize(txtLbl);
+            const ImVec2 szSep   = ImGui::CalcTextSize(sepLbl);
+            const ImVec2 szMut   = ImGui::CalcTextSize(mutedLbl);
+            float cx = p0.x + padX + 2.0f;
+            const float ty = std::floor(row3Y + (16.0f - szTxt.y) * 0.5f);
+            dl->AddCircleFilled(ImVec2(cx + 4.0f, row3Y + 8.0f), 4.0f, ImGui::ColorConvertFloat4ToU32(textCol), 14);
+            cx += 12.0f;
+            dl->AddText(ImVec2(cx, ty), ImGui::ColorConvertFloat4ToU32(textCol), txtLbl);
+            cx += szTxt.x;
+            dl->AddText(ImVec2(cx, ty), ImGui::ColorConvertFloat4ToU32(mutedCol), sepLbl);
+            cx += szSep.x;
+            dl->AddCircleFilled(ImVec2(cx + 4.0f, row3Y + 8.0f), 4.0f, ImGui::ColorConvertFloat4ToU32(mutedCol), 14);
+            cx += 12.0f;
+            dl->AddText(ImVec2(cx, ty), ImGui::ColorConvertFloat4ToU32(mutedCol), mutedLbl);
+            (void)szMut;
+            ImGui::PopFontRole();
+
+            // Outer Border frame
+            dl->AddRect(p0, p1, ImGui::ColorConvertFloat4ToU32(borderCol), r, 0, 1.25f);
+
+            ImGui::End();
+            ImGui::PopStyleVar(3);
+        };
+
+        // Export 5 standalone individual swatch cards
+        for (int s = 0; s < 5; ++s) {
+            for (int f = 0; f < 2; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                char winId[48];
+                std::snprintf(winId, sizeof(winId), "##sc_swatch_%d", s);
+                drawThemeSwatchCard(winId, swatches[s], ImVec2(60.0f, 60.0f));
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+            finishAndExportScene({
+                36 + s,
+                std::string("Theme Swatch -- ") + swatches[s].label,
+                "themes/imgui_styles.h",
+                "`ImGui::ApplyWindowChromeTheme`, `ImGui::StyleColorsCharcoal`, `StyleColorsRusty`, `StyleColorsPaperLight`",
+                swatches[s].fileName,
+                "ImGui::ApplyWindowChromeTheme(ImGui::WindowChromeTheme_Charcoal);",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+
+        // Export 1 pre-composed 3-over-2 grid banner (fig_theme_swatches_grid.png)
+        {
+            const float cardW = 240.0f;
+            const float cardH = 136.0f;
+            const float gapX  = 14.0f;
+            const float gapY  = 14.0f;
+            const float baseX = 50.0f;
+            const float baseY = 50.0f;
+            const float row1W = cardW * 3.0f + gapX * 2.0f;
+            const float row2W = cardW * 2.0f + gapX;
+            const float row2OffsetX = (row1W - row2W) * 0.5f;
+
+            for (int f = 0; f < 2; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                for (int s = 0; s < 5; ++s) {
+                    char winId[48];
+                    std::snprintf(winId, sizeof(winId), "##sc_swatch_grid_%d", s);
+                    ImVec2 pos;
+                    if (s < 3) {
+                        pos = ImVec2(baseX + static_cast<float>(s) * (cardW + gapX), baseY);
+                    } else {
+                        pos = ImVec2(baseX + row2OffsetX + static_cast<float>(s - 3) * (cardW + gapX), baseY + cardH + gapY);
+                    }
+                    drawThemeSwatchCard(winId, swatches[s], pos);
+                }
+                ApplyGalleryTheme();
+                ImGui::Render();
+            }
+
+            finishAndExportScene({
+                41,
+                "Built-In Theme Swatch Gallery (All 5 Presets)",
+                "themes/imgui_styles.h",
+                "`Charcoal`, `Rusty`, `Dark`, `Classic`, `Paper Light`",
+                "fig_theme_swatches_grid.png",
+                "ImGui::StyleColorsCharcoal();   // Default\n"
+                "ImGui::StyleColorsRusty();      // Warm bronze\n"
+                "ImGui::StyleColorsPaperLight(); // High-contrast light",
+                ImVec2(0, 0), 0, 0
+            });
+        }
+    }
+
     }; // runAllScenes
 
     std::vector<SceneReport> darkReports;

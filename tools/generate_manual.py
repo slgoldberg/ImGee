@@ -213,6 +213,8 @@ def format_unicode_symbols(text: str) -> str:
     text = text.replace("←", wrap_sym("←", "ArialUnicode", "<-"))
     text = text.replace("Δ", wrap_sym("Δ", "ArialUnicode", "Delta"))
     text = text.replace("•", wrap_sym("•", "ArialUnicode", "*"))
+    text = text.replace("◦", wrap_sym("◦", "ArialUnicode", "-"))
+    text = text.replace("▪", wrap_sym("▪", "ArialUnicode", "-"))
     return text
 
 
@@ -800,6 +802,28 @@ def build_styles():
     ))
 
     styles.add(ParagraphStyle(
+        name='BulletItemL2',
+        fontName='Helvetica',
+        fontSize=9.0,
+        leading=13.0,
+        textColor=slate_body,
+        leftIndent=26,
+        firstLineIndent=-10,
+        spaceAfter=2.5
+    ))
+
+    styles.add(ParagraphStyle(
+        name='BulletItemL3',
+        fontName='Helvetica',
+        fontSize=9.0,
+        leading=13.0,
+        textColor=slate_body,
+        leftIndent=38,
+        firstLineIndent=-10,
+        spaceAfter=2
+    ))
+
+    styles.add(ParagraphStyle(
         name='NumberedItem',
         fontName='Helvetica',
         fontSize=9.0,
@@ -808,6 +832,28 @@ def build_styles():
         leftIndent=18,
         firstLineIndent=-14,
         spaceAfter=3
+    ))
+
+    styles.add(ParagraphStyle(
+        name='NumberedItemL2',
+        fontName='Helvetica',
+        fontSize=9.0,
+        leading=13.0,
+        textColor=slate_body,
+        leftIndent=30,
+        firstLineIndent=-14,
+        spaceAfter=2.5
+    ))
+
+    styles.add(ParagraphStyle(
+        name='NumberedItemL3',
+        fontName='Helvetica',
+        fontSize=9.0,
+        leading=13.0,
+        textColor=slate_body,
+        leftIndent=42,
+        firstLineIndent=-14,
+        spaceAfter=2
     ))
 
     styles.add(ParagraphStyle(
@@ -1448,6 +1494,37 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
                 parts.append("<br/>" if has_hard_break else " ")
         return "".join(parts), k
 
+    _BULLET_STYLES = (styles['BulletItem'], styles['BulletItemL2'], styles['BulletItemL3'])
+    _BULLET_GLYPHS = ("•", "◦", "▪")
+    _NUM_STYLES = (styles['NumberedItem'], styles['NumberedItemL2'], styles['NumberedItemL3'])
+
+    def list_indent_depth(leading_ws: str) -> int:
+        expanded = leading_ws.replace("\t", "  ")
+        return min(2, len(expanded) // 2)
+
+    def collect_list_item(prefix: str, raw_first_rest: str, start_idx: int) -> Tuple[str, int]:
+        """Collects a list item's first line plus any immediately following soft-wrapped
+        continuation lines so wrapped lines stay aligned under the item's leftIndent."""
+        parts = [prefix]
+        cur_first = raw_first_rest
+        next_is_cont = (start_idx + 1 < total_lines) and (not is_paragraph_boundary(lines[start_idx + 1]))
+        has_hard_break = False
+        if cur_first.endswith("  "):
+            has_hard_break = True
+            cleaned_first = cur_first.strip()
+        elif next_is_cont and cur_first.endswith("\\") and not cur_first.endswith("\\\\"):
+            has_hard_break = True
+            cleaned_first = cur_first[:-1].strip()
+        else:
+            cleaned_first = cur_first.strip()
+        parts.append(cleaned_first)
+        if not next_is_cont:
+            return "".join(parts), start_idx + 1
+        parts.append("<br/>" if has_hard_break else " ")
+        cont_text, next_k = collect_paragraph_text(start_idx + 1)
+        parts.append(cont_text)
+        return "".join(parts), next_k
+
     while i < total_lines:
         line = lines[i]
 
@@ -1732,19 +1809,23 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
             i += 1
             continue
 
-        # Bullet List Items
-        bullet_match = re.match(r'^\s*[\*\-\+]\s+(.*)$', line)
+        # Bullet List Items (3-level nested indentation + wrapped continuation lines)
+        bullet_match = re.match(r'^([ \t]*)[\*\-\+]\s+(.*)$', line)
         if bullet_match:
-            flowables.append(safe_paragraph(f"• {bullet_match.group(1).strip()}", styles['BulletItem']))
-            i += 1
+            depth = list_indent_depth(bullet_match.group(1))
+            item_txt, next_i = collect_list_item(f"{_BULLET_GLYPHS[depth]} ", bullet_match.group(2), i)
+            flowables.append(safe_paragraph(item_txt, _BULLET_STYLES[depth]))
+            i = next_i
             continue
 
-        # Numbered List Items
-        num_match = re.match(r'^\s*(\d+)[\.\)]\s+(.*)$', line)
+        # Numbered List Items (3-level nested indentation + wrapped continuation lines)
+        num_match = re.match(r'^([ \t]*)(\d+)[\.\)]\s+(.*)$', line)
         if num_match:
-            item_num = num_match.group(1)
-            flowables.append(safe_paragraph(f"{item_num}. {num_match.group(2).strip()}", styles['NumberedItem']))
-            i += 1
+            depth = list_indent_depth(num_match.group(1))
+            item_num = num_match.group(2)
+            item_txt, next_i = collect_list_item(f"{item_num}. ", num_match.group(3), i)
+            flowables.append(safe_paragraph(item_txt, _NUM_STYLES[depth]))
+            i = next_i
             continue
 
         # Markdown Images (![Caption](path){attrs}) & Standalone HTML <img .../> tags
@@ -1897,16 +1978,16 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
                             ):
                                 break
 
-                            bm = re.match(r'^\s*[\*\-\+]\s+(.*)$', nxt)
-                            nm = re.match(r'^\s*(\d+)[\.\)]\s+(.*)$', nxt)
+                            bm = re.match(r'^([ \t]*)[\*\-\+]\s+(.*)$', nxt)
+                            nm = re.match(r'^([ \t]*)(\d+)[\.\)]\s+(.*)$', nxt)
                             if bm:
-                                p_txt = f"• {bm.group(1).strip()}"
-                                p_style = styles['BulletItem']
-                                next_j = j + 1
+                                depth = list_indent_depth(bm.group(1))
+                                p_txt, next_j = collect_list_item(f"{_BULLET_GLYPHS[depth]} ", bm.group(2), j)
+                                p_style = _BULLET_STYLES[depth]
                             elif nm:
-                                p_txt = f"{nm.group(1)}. {nm.group(2).strip()}"
-                                p_style = styles['NumberedItem']
-                                next_j = j + 1
+                                depth = list_indent_depth(nm.group(1))
+                                p_txt, next_j = collect_list_item(f"{nm.group(2)}. ", nm.group(3), j)
+                                p_style = _NUM_STYLES[depth]
                             else:
                                 p_txt, next_j = collect_paragraph_text(j)
                                 p_style = styles['BodyText']

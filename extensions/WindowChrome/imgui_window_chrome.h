@@ -996,9 +996,13 @@ inline void DrawWindowChromeZoomSuite(const WindowChromeConfig& cfg,
     ImGui::SameLine(0.0f, isp);
 
     // Zoom percentage slider (uses MouseWheelSlider when available for universal wheel-gesture ownership lock)
+    const bool show_fit_early = cfg.enable_fit && host.is_resizable && host.scale_on_zoom;
+    const float fit_reserve = show_fit_early
+        ? (ImGui::CalcTextSize("Fit").x + pad_x * 2.0f + isp)
+        : 0.0f;
     const float slider_w = compact_layout
         ? (std::max)(ImGui::CalcTextSize("200%").x + pad_x * 4.0f + fh * 0.5f,
-                     ImGui::GetContentRegionAvail().x - (fh * 2.0f + isp * 2.0f))
+                     ImGui::GetContentRegionAvail().x - (fh * 2.0f + isp * 2.0f + fit_reserve))
         : (ImGui::CalcTextSize("200%").x + pad_x * 4.0f + fh * 0.75f);
 
     float zoom_pct = state.viewport.zoom * 100.0f;
