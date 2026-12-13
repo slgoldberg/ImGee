@@ -2083,7 +2083,7 @@ class ManualDocTemplate(SimpleDocTemplate):
         self._bookmark_counter = 0
         self._last_outline_level = -1
 
-    def _index_heading_paragraph(self, para: Paragraph):
+    def _index_heading_paragraph(self, para: Paragraph, top_override: Optional[float] = None):
         lvl = getattr(para, "_heading_level", 0)
         if lvl not in (2, 3, 4):
             return
@@ -2092,7 +2092,16 @@ class ManualDocTemplate(SimpleDocTemplate):
             return
         self._bookmark_counter += 1
         key = f"sec_{self._bookmark_counter}"
-        self.canv.bookmarkPage(key)
+        page_h = float(self.pagesize[1])
+        if top_override is not None:
+            heading_top = min(page_h, max(0.0, float(top_override)))
+        else:
+            frame_y = getattr(self.frame, "_y", page_h)
+            para_h = getattr(para, "height", 0.0) or 0.0
+            heading_top = min(page_h, max(0.0, float(frame_y) + float(para_h) + 12.0))
+        # Use /XYZ with left=None, zoom=None so PDF viewers jump to heading_top while
+        # preserving Auto Zoom / Page Width / current zoom instead of forcing /Fit.
+        self.canv.bookmarkPage(key, fit="XYZ", left=None, top=heading_top, zoom=None)
         # Clamp outline depth so docs starting at H3 or skipping H3 never trigger a ReportLab level-jump error
         outline_lvl = min(lvl - 2, self._last_outline_level + 1)
         self._last_outline_level = outline_lvl
@@ -2104,9 +2113,13 @@ class ManualDocTemplate(SimpleDocTemplate):
         if isinstance(flowable, Paragraph):
             self._index_heading_paragraph(flowable)
         elif isinstance(flowable, KeepTogether):
+            page_h = float(self.pagesize[1])
+            frame_y = getattr(self.frame, "_y", page_h)
+            kt_h = getattr(flowable, "height", 0.0) or 0.0
+            kt_top = min(page_h, max(0.0, float(frame_y) + float(kt_h) + 12.0))
             for child in getattr(flowable, "_content", ()):
                 if isinstance(child, Paragraph):
-                    self._index_heading_paragraph(child)
+                    self._index_heading_paragraph(child, top_override=kt_top)
 
 
 def _build_toc_flowables(styles) -> List:
