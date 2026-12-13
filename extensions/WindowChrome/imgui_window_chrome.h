@@ -190,6 +190,7 @@ struct WindowChromeConfig {
 
     // --- Feature Toggles ---
     bool                    enable_row1            = true;
+    bool                    center_title           = true;  // Center Row-1 title across window (clamped safely to drag strip)
     bool                    enable_close_button    = true;
     bool                    enable_popout_button   = true;
     bool                    enable_zoom            = true;
@@ -1445,6 +1446,14 @@ inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
         const float max_title_w = (std::max)(0.0f, (win_pos.x + drag_max_x) - tpos.x);
         const ImVec2 tsz = ImGui::CalcTextSize(cfg.title);
         if (tsz.x <= max_title_w) {
+            if (cfg.center_title) {
+                const float ideal_x     = (content_left_x + content_right_x - tsz.x) * 0.5f;
+                const float clamped_x   = WindowChromeDetail::ClampFloat(ideal_x, drag_min_x, drag_max_x - tsz.x);
+                const float cur_local_x = tpos.x - win_pos.x;
+                if (clamped_x > cur_local_x) {
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (clamped_x - cur_local_x));
+                }
+            }
             ImGui::TextUnformatted(cfg.title);
         } else {
             // Clip cleanly to the drag strip so long titles never collide with [Pop-Out]

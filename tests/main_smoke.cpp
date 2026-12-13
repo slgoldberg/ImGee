@@ -10525,6 +10525,80 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(exactRightEdge <= exactContentR + 2.5f);
                             IMGEE_TEST_CHECK(exactRightEdge >= exactContentR - 4.0f);
                         }
+
+                        // 8. Row-1 centered title default (center_title = true) + tight-width clamping
+                        {
+                            ImGui::WindowChromeConfig tCfg;
+                            tCfg.title                = "My Window";
+                            tCfg.enable_popout_button = false; // So GetItemRectMin/Max right after DrawWindowChromeRow1 is the title
+
+                            ImGui::WindowChromeHost tHost;
+                            tHost.is_self_decorated = true;
+                            tHost.is_popped_out     = false;
+                            tHost.top_right_inset   = 24.0f; // Symmetric right reserve mirroring [Pop-Out]
+
+                            ImGui::WindowChromeState tSt;
+                            IMGEE_TEST_CHECK(tCfg.center_title == true);
+
+                            // 8a. Wide window (640px) with center_title = true -> centered across window
+                            ImVec2 centeredMin(0.0f, 0.0f), centeredMax(0.0f, 0.0f);
+                            ImGui::WindowChromeActions actCen;
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(640.0f, 120.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170CenterTitleWin", nullptr,
+                                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImGui::DrawWindowChromeRow1(tCfg, tHost, tSt, actCen, false);
+                            centeredMin = ImGui::GetItemRectMin();
+                            centeredMax = ImGui::GetItemRectMax();
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+
+                            const float winCenterX   = 20.0f + 640.0f * 0.5f;
+                            const float titleCenterX = (centeredMin.x + centeredMax.x) * 0.5f;
+                            IMGEE_TEST_CHECK(std::fabs(titleCenterX - winCenterX) <= 2.5f);
+                            IMGEE_TEST_CHECK(centeredMin.x >= 20.0f + actCen.drag_rect_min.x - 1.0f);
+                            IMGEE_TEST_CHECK(centeredMax.x <= 20.0f + actCen.drag_rect_max.x + 1.0f);
+
+                            // 8b. Opt-out center_title = false -> left-aligned right after [X]
+                            tCfg.center_title = false;
+                            ImVec2 leftMin(0.0f, 0.0f);
+                            ImGui::WindowChromeActions actLeft;
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(640.0f, 120.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170CenterTitleWin", nullptr,
+                                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImGui::DrawWindowChromeRow1(tCfg, tHost, tSt, actLeft, false);
+                            leftMin = ImGui::GetItemRectMin();
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                            IMGEE_TEST_CHECK(leftMin.x < centeredMin.x - 100.0f);
+
+                            // 8c. Tight Widget ([X] + [Gear] + long title at 220px) -> safely clamped inside drag strip
+                            tCfg.center_title = true;
+                            tCfg.title        = "Very Long Window Title Clamp Check";
+                            ImVec2 tightMin(0.0f, 0.0f), tightMax(0.0f, 0.0f);
+                            ImGui::WindowChromeActions actTight;
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(220.0f, 120.0f), ImGuiCond_Always);
+                            ImGui::Begin("V170TightTitleWin", nullptr,
+                                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            ImGui::DrawWindowChromeRow1(tCfg, tHost, tSt, actTight, true);
+                            tightMin = ImGui::GetItemRectMin();
+                            tightMax = ImGui::GetItemRectMax();
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                            IMGEE_TEST_CHECK(tightMin.x >= 20.0f + actTight.drag_rect_min.x - 1.0f);
+                            IMGEE_TEST_CHECK(tightMax.x <= 20.0f + actTight.drag_rect_max.x + 1.0f);
+                        }
                     }
                 }
             }
