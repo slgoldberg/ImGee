@@ -10779,6 +10779,239 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(tightMax.x <= 20.0f + actTight.drag_rect_max.x + 1.0f);
                         }
                     }
+
+                    // 7zv. Passive Part-1 OverlayCanvas (extensions/Overlay/imgui_overlay_canvas.h):
+                    //      1) Double-buffered immediate lifecycle (pre-commit isolation, swap, empty commit, clear),
+                    //      2) Off-frame MeasureOverlayBubble() outside NewFrame() (tiers, body splitting, notch, null-ctx fallback)
+                    //         and exact pixel parity with rendered geometry,
+                    //      3) BottomLeft vs TopLeft coordinate mapping & clamp_to_canvas bounds,
+                    //      4) Retained / TTL expiration, RemoveRetained(), ID upsert, IsEmpty() -> 0 draw vertices,
+                    //      5) StyledText inline spans, OverlayTextItem, OverlayBadgeItem & light-theme polarity.
+                    {
+                        const ImGuiWindowFlags kOverlayFlags =
+                            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
+                            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                            ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
+                            ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+                        // 1. Double-buffered immediate frame lifecycle
+                        ImGui::OverlayCanvas canvas;
+                        IMGEE_TEST_CHECK(canvas.IsEmpty());
+
+                        ImGui::OverlayBubbleItem bSample;
+                        bSample.x      = 40.0f;
+                        bSample.y      = 60.0f;
+                        bSample.origin = ImGui::OverlayCoordOrigin::BottomLeft;
+                        bSample.tier   = ImGui::OverlayBubbleTier::Compact;
+                        bSample.title  = "Flight Status";
+                        bSample.lines  = { "IAS 142 kt | ALT 5,500 ft", "HDG 270 | VS +0 fpm" };
+
+                        canvas.BeginImmediateFrame();
+                        canvas.AddBubble(bSample);
+                        // Pre-commit: staging has item, committed is still empty -> IsEmpty() stays true
+                        IMGEE_TEST_CHECK(canvas.IsEmpty());
+
+                        canvas.CommitImmediateFrame();
+                        IMGEE_TEST_CHECK(!canvas.IsEmpty());
+
+                        // Starting next frame clears staging only; committed snapshot remains live until next commit
+                        canvas.BeginImmediateFrame();
+                        IMGEE_TEST_CHECK(!canvas.IsEmpty());
+
+                        // Empty commit clears committed buffer
+                        canvas.CommitImmediateFrame();
+                        IMGEE_TEST_CHECK(canvas.IsEmpty());
+
+                        // ClearImmediate empties both staging and committed
+                        canvas.BeginImmediateFrame();
+                        canvas.AddBubble(bSample);
+                        canvas.CommitImmediateFrame();
+                        IMGEE_TEST_CHECK(!canvas.IsEmpty());
+                        canvas.ClearImmediate();
+                        IMGEE_TEST_CHECK(canvas.IsEmpty());
+
+                        // 2. Synchronous off-frame MeasureOverlayBubble() (OUTSIDE ImGui::NewFrame()!)
+                        //    CurrentWindow == nullptr right here; MeasureOverlayBubble must use direct ImFont::CalcTextSizeA()
+                        ImGui::OverlayBubbleItem bCompact  = bSample;
+                        ImGui::OverlayBubbleItem bStandard = bSample;
+                        ImGui::OverlayBubbleItem bLarge    = bSample;
+                        bCompact.tier  = ImGui::OverlayBubbleTier::Compact;
+                        bStandard.tier = ImGui::OverlayBubbleTier::Standard;
+                        bLarge.tier    = ImGui::OverlayBubbleTier::Large;
+
+                        const ImGui::OverlayBubbleMetrics mCompact  = ImGui::MeasureOverlayBubble(bCompact);
+                        const ImGui::OverlayBubbleMetrics mStandard = ImGui::MeasureOverlayBubble(bStandard);
+                        const ImGui::OverlayBubbleMetrics mLarge    = ImGui::MeasureOverlayBubble(bLarge);
+
+                        IMGEE_TEST_CHECK(mCompact.width > 40.0f && mCompact.height > 20.0f);
+                        IMGEE_TEST_CHECK(mCompact.notch_height > 0.0f);
+                        IMGEE_TEST_CHECK(std::fabs(mCompact.total_height - (mCompact.height + mCompact.notch_height)) < 0.01f);
+                        IMGEE_TEST_CHECK(mCompact.width < mStandard.width && mStandard.width < mLarge.width);
+                        IMGEE_TEST_CHECK(mCompact.height < mStandard.height && mStandard.height < mLarge.height);
+                        IMGEE_TEST_CHECK(mCompact.notch_height < mStandard.notch_height && mStandard.notch_height < mLarge.notch_height);
+                        IMGEE_TEST_CHECK(mCompact.total_height < mStandard.total_height && mStandard.total_height < mLarge.total_height);
+
+                        // show_pointer_notch = false -> notch_height == 0 and total_height == height
+                        ImGui::OverlayBubbleItem bNoNotch = bStandard;
+                        bNoNotch.show_pointer_notch = false;
+                        const ImGui::OverlayBubbleMetrics mNoNotch = ImGui::MeasureOverlayBubble(bNoNotch);
+                        IMGEE_TEST_CHECK(mNoNotch.notch_height == 0.0f);
+                        IMGEE_TEST_CHECK(std::fabs(mNoNotch.total_height - mNoNotch.height) < 0.01f);
+                        IMGEE_TEST_CHECK(std::fabs(mNoNotch.height - mStandard.height) < 0.01f);
+
+                        // body newline splitting matches explicit lines vector exactly
+                        ImGui::OverlayBubbleItem bBodySplit;
+                        bBodySplit.tier  = ImGui::OverlayBubbleTier::Standard;
+                        bBodySplit.title = bStandard.title;
+                        bBodySplit.body  = "IAS 142 kt | ALT 5,500 ft\nHDG 270 | VS +0 fpm";
+                        const ImGui::OverlayBubbleMetrics mBodySplit = ImGui::MeasureOverlayBubble(bBodySplit);
+                        IMGEE_TEST_CHECK(std::fabs(mBodySplit.width - mStandard.width) < 0.01f);
+                        IMGEE_TEST_CHECK(std::fabs(mBodySplit.total_height - mStandard.total_height) < 0.01f);
+
+                        // Analytic fallback when GImGui == nullptr (no crash, valid positive metrics)
+                        ImGui::SetCurrentContext(nullptr);
+                        const ImGui::OverlayBubbleMetrics mNullCtx = ImGui::MeasureOverlayBubble(bStandard);
+                        ImGui::SetCurrentContext(ctx);
+                        IMGEE_TEST_CHECK(mNullCtx.width > 40.0f && mNullCtx.height > 20.0f);
+                        IMGEE_TEST_CHECK(mNullCtx.total_height > mNullCtx.height);
+
+                        // 3. BottomLeft vs TopLeft placement & parity with MeasureOverlayBubble()
+                        auto measureRenderedVtxBounds = [&](ImGui::OverlayCanvas& c, const ImVec2& canvasSz,
+                                                            double tSec, int& outVtxAdded,
+                                                            ImVec2& outMin, ImVec2& outMax) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(canvasSz, ImGuiCond_Always);
+                            ImGui::Begin("##V170OverlayCanvasTest", nullptr, kOverlayFlags);
+                            ImDrawList* dl = ImGui::GetWindowDrawList();
+                            const int before = dl->VtxBuffer.Size;
+                            c.Render(canvasSz, tSec);
+                            const int after = dl->VtxBuffer.Size;
+                            outVtxAdded = after - before;
+                            outMin = ImVec2( 1e9f,  1e9f);
+                            outMax = ImVec2(-1e9f, -1e9f);
+                            for (int vi = before; vi < after; ++vi) {
+                                const ImVec2 p = dl->VtxBuffer[vi].pos;
+                                if (p.x < outMin.x) outMin.x = p.x;
+                                if (p.y < outMin.y) outMin.y = p.y;
+                                if (p.x > outMax.x) outMax.x = p.x;
+                                if (p.y > outMax.y) outMax.y = p.y;
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        const ImVec2 kCanvasSz(800.0f, 600.0f);
+                        int vtxAdded = 0;
+                        ImVec2 vMin(0, 0), vMax(0, 0);
+
+                        // 3a. BottomLeft at (40, 60): sits above y_screen = 600 - 60 = 540
+                        canvas.BeginImmediateFrame();
+                        canvas.AddBubble(bStandard);
+                        canvas.CommitImmediateFrame();
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 10.0, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded > 0);
+                        // Account for 1px horizontal / +3px drop-shadow expansion
+                        IMGEE_TEST_CHECK(std::fabs(vMin.x - (40.0f - 1.0f)) <= 2.5f);
+                        IMGEE_TEST_CHECK(std::fabs(vMax.x - (40.0f + mStandard.width + 1.0f)) <= 2.5f);
+                        IMGEE_TEST_CHECK(std::fabs(vMin.y - (600.0f - 60.0f - mStandard.total_height)) <= 3.0f);
+                        IMGEE_TEST_CHECK(std::fabs(vMax.y - (600.0f - 60.0f + 2.0f)) <= 3.0f);
+
+                        // 3b. TopLeft at (40, 60): card top starts at y = 60, notch tip at 60 + total_height
+                        ImGui::OverlayBubbleItem bTopLeft = bStandard;
+                        bTopLeft.origin = ImGui::OverlayCoordOrigin::TopLeft;
+                        canvas.BeginImmediateFrame();
+                        canvas.AddBubble(bTopLeft);
+                        canvas.CommitImmediateFrame();
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 10.0, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded > 0);
+                        IMGEE_TEST_CHECK(std::fabs(vMin.y - 60.0f) <= 3.0f);
+                        IMGEE_TEST_CHECK(std::fabs(vMax.y - (60.0f + mStandard.total_height + 2.0f)) <= 3.0f);
+
+                        // 3c. clamp_to_canvas keeps out-of-bounds BottomLeft & TopLeft bubbles strictly inside canvas
+                        ImGui::OverlayBubbleItem bOffNeg = bStandard;
+                        bOffNeg.x = -120.0f;
+                        bOffNeg.y = -40.0f;
+                        bOffNeg.clamp_to_canvas = true;
+                        ImGui::OverlayBubbleItem bOffPos = bStandard;
+                        bOffPos.x = 1200.0f;
+                        bOffPos.y = 900.0f;
+                        bOffPos.clamp_to_canvas = true;
+                        canvas.BeginImmediateFrame();
+                        canvas.AddBubble(bOffNeg);
+                        canvas.AddBubble(bOffPos);
+                        canvas.CommitImmediateFrame();
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 10.0, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded > 0);
+                        IMGEE_TEST_CHECK(vMin.x >= 0.0f && vMax.x <= kCanvasSz.x);
+                        IMGEE_TEST_CHECK(vMin.y >= 0.0f && vMax.y <= kCanvasSz.y);
+
+                        canvas.ClearImmediate();
+                        IMGEE_TEST_CHECK(canvas.IsEmpty(10.0));
+
+                        // 4. Retained / TTL API, RemoveRetained, ID upsert & 0-draw-call idle guarantee
+                        ImGui::OverlayBubbleItem bRet = bCompact;
+                        bRet.ttl_sec      = 2.0f;
+                        bRet.accent_color = ImVec4(0.25f, 0.78f, 0.95f, 1.0f);
+                        bRet.use_styled_text = true;
+                        bRet.title = "<b>Overlay</b> <color=green>ACTIVE</color>";
+                        bRet.lines = { "Press <kbd>F1</kbd> or <badge>HUD</badge> <dim>v1.7</dim>" };
+
+                        ImGui::OverlayTextItem tRet;
+                        tRet.x           = 12.0f;
+                        tRet.y           = 24.0f;
+                        tRet.origin      = ImGui::OverlayCoordOrigin::BottomLeft;
+                        tRet.text        = "FPS 120\nVR Ready";
+                        tRet.drop_shadow = true;
+                        tRet.pill_bg     = true;
+                        tRet.ttl_sec     = 0.0f; // persistent
+
+                        ImGui::OverlayBadgeItem gRet;
+                        gRet.x          = 400.0f;
+                        gRet.y          = 18.0f;
+                        gRet.origin     = ImGui::OverlayCoordOrigin::TopLeft;
+                        gRet.anchor_x   = 0.5f;
+                        gRet.anchor_y   = 0.0f;
+                        gRet.text       = "SPLIT VIEW";
+                        gRet.dot_color  = ImVec4(0.30f, 0.90f, 0.45f, 1.0f);
+                        gRet.ttl_sec    = 5.0f;
+
+                        canvas.PostBubble("b1", bRet, 100.0);
+                        canvas.PostText("t1", tRet, 100.0);
+                        canvas.PostBadge("g1", gRet, 100.0);
+                        IMGEE_TEST_CHECK(!canvas.IsEmpty(101.0));
+
+                        // Render live retained items under both dark and light themes
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 101.0, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded > 0);
+                        ImGui::StyleColorsLight();
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 101.5, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded > 0);
+                        ImGui::StyleColorsDark();
+
+                        // Remove persistent text item
+                        IMGEE_TEST_CHECK(canvas.RemoveRetained("t1") == true);
+                        IMGEE_TEST_CHECK(canvas.RemoveRetained("t1") == false);
+
+                        // At t = 102.5: b1 (ttl 2s) expired, g1 (ttl 5s) still live
+                        IMGEE_TEST_CHECK(!canvas.IsEmpty(102.5));
+                        canvas.PruneExpired(102.5);
+                        IMGEE_TEST_CHECK(!canvas.IsEmpty(102.5));
+
+                        // At t = 106.0: g1 expired -> IsEmpty() true and Render() emits 0 vertices!
+                        IMGEE_TEST_CHECK(canvas.IsEmpty(106.0));
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 106.0, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded == 0);
+
+                        // ID replacement across item kinds
+                        canvas.PostBubble("slot_a", bCompact, 200.0);
+                        canvas.PostBadge("slot_a", gRet, 200.0);
+                        IMGEE_TEST_CHECK(!canvas.IsEmpty(201.0));
+                        IMGEE_TEST_CHECK(canvas.RemoveRetained("slot_a") == true);
+                        IMGEE_TEST_CHECK(canvas.IsEmpty(201.0));
+                    }
                 }
             }
         }

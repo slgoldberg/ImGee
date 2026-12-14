@@ -16,6 +16,7 @@
 //   #define IMGEE_DISABLE_ZOOMABLE_VIEWPORT  // Exclude ZoomableViewport helper
 //   #define IMGEE_DISABLE_DOC_VIEWER         // Exclude composite DocumentViewer
 //   #define IMGEE_DISABLE_WINDOW_CHROME      // Exclude pure-ImGui WindowChrome
+//   #define IMGEE_DISABLE_OVERLAY            // Exclude passive HUD OverlayCanvas
 // ============================================================================
 
 #pragma once
@@ -81,6 +82,12 @@
     !defined(CONTRIB_DISABLE_WINDOW_CHROME) && \
     !defined(IMGUI_DISABLE_WINDOW_CHROME)
 #include "WindowChrome/imgui_window_chrome.h"
+#endif
+
+#if !defined(IMGEE_DISABLE_OVERLAY) && \
+    !defined(CONTRIB_DISABLE_OVERLAY) && \
+    !defined(IMGUI_DISABLE_OVERLAY)
+#include "Overlay/imgui_overlay_canvas.h"
 #endif
 
 #endif // !CONTRIB_DISABLE_EXTENSIONS

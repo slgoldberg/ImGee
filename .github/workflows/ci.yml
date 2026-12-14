@@ -158,6 +158,7 @@ jobs:
             extensions/Viewport/imgui_zoomable_viewport.h
             extensions/DocViewer/imgui_doc_viewer.h
             extensions/WindowChrome/imgui_window_chrome.h
+            extensions/Overlay/imgui_overlay_canvas.h
             widgets/includes.h
             widgets/imgui_icons.h
             widgets/imgui_knobs.h
@@ -190,6 +191,12 @@ jobs:
           echo "[Standalone Opt-Out Check] $CXX_BIN -> extensions/WindowChrome/imgui_window_chrome.h (pure imgui.h only, all sibling modules disabled)"
           printf '#include "extensions/WindowChrome/imgui_window_chrome.h"\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
             -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGEE_DISABLE_WIDGETS -DIMGEE_DISABLE_ICONS -DIMGEE_DISABLE_THEMES -DIMGEE_DISABLE_TYPOGRAPHY -DIMGEE_DISABLE_TIMED_TOOLTIP -DIMGEE_DISABLE_ZOOMABLE_VIEWPORT -I. -isystem "$IMGUI_ABS" -x c++ -
+
+          echo "[Standalone Opt-Out Check] $CXX_BIN -> extensions/Overlay/imgui_overlay_canvas.h (pure imgui.h only + IMGEE_DISABLE_OVERLAY opt-out)"
+          printf '#include "extensions/Overlay/imgui_overlay_canvas.h"\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
+            -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGEE_DISABLE_TYPOGRAPHY -DIMGEE_DISABLE_WIDGETS -I. -isystem "$IMGUI_ABS" -x c++ -
+          printf '#define IMGEE_DISABLE_OVERLAY\n#include "imgee.h"\n#ifdef IMGUI_OVERLAY_CANVAS_H\n#error "IMGEE_DISABLE_OVERLAY failed"\n#endif\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
+            -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -I. -isystem "$IMGUI_ABS" -x c++ -
 
           echo "[Standalone Opt-Out Check] $CXX_BIN -> imgee_demo.h (-DIMGEE_DISABLE_WIDGETS -DIMGEE_DISABLE_ICONS -DIMGEE_DISABLE_THEMES)"
           printf '#include "imgee_demo.h"\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
