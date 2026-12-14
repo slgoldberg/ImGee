@@ -11135,6 +11135,204 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(std::fabs(canvas.GetTopClampMargin() - 6.0f) < 0.01f);
                         canvas.ClearImmediate();
                     }
+
+                    // 7zw. File Dialog Enhancements (widgets/imgui_file_dialog.h):
+                    //      1) confirm_label on all 4 overloads ("Run", long custom width, nullptr/empty/"##" fallback),
+                    //      2) Go-to-Path resolution (~ expansion, relative .., mixed Windows slashes & G:/ drive roots),
+                    //      3) TryApplyGotoPath (existing dir, existing file, SaveFileDialog new file in existing parent,
+                    //         invalid path error keeps Go-to-Path open),
+                    //      4) '/' shortcut (without stray '/' typed into input) & Escape closing Go-to-Path first
+                    //         without closing the modal on both OpenFileDialog and SaveFileDialog.
+                    {
+                        // 1. ResolveConfirmButton & fallback semantics
+                        {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::Begin("##V170FileDialogBtnProbe");
+                            std::string lbl;
+                            float btnW = 0.0f;
+                            ImGui::Detail::ResolveConfirmButton("Run", "Open", "##imgee_fd_open", lbl, btnW);
+                            IMGEE_TEST_CHECK(lbl == "Run##imgee_fd_open");
+                            IMGEE_TEST_CHECK(btnW >= 75.0f);
+
+                            std::string longLbl;
+                            float longW = 0.0f;
+                            ImGui::Detail::ResolveConfirmButton("Execute Selected Script", "Open", "##imgee_fd_open", longLbl, longW);
+                            IMGEE_TEST_CHECK(longLbl == "Execute Selected Script##imgee_fd_open");
+                            IMGEE_TEST_CHECK(longW > 75.0f);
+
+                            std::string nullLbl, emptyLbl, hiddenLbl;
+                            float nullW = 0.0f, emptyW = 0.0f, hiddenW = 0.0f;
+                            ImGui::Detail::ResolveConfirmButton(nullptr, "Open", "##imgee_fd_open", nullLbl, nullW);
+                            ImGui::Detail::ResolveConfirmButton("", "Save", "##imgee_fd_save", emptyLbl, emptyW);
+                            ImGui::Detail::ResolveConfirmButton("##only_id", "Save", "##imgee_fd_save", hiddenLbl, hiddenW);
+                            IMGEE_TEST_CHECK(nullLbl == "Open##imgee_fd_open");
+                            IMGEE_TEST_CHECK(emptyLbl == "Save##imgee_fd_save");
+                            IMGEE_TEST_CHECK(hiddenLbl == "Save##imgee_fd_save");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+
+                        // 2. Pure Go-to-Path string normalization & Windows drive-root preservation
+                        IMGEE_TEST_CHECK(ImGui::Detail::ResolveGotoPathString("~", "/work", "/Users/pilot") == "/Users/pilot");
+                        IMGEE_TEST_CHECK(ImGui::Detail::ResolveGotoPathString("~/Downloads", "/work", "/Users/pilot") == "/Users/pilot/Downloads");
+                        IMGEE_TEST_CHECK(ImGui::Detail::ResolveGotoPathString("~\\Docs\\notes.md", "C:/work", "C:\\Users\\Pilot") == "C:/Users/Pilot/Docs/notes.md");
+                        IMGEE_TEST_CHECK(ImGui::Detail::ResolveGotoPathString("  ../sibling/./sub/  ", "/a/b/c") == "/a/b/sibling/sub");
+                        IMGEE_TEST_CHECK(ImGui::Detail::ResolveGotoPathString("G:\\", "/a/b") == "G:/");
+                        IMGEE_TEST_CHECK(ImGui::Detail::ResolveGotoPathString("G:/", "/a/b") == "G:/");
+                        IMGEE_TEST_CHECK(ImGui::Detail::ResolveGotoPathString("G:", "/a/b") == "G:/");
+                        IMGEE_TEST_CHECK(ImGui::Detail::ResolveGotoPathString("G:\\foo\\bar\\..", "/a/b") == "G:/foo");
+                        IMGEE_TEST_CHECK(ImGui::Detail::ResolveGotoPathString("G:/foo/../../..", "/a/b") == "G:/");
+                        IMGEE_TEST_CHECK(ImGui::Detail::NormalizePath("G:/") == "G:/");
+                        IMGEE_TEST_CHECK(ImGui::Detail::GetParentDirectory("G:/foo") == "G:/");
+                        IMGEE_TEST_CHECK(ImGui::Detail::GetParentDirectory("G:/") == "G:/");
+                        IMGEE_TEST_CHECK(ImGui::Detail::JoinPath("G:/", "test.lua") == "G:/test.lua");
+                        IMGEE_TEST_CHECK(ImGui::Detail::JoinPath("/", "test.lua") == "/test.lua");
+
+                        // 3. Filesystem TryApplyGotoPath outcomes (existing dir, existing file, Save new file, invalid path)
+                        {
+                            ImGui::Detail::FileDialogState st;
+                            st.current_dir = ".";
+                            st.goto_path_open = true;
+
+                            // 3a. Existing directory "."
+                            std::snprintf(st.goto_path_input, sizeof(st.goto_path_input), ".");
+                            IMGEE_TEST_CHECK(ImGui::Detail::TryApplyGotoPath(st, false) == true);
+                            IMGEE_TEST_CHECK(st.goto_path_open == false);
+                            IMGEE_TEST_CHECK(st.goto_path_error.empty());
+                            IMGEE_TEST_CHECK(st.needs_scan == true);
+
+                            // 3b. Existing file (tempPngName created at test startup in CWD)
+                            st.goto_path_open = true;
+                            st.selected_file.clear();
+                            st.filename_input[0] = '\0';
+                            std::snprintf(st.goto_path_input, sizeof(st.goto_path_input), "%s", tempPngName.c_str());
+                            IMGEE_TEST_CHECK(ImGui::Detail::TryApplyGotoPath(st, false) == true);
+                            IMGEE_TEST_CHECK(st.goto_path_open == false);
+                            IMGEE_TEST_CHECK(st.selected_file == tempPngName);
+                            IMGEE_TEST_CHECK(std::string(st.filename_input) == tempPngName);
+
+                            // 3c. Non-existent file in existing parent: rejected in Open mode, accepted in Save mode
+                            st.goto_path_open = true;
+                            st.goto_path_error.clear();
+                            std::snprintf(st.goto_path_input, sizeof(st.goto_path_input), "imgee_new_nonexistent_save.lua");
+                            IMGEE_TEST_CHECK(ImGui::Detail::TryApplyGotoPath(st, false) == false);
+                            IMGEE_TEST_CHECK(st.goto_path_open == true);
+                            IMGEE_TEST_CHECK(!st.goto_path_error.empty());
+
+                            IMGEE_TEST_CHECK(ImGui::Detail::TryApplyGotoPath(st, true) == true);
+                            IMGEE_TEST_CHECK(st.goto_path_open == false);
+                            IMGEE_TEST_CHECK(st.goto_path_error.empty());
+                            IMGEE_TEST_CHECK(st.selected_file.empty());
+                            IMGEE_TEST_CHECK(std::string(st.filename_input) == "imgee_new_nonexistent_save.lua");
+
+                            // 3d. Missing parent directory: rejected in BOTH Open and Save modes
+                            st.goto_path_open = true;
+                            st.goto_path_error.clear();
+                            std::snprintf(st.goto_path_input, sizeof(st.goto_path_input),
+                                          "/imgee_nonexistent_parent_dir_99999/missing.lua");
+                            IMGEE_TEST_CHECK(ImGui::Detail::TryApplyGotoPath(st, true) == false);
+                            IMGEE_TEST_CHECK(st.goto_path_open == true);
+                            IMGEE_TEST_CHECK(!st.goto_path_error.empty());
+                        }
+
+                        // 4. Live OpenFileDialog & SaveFileDialog: confirm_label overloads, '/' trigger (no stray '/'),
+                        //    and Escape exiting Go-to-Path without closing the modal on first press
+                        {
+                            auto pressEscapeFrame = [&](bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                                io.AddKeyEvent(ImGuiKey_Escape, down);
+#else
+                                io.KeyMap[ImGuiKey_Escape] = 27;
+                                io.KeysDown[27] = down;
+#endif
+                            };
+
+                            // 4a. OpenFileDialog (std::string* overload with custom confirm_label = "Run")
+                            bool openDlg = true;
+                            std::string chosenOpen;
+                            const char* kOpenTitle = "V170OpenGotoTest";
+                            auto stepOpen = [&]() {
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::OpenFileDialog(kOpenTitle, &openDlg, &chosenOpen, ".", ".lua", "Run");
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+                            stepOpen(); // opens popup
+                            stepOpen(); // modal active
+                            IMGEE_TEST_CHECK(openDlg == true);
+                            IMGEE_TEST_CHECK(ImGui::Detail::GetDialogState(kOpenTitle).goto_path_open == false);
+
+                            // Press '/' via InputQueueCharacters -> opens Go-to-Path on next frame, no stray '/'
+                            io.AddInputCharacter('/');
+                            stepOpen();
+                            IMGEE_TEST_CHECK(ImGui::Detail::GetDialogState(kOpenTitle).goto_path_open == true);
+                            IMGEE_TEST_CHECK(std::string(ImGui::Detail::GetDialogState(kOpenTitle).goto_path_input) == ".");
+
+                            // Render next frame while Go-to-Path is open -> input remains "." (no stray '/')
+                            stepOpen();
+                            IMGEE_TEST_CHECK(ImGui::Detail::GetDialogState(kOpenTitle).goto_path_open == true);
+                            IMGEE_TEST_CHECK(std::string(ImGui::Detail::GetDialogState(kOpenTitle).goto_path_input) == ".");
+
+                            // First Escape closes Go-to-Path ONLY; modal stays open!
+                            pressEscapeFrame(true);
+                            stepOpen();
+                            pressEscapeFrame(false);
+                            stepOpen();
+                            IMGEE_TEST_CHECK(ImGui::Detail::GetDialogState(kOpenTitle).goto_path_open == false);
+                            IMGEE_TEST_CHECK(openDlg == true);
+
+                            // Second Escape closes the modal
+                            pressEscapeFrame(true);
+                            stepOpen();
+                            pressEscapeFrame(false);
+                            stepOpen();
+                            IMGEE_TEST_CHECK(openDlg == false);
+
+                            // 4b. SaveFileDialog (char* overload with custom confirm_label = "Export")
+                            bool saveDlg = true;
+                            char saveBuf[256] = {0};
+                            const char* kSaveTitle = "V170SaveGotoTest";
+                            auto stepSave = [&]() {
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SaveFileDialog(kSaveTitle, &saveDlg, saveBuf, sizeof(saveBuf), ".", "out.lua", ".lua", "Export");
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+                            stepSave();
+                            stepSave();
+                            IMGEE_TEST_CHECK(saveDlg == true);
+
+                            io.AddInputCharacter('/');
+                            stepSave();
+                            IMGEE_TEST_CHECK(ImGui::Detail::GetDialogState(kSaveTitle).goto_path_open == true);
+                            stepSave();
+                            IMGEE_TEST_CHECK(std::string(ImGui::Detail::GetDialogState(kSaveTitle).goto_path_input) == ".");
+
+                            // First Escape closes Go-to-Path only
+                            pressEscapeFrame(true);
+                            stepSave();
+                            pressEscapeFrame(false);
+                            stepSave();
+                            IMGEE_TEST_CHECK(ImGui::Detail::GetDialogState(kSaveTitle).goto_path_open == false);
+                            IMGEE_TEST_CHECK(saveDlg == true);
+
+                            // Second Escape closes SaveFileDialog
+                            pressEscapeFrame(true);
+                            stepSave();
+                            pressEscapeFrame(false);
+                            stepSave();
+                            IMGEE_TEST_CHECK(saveDlg == false);
+
+                            // Compile-check char* OpenFileDialog overload with confirm_label
+                            bool openCharDlg = false;
+                            char openBuf[128] = {0};
+                            IMGEE_TEST_CHECK(!ImGui::OpenFileDialog("V170OpenCharCheck", &openCharDlg, openBuf, sizeof(openBuf), ".", nullptr, "Load"));
+                        }
+                    }
                 }
             }
         }

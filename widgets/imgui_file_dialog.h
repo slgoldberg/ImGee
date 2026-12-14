@@ -44,6 +44,8 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <cstdio>
 #include <cstdint>
@@ -73,10 +75,40 @@ namespace ImGui {
 
     namespace Detail {
 
+        inline bool IsWindowsDrivePrefix(const std::string& p) {
+            return p.size() >= 2 &&
+                   std::isalpha(static_cast<unsigned char>(p[0])) != 0 &&
+                   p[1] == ':';
+        }
+
+        inline bool IsAbsolutePath(const std::string& p) {
+            if (p.empty()) return false;
+            if (p[0] == '/' || p[0] == '\\') return true;
+            return IsWindowsDrivePrefix(p);
+        }
+
+        inline std::string JoinPath(const std::string& dir, const std::string& leaf) {
+            if (dir.empty() || dir == ".") return leaf;
+            if (leaf.empty()) return dir;
+            if (dir.back() == '/') return dir + leaf;
+            return dir + "/" + leaf;
+        }
+
         inline std::string NormalizePath(const std::string& path) {
             std::string result = path;
             for (char& c : result) {
                 if (c == '\\') c = '/';
+            }
+            if (result.empty()) return ".";
+            // Preserve Windows drive root "G:/" (and normalize bare "G:" -> "G:/")
+            if (IsWindowsDrivePrefix(result)) {
+                if (result.size() == 2) {
+                    return result + "/";
+                }
+                while (result.size() > 3 && result.back() == '/') {
+                    result.pop_back();
+                }
+                return result;
             }
             while (result.size() > 1 && result.back() == '/') {
                 result.pop_back();
@@ -86,10 +118,182 @@ namespace ImGui {
 
         inline std::string GetParentDirectory(const std::string& path) {
             std::string norm = NormalizePath(path);
+            if (norm == "/") return "/";
+            if (IsWindowsDrivePrefix(norm) && norm.size() == 3 && norm[2] == '/') {
+                return norm;
+            }
             size_t slash = norm.find_last_of('/');
             if (slash == std::string::npos) return ".";
             if (slash == 0) return "/";
+            if (slash == 2 && IsWindowsDrivePrefix(norm)) {
+                return norm.substr(0, 3);
+            }
             return norm.substr(0, slash);
+        }
+
+        inline void SplitParentAndName(const std::string& path, std::string& out_parent, std::string& out_name) {
+            std::string norm = NormalizePath(path);
+            size_t slash = norm.find_last_of('/');
+            if (slash == std::string::npos) {
+                out_parent = ".";
+                out_name   = norm;
+                return;
+            }
+            if (slash == 0) {
+                out_parent = "/";
+                out_name   = norm.substr(1);
+                return;
+            }
+            if (slash == 2 && IsWindowsDrivePrefix(norm)) {
+                out_parent = norm.substr(0, 3);
+                out_name   = norm.substr(3);
+                return;
+            }
+            out_parent = norm.substr(0, slash);
+            out_name   = norm.substr(slash + 1);
+        }
+
+        inline std::string GetUserHomeDir() {
+#if defined(_WIN32)
+            char buf[1024];
+            DWORD n = GetEnvironmentVariableA("USERPROFILE", buf, static_cast<DWORD>(sizeof(buf)));
+            if (n > 0 && n < sizeof(buf)) {
+                return NormalizePath(std::string(buf, static_cast<size_t>(n)));
+            }
+            char drv[64];
+            char hpath[1024];
+            DWORD nd = GetEnvironmentVariableA("HOMEDRIVE", drv, static_cast<DWORD>(sizeof(drv)));
+            DWORD np = GetEnvironmentVariableA("HOMEPATH", hpath, static_cast<DWORD>(sizeof(hpath)));
+            if (nd > 0 && nd < sizeof(drv) && np > 0 && np < sizeof(hpath)) {
+                return NormalizePath(std::string(drv, static_cast<size_t>(nd)) +
+                                     std::string(hpath, static_cast<size_t>(np)));
+            }
+            DWORD nh = GetEnvironmentVariableA("HOME", buf, static_cast<DWORD>(sizeof(buf)));
+            if (nh > 0 && nh < sizeof(buf)) {
+                return NormalizePath(std::string(buf, static_cast<size_t>(nh)));
+            }
+            return std::string();
+#else
+            const char* home = std::getenv("HOME");
+            return (home && home[0] != '\0') ? NormalizePath(home) : std::string();
+#endif
+        }
+
+        // Trims whitespace, converts '\' -> '/', expands leading '~' or '~/',
+        // resolves relative paths against base_dir, and normalizes '.' / '..'
+        // while preserving POSIX '/' and Windows drive roots like 'G:/'.
+        inline std::string ResolveGotoPathString(const std::string& raw_input,
+                                                 const std::string& base_dir,
+                                                 const char* home_override = nullptr) {
+            size_t first = 0;
+            while (first < raw_input.size() && std::isspace(static_cast<unsigned char>(raw_input[first]))) {
+                ++first;
+            }
+            size_t last = raw_input.size();
+            while (last > first && std::isspace(static_cast<unsigned char>(raw_input[last - 1]))) {
+                --last;
+            }
+            if (first >= last) return std::string();
+
+            std::string p = raw_input.substr(first, last - first);
+            for (char& c : p) {
+                if (c == '\\') c = '/';
+            }
+
+            // Expand leading '~' or '~/'
+            if (p == "~" || (p.size() >= 2 && p[0] == '~' && p[1] == '/')) {
+                std::string home = (home_override && home_override[0] != '\0')
+                    ? NormalizePath(home_override)
+                    : GetUserHomeDir();
+                if (!home.empty()) {
+                    if (p.size() == 1) {
+                        p = home;
+                    } else {
+                        p = JoinPath(home, p.substr(2));
+                    }
+                }
+            }
+
+            // Resolve relative paths against base_dir
+            if (!IsAbsolutePath(p)) {
+                std::string norm_base = NormalizePath(base_dir.empty() ? "." : base_dir);
+                if (norm_base == ".") {
+                    // keep relative
+                } else {
+                    p = JoinPath(norm_base, p);
+                }
+            }
+
+            // Parse root prefix (POSIX '/' or Windows 'G:/')
+            std::string root;
+            size_t pos = 0;
+            if (IsWindowsDrivePrefix(p)) {
+                root = p.substr(0, 2) + "/";
+                pos = 2;
+                while (pos < p.size() && p[pos] == '/') ++pos;
+            } else if (!p.empty() && p[0] == '/') {
+                root = "/";
+                pos = 1;
+                while (pos < p.size() && p[pos] == '/') ++pos;
+            }
+
+            // Normalize '.' and '..' segments
+            std::vector<std::string> segs;
+            while (pos < p.size()) {
+                size_t slash = p.find('/', pos);
+                size_t seg_end = (slash == std::string::npos) ? p.size() : slash;
+                std::string seg = p.substr(pos, seg_end - pos);
+                if (!seg.empty() && seg != ".") {
+                    if (seg == "..") {
+                        if (!segs.empty() && segs.back() != "..") {
+                            segs.pop_back();
+                        } else if (root.empty()) {
+                            segs.push_back("..");
+                        }
+                    } else {
+                        segs.push_back(std::move(seg));
+                    }
+                }
+                if (slash == std::string::npos) break;
+                pos = slash + 1;
+            }
+
+            if (!root.empty()) {
+                std::string out = root;
+                for (size_t i = 0; i < segs.size(); ++i) {
+                    if (i > 0) out.push_back('/');
+                    out += segs[i];
+                }
+                return out;
+            }
+            if (segs.empty()) return ".";
+            std::string out;
+            for (size_t i = 0; i < segs.size(); ++i) {
+                if (i > 0) out.push_back('/');
+                out += segs[i];
+            }
+            return out;
+        }
+
+        inline bool IsEscapePressedCompat() {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+            return ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+#else
+            return ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape), false);
+#endif
+        }
+
+        inline bool IsSlashShortcutPressed() {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+            if (ImGui::IsKeyPressed(ImGuiKey_Slash, false)) return true;
+#endif
+            const ImGuiIO& io = ImGui::GetIO();
+            for (int i = 0; i < io.InputQueueCharacters.Size; ++i) {
+                if (io.InputQueueCharacters[i] == static_cast<ImWchar>('/')) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         inline bool MatchesExtensionFilter(const std::string& filename, const std::string& filter) {
@@ -125,7 +329,7 @@ namespace ImGui {
             std::string dir = NormalizePath(directory_path);
 
 #if defined(_WIN32)
-            std::string search_mask = dir + "/*";
+            std::string search_mask = JoinPath(dir, "*");
             // Convert UTF-8 path to wide string for Windows Unicode API
             int wlen = MultiByteToWideChar(CP_UTF8, 0, search_mask.c_str(), -1, NULL, 0);
             if (wlen <= 0) return entries;
@@ -153,7 +357,7 @@ namespace ImGui {
 
                 FileDialogItem item;
                 item.name = fname;
-                item.full_path = dir + "/" + fname;
+                item.full_path = JoinPath(dir, fname);
                 item.is_directory = is_dir;
                 item.size_bytes = is_dir ? 0 : (((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
                 entries.push_back(item);
@@ -169,7 +373,7 @@ namespace ImGui {
                 std::string fname = de->d_name;
                 if (fname == "." || fname == "..") continue;
 
-                std::string full = dir + "/" + fname;
+                std::string full = JoinPath(dir, fname);
                 struct stat st;
                 if (stat(full.c_str(), &st) != 0) continue;
 
@@ -223,6 +427,23 @@ namespace ImGui {
             struct stat st;
             if (stat(path.c_str(), &st) == 0) {
                 return !S_ISDIR(st.st_mode);
+            }
+            return false;
+#endif
+        }
+
+        inline bool DirectoryExists(const std::string& path) {
+#if defined(_WIN32)
+            int wlen = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, NULL, 0);
+            if (wlen <= 0) return false;
+            std::vector<wchar_t> wpath(static_cast<size_t>(wlen));
+            MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wpath.data(), wlen);
+            DWORD dwAttrib = GetFileAttributesW(wpath.data());
+            return (dwAttrib != INVALID_FILE_ATTRIBUTES && (dwAttrib & FILE_ATTRIBUTE_DIRECTORY) != 0);
+#else
+            struct stat st;
+            if (stat(path.c_str(), &st) == 0) {
+                return S_ISDIR(st.st_mode);
             }
             return false;
 #endif
@@ -299,6 +520,10 @@ namespace ImGui {
             bool        was_open = false;
             std::string pending_target;
             std::string pending_full_path;
+            bool        goto_path_open = false;
+            bool        goto_path_focus = false;
+            char        goto_path_input[1024] = {0};
+            std::string goto_path_error;
         };
 
         inline FileDialogState& GetDialogState(const char* title) {
@@ -306,9 +531,224 @@ namespace ImGui {
             static std::unordered_map<std::string, FileDialogState> s_DialogStates;
             return s_DialogStates[title ? title : "FileDialog"];
         }
+
+        inline void ResetGotoPathState(FileDialogState& state) {
+            state.goto_path_open = false;
+            state.goto_path_focus = false;
+            state.goto_path_input[0] = '\0';
+            state.goto_path_error.clear();
+        }
+
+        inline void OpenGotoPathMode(FileDialogState& state) {
+            state.goto_path_open = true;
+            state.goto_path_focus = true;
+            state.goto_path_error.clear();
+            snprintf(state.goto_path_input, sizeof(state.goto_path_input), "%s", state.current_dir.c_str());
+        }
+
+        inline bool TryApplyGotoPath(FileDialogState& state,
+                                     bool allow_new_file_in_existing_parent,
+                                     const char* home_override = nullptr) {
+            std::string resolved = ResolveGotoPathString(state.goto_path_input, state.current_dir, home_override);
+            if (resolved.empty()) {
+                state.goto_path_error = "Please enter a path.";
+                return false;
+            }
+            if (DirectoryExists(resolved)) {
+                state.current_dir = resolved;
+                state.needs_scan = true;
+                state.selected_file.clear();
+                state.goto_path_open = false;
+                state.goto_path_focus = false;
+                state.goto_path_error.clear();
+                return true;
+            }
+            if (FileExists(resolved)) {
+                std::string parent, fname;
+                SplitParentAndName(resolved, parent, fname);
+                state.current_dir = parent;
+                state.needs_scan = true;
+                state.selected_file = fname;
+                snprintf(state.filename_input, sizeof(state.filename_input), "%s", fname.c_str());
+                state.goto_path_open = false;
+                state.goto_path_focus = false;
+                state.goto_path_error.clear();
+                return true;
+            }
+            if (allow_new_file_in_existing_parent) {
+                std::string parent, fname;
+                SplitParentAndName(resolved, parent, fname);
+                if (!fname.empty() && DirectoryExists(parent)) {
+                    state.current_dir = parent;
+                    state.needs_scan = true;
+                    state.selected_file.clear();
+                    snprintf(state.filename_input, sizeof(state.filename_input), "%s", fname.c_str());
+                    state.goto_path_open = false;
+                    state.goto_path_focus = false;
+                    state.goto_path_error.clear();
+                    return true;
+                }
+            }
+            state.goto_path_error = "Path not found: " + resolved;
+            return false;
+        }
+
+        inline void ResolveConfirmButton(const char* confirm_label,
+                                         const char* fallback_label,
+                                         const char* stable_id_suffix,
+                                         std::string& out_btn_label,
+                                         float& out_btn_width) {
+            const char* raw = (confirm_label && confirm_label[0] != '\0') ? confirm_label : fallback_label;
+            const char* id_pos = std::strstr(raw, "##");
+            if (id_pos == raw) {
+                raw = fallback_label;
+                id_pos = nullptr;
+            }
+            const float txt_w = ImGui::CalcTextSize(raw, id_pos).x;
+            out_btn_width = (std::max)(75.0f, txt_w + ImGui::GetStyle().FramePadding.x * 2.0f + 12.0f);
+            if (id_pos != nullptr) {
+                out_btn_label = raw;
+            } else {
+                out_btn_label = std::string(raw) + stable_id_suffix;
+            }
+        }
+
+        inline void SetFileDialogHandCursor() {
+#ifdef IMGEE_DYNAMIC_CURSORS_DEFINED
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#else
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+        }
+
+        inline void RenderNavigationAndPathBar(FileDialogState& state,
+                                               const char* search_id,
+                                               bool allow_new_file_in_existing_parent,
+                                               bool allow_slash_shortcut) {
+            const bool show_goto_this_frame = state.goto_path_open;
+
+            if (ImGui::Button("< Back")) {
+                state.current_dir = Detail::GetParentDirectory(state.current_dir);
+                state.needs_scan = true;
+                ResetGotoPathState(state);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Up")) {
+                state.current_dir = Detail::GetParentDirectory(state.current_dir);
+                state.needs_scan = true;
+                ResetGotoPathState(state);
+            }
+            ImGui::SameLine();
+
+            if (show_goto_this_frame) {
+                ImGui::TextDisabled("Go to:");
+                ImGui::SameLine();
+
+                const ImGuiStyle& style = ImGui::GetStyle();
+                const float go_w = (std::max)(36.0f, ImGui::CalcTextSize("Go").x + style.FramePadding.x * 2.0f + 8.0f);
+                const float cancel_w = (std::max)(26.0f, ImGui::CalcTextSize("X").x + style.FramePadding.x * 2.0f + 4.0f);
+                const float input_w = (std::max)(120.0f, ImGui::GetContentRegionAvail().x - go_w - cancel_w - style.ItemSpacing.x * 2.0f);
+
+                ImGui::SetNextItemWidth(input_w);
+                if (state.goto_path_focus) {
+                    ImGui::SetKeyboardFocusHere();
+                    state.goto_path_focus = false;
+                }
+                bool submit_goto = ImGui::InputTextWithHint(
+                    "##goto_path_input",
+                    "Go to path (~/Downloads, /path, G:/foo/bar)...",
+                    state.goto_path_input,
+                    sizeof(state.goto_path_input),
+                    ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
+
+                ImGui::SameLine();
+                if (ImGui::Button("Go##goto_path_go", ImVec2(go_w, 0.0f))) {
+                    submit_goto = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("X##goto_path_cancel", ImVec2(cancel_w, 0.0f))) {
+                    ResetGotoPathState(state);
+                    submit_goto = false;
+                }
+
+                if (submit_goto) {
+                    TryApplyGotoPath(state, allow_new_file_in_existing_parent);
+                }
+
+                if (!state.goto_path_error.empty()) {
+                    ImGui::TextColored(ImVec4(0.95f, 0.38f, 0.35f, 1.0f), "%s", state.goto_path_error.c_str());
+                }
+                return;
+            }
+
+            // Clickable "Path:" label + current_dir display
+            bool clicked_path = false;
+            ImGui::TextDisabled("Path:");
+            if (ImGui::IsItemHovered()) {
+                SetFileDialogHandCursor();
+#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
+                ImGui::TimedTooltip::Text("Click or press / to jump to a path");
+#endif
+            }
+            if (ImGui::IsItemClicked(0)) {
+                clicked_path = true;
+            }
+            ImGui::SameLine();
+
+            const float win_w = ImGui::GetWindowWidth();
+            const float search_box_w = 180.0f;
+            const float search_reserve = search_box_w + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+            const float cursor_x = ImGui::GetCursorPosX();
+            const float path_text_w = ImGui::CalcTextSize(state.current_dir.c_str()).x;
+
+            // If window is wide enough and the path text doesn't collide, keep search on the same row.
+            // Otherwise, wrap search to its own full-width row so path and search never collide.
+            const bool can_fit_same_line = (win_w >= 520.0f) && ((cursor_x + path_text_w + search_reserve) < win_w);
+
+            auto draw_clickable_path_value = [&]() {
+                ImGui::TextUnformatted(state.current_dir.c_str());
+                if (ImGui::IsItemHovered()) {
+                    SetFileDialogHandCursor();
+                    const ImVec2 rmin = ImGui::GetItemRectMin();
+                    const ImVec2 rmax = ImGui::GetItemRectMax();
+                    ImGui::GetWindowDrawList()->AddLine(
+                        ImVec2(rmin.x, rmax.y),
+                        ImVec2(rmax.x, rmax.y),
+                        ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                        1.0f);
+#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
+                    ImGui::TimedTooltip::Text("%s\nClick or press / to jump to a path", state.current_dir.c_str());
+#endif
+                }
+                if (ImGui::IsItemClicked(0)) {
+                    clicked_path = true;
+                }
+            };
+
+            if (can_fit_same_line) {
+                draw_clickable_path_value();
+                ImGui::SameLine(win_w - search_box_w - ImGui::GetStyle().WindowPadding.x);
+                ImGui::SetNextItemWidth(search_box_w);
+                if (ImGui::InputTextWithHint(search_id, "Search...", state.filter_buf, sizeof(state.filter_buf))) {
+                    // Filter string updated
+                }
+            } else {
+                draw_clickable_path_value();
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputTextWithHint(search_id, "Search...", state.filter_buf, sizeof(state.filter_buf))) {
+                    // Filter string updated
+                }
+            }
+
+            // Trigger Go-to-Path for the NEXT frame so any trigger '/' in InputQueueCharacters
+            // is never consumed into goto_path_input.
+            if (clicked_path || (allow_slash_shortcut && !ImGui::GetIO().WantTextInput && IsSlashShortcutPressed())) {
+                OpenGotoPathMode(state);
+            }
+        }
     }
 
-    inline bool OpenFileDialog(const char* title, bool* is_open, std::string* out_filepath, const char* starting_dir = ".", const char* extensions = nullptr) {
+    inline bool OpenFileDialog(const char* title, bool* is_open, std::string* out_filepath, const char* starting_dir = ".", const char* extensions = nullptr, const char* confirm_label = "Open") {
         if (!is_open || !*is_open) {
             Detail::FileDialogState& state = Detail::GetDialogState(title);
             state.was_open = false;
@@ -324,6 +764,7 @@ namespace ImGui {
             state.selected_file.clear();
             state.filter_buf[0] = '\0';
             state.filename_input[0] = '\0';
+            Detail::ResetGotoPathState(state);
             state.was_open = true;
         }
 
@@ -350,58 +791,19 @@ namespace ImGui {
             return false;
         }
 
-        // Close on Escape
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            *is_open = false;
-            state.was_open = false;
-            ImGui::CloseCurrentPopup();
-        }
-
-        // --- 1. Navigation & Path Bar ---
-        if (ImGui::Button("< Back")) {
-            state.current_dir = Detail::GetParentDirectory(state.current_dir);
-            state.needs_scan = true;
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Up")) {
-            state.current_dir = Detail::GetParentDirectory(state.current_dir);
-            state.needs_scan = true;
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("Path:");
-        ImGui::SameLine();
-
-        const float win_w = ImGui::GetWindowWidth();
-        const float search_box_w = 180.0f;
-        const float search_reserve = search_box_w + ImGui::GetStyle().ItemSpacing.x * 2.0f;
-        const float cursor_x = ImGui::GetCursorPosX();
-        const float path_text_w = ImGui::CalcTextSize(state.current_dir.c_str()).x;
-
-        // --- 2. Live Search Filter ---
-        // If window is wide enough and the path text doesn't collide, keep search on the same row.
-        // Otherwise, wrap search to its own full-width row so path and search never collide.
-        const bool can_fit_same_line = (win_w >= 520.0f) && ((cursor_x + path_text_w + search_reserve) < win_w);
-
-        if (can_fit_same_line) {
-            ImGui::TextUnformatted(state.current_dir.c_str());
-#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
-            ImGui::TimedTooltip::Text("%s", state.current_dir.c_str());
-#endif
-            ImGui::SameLine(win_w - search_box_w - ImGui::GetStyle().WindowPadding.x);
-            ImGui::SetNextItemWidth(search_box_w);
-            if (ImGui::InputTextWithHint("##search", "Search...", state.filter_buf, sizeof(state.filter_buf))) {
-                // Filter string updated
-            }
-        } else {
-            ImGui::TextUnformatted(state.current_dir.c_str());
-#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
-            ImGui::TimedTooltip::Text("%s", state.current_dir.c_str());
-#endif
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputTextWithHint("##search", "Search...", state.filter_buf, sizeof(state.filter_buf))) {
-                // Filter string updated
+        // Escape exits Go-to-Path mode first without closing the file dialog
+        if (Detail::IsEscapePressedCompat()) {
+            if (state.goto_path_open) {
+                Detail::ResetGotoPathState(state);
+            } else {
+                *is_open = false;
+                state.was_open = false;
+                ImGui::CloseCurrentPopup();
             }
         }
+
+        // --- 1 & 2. Navigation, Clickable Path / Go-to-Path Bar & Live Search Filter ---
+        Detail::RenderNavigationAndPathBar(state, "##search", false, true);
 
         ImGui::Separator();
 
@@ -435,6 +837,7 @@ namespace ImGui {
                     if (ImGui::Selectable(dir_label.c_str(), false)) {
                         state.current_dir = item.full_path;
                         state.needs_scan = true;
+                        Detail::ResetGotoPathState(state);
                     }
                 } else {
                     // File entry
@@ -462,12 +865,18 @@ namespace ImGui {
         ImGui::Separator();
 
         // --- 4. Bottom Action Bar ---
+        std::string confirm_btn_text;
+        float confirm_btn_w = 75.0f;
+        Detail::ResolveConfirmButton(confirm_label, "Open", "##imgee_fd_open", confirm_btn_text, confirm_btn_w);
+        const float cancel_btn_w = 75.0f;
+        const float action_reserve_w = confirm_btn_w + cancel_btn_w + ImGui::GetStyle().ItemSpacing.x * 2.0f + 4.0f;
+
         ImGui::TextUnformatted("File:");
         ImGui::SameLine();
-        ImGui::SetNextItemWidth((std::max)(60.0f, ImGui::GetContentRegionAvail().x - 170.0f));
+        ImGui::SetNextItemWidth((std::max)(60.0f, ImGui::GetContentRegionAvail().x - action_reserve_w));
         if (ImGui::InputText("##sel_file", state.filename_input, sizeof(state.filename_input), ImGuiInputTextFlags_EnterReturnsTrue)) {
             if (state.filename_input[0] != '\0') {
-                std::string chosen = (state.current_dir == "/") ? ("/" + std::string(state.filename_input)) : (state.current_dir + "/" + state.filename_input);
+                std::string chosen = Detail::JoinPath(state.current_dir, state.filename_input);
                 if (out_filepath) *out_filepath = chosen;
                 confirmed = true;
                 *is_open = false;
@@ -477,9 +886,9 @@ namespace ImGui {
         }
 
         ImGui::SameLine();
-        if (ImGui::Button("Open", ImVec2(75.0f, 0.0f))) {
+        if (ImGui::Button(confirm_btn_text.c_str(), ImVec2(confirm_btn_w, 0.0f))) {
             if (state.filename_input[0] != '\0') {
-                std::string chosen = (state.current_dir == "/") ? ("/" + std::string(state.filename_input)) : (state.current_dir + "/" + state.filename_input);
+                std::string chosen = Detail::JoinPath(state.current_dir, state.filename_input);
                 if (out_filepath) *out_filepath = chosen;
                 confirmed = true;
                 *is_open = false;
@@ -488,7 +897,7 @@ namespace ImGui {
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(75.0f, 0.0f))) {
+        if (ImGui::Button("Cancel", ImVec2(cancel_btn_w, 0.0f))) {
             *is_open = false;
             state.was_open = false;
             ImGui::CloseCurrentPopup();
@@ -498,7 +907,7 @@ namespace ImGui {
         return confirmed;
     }
 
-    inline bool SaveFileDialog(const char* title, bool* is_open, std::string* out_filepath, const char* starting_dir = ".", const char* default_filename = "", const char* extensions = nullptr) {
+    inline bool SaveFileDialog(const char* title, bool* is_open, std::string* out_filepath, const char* starting_dir = ".", const char* default_filename = "", const char* extensions = nullptr, const char* confirm_label = "Save") {
         if (!is_open || !*is_open) {
             Detail::FileDialogState& state = Detail::GetDialogState(title);
             state.was_open = false;
@@ -520,6 +929,7 @@ namespace ImGui {
             state.filter_buf[0] = '\0';
             state.pending_target.clear();
             state.pending_full_path.clear();
+            Detail::ResetGotoPathState(state);
             state.needs_scan = true;
             state.was_open = true;
         }
@@ -548,12 +958,17 @@ namespace ImGui {
         }
 
         std::string overwrite_popup_title = std::string("Confirm Overwrite##") + (title ? title : "SaveAs");
+        const bool overwrite_open = ImGui::IsPopupOpen(overwrite_popup_title.c_str());
 
-        // Close on Escape if overwrite modal is not open
-        if (!ImGui::IsPopupOpen(overwrite_popup_title.c_str()) && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            *is_open = false;
-            state.was_open = false;
-            ImGui::CloseCurrentPopup();
+        // Escape exits Go-to-Path mode first without closing the file dialog
+        if (!overwrite_open && Detail::IsEscapePressedCompat()) {
+            if (state.goto_path_open) {
+                Detail::ResetGotoPathState(state);
+            } else {
+                *is_open = false;
+                state.was_open = false;
+                ImGui::CloseCurrentPopup();
+            }
         }
 
         // Helper to attempt save (with overwrite check)
@@ -571,7 +986,7 @@ namespace ImGui {
                         target += first_ext;
                     }
                 }
-                std::string full_path = (state.current_dir == "/") ? ("/" + target) : (state.current_dir + "/" + target);
+                std::string full_path = Detail::JoinPath(state.current_dir, target);
                 if (Detail::FileExists(full_path)) {
                     state.pending_target = target;
                     state.pending_full_path = full_path;
@@ -586,51 +1001,8 @@ namespace ImGui {
             }
         };
 
-        // --- 1. Navigation & Path Bar ---
-        if (ImGui::Button("< Back")) {
-            state.current_dir = Detail::GetParentDirectory(state.current_dir);
-            state.needs_scan = true;
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Up")) {
-            state.current_dir = Detail::GetParentDirectory(state.current_dir);
-            state.needs_scan = true;
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("Path:");
-        ImGui::SameLine();
-
-        const float win_w = ImGui::GetWindowWidth();
-        const float search_box_w = 180.0f;
-        const float search_reserve = search_box_w + ImGui::GetStyle().ItemSpacing.x * 2.0f;
-        const float cursor_x = ImGui::GetCursorPosX();
-        const float path_text_w = ImGui::CalcTextSize(state.current_dir.c_str()).x;
-
-        // --- 2. Live Search Filter ---
-        // If window is wide enough and the path text doesn't collide, keep search on the same row.
-        // Otherwise, wrap search to its own full-width row so path and search never collide.
-        const bool can_fit_same_line = (win_w >= 520.0f) && ((cursor_x + path_text_w + search_reserve) < win_w);
-
-        if (can_fit_same_line) {
-            ImGui::TextUnformatted(state.current_dir.c_str());
-#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
-            ImGui::TimedTooltip::Text("%s", state.current_dir.c_str());
-#endif
-            ImGui::SameLine(win_w - search_box_w - ImGui::GetStyle().WindowPadding.x);
-            ImGui::SetNextItemWidth(search_box_w);
-            if (ImGui::InputTextWithHint("##save_search", "Search...", state.filter_buf, sizeof(state.filter_buf))) {
-                // Filter updated
-            }
-        } else {
-            ImGui::TextUnformatted(state.current_dir.c_str());
-#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
-            ImGui::TimedTooltip::Text("%s", state.current_dir.c_str());
-#endif
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputTextWithHint("##save_search", "Search...", state.filter_buf, sizeof(state.filter_buf))) {
-                // Filter updated
-            }
-        }
+        // --- 1 & 2. Navigation, Clickable Path / Go-to-Path Bar & Live Search Filter ---
+        Detail::RenderNavigationAndPathBar(state, "##save_search", true, !overwrite_open);
 
         ImGui::Separator();
 
@@ -662,6 +1034,7 @@ namespace ImGui {
                     if (ImGui::Selectable(dir_label.c_str(), false)) {
                         state.current_dir = item.full_path;
                         state.needs_scan = true;
+                        Detail::ResetGotoPathState(state);
                     }
                 } else {
                     bool is_sel = (state.selected_file == item.name);
@@ -685,19 +1058,25 @@ namespace ImGui {
         ImGui::Separator();
 
         // --- 4. Bottom Action Bar ---
+        std::string confirm_btn_text;
+        float confirm_btn_w = 75.0f;
+        Detail::ResolveConfirmButton(confirm_label, "Save", "##imgee_fd_save", confirm_btn_text, confirm_btn_w);
+        const float cancel_btn_w = 75.0f;
+        const float action_reserve_w = confirm_btn_w + cancel_btn_w + ImGui::GetStyle().ItemSpacing.x * 2.0f + 4.0f;
+
         ImGui::TextUnformatted("Save As:");
         ImGui::SameLine();
-        ImGui::SetNextItemWidth((std::max)(60.0f, ImGui::GetContentRegionAvail().x - 170.0f));
+        ImGui::SetNextItemWidth((std::max)(60.0f, ImGui::GetContentRegionAvail().x - action_reserve_w));
         if (ImGui::InputText("##save_filename", state.filename_input, sizeof(state.filename_input), ImGuiInputTextFlags_EnterReturnsTrue)) {
             try_save();
         }
 
         ImGui::SameLine();
-        if (ImGui::Button("Save", ImVec2(75.0f, 0.0f))) {
+        if (ImGui::Button(confirm_btn_text.c_str(), ImVec2(confirm_btn_w, 0.0f))) {
             try_save();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(75.0f, 0.0f))) {
+        if (ImGui::Button("Cancel", ImVec2(cancel_btn_w, 0.0f))) {
             *is_open = false;
             state.was_open = false;
             ImGui::CloseCurrentPopup();
@@ -729,7 +1108,7 @@ namespace ImGui {
                 close_parent = true;
             }
             ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(90.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            if (ImGui::Button("Cancel", ImVec2(90.0f, 0.0f)) || Detail::IsEscapePressedCompat()) {
                 ImGui::CloseCurrentPopup(); // Closes Confirm Overwrite modal only
             }
             ImGui::SetItemDefaultFocus();
@@ -745,20 +1124,20 @@ namespace ImGui {
     }
 
     // C-string buffer overloads for Lua / C-linkage
-    inline bool OpenFileDialog(const char* title, bool* is_open, char* out_buf, size_t out_buf_size, const char* starting_dir = ".", const char* extensions = nullptr) {
+    inline bool OpenFileDialog(const char* title, bool* is_open, char* out_buf, size_t out_buf_size, const char* starting_dir = ".", const char* extensions = nullptr, const char* confirm_label = "Open") {
         if (!out_buf || out_buf_size == 0) return false;
         std::string chosen;
-        if (OpenFileDialog(title, is_open, &chosen, starting_dir, extensions)) {
+        if (OpenFileDialog(title, is_open, &chosen, starting_dir, extensions, confirm_label)) {
             snprintf(out_buf, out_buf_size, "%s", chosen.c_str());
             return true;
         }
         return false;
     }
 
-    inline bool SaveFileDialog(const char* title, bool* is_open, char* out_buf, size_t out_buf_size, const char* starting_dir = ".", const char* default_filename = "", const char* extensions = nullptr) {
+    inline bool SaveFileDialog(const char* title, bool* is_open, char* out_buf, size_t out_buf_size, const char* starting_dir = ".", const char* default_filename = "", const char* extensions = nullptr, const char* confirm_label = "Save") {
         if (!out_buf || out_buf_size == 0) return false;
         std::string chosen;
-        if (SaveFileDialog(title, is_open, &chosen, starting_dir, default_filename, extensions)) {
+        if (SaveFileDialog(title, is_open, &chosen, starting_dir, default_filename, extensions, confirm_label)) {
             snprintf(out_buf, out_buf_size, "%s", chosen.c_str());
             return true;
         }
