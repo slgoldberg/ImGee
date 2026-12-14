@@ -1165,8 +1165,9 @@ def parse_markdown_to_flowables(md_content: str, styles, is_first_doc: bool = Fa
         title_p = Paragraph(f"<b>{alert_type}</b>", title_style)
 
         table_data = [[title_p], [body_p]]
-        tbl = Table(table_data, colWidths=[CONTENT_WIDTH])
+        tbl = Table(table_data, colWidths=[CONTENT_WIDTH], splitByRow=0)
         tbl.setStyle(TableStyle([
+            ('NOSPLIT', (0, 0), (-1, -1)),
             ('BACKGROUND', (0, 0), (-1, -1), bg),
             ('LINELEFT', (0, 0), (0, -1), 3.0, accent),
             ('TOPPADDING', (0, 0), (-1, -1), 4),
