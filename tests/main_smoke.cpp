@@ -10778,6 +10778,63 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(tightMin.x >= 20.0f + actTight.drag_rect_min.x - 1.0f);
                             IMGEE_TEST_CHECK(tightMax.x <= 20.0f + actTight.drag_rect_max.x + 1.0f);
                         }
+
+                        // 9. Narrow Widget [Gear] Configurator popover anchor left-shifts toward host_pos.x + pad_x
+                        //    to avoid clipping [Fit] on < 300px widgets, while wide widgets stay flush under [Gear]
+                        {
+                            ImGui::WindowChromeConfig pCfg;
+                            pCfg.tier  = ImGui::WindowChromeTier::Widget;
+                            pCfg.title = "Narrow";
+                            ImGui::WindowChromeHost pHost;
+                            pHost.is_in_front = true;
+                            pHost.is_moving   = false;
+                            ImGui::WindowChromeState pSt;
+                            pSt.configurator_open = true;
+
+                            auto runPopupAnchorProbe = [&](const char* winName, float winW,
+                                                           float& outGearMinX, float& outPopupX, float& outPopupW) {
+                                outGearMinX = 0.0f;
+                                outPopupX   = 0.0f;
+                                outPopupW   = 0.0f;
+                                for (int f = 0; f < 2; ++f) {
+                                    io.DeltaTime = 1.0f / 60.0f;
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(winW, 240.0f), ImGuiCond_Always);
+                                    ImGui::Begin(winName, nullptr,
+                                                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                                    ImGui::WindowChromeActions act;
+                                    ImGui::DrawWindowChromeRow1(pCfg, pHost, pSt, act, true);
+                                    outGearMinX = pSt._gear_btn_min.x;
+                                    ImGui::DrawWindowChromeConfiguratorPopup(pCfg, pHost, pSt, act);
+                                    if (ImGui::BeginPopup("##wc_configurator_popup")) {
+                                        outPopupX = ImGui::GetWindowPos().x;
+                                        outPopupW = ImGui::GetWindowSize().x;
+                                        ImGui::EndPopup();
+                                    }
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                            };
+
+                            // 9a. Narrow 260px widget: popup slides left of _gear_btn_min.x toward host_pos.x + pad_x
+                            float narrowGearX = 0.0f, narrowPopX = 0.0f, narrowPopW = 0.0f;
+                            runPopupAnchorProbe("V170NarrowPopoverWin", 260.0f, narrowGearX, narrowPopX, narrowPopW);
+                            IMGEE_TEST_CHECK(narrowGearX > 20.0f + ImGui::GetStyle().WindowPadding.x + 10.0f);
+                            IMGEE_TEST_CHECK(narrowPopX < narrowGearX - 5.0f);
+                            IMGEE_TEST_CHECK(narrowPopX >= 20.0f + ImGui::GetStyle().WindowPadding.x - 0.5f);
+                            IMGEE_TEST_CHECK(narrowPopW >= 230.0f);
+
+                            // 9b. Wide 420px widget: popup stays flush under _gear_btn_min.x
+                            ImGui::WindowChromeState pStWide;
+                            pStWide.configurator_open = true;
+                            pSt = pStWide;
+                            float wideGearX = 0.0f, widePopX = 0.0f, widePopW = 0.0f;
+                            runPopupAnchorProbe("V170WidePopoverWin", 420.0f, wideGearX, widePopX, widePopW);
+                            IMGEE_TEST_CHECK(std::fabs(widePopX - wideGearX) <= 1.0f);
+                            IMGEE_TEST_CHECK(widePopW >= 235.0f);
+                        }
                     }
 
                     // 7zv. Passive Part-1 OverlayCanvas (extensions/Overlay/imgui_overlay_canvas.h):

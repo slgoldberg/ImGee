@@ -1529,12 +1529,15 @@ inline void DrawWindowChromeConfiguratorPopup(const WindowChromeConfig& cfg,
     const float pad_x      = st.WindowPadding.x;
     const float pad_y      = st.WindowPadding.y;
 
-    const float anchor_x = (state._gear_btn_min.x > 0.0f) ? state._gear_btn_min.x : (host_pos.x + pad_x);
-    const float anchor_y = (state._gear_btn_max.y > 0.0f) ? (state._gear_btn_max.y + 2.0f) : (host_pos.y + fh + pad_y);
+    const float raw_anchor_x = (state._gear_btn_min.x > 0.0f) ? state._gear_btn_min.x : (host_pos.x + pad_x);
+    const float desired_w    = (std::max)(240.0f, fh * 11.5f);
+    const float anchor_x     = (std::max)(host_pos.x + pad_x,
+                                          (std::min)(raw_anchor_x, host_pos.x + host_size.x - pad_x - desired_w));
+    const float anchor_y     = (state._gear_btn_max.y > 0.0f) ? (state._gear_btn_max.y + 2.0f) : (host_pos.y + fh + pad_y);
 
-    const float rem_w = (std::max)(120.0f, (host_pos.x + host_size.x - pad_x) - anchor_x);
-    const float rem_h = (std::max)(80.0f,  (host_pos.y + host_size.y - pad_y) - anchor_y);
-    const float target_w = (std::min)(rem_w, (std::max)(240.0f, fh * 11.5f));
+    const float rem_w    = (std::max)(120.0f, (host_pos.x + host_size.x - pad_x) - anchor_x);
+    const float rem_h    = (std::max)(80.0f,  (host_pos.y + host_size.y - pad_y) - anchor_y);
+    const float target_w = (std::min)(rem_w, desired_w);
 
     ImGui::SetNextWindowPos(ImVec2(anchor_x, anchor_y), ImGuiCond_Always);
     ImGui::SetNextWindowSizeConstraints(ImVec2((std::min)(target_w, rem_w), 0.0f), ImVec2(rem_w, rem_h));
