@@ -913,7 +913,7 @@ namespace OverlayCanvasDetail {
     }
 
     inline void RenderBubble(ImDrawList* dl, const ImVec2& canvas_origin, const ImVec2& canvas_size,
-                             const OverlayBubbleItem& item) {
+                             const OverlayBubbleItem& item, float top_clamp_margin = kClampMargin) {
         if (!dl) return;
         const BubbleLayout layout = ComputeBubbleLayout(item, canvas_size.x);
         const OverlayBubbleMetrics& m = layout.metrics;
@@ -926,12 +926,13 @@ namespace OverlayCanvasDetail {
             : pt.y;
 
         if (item.clamp_to_canvas) {
-            const float mx = (std::min)(kClampMargin, canvas_size.x * 0.25f);
-            const float my = (std::min)(kClampMargin, canvas_size.y * 0.25f);
+            const float mx     = (std::min)(kClampMargin, canvas_size.x * 0.25f);
+            const float top_my = (std::min)(top_clamp_margin, canvas_size.y * 0.25f);
+            const float bot_my = (std::min)(kClampMargin, canvas_size.y * 0.25f);
             const float max_left = (std::max)(mx, canvas_size.x - mx - m.width);
-            const float max_top  = (std::max)(my, canvas_size.y - my - m.total_height);
+            const float max_top  = (std::max)(top_my, canvas_size.y - bot_my - m.total_height);
             local_left = ClampFloat(local_left, mx, max_left);
-            local_top  = ClampFloat(local_top,  my, max_top);
+            local_top  = ClampFloat(local_top,  top_my, max_top);
         }
 
         const ImVec2 card_min(std::floor(canvas_origin.x + local_left),
@@ -1035,7 +1036,7 @@ namespace OverlayCanvasDetail {
     }
 
     inline void RenderText(ImDrawList* dl, const ImVec2& canvas_origin, const ImVec2& canvas_size,
-                           const OverlayTextItem& item) {
+                           const OverlayTextItem& item, float top_clamp_margin = kClampMargin) {
         if (!dl || item.text.empty()) return;
 
         ImFont* font = ResolveFontByRoleIndex(RoleToIndex(item.font_role));
@@ -1079,10 +1080,11 @@ namespace OverlayCanvasDetail {
             : pt.y;
 
         if (item.clamp_to_canvas) {
-            const float mx = (std::min)(kClampMargin, canvas_size.x * 0.25f);
-            const float my = (std::min)(kClampMargin, canvas_size.y * 0.25f);
+            const float mx     = (std::min)(kClampMargin, canvas_size.x * 0.25f);
+            const float top_my = (std::min)(top_clamp_margin, canvas_size.y * 0.25f);
+            const float bot_my = (std::min)(kClampMargin, canvas_size.y * 0.25f);
             local_left = ClampFloat(local_left, mx, (std::max)(mx, canvas_size.x - mx - box_w));
-            local_top  = ClampFloat(local_top,  my, (std::max)(my, canvas_size.y - my - box_h));
+            local_top  = ClampFloat(local_top,  top_my, (std::max)(top_my, canvas_size.y - bot_my - box_h));
         }
 
         const ImVec2 box_min(std::floor(canvas_origin.x + local_left),
@@ -1135,7 +1137,7 @@ namespace OverlayCanvasDetail {
     }
 
     inline void RenderBadge(ImDrawList* dl, const ImVec2& canvas_origin, const ImVec2& canvas_size,
-                            const OverlayBadgeItem& item) {
+                            const OverlayBadgeItem& item, float top_clamp_margin = kClampMargin) {
         if (!dl) return;
         const bool has_dot  = (item.dot_color.w > 0.001f);
         const bool has_text = !item.text.empty();
@@ -1167,10 +1169,11 @@ namespace OverlayCanvasDetail {
             : (pt.y - box_h * ay);
 
         if (item.clamp_to_canvas) {
-            const float mx = (std::min)(kClampMargin, canvas_size.x * 0.25f);
-            const float my = (std::min)(kClampMargin, canvas_size.y * 0.25f);
+            const float mx     = (std::min)(kClampMargin, canvas_size.x * 0.25f);
+            const float top_my = (std::min)(top_clamp_margin, canvas_size.y * 0.25f);
+            const float bot_my = (std::min)(kClampMargin, canvas_size.y * 0.25f);
             local_left = ClampFloat(local_left, mx, (std::max)(mx, canvas_size.x - mx - box_w));
-            local_top  = ClampFloat(local_top,  my, (std::max)(my, canvas_size.y - my - box_h));
+            local_top  = ClampFloat(local_top,  top_my, (std::max)(top_my, canvas_size.y - bot_my - box_h));
         }
 
         const ImVec2 box_min(std::floor(canvas_origin.x + local_left),
@@ -1317,6 +1320,17 @@ public:
         ClearRetained();
     }
 
+    // --- Canvas Clamp Margin Policy ---
+    // Sets the top-edge clamp margin in canvas pixels (<= 0 resets to default 6.0f).
+    // Useful for clearing auto-hide top menu bars without shrinking canvas coordinates.
+    void SetTopClampMargin(float margin_px) {
+        m_top_clamp_margin = (margin_px > 0.0f) ? margin_px : OverlayCanvasDetail::kClampMargin;
+    }
+
+    float GetTopClampMargin() const {
+        return m_top_clamp_margin;
+    }
+
     // --- Query & Pure-DrawList Render ---
     bool IsEmpty(double now_sec = -1.0) const {
         if (!m_committed.empty()) return false;
@@ -1344,10 +1358,10 @@ public:
         const ImVec2 origin = ImGui::GetWindowPos();
 
         for (const Entry& e : m_committed) {
-            RenderEntry(dl, origin, canvas_size, e);
+            RenderEntry(dl, origin, canvas_size, e, m_top_clamp_margin);
         }
         for (const RetainedEntry& r : m_retained) {
-            RenderEntry(dl, origin, canvas_size, r.entry);
+            RenderEntry(dl, origin, canvas_size, r.entry, m_top_clamp_margin);
         }
     }
 
@@ -1392,16 +1406,17 @@ private:
         m_retained.push_back(std::move(next));
     }
 
-    static void RenderEntry(ImDrawList* dl, const ImVec2& origin, const ImVec2& canvas_size, const Entry& e) {
+    static void RenderEntry(ImDrawList* dl, const ImVec2& origin, const ImVec2& canvas_size,
+                            const Entry& e, float top_clamp_margin) {
         switch (e.kind) {
             case EntryKind::Bubble:
-                OverlayCanvasDetail::RenderBubble(dl, origin, canvas_size, e.bubble);
+                OverlayCanvasDetail::RenderBubble(dl, origin, canvas_size, e.bubble, top_clamp_margin);
                 break;
             case EntryKind::Text:
-                OverlayCanvasDetail::RenderText(dl, origin, canvas_size, e.text);
+                OverlayCanvasDetail::RenderText(dl, origin, canvas_size, e.text, top_clamp_margin);
                 break;
             case EntryKind::Badge:
-                OverlayCanvasDetail::RenderBadge(dl, origin, canvas_size, e.badge);
+                OverlayCanvasDetail::RenderBadge(dl, origin, canvas_size, e.badge, top_clamp_margin);
                 break;
         }
     }
@@ -1409,6 +1424,7 @@ private:
     std::vector<Entry>         m_staging;
     std::vector<Entry>         m_committed;
     std::vector<RetainedEntry> m_retained;
+    float                      m_top_clamp_margin = OverlayCanvasDetail::kClampMargin;
 };
 
 } // namespace ImGui

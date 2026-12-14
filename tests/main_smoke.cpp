@@ -11011,6 +11011,72 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(!canvas.IsEmpty(201.0));
                         IMGEE_TEST_CHECK(canvas.RemoveRetained("slot_a") == true);
                         IMGEE_TEST_CHECK(canvas.IsEmpty(201.0));
+
+                        // 5. Per-canvas SetTopClampMargin / GetTopClampMargin (menu-bar clearance)
+                        IMGEE_TEST_CHECK(std::fabs(canvas.GetTopClampMargin() - 6.0f) < 0.01f);
+                        canvas.SetTopClampMargin(34.0f);
+                        IMGEE_TEST_CHECK(std::fabs(canvas.GetTopClampMargin() - 34.0f) < 0.01f);
+
+                        // Top-clamped Bubble, Text, and Badge each clamp to y == 34.0f (outer AA stroke fringe >= 32.0f)
+                        ImGui::OverlayBubbleItem bTopClamp = bCompact;
+                        bTopClamp.origin = ImGui::OverlayCoordOrigin::TopLeft;
+                        bTopClamp.x = 20.0f;
+                        bTopClamp.y = -10.0f;
+                        bTopClamp.clamp_to_canvas = true;
+                        canvas.BeginImmediateFrame();
+                        canvas.AddBubble(bTopClamp);
+                        canvas.CommitImmediateFrame();
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 205.0, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded > 0);
+                        IMGEE_TEST_CHECK(vMin.y >= 32.0f && vMin.y <= 34.5f);
+
+                        ImGui::OverlayTextItem tTopClamp;
+                        tTopClamp.origin = ImGui::OverlayCoordOrigin::TopLeft;
+                        tTopClamp.x = 220.0f;
+                        tTopClamp.y = 0.0f;
+                        tTopClamp.text = "TOP LABEL";
+                        tTopClamp.pill_bg = true;
+                        tTopClamp.clamp_to_canvas = true;
+                        canvas.BeginImmediateFrame();
+                        canvas.AddText(tTopClamp);
+                        canvas.CommitImmediateFrame();
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 205.0, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded > 0);
+                        IMGEE_TEST_CHECK(vMin.y >= 32.0f && vMin.y <= 34.5f);
+
+                        ImGui::OverlayBadgeItem gTopClamp;
+                        gTopClamp.origin = ImGui::OverlayCoordOrigin::TopLeft;
+                        gTopClamp.x = 420.0f;
+                        gTopClamp.y = 2.0f;
+                        gTopClamp.text = "TOP BADGE";
+                        gTopClamp.clamp_to_canvas = true;
+                        canvas.BeginImmediateFrame();
+                        canvas.AddBadge(gTopClamp);
+                        canvas.CommitImmediateFrame();
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 205.0, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded > 0);
+                        IMGEE_TEST_CHECK(vMin.y >= 32.0f && vMin.y <= 34.5f);
+
+                        // Left/right/bottom clamp edges remain at 6.0f while top margin is 34.0f
+                        ImGui::OverlayBubbleItem bBotLeftClamp = bCompact;
+                        bBotLeftClamp.origin = ImGui::OverlayCoordOrigin::BottomLeft;
+                        bBotLeftClamp.x = -50.0f;
+                        bBotLeftClamp.y = -20.0f;
+                        bBotLeftClamp.clamp_to_canvas = true;
+                        canvas.BeginImmediateFrame();
+                        canvas.AddBubble(bBotLeftClamp);
+                        canvas.CommitImmediateFrame();
+                        measureRenderedVtxBounds(canvas, kCanvasSz, 205.0, vtxAdded, vMin, vMax);
+                        IMGEE_TEST_CHECK(vtxAdded > 0);
+                        IMGEE_TEST_CHECK(std::fabs(vMin.x - (6.0f - 1.0f)) <= 2.5f);
+                        IMGEE_TEST_CHECK(std::fabs(vMax.y - (kCanvasSz.y - 6.0f + 2.0f)) <= 3.0f);
+
+                        // Resetting with <= 0 restores default 6.0f
+                        canvas.SetTopClampMargin(0.0f);
+                        IMGEE_TEST_CHECK(std::fabs(canvas.GetTopClampMargin() - 6.0f) < 0.01f);
+                        canvas.SetTopClampMargin(-12.0f);
+                        IMGEE_TEST_CHECK(std::fabs(canvas.GetTopClampMargin() - 6.0f) < 0.01f);
+                        canvas.ClearImmediate();
                     }
                 }
             }
