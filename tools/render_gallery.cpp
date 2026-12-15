@@ -3362,6 +3362,133 @@ int main(int argc, char** argv) {
         }
     }
 
+    // ========================================================================
+    // Scene 42: Passive HUD OverlayCanvas (extensions/Overlay/imgui_overlay_canvas.h)
+    // ========================================================================
+    {
+        const ImVec2 canvasPos(46.0f, 46.0f);
+        const ImVec2 canvasSz(660.0f, 250.0f);
+        const ImGuiWindowFlags kOverlayFlags =
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
+            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+            ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+        ImGui::OverlayCanvas overlay;
+        overlay.BeginImmediateFrame();
+
+        // Stacked BottomLeft callout bubbles using off-frame MeasureOverlayBubble()
+        ImGui::OverlayBubbleItem bStd;
+        bStd.x            = 18.0f;
+        bStd.y            = 18.0f;
+        bStd.origin       = ImGui::OverlayCoordOrigin::BottomLeft;
+        bStd.tier         = ImGui::OverlayBubbleTier::Standard;
+        bStd.title        = "Flight Telemetry";
+        bStd.lines        = { "IAS 142 kt | ALT 5,500 ft", "HDG 270 | VS +0 fpm" };
+        bStd.accent_color = ImVec4(0.24f, 0.74f, 0.96f, 1.0f);
+        const ImGui::OverlayBubbleMetrics mStd = ImGui::MeasureOverlayBubble(bStd, canvasSz.x);
+        overlay.AddBubble(bStd);
+
+        ImGui::OverlayBubbleItem bCmp;
+        bCmp.x      = 18.0f;
+        bCmp.y      = bStd.y + mStd.total_height + 10.0f;
+        bCmp.origin = ImGui::OverlayCoordOrigin::BottomLeft;
+        bCmp.tier   = ImGui::OverlayBubbleTier::Compact;
+        bCmp.title  = "Wind Layer";
+        bCmp.lines  = { "240 @ 12 kt (G18)" };
+        overlay.AddBubble(bCmp);
+
+        // Large callout with opt-in pure-DrawList styled inline spans
+        ImGui::OverlayBubbleItem bLarge;
+        bLarge.x               = 315.0f;
+        bLarge.y               = 58.0f;
+        bLarge.origin          = ImGui::OverlayCoordOrigin::TopLeft;
+        bLarge.tier            = ImGui::OverlayBubbleTier::Large;
+        bLarge.use_styled_text = true;
+        bLarge.title           = "<b>OverlayCanvas</b> <color=green>ACTIVE</color>";
+        bLarge.lines           = {
+            "Pure ImDrawList -- <dim>zero input capture</dim>",
+            "Press <kbd>F1</kbd> or toggle <badge>HUD</badge>"
+        };
+        bLarge.accent_color = ImVec4(0.25f, 0.85f, 0.50f, 1.0f);
+        overlay.AddBubble(bLarge);
+
+        // Anchored top glass badges
+        ImGui::OverlayBadgeItem gLeft;
+        gLeft.x         = 18.0f;
+        gLeft.y         = 14.0f;
+        gLeft.origin    = ImGui::OverlayCoordOrigin::TopLeft;
+        gLeft.text      = "2D OVERLAY";
+        gLeft.dot_color = ImVec4(0.28f, 0.74f, 0.98f, 1.0f);
+        overlay.AddBadge(gLeft);
+
+        ImGui::OverlayBadgeItem gMid;
+        gMid.x         = canvasSz.x * 0.5f;
+        gMid.y         = 14.0f;
+        gMid.origin    = ImGui::OverlayCoordOrigin::TopLeft;
+        gMid.anchor_x  = 0.5f;
+        gMid.text      = "SPLIT VIEW";
+        gMid.dot_color = ImVec4(0.30f, 0.88f, 0.48f, 1.0f);
+        overlay.AddBadge(gMid);
+
+        // Crisp HUD drop-shadow readout
+        ImGui::OverlayTextItem hudTxt;
+        hudTxt.x           = 458.0f;
+        hudTxt.y           = 16.0f;
+        hudTxt.origin      = ImGui::OverlayCoordOrigin::BottomLeft;
+        hudTxt.text        = "FPS 120.0 | Zero-Chrome HUD";
+        hudTxt.color       = ImVec4(0.97f, 0.98f, 1.00f, 1.0f);
+        hudTxt.drop_shadow = true;
+        overlay.AddText(hudTxt);
+
+        overlay.CommitImmediateFrame();
+
+        for (int f = 0; f < 3; ++f) {
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(canvasPos, ImGuiCond_Always);
+            ImGui::SetNextWindowSize(canvasSz, ImGuiCond_Always);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::Begin("##sc42_overlay_canvas", nullptr, kOverlayFlags);
+            {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImVec2 p0 = canvasPos;
+                const ImVec2 p1(canvasPos.x + canvasSz.x, canvasPos.y + canvasSz.y);
+                const ImVec2 midL(p0.x, p0.y + canvasSz.y * 0.56f);
+                const ImVec2 midR(p1.x, p0.y + canvasSz.y * 0.56f);
+                dl->AddRectFilledMultiColor(p0, midR,
+                                            IM_COL32(42, 82, 138, 255), IM_COL32(66, 126, 174, 255),
+                                            IM_COL32(210, 162, 112, 255), IM_COL32(142, 118, 154, 255));
+                dl->AddRectFilledMultiColor(midL, p1,
+                                            IM_COL32(142, 118, 154, 255), IM_COL32(210, 162, 112, 255),
+                                            IM_COL32(38, 72, 90, 255), IM_COL32(28, 52, 74, 255));
+                dl->AddCircleFilled(ImVec2(p0.x + canvasSz.x * 0.78f, p0.y + canvasSz.y * 0.44f), 34.0f,
+                                    IM_COL32(255, 232, 178, 70), 32);
+                dl->AddLine(midL, midR, IM_COL32(255, 255, 255, 48), 1.0f);
+                overlay.Render(canvasSz, 10.0);
+            }
+            ImGui::End();
+            ImGui::PopStyleVar(2);
+            ApplyGalleryTheme();
+            ImGui::Render();
+        }
+
+        finishAndExportScene({
+            42,
+            "Passive HUD OverlayCanvas (Bubbles, Badges & HUD Text)",
+            "extensions/Overlay/imgui_overlay_canvas.h",
+            "`ImGui::OverlayCanvas`, `ImGui::MeasureOverlayBubble`, `OverlayBubbleItem`, `OverlayBadgeItem`, `OverlayTextItem`",
+            "fig_overlay_canvas.png",
+            "overlay.BeginImmediateFrame();\n"
+            "overlay.AddBubble(bubble);\n"
+            "overlay.AddBadge(badge);\n"
+            "overlay.CommitImmediateFrame();\n"
+            "overlay.Render(canvas_size);",
+            ImVec2(0, 0), 0, 0
+        });
+    }
+
     }; // runAllScenes
 
     std::vector<SceneReport> darkReports;

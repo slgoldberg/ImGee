@@ -15,7 +15,7 @@ All widgets in this directory live directly inside `namespace ImGui { ... }`. Yo
 
 | Pattern | Usage | Benefit |
 | :--- | :--- | :--- |
-| **Master ImGee Suite (Recommended)** | `#include "imgee.h"` *(or `"ImgWindow/contrib/imgee.h"` via ImgWindow)* | Includes **all** ImGee extensions (`TimedTooltip`, `Markdown`, `Typography`, `Viewport`, `DocViewer`), themes, and widgets in one line. |
+| **Master ImGee Suite (Recommended)** | `#include "imgee.h"` *(or `"ImgWindow/contrib/imgee.h"` via ImgWindow)* | Includes **all** ImGee extensions (`TimedTooltip`, `Markdown`, `Typography`, `Viewport`, `DocViewer`, `WindowChrome`, `OverlayCanvas`), themes, and widgets in one line. |
 | **ImGee Widgets Roll-Up** | `#include "widgets.h"` *(or `"ImGee/widgets.h"`)* | Instant access to the entire widget collection in one line. |
 | **A-la-Carte Widget** | `#include "widgets/imgui_knobs.h"` *(or `"ImGee/widgets/imgui_knobs.h"`)* | Include only the specific control family you need, in any include order. |
 
@@ -324,16 +324,19 @@ if (ImGui::FilePickerCombo("Preset", &s_ActivePreset, "Workspace_Presets", ".jso
     LoadPreset(s_ActivePreset);
 }
 
-// 2. Full non-blocking Open / Save file browser modal:
+// 2. Full non-blocking Open / Save file browser modal (with optional confirm_label & '/' Go-to-Path):
 static bool s_BrowserOpen = false;
 static std::string s_ChosenPath;
 if (ImGui::ButtonLink("Load Workspace Preset...")) {
     s_BrowserOpen = true;
 }
-if (ImGui::OpenFileDialog("Load Workspace Preset", &s_BrowserOpen, &s_ChosenPath, "Workspace_Presets", ".json;.ini")) {
+if (ImGui::OpenFileDialog("Load Workspace Preset", &s_BrowserOpen, &s_ChosenPath, "Workspace_Presets", ".json;.ini", "Load")) {
     LoadPreset(s_ChosenPath);
 }
 ```
+
+* **Custom Confirm Label (`v1.7.0`):** All four overloads of `OpenFileDialog` and `SaveFileDialog` (`std::string*` and `char*`) accept an optional trailing `confirm_label` (`"Open"` / `"Save"` default; falls back safely on `nullptr`/empty) with automatic primary-button width sizing.
+* **Direct Go-to-Path (`/` Shortcut & Clickable `Path:` Bar, `v1.7.0`):** Pressing `/` (when not typing in a text field) or clicking the `Path:` bar opens an inline Go-to-Path input pre-filled with the current directory. Supports `~` home expansion, relative `.`/`..`, mixed Windows slashes and drive roots (`G:/`), direct file or directory jumps (plus new filenames in existing parent directories in `SaveFileDialog`), inline error feedback, and two-stage `Escape` (exits Go-to-Path first without closing the modal).
 
 ![Non-Blocking File Picker & Modal Browser](../docs/images/fig_file_dialog.png)
 

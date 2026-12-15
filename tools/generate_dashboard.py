@@ -23,7 +23,7 @@ import sys
 REPO_URL = "https://github.com/slgoldberg/ImGee"
 PAGES_URL = "https://slgoldberg.github.io/ImGee/"
 
-# Canonical catalog of the 20 feature headers (10 Widgets, 8 Extensions, 1 Themes, 1 Showcase).
+# Canonical catalog of the 22 feature headers (10 Widgets, 10 Extensions, 1 Themes, 1 Showcase).
 # Order inside each category is curated for readability; live stats (LOC, git date, image checks)
 # are computed directly from disk on every run.
 FEATURE_CATALOG = [
@@ -46,13 +46,38 @@ FEATURE_CATALOG = [
             {"label": "8: Markdown", "short": "8", "file": "fig_demo_tab8.png"},
         ],
     },
-    # --- Flagship Extensions (8) ---
+    # --- Flagship Extensions (10) ---
+    {
+        "path": "extensions/WindowChrome/imgui_window_chrome.h",
+        "title": "Unified Pure-ImGui Window Chrome",
+        "category": "Extensions",
+        "demoTab": 1,
+        "summary": "Standalone Layer-2 window chrome with plain POD Data-In/Actions-Out API, centered Row-1 title, Level-1 Panel (left-pinned Zoom + [Fit], right-justified Theme/Glass/Cursor, exact CalcChromeMinWidth/OuterMinWidth), Level-2 [Gear] Configurator popover (narrow-widget left-shift), binary AdaptiveCollapse (16px hysteresis), 325ms debounced zoom + 0ms Reset, and opaque backdrop saturation compositing.",
+        "apis": ["DrawWindowChromeBar", "CalcChromeMinWidth", "CalcChromeOuterMinWidth", "DrawWindowChromeBackdrop", "WindowChromeConfig", "WindowChromeHost", "WindowChromeState", "WindowChromeActions"],
+        "figures": [
+            {"label": "Panel (80% Glass)", "short": "Panel", "file": "fig_chrome_panel.png"},
+            {"label": "Widget Configurator", "short": "Widget", "file": "fig_chrome_widget_open.png"},
+            {"label": "Zoom & Fit", "short": "Zoom/Fit", "file": "fig_chrome_zoom_and_fit.png"},
+            {"label": "Collapsed", "short": "Collapsed", "file": "fig_chrome_panel_collapsed.png"},
+        ],
+    },
+    {
+        "path": "extensions/Overlay/imgui_overlay_canvas.h",
+        "title": "Passive HUD Overlay Canvas",
+        "category": "Extensions",
+        "demoTab": 4,
+        "summary": "Per-instance Layer-2 passive screen-grid overlay engine for tiered speech-bubble callouts, anti-aliased HUD labels, and anchored glass pill badges -- double-buffered immediate + retained/TTL modes, off-frame-safe MeasureOverlayBubble(), SetTopClampMargin(), and zero widget/input capture.",
+        "apis": ["OverlayCanvas", "MeasureOverlayBubble", "OverlayBubbleItem", "OverlayTextItem", "OverlayBadgeItem", "SetTopClampMargin"],
+        "figures": [
+            {"label": "HUD OverlayCanvas", "short": "Overlay", "file": "fig_overlay_canvas.png"},
+        ],
+    },
     {
         "path": "extensions/DocViewer/imgui_doc_viewer.h",
         "title": "Standalone Markdown DocumentViewer",
         "category": "Extensions",
         "demoTab": 7,
-        "summary": "Turnkey in-app documentation viewer with 1.0x two-row chrome, auto-parsed ATX TOC jumper, 1-click scroll return, live Find in Doc (Ctrl+F), opacity slider, and 5-theme picker.",
+        "summary": "Turnkey in-app documentation viewer with 15x section-chunk virtualization + LRU preprocess caching, zoom/resize-invariant scroll anchoring, 1.0x two-row chrome (325ms debounced zoom + 0ms Reset), auto-parsed ATX TOC jumper, 1-click scroll return, live Find in Doc, Glass/Opacity slider, and 5-theme picker.",
         "apis": ["DocumentViewer", "DocumentViewerConfig", "DocumentViewerState", "OpenDocumentSearch", "StepDocumentSearchMatch", "ParseMarkdownToc"],
         "figures": [
             {"label": "DocumentViewer", "short": "DocViewer", "file": "fig_doc_viewer.png"},
@@ -63,8 +88,8 @@ FEATURE_CATALOG = [
         "title": "CommonMark Parser, GFM Tables & Code Blocks",
         "category": "Extensions",
         "demoTab": 8,
-        "summary": "Core Markdown renderer with tristate sortable and drag-resizable GFM tables, per-table tooltip metadata overrides, syntax-tinted code blocks with 1-click Copy, and typographic word wrapping.",
-        "apis": ["Markdown", "MarkdownConfig", "MarkdownTableState", "table-preset"],
+        "summary": "Core Markdown renderer with tristate sortable and drag-resizable GFM tables (fast '|' pre-filter), proportional heading scales, doc-style/vspace directives, document-scoped regularFont, syntax-tinted code blocks with 1-click Copy, and typographic word wrapping.",
+        "apis": ["Markdown", "MarkdownConfig", "MarkdownHeadingFormat", "ApplyProportionalHeadings", "MarkdownTableState"],
         "figures": [
             {"label": "GFM Tables", "short": "GFM Tables", "file": "fig_gfm_tables.png"},
             {"label": "Code Blocks", "short": "Code Blocks", "file": "fig_code_blocks.png"},
@@ -131,7 +156,7 @@ FEATURE_CATALOG = [
         "title": "Two-Layer Zoomable Document Viewport",
         "category": "Extensions",
         "demoTab": 7,
-        "summary": "Separates crisp 1.0x window chrome from smoothly zoomed scrollable inner content (50%-250%) with proportional font scaling and 1-click zoom reset controls.",
+        "summary": "Separates crisp 1.0x window chrome from smoothly zoomed scrollable inner content (50%-250%) with nested parent_scale composition, zoom/resize-invariant scroll anchoring, and 1-click zoom reset controls.",
         "apis": ["ZoomableViewportState", "BeginZoomedViewport", "EndZoomedViewport", "ZoomViewportControls"],
         "figures": [
             {"label": "Zoomable Viewport", "short": "Viewport", "file": "fig_doc_viewer.png"},
@@ -242,7 +267,7 @@ FEATURE_CATALOG = [
         "title": "Non-Blocking In-Viewport File Dialogs & Pickers",
         "category": "Widgets",
         "demoTab": 6,
-        "summary": "Pure C++11 non-blocking Open/Save modals and inline FilePickerCombo using native POSIX/Win32 directory APIs -- VR-safe, zero console spawning, and overwrite-guarded.",
+        "summary": "Pure C++11 non-blocking Open/Save modals (custom confirm_label + '/' and clickable Path: Go-to-Path with ~ & G:/ root handling) and inline FilePickerCombo using native POSIX/Win32 APIs -- VR-safe and overwrite-guarded.",
         "apis": ["OpenFileDialog", "SaveFileDialog", "FilePickerCombo"],
         "figures": [
             {"label": "File Picker & Modal Browser", "short": "File Dialog", "file": "fig_file_dialog.png"},

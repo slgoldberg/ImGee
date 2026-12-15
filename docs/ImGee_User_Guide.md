@@ -1,5 +1,6 @@
+<!-- doc-style-pdf: toc=2 -->
 # ImGee: Modern Ergonomic UI Toolkit for Dear ImGui
-## Comprehensive Developer & User Manual (v1.6.0)
+## Comprehensive Developer & User Manual (v1.7.0)
 
 ---
 
@@ -37,7 +38,7 @@ ImGee/
 ├── stb_image.h                    # Vendored stb_image wrapped inside ImGeeStbi
 ├── LICENSE                        # Open-Source License (BSD 3-Clause)
 ├── docs/                          # ImGee User Guide & UX Design Manifesto (MD + PDF)
-├── extensions/                    # Flagship Subsystems (TimedTooltip, Markdown, Typography, Viewport, DocViewer)
+├── extensions/                    # Flagship Subsystems (TimedTooltip, Markdown, Typography, Viewport, DocViewer, WindowChrome, Overlay)
 ├── widgets/                       # Immediate-Mode UI Controls, File Dialogs & Vector Icons
 └── themes/                        # Curated Color Palettes (Charcoal, Rusty, Paper Light)
 ```
@@ -56,8 +57,10 @@ Extensions are feature-complete subsystems that solve deep architectural limitat
 * **`TimedTooltip` (`imgui_tooltip_ext.h`):** Replaces volatile, cursor-following vanilla `ImGui::SetTooltip()` with stationary, delay-timed tooltips featuring display boundary clamping, cursor preservation, click-to-toggle support, and wheel-scroll dismissal.
 * **`Markdown` (`imgui_markdown_ext.h`):** Replaces flat plain ASCII with interactive CommonMark, full GFM tables with tristate column sorting and drag-resizing, GFM callouts (`> [!NOTE]` .. `[!CAUTION]`), 3-tier images with text-wrapping floats and same-context lightboxes, parameterized styling tags (`<badge>`, `<pill>`, `<icon>`), and `ButtonMD`.
 * **`Typography` (`imgui_font_roles.h` & `imgui_styled_text.h`):** A 9-slot semantic font role registry (`ImFontRole`), RAII scoped font guards (`ScopedFontRole`), and the `StyledText` engine for inline baseline-aligned sizing with zero Markdown document overhead.
-* **`Viewport` (`imgui_zoomable_viewport.h`):** Two-layer `BeginZoomedViewport` / `EndZoomedViewport` container keeping window chrome at crisp `1.0x` while zooming scrollable inner content across `50%..250%`.
-* **`DocViewer` (`imgui_doc_viewer.h`):** Turnkey standalone `ImGui::DocumentViewer` combining `BeginZoomedViewport` and `MarkdownExt` with an auto-parsed ATX TOC section jumper, 1-click scroll-to-top / return-to-spot (`↺`/`↻`), in-document live Find (`Ctrl+F` / `Cmd+F`), `#heading-slug` navigation, zero-shift opacity slider, and 5-preset theme picker.
+* **`Viewport` (`imgui_zoomable_viewport.h`):** Two-layer `BeginZoomedViewport` / `EndZoomedViewport` container with `parent_scale` composition and zoom/resize-invariant scroll anchoring (`preserve_scroll_on_zoom`), keeping window chrome at crisp `1.0x` while zooming scrollable inner content across `50%..250%`.
+* **`DocViewer` (`imgui_doc_viewer.h`):** Turnkey standalone `ImGui::DocumentViewer` combining `BeginZoomedViewport` and `MarkdownExt` with 15x section-chunk virtualization + LRU preprocess caching, zoom/resize-invariant scroll anchoring, an auto-parsed ATX TOC section jumper, 1-click scroll-to-top / return-to-spot (`↺`/`↻`), in-document live Find (`Ctrl+F` / `Cmd+F`), `#heading-slug` navigation, `"Glass"` + zero-shift opacity/saturation controls, and 5-preset theme switching.
+* **`WindowChrome` (`imgui_window_chrome.h`):** Standalone pure-ImGui window chrome (`IMGEE_DISABLE_WINDOW_CHROME`) with a plain POD Data-In / Actions-Out API, centered Row-1 title, Level-1 Panel (left-pinned Zoom + `[Fit]`, right-justified Theme/Glass/Cursor, exact `CalcChromeMinWidth`/`CalcChromeOuterMinWidth`), Level-2 `[⚙]` Configurator popover (narrow-widget left-shift), binary `AdaptiveCollapse` (`16px` hysteresis), and luminance-aware opaque backdrop saturation compositing (`DrawWindowChromeBackdrop`).
+* **`OverlayCanvas` (`imgui_overlay_canvas.h`):** Standalone passive Layer-2 HUD overlay engine (`IMGEE_DISABLE_OVERLAY`) for arbitrary screen-grid callout bubbles, anti-aliased HUD labels, and anchored glass pill badges -- double-buffered immediate + retained/TTL modes, off-frame-safe `MeasureOverlayBubble()`, per-canvas `SetTopClampMargin()`, and zero widget or input capture.
 
 > [!IMPORTANT]
 > **The Flagship Core:** `TimedTooltip`, `Markdown`, and `Typography` form the foundational triad of the ImGee suite, while `Viewport` and `DocViewer` build directly on top of them for turnkey in-app manuals and reference guides.
@@ -398,7 +401,8 @@ ImGui::Markdown::Text(doc);
 * **Native Blockquotes & GFM Callout Cards:** Standard `> ...` blockquotes (including nested `> > ...` quotes) and all five GitHub-Flavored Markdown callouts (`> [!NOTE]` / `[!INFO]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` in both multi-line and inline forms, plus `<callout type=... title="...">` and `<blockquote>` tags) render out of the box with zero-font procedural vector icons and full nesting support for code blocks (including quoted code fences) and tables.
 * **Aligned & Text-Wrapping Figures, Captions, & Interactive Lightbox:** Markdown images support horizontal block alignment (`=68% center`, `align=right`, `<center>![Alt](<pic.png =68%>)</center>`), true text-wrapping floats (`float=left` / `float=right` and HTML `<img align="left|right">` with mid-paragraph reflow, optional `gap=` / `margin=` spacing, explicit `<clear/>` / `<br clear="all"/>` / `<!-- clear -->` clearing, scoped end-of-card clearance, and narrow-viewport fallback), proportional content-zoom scaling (`nozoom` / `scale=fixed` opt-out), centered inline-Markdown figure captions (`caption`, `caption="Figure 1: **Overview**"`, `nocaption`, `mdConfig.showImageCaptions`), `baseDir` documentation subfolder fallbacks (`images/`, `../`, `../images/`), and an opt-in same-context click-to-enlarge lightbox (`lightbox` / `zoom` / `expand`, `nolightbox`, `mdConfig.enableImageLightbox`) clamped to the host window bounds with a top-right hover zoom strip (`[-]  [100%]  [+]  [↺]`), smooth mouse-wheel zoom, drag-to-pan, and zero secondary OS windows.
 * **Two-Layer Zoomable Document Viewports (`imgui_zoomable_viewport.h`):** `ImGui::ZoomableViewportState` + `ImGui::BeginZoomedViewport(...)` / `ImGui::EndZoomedViewport()` + `ImGui::ZoomViewportControls(...)` keep header/footer chrome at crisp `1.0x` while zooming scrollable inner content smoothly across `[0.50x .. 2.50x]`.
-* **Syntax-Highlighted Code Blocks & Copy Buttons:** Shaded fenced code blocks include built-in syntax highlighting and branded language chips for `lua`, `cpp`, `python` (`py`, `python3`), and `markdown` / `md`, along with one-click clipboard copying and 1.5s visual feedback. Fenced `markdown` / `md` blocks start in live **Preview** mode by default (`MarkdownConfig::defaultMarkdownCodeBlockPreview = true`, with a 1-click `Raw / Preview` toggle in the header and nesting-safe underlay rendering for embedded code blocks and tables); set `defaultMarkdownCodeBlockPreview = false` to opt into Raw-by-default.
+* **Syntax-Highlighted Code Blocks & Copy Buttons:** Shaded fenced code blocks include built-in syntax highlighting and branded language chips for `lua`, `cpp`, `python` (`py`, `python3`), and `markdown` / `md`, along with one-click clipboard copying and 1.5s visual feedback (automatically suppressed inside non-interactive Markdown `TimedTooltip` popups in `v1.7.0`). Fenced `markdown` / `md` blocks start in live **Preview** mode by default (`MarkdownConfig::defaultMarkdownCodeBlockPreview = true`, with a 1-click `Raw / Preview` toggle in the header and nesting-safe underlay rendering for embedded code blocks and tables); set `defaultMarkdownCodeBlockPreview = false` to opt into Raw-by-default.
+* **Proportional Heading Scales, `<!-- doc-style* -->`, `<!-- vspace* -->` & Fast Rendering (`v1.7.0`):** `MarkdownHeadingFormat` adds `scale` (relative multiplier off body size on ImGui `v1.92+`, with `MarkdownConfig::ApplyProportionalHeadings(...)` for 1-line setup) and `spaceBefore`, paired with per-document `<!-- doc-style: ... -->` / `<!-- doc-style-imgui: ... -->` / `<!-- doc-style-pdf: ... -->` directives (including `preset=manual|reference`) and `<!-- vspace -->` / `<!-- vspace=N -->` spacers. `RenderInternal()` establishes `mdConfig.regularFont` as a document-scoped baseline (fixing inline links, list bullets, and `vspace` sizing when ambient and body fonts differ), pre-filters non-pipe prose lines before probing `TryParseTable()`, and exposes `PreprocessMarkdownExt()` / `RenderPreprocessedMarkdownExt()` for one-time cached preprocessing.
 
 ![GFM Markdown Tables: Resizable, sortable tables with inline status badges](images/fig_gfm_tables.png)
 
@@ -549,7 +553,8 @@ When your desktop application, studio tool, or plugin includes a user manual, re
 
 ![Standalone Markdown DocumentViewer: Two-row 1.0x header chrome, section-jump pulldown with 1-click scroll reset, opacity and theme controls, and zoomed Markdown body](images/fig_doc_viewer.png)
 
-* **Two-Row `1.0x` Header Chrome (`v1.6.0` Left-Aligned Zoom & Debounced Resize):** Row 1 places the repeating `[-]` / `[+]` zoom steppers, mouse-wheel `Zoom` slider (`50%..250%`), and 1-click A/B zoom reset/undo (`↺` / `↻`) on the **left** so resizing never shifts controls out from under the cursor, with the optional responsive title (`showTitle`, default `true`; set `false` when the host window title bar already displays it) centered/inline and action buttons right-aligned. Row 2 keeps the Table-of-Contents `SelectPulldown` with 1-click scroll-to-top / return-to-reading-spot (`↺` / `↻`), zero-shift `Opacity:` / `Saturation:` (`2%` per wheel notch) + `Transparent` controls, and 5-preset `Theme:` picker (`Charcoal (Default)`, `Rusty (Bronze)`, `ImGui Dark`, `ImGui Classic`, `Paper Light`) crisp while zooming document prose independently. `DocumentViewerConfig::zoomCommitDelaySec` (default `0.50f`) debounces rapid wheel and `[-]`/`[+]` ticks before firing `onZoomChanged`, while slider drags commit immediately on mouse release.
+* **Two-Row `1.0x` Header Chrome (`v1.7.0` Left-Aligned Zoom, `"Glass"` Toggle & `325ms` Debounce):** Row 1 places the repeating `[-]` / `[+]` zoom steppers, mouse-wheel `Zoom` slider (`50%..250%`), and 1-click A/B zoom reset/undo (`↺` / `↻`) on the **left** so resizing never shifts controls out from under the cursor, with the optional responsive title (`showTitle`, default `true`; set `false` when the host window title bar already displays it) centered/inline and action buttons right-aligned. Row 2 keeps the Table-of-Contents `SelectPulldown` with 1-click scroll-to-top / return-to-reading-spot (`↺` / `↻`), zero-shift `Opacity:` / `Saturation:` (`2%` per wheel notch) + `"Glass"` controls, and 5-preset `Theme:` picker (`Charcoal (Default)`, `Rusty (Bronze)`, `ImGui Dark`, `ImGui Classic`, `Paper Light`) crisp while zooming document prose independently. `DocumentViewerConfig::zoomCommitDelaySec` (default `0.325f` in `v1.7.0`) debounces rapid wheel and `[-]`/`[+]` ticks before firing `onZoomChanged`, while slider-drag release and 1-click Reset/Restore Zoom commit immediately (`0ms`).
+* **15x Section-Chunk Virtualization, Cached Preprocessing & Scroll Anchoring (`v1.7.0`):** Large manuals (100-250 KB+) are preprocessed once into an LRU cache and partitioned into heading-aligned chunks so off-screen sections skip word-wrapping, GFM tables, and syntax-highlighted code blocks cleanly while preserving exact scroll height and live search match counts. Zooming or resizing the viewer latches the reader's exact TOC heading/chunk reading spot (eliminating cumulative drift across continuous zoom drags and debounced resize reflows), mirrored for generic scrollable panels via `ZoomableViewportState::preserve_scroll_on_zoom`.
 * **Nested Parent-Zoom Composition (`v1.6.0`):** `BeginZoomedViewport(..., float parent_scale = 1.0f)` and `DocumentViewerConfig::parentZoom` (default `1.0f`) compose outer whole-window zoom cleanly across both the viewer's chrome (`parentZoom`) and document body (`parentZoom * viewport.zoom`) so an embedded `DocumentViewer` scales in lockstep with its host window.
 * **Automatic Section Jump, Scroll Return, & `#heading-slug` Links:** Scans `#`, `##`, and `###` ATX headings (skipping fenced code blocks and blockquotes) into the Row 2 TOC pulldown, pairs it with a `ResetButton` (`showScrollResetButton = true`) that jumps cleanly to the top of the document and restores your exact previous `ScrollY` spot in one click, and intercepts internal `[Jump](#section-slug)` links to scroll directly to the matching section.
 * **In-Document Live Search ("Find in Doc", `v1.2.0`):** A compact Row 2 search toggle (`showSearchButton = true`, plus `Ctrl+F` / `Cmd+F` when `enableSearchShortcut = true`) opens a collapsible `1.0x` Find bar with live match counter (`3 / 12`), circular Prev/Next steppers (`▲` / `▼`) supporting `Enter` / `Shift+Enter` and Natural List Order mouse-wheel stepping, a case-sensitivity toggle (`Aa`), and theme-adaptive highlights drawn cleanly behind text glyphs across headings, prose, GFM tables, fenced code blocks, and inline `<color>` / `<badge>` / `<pill>` / `StyledText` runs.
@@ -593,6 +598,30 @@ if (hostRequestedCloseSearch) {
 
 * **`DocumentViewerConfig` flags:** `showSearchButton` (default `true`) controls the Row 2 magnifying-glass toggle; `enableSearchShortcut` (default `false` in `v1.5.6` for X-Plane plugin safety; opt-in `true` for standalone desktop apps) enables `Ctrl+F` / `Cmd+F` when the viewer window is focused.
 * **`DocumentViewerState` fields:** `search_open`, `search_query[128]`, `search_case_sensitive`, `search_match_count`, and `search_active_index` let host code inspect or pre-populate queries cleanly before calling `OpenDocumentSearch(state)`.
+
+---
+
+### 9.4 Unified Pure-ImGui Window Chrome (`extensions/WindowChrome/imgui_window_chrome.h`, `v1.7.0`)
+`ImGui::DrawWindowChromeBar()` provides a standalone, pure-ImGui Layer-2 window header and appearance toolbar using a plain-POD **Data-In / Actions-Out** contract (`WindowChromeConfig`, `WindowChromeHost`, `WindowChromeState` -> `WindowChromeActions`) with zero OS or simulator-SDK dependencies:
+
+![Unified WindowChrome: Full Level-1 Panel chrome with centered Row-1 title, left-pinned Zoom & Fit, right-justified Theme, Glass, Opacity, and Dynamic Cursor toggle](images/fig_chrome_panel.png)
+
+* **Level-1 Panel (`WindowChromeTier::Panel`):** Renders Row 1 (`[X]`, centered monospace title via `center_title = true`, right-aligned `[Pop-Out]`/`[Pop-In]` hidden in VR) and a fixed-`1.0x` Row 2 with **Left-Pinned Zoom + `[Fit]`** and **Right-Justified Theme / Glass / Opacity-Saturation / Cursor** controls. `CalcChromeMinWidth(cfg, &host, extra_left_w)` and `CalcChromeOuterMinWidth(...)` compute exact `1.0x` floor widths dynamically from live style metrics.
+* **Level-2 Widget & Binary `AdaptiveCollapse` (`WindowChromeTier::Widget`):** Compact Row 1 with a `[⚙]` Configurator popover (100% opaque `PopupBg`, inner-rect clamped with auto-scroll, automatic left-shift on `< 300px` narrow widgets so `[Fit]` stays reachable, `"Tint"` compact label, auto-close on drag/focus-loss/`Esc`). Under `AdaptiveCollapse`, panels toggle smoothly between Full Row 2 and `[⚙]` using `16px` deadband hysteresis.
+* **Split Glass Opacity vs. Opaque Saturation & `325ms` Zoom Debounce:** Maintains separate `glass_opacity` (`0.95f`) and `opaque_saturation` (`1.00f`) values with independent Reset-with-Undo memory; `DrawWindowChromeBackdrop()` paints a luminance-polarized neutral base and composites `ImGuiCol_WindowBg` over it at `alpha = opaque_saturation` so opaque and popped-out windows tint accurately. Wheel/stepper zoom debounces at `0.325s` when `host.debounce_zoom_resize` is enabled, while slider-drag release and 1-click Reset Zoom commit immediately (`0ms`).
+
+![Level-2 WindowChrome Widget Configurator Popover: Compact Row-1 with opaque inner-clamped popover for narrow panels](images/fig_chrome_widget_open.png)
+
+---
+
+### 9.5 Passive HUD Overlay Canvas (`extensions/Overlay/imgui_overlay_canvas.h`, `v1.7.0`)
+`ImGui::OverlayCanvas` provides a per-instance, zero-singleton Layer-2 screen-grid overlay renderer for callout bubbles, anti-aliased HUD labels, and anchored glass pill badges rendered directly onto `ImGui::GetWindowDrawList()` with zero ImGui widget, focus, hover, or input capture:
+
+![Passive HUD OverlayCanvas: Stacked speech-bubble callouts, styled inline spans, anchored glass pill badges, and drop-shadow HUD text](images/fig_overlay_canvas.png)
+
+* **Three Passive Primitives:** `OverlayBubbleItem` (`Compact` / `Standard` / `Large` tiers with seamless rounded-card + bottom-left speech-bubble pointer notch contour, dark/light theme polarity, optional `accent_color`, and opt-in pure-DrawList `use_styled_text`), `OverlayTextItem` (drop shadow or glass pill backdrop), and `OverlayBadgeItem` (normalized `anchor_x`/`anchor_y` and optional status dot).
+* **Double-Buffered Immediate + Retained/TTL APIs:** `BeginImmediateFrame()` / `AddBubble()` / `AddText()` / `AddBadge()` / `CommitImmediateFrame()` / `ClearImmediate()` swap staging into committed cleanly with zero 1-frame flicker across async callbacks; `PostBubble()` / `PostText()` / `PostBadge()` / `RemoveRetained()` / `PruneExpired()` manage ID-keyed persistent or wall-clock TTL items. `IsEmpty()` lets host overlay windows skip draw calls completely (0 vertices when idle).
+* **Off-Frame-Safe Measurement & Dynamic Top Clamp Margin:** `ImGui::MeasureOverlayBubble(item, max_canvas_w)` measures directly via `ImFont::CalcTextSizeA()` (safe when `CurrentWindow == nullptr`, with an analytic fallback when `GImGui == nullptr`) using the exact same layout computation as `Render()` so vertically stacked `BottomLeft` callouts never overlap. `SetTopClampMargin(float margin_px)` / `GetTopClampMargin()` (default `6.0f`; `<= 0` resets) clears auto-hide top menu bars without altering overlay boxel scaling.
 
 ---
 
@@ -869,14 +898,17 @@ if (ImGui::FilePickerCombo("Preset", &s_ActivePreset, "Workspace_Presets", ".jso
     LoadPreset(s_ActivePreset);
 }
 
-// 2. Full in-window Open / Save modals (with breadcrumb bar, search filter & overwrite guard):
+// 2. Full in-window Open / Save modals (optional confirm_label + '/' Go-to-Path, v1.7.0):
 static bool s_ShowOpen = false;
 static std::string s_ChosenPath;
 if (ImGui::ButtonLink("Load Workspace Preset...")) s_ShowOpen = true;
-if (ImGui::OpenFileDialog("Load Workspace Preset", &s_ShowOpen, &s_ChosenPath, "Workspace_Presets", ".json;.ini")) {
+if (ImGui::OpenFileDialog("Load Workspace Preset", &s_ShowOpen, &s_ChosenPath, "Workspace_Presets", ".json;.ini", "Load")) {
     LoadPreset(s_ChosenPath);
 }
 ```
+
+* **Custom `confirm_label` (`v1.7.0`):** All four overloads of `OpenFileDialog` and `SaveFileDialog` (`std::string*` and `char*`) accept a trailing optional `confirm_label` (default `"Open"` / `"Save"`, falling back safely on `nullptr`/empty) with dynamic primary-button width sizing.
+* **Direct `/` & Clickable `Path:` Go-to-Path (`v1.7.0`):** Pressing `/` (when not typing in a text field) or clicking the `Path:` bar opens an inline Go-to-Path input pre-filled with `current_dir` (auto-selected). Resolves `~` home expansion, relative `.`/`..`, mixed Windows slashes and preserved drive roots (`G:/`), existing directories, existing files (plus new filenames in existing parent directories in `SaveFileDialog`), shows inline errors on invalid paths without closing the modal, and handles two-stage `Escape` (first press exits Go-to-Path only; second press closes the dialog).
 
 ![Non-Blocking File Picker & Modal Browser](images/fig_file_dialog.png)
 
@@ -910,7 +942,7 @@ ImGui::StyleColorsPaperLight(); // Crisp, high-contrast publication light theme
 ### A.2 Subsystem & Feature Opt-Outs
 | Macro Directive | Description |
 | :--- | :--- |
-| `IMGEE_DISABLE_EXTENSIONS` | Excludes `Typography`, `Markdown`, `TimedTooltip`, `ZoomableViewport`, and `DocumentViewer`. |
+| `IMGEE_DISABLE_EXTENSIONS` | Excludes `Typography`, `Markdown`, `TimedTooltip`, `ZoomableViewport`, `DocumentViewer`, `WindowChrome`, and `OverlayCanvas`. |
 | `IMGEE_DISABLE_WIDGETS` | Excludes all immediate-mode widgets in `widgets/`. |
 | `IMGEE_DISABLE_THEMES` | Excludes `StyleColorsCharcoal` / `StyleColorsRusty` / `StyleColorsPaperLight` in `themes/`. |
 | `IMGEE_DISABLE_TIMED_TOOLTIP` | Excludes stationary delayed tooltip engine. |
@@ -918,6 +950,8 @@ ImGui::StyleColorsPaperLight(); // Crisp, high-contrast publication light theme
 | `IMGEE_DISABLE_TYPOGRAPHY` | Excludes `ImFontRole` and `ImGui::StyledText`. |
 | `IMGEE_DISABLE_ZOOMABLE_VIEWPORT` | Excludes `ZoomableViewportState` and `BeginZoomedViewport` / `EndZoomedViewport`. |
 | `IMGEE_DISABLE_DOC_VIEWER` | Excludes `DocumentViewer`, `DocumentViewerState`, and `ParseMarkdownToc`. |
+| `IMGEE_DISABLE_WINDOW_CHROME` | Excludes standalone pure-ImGui `WindowChrome` (`DrawWindowChromeBar`, `CalcChromeMinWidth`, `DrawWindowChromeBackdrop`). |
+| `IMGEE_DISABLE_OVERLAY` | Excludes passive Layer-2 `OverlayCanvas` and `MeasureOverlayBubble`. |
 | `IMGEE_DISABLE_ICONS` | Excludes procedural vector icon rendering engine. |
 | `IMGEE_DISABLE_ICON_BUTTON` | Excludes `IconButton` and `ButtonIcon` push buttons. |
 | `IMGEE_DISABLE_KNOBS` | Excludes rotary knobs, dimmer dials, and detents. |
@@ -940,4 +974,13 @@ ImGui::StyleColorsPaperLight(); // Crisp, high-contrast publication light theme
 > **Backward-Compatible Alias Bridge:** For projects written against earlier pre-v1.0 builds, legacy `CONTRIB_*` switches are automatically mapped to their canonical `IMGEE_*` counterparts with zero build warnings.
 
 ---
-*Document Version: 1.5.1 • Author: Steven L. Goldberg (@slgoldberg) and the Rogers • ImGee Suite*
+
+## Appendix B: Publication-Grade PDF Manual Generator (`tools/generate_manual.py`, `v1.7.0`)
+
+ImGee ships a reusable ReportLab-based Markdown-to-PDF compiler (`tools/generate_manual.py`) shared by ImGee itself and downstream documentation pipelines:
+
+* **Opt-In Printed TOC & Zoom-Preserving Sidebar Bookmarks:** Pass `--toc` / `--toc-depth 1|2|3` (or embed `<!-- doc-style-pdf: toc=2 -->` / `<!-- toc -->`) to emit a compact, dot-leader Table of Contents with page numbers and clickable internal links alongside native collapsible PDF sidebar outlines for every manual. All bookmark and TOC destinations emit PDF `/XYZ null <top> null` so Firefox, Chrome, Acrobat, Preview, and Linux viewers preserve the reader's current zoom level (`Auto Zoom` / `Page Width`) instead of snapping to whole-page `/Fit`.
+* **Typography & CommonMark Fidelity:** Supports `<!-- doc-style* -->` (`preset=manual|reference`, per-level heading spacing/scales), `<!-- vspace -->` / `<!-- vspace=N -->`, `Heading4` (`####`), CommonMark soft-wrap paragraph joining (honoring two-trailing-space / backslash hard line breaks), 3-level nested bullet and ordered lists, and `NOSPLIT` GFM alert callout cards so alert headers never orphan across page breaks.
+
+---
+*Document Version: 1.7.0 • Author: Steven L. Goldberg (@slgoldberg) and the Rogers • ImGee Suite*

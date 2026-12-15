@@ -15,7 +15,7 @@ Where vanilla ImGui flashes cursor-chasing plain-text tooltips, ignores the mous
 ## 📖 Documentation & Guides
 
 * **[Live Interactive Browser Playground (WebAssembly)](https://slgoldberg.github.io/ImGee/playground/)**: Try the real C++ `imgee_demo.h` at 60fps directly in Chrome/Safari/Firefox (`?tab=1..8`, `?theme=dark|light`) with zero install.
-* **[At-a-Glance Visual Dashboard (GitHub Pages)](https://slgoldberg.github.io/ImGee/)** • **[(Offline Local Copy)](docs/index.html)**: Self-contained visual browser covering all 20 feature headers, live repo metrics, Dark Studio / Paper Light switching, and direct deep links into the Live Playground.
+* **[At-a-Glance Visual Dashboard (GitHub Pages)](https://slgoldberg.github.io/ImGee/)** • **[(Offline Local Copy)](docs/index.html)**: Self-contained visual browser covering all 22 feature headers, live repo metrics, Dark Studio / Paper Light switching, and direct deep links into the Live Playground.
 * **[Comprehensive ImGee User Manual (Markdown)](docs/ImGee_User_Guide.md)** • **[(PDF Manual)](docs/ImGee_User_Guide.pdf)**: Full API reference, copy-pasteable C++ examples, typography tables, and architectural details.
 * **[The ImGee UX Design Manifesto (Markdown)](docs/ImGee_UX_Design_Manifesto.md)** • **[(PDF Standard)](docs/ImGee_UX_Design_Manifesto.pdf)**: Human-factors principles, cursor & wheel affordance laws, "Lens UI" focus latching, and developer checklists.
 * **Component Reference Guides:** [Extensions Suite](extensions/README.md) • [Immediate-Mode UI Widgets](widgets/README.md) • [Curated Color Themes](themes/README.md)
@@ -30,7 +30,7 @@ ImGee is divided into two complementary architectural categories plus curated co
 
 ```
 ImGee/
-├── extensions/          # Stateful subsystems (TimedTooltip, Markdown, Typography, Viewport, DocViewer, WindowChrome)
+├── extensions/          # Stateful subsystems (TimedTooltip, Markdown, Typography, Viewport, DocViewer, WindowChrome, Overlay)
 ├── widgets/             # Immediate-mode UI controls + procedural vector icons (.h only)
 └── themes/              # Curated color palettes (Charcoal, Rusty, Paper Light)
 ```
@@ -42,11 +42,12 @@ ImGee/
 Extensions are self-contained subsystems that address deep architectural gaps in stock ImGui -- maintaining frame-to-frame timing, parsing CommonMark/GFM syntax, managing semantic font hierarchies, or isolating content zoom:
 
 * **[`TimedTooltip`](extensions/TimedTooltip/README.md) (`imgui_tooltip_ext.h`):** Replaces cursor-following `ImGui::SetTooltip()` with stationary, dwell-timed sticky-note tooltips featuring screen-edge clamping, cursor preservation, click-to-toggle pinning (with opening-click drag jitter protection), host window-move suppression (`SetHostWindowMovingCallback`), and wheel-scroll dismissal.
-* **[`Markdown`](extensions/Markdown/README.md) (`imgui_markdown_ext.h`):** Interactive CommonMark + GFM tables with tristate column sorting and drag-resizing, GFM alert callouts (`> [!NOTE]` .. `[!CAUTION]`), 3-tier images with text-wrapping floats and interactive zoom/pan lightboxes, inline tags (`<badge>`, `<pill>`, `<kbd>`, `<icon>`), and `ButtonMD`.
+* **[`Markdown`](extensions/Markdown/README.md) (`imgui_markdown_ext.h`):** Interactive CommonMark + GFM tables with tristate column sorting, drag-resizing, and a fast `'|'` table pre-filter, GFM alert callouts (`> [!NOTE]` .. `[!CAUTION]`), proportional heading scales (`scale` / `spaceBefore`), per-document `<!-- doc-style* -->` and `<!-- vspace* -->` directives, document-scoped `regularFont`, cached preprocessing (`PreprocessMarkdownExt`), 3-tier images with text-wrapping floats and interactive zoom/pan lightboxes, inline tags (`<badge>`, `<pill>`, `<kbd>`, `<icon>`), and `ButtonMD`.
 * **[`Typography`](extensions/Typography/README.md) (`imgui_font_roles.h` & `imgui_styled_text.h`):** A 9-slot semantic font registry (`ImFontRole`), RAII `ScopedFontRole` guards, and baseline-aligned `StyledText` for inline rich readouts without full Markdown block margins.
-* **[`Viewport`](extensions/Viewport/README.md) (`imgui_zoomable_viewport.h`):** Two-layer `BeginZoomedViewport` / `EndZoomedViewport` container (with optional `parent_scale` composition for nested zoomed views) keeping window chrome crisp while zooming scrollable inner content smoothly from `50%` to `250%`.
-* **[`DocViewer`](extensions/DocViewer/README.md) (`imgui_doc_viewer.h`):** Turnkey standalone `ImGui::DocumentViewer` with left-aligned Zoom (`0.50s` debounced host resize commits), optional `parentZoom` composition and `showTitle` toggle, automatic ATX Table-of-Contents section jumping, 1-click scroll-to-top / return-to-spot (`↺`/`↻`), in-document live Find (`Ctrl+F` / `Cmd+F`), `#heading-slug` anchor navigation, zero-shift opacity controls, and 5-preset theme switching.
-* **[`WindowChrome`](extensions/WindowChrome/README.md) (`imgui_window_chrome.h`):** Standalone pure-ImGui window chrome (`IMGEE_DISABLE_WINDOW_CHROME`) with a plain POD Data-In / Actions-Out API, composable sub-widgets + 1-call `DrawWindowChromeBar`, Level-1 Panel (Top-Left Zoom + `[Fit]`), Level-2 `[⚙]` Configurator popover, binary `AdaptiveCollapse` with `16px` hysteresis, split `glass_opacity` / `opaque_saturation` controls, and luminance-aware neutral opaque backdrop (`DrawWindowChromeBackdrop`).
+* **[`Viewport`](extensions/Viewport/README.md) (`imgui_zoomable_viewport.h`):** Two-layer `BeginZoomedViewport` / `EndZoomedViewport` container with optional `parent_scale` composition and zoom/resize-invariant scroll anchoring (`preserve_scroll_on_zoom`), keeping window chrome crisp while zooming scrollable inner content smoothly from `50%` to `250%`.
+* **[`DocViewer`](extensions/DocViewer/README.md) (`imgui_doc_viewer.h`):** Turnkey standalone `ImGui::DocumentViewer` with 15x section-chunk virtualization + LRU preprocess caching, heading/chunk zoom- & resize-invariant scroll anchoring, left-aligned Zoom (`0.325s` debounced wheel/stepper resize commits + `0ms` Reset Zoom), optional `parentZoom` composition and `showTitle` toggle, automatic ATX Table-of-Contents section jumping, 1-click scroll-to-top / return-to-spot (`↺`/`↻`), in-document live Find (`Ctrl+F` / `Cmd+F`), `#heading-slug` anchor navigation, `"Glass"` + zero-shift opacity/saturation controls, and 5-preset theme switching.
+* **[`WindowChrome`](extensions/WindowChrome/README.md) (`imgui_window_chrome.h`):** Standalone pure-ImGui window chrome (`IMGEE_DISABLE_WINDOW_CHROME`) with a plain POD Data-In / Actions-Out API, composable sub-widgets + 1-call `DrawWindowChromeBar`, Level-1 Panel (centered Row-1 title, left-pinned Zoom + `[Fit]`, right-justified Theme/Glass/Cursor, exact `CalcChromeMinWidth`/`CalcChromeOuterMinWidth`), Level-2 `[⚙]` Configurator popover (with narrow-widget left-shift), binary `AdaptiveCollapse` with `16px` hysteresis, `0.325s` debounced zoom + `0ms` Reset Zoom, split `glass_opacity` / `opaque_saturation` controls, and luminance-aware opaque backdrop saturation compositing (`DrawWindowChromeBackdrop`).
+* **[`OverlayCanvas`](extensions/Overlay/README.md) (`imgui_overlay_canvas.h`):** Standalone passive Layer-2 HUD overlay engine (`IMGEE_DISABLE_OVERLAY`) for arbitrary screen-grid callout bubbles (`Compact`/`Standard`/`Large` with seamless speech-bubble notches), anti-aliased HUD text, and anchored glass pill badges -- double-buffered immediate frame API + retained/TTL API, synchronous off-frame-safe `MeasureOverlayBubble()`, dual `TopLeft`/`BottomLeft` origins, per-canvas `SetTopClampMargin()`, and 0 draw calls when empty with zero widget or input capture.
 
 <br clear="all"/>
 
@@ -188,7 +189,9 @@ ImGee/
 │   ├── Markdown/                     # CommonMark, GFM tables/callouts, floats, lightboxes & tags
 │   ├── Typography/                   # Font roles (ImFontRole) & inline StyledText
 │   ├── Viewport/                     # Two-layer 1.0x chrome + Nx content zoom container
-│   └── DocViewer/                    # Turnkey standalone Markdown DocumentViewer
+│   ├── DocViewer/                    # Turnkey standalone Markdown DocumentViewer
+│   ├── WindowChrome/                 # Unified pure-ImGui WindowChrome (Panel + Widget Configurator)
+│   └── Overlay/                      # Passive Layer-2 HUD OverlayCanvas (bubbles, HUD text, badges)
 ├── widgets/                          # Immediate-Mode UI Controls & Vector Icons (.h only)
 │   ├── README.md                     # Complete Widgets Catalog Reference
 │   ├── includes.h                    # Widgets Roll-Up Header
@@ -217,7 +220,7 @@ Every feature in ImGee is enabled by default. To exclude specific components, de
 | Macro Directive | Description |
 | :--- | :--- |
 | **`IMGEE_DISABLE_ALL`** | Disables the entire ImGee suite. |
-| **`IMGEE_DISABLE_EXTENSIONS`** | Excludes all extensions (`TimedTooltip`, `Markdown`, `Typography`, `Viewport`, `DocViewer`). |
+| **`IMGEE_DISABLE_EXTENSIONS`** | Excludes all extensions (`TimedTooltip`, `Markdown`, `Typography`, `Viewport`, `DocViewer`, `WindowChrome`, `OverlayCanvas`). |
 | **`IMGEE_DISABLE_WIDGETS`** | Excludes all immediate-mode widgets in `widgets/`. |
 | **`IMGEE_DISABLE_THEMES`** | Excludes curated palettes in `themes/`. |
 | **`IMGEE_DISABLE_TIMED_TOOLTIP`** | Excludes stationary delayed tooltip engine. |
@@ -225,6 +228,8 @@ Every feature in ImGee is enabled by default. To exclude specific components, de
 | **`IMGEE_DISABLE_TYPOGRAPHY`** | Excludes `ImFontRole` and `ImGui::StyledText`. |
 | **`IMGEE_DISABLE_ZOOMABLE_VIEWPORT`** | Excludes `ZoomableViewportState` and `BeginZoomedViewport` / `EndZoomedViewport`. |
 | **`IMGEE_DISABLE_DOC_VIEWER`** | Excludes `DocumentViewer`, `DocumentViewerState`, and `ParseMarkdownToc`. |
+| **`IMGEE_DISABLE_WINDOW_CHROME`** | Excludes standalone pure-ImGui `WindowChrome` (`DrawWindowChromeBar`, `CalcChromeMinWidth`, `DrawWindowChromeBackdrop`). |
+| **`IMGEE_DISABLE_OVERLAY`** | Excludes passive Layer-2 `OverlayCanvas` and `MeasureOverlayBubble`. |
 | **`IMGEE_DISABLE_ICONS`** | Excludes procedural vector icon engine and `ImGui::Icon`. |
 | **`IMGEE_DISABLE_ICON_BUTTON`** | Excludes `IconButton` and `ButtonIcon` push buttons. |
 | **`IMGEE_DISABLE_KNOBS`** | Excludes rotary knobs, dimmer dials, and detents. |

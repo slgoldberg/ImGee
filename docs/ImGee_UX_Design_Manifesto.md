@@ -2,7 +2,7 @@
 ## Ergonomics, Cognitive Affordances, and Human Factors for Simulation User Interfaces
 
 **Authors & Architecture:** Steven L. Goldberg (@slgoldberg) & the Antigravity Engineering Team  
-**Custodian:** ImGee Platform (ImGee / ImgWindow / LuiGee / PyGee) • **Version:** v1.6.0 (Living Standard • Dec 2026)
+**Custodian:** ImGee Platform (ImGee / ImgWindow / LuiGee / PyGee) • **Version:** v1.7.0 (Living Standard • Dec 2026)
 
 ---
 
@@ -273,6 +273,17 @@ Status bars and compact toolbars often place several related popup menus side by
 * **Frame-Exact Glide Switching:** Clicking any trigger opens its anchored popup and latches the strip active. While latched, moving the pointer onto any enabled sibling trigger closes the previous menu and opens the hovered sibling on the exact same frame -- with zero extra clicks, zero 1-frame empty flash, and zero dual-popup overlap.
 * **Muscle-Memory Toggle Close:** Clicking the currently open trigger toggles the menu closed and unlatches the strip cleanly without bouncing it back open on mouse release. Clicking outside the strip or pressing `Esc` unlatches the strip automatically.
 * **Silent Tooltip Suppression While Open:** Closed triggers may carry stationary `TimedTooltip`s when the strip is idle, but the instant *any* menu in the strip is open, hover tooltips on all triggers must go completely silent so a delayed help card never pops up over an active dropdown or blocks the menu you are trying to read. When `TimedTooltip` is compiled out, menu-strip triggers stay strictly silent rather than falling back to stock instant-pop tooltips.
+
+---
+
+## 12. Unified Window Chrome, Scroll Anchoring & Passive HUD Overlays (`v1.7.0`)
+
+As toolbars, manuals, and HUD readouts grow richer across 2D monitors and VR headsets, spatial stability and input hygiene become just as critical as individual control physics:
+
+* **Spatial Stability of Zoom & Chrome (`WindowChrome`):** Keep window chrome locked at `1.0x` with Zoom pinned on the left so zooming never walks the controls away from the user's pointer. Right-justify secondary appearance controls (`Theme`, `Glass`, `Opacity`/`Saturation`, dynamic cursors), collapse cleanly into a single `[⚙]` Configurator popover with `16px` deadband hysteresis when narrow (shifting the popover left on `< 300px` widgets so `[Fit]` never clips), debounce wheel/stepper window resizes (`0.325s`) while committing drag-release and 1-click Reset immediately (`0ms`), and composite opaque tint over a luminance-polarized neutral backdrop.
+* **Zoom- & Resize-Invariant Scroll Anchoring:** Never abandon a reader's place inside a long document or console when text zooms or wraps reflow. Latch the active heading/chunk reading spot (or proportional scroll fraction in `BeginZoomedViewport`) across consecutive zoom and resize frames so the exact paragraph stays anchored in view until the user manually scrolls or jumps.
+* **Zero-Interference Passive HUD Overlays (`OverlayCanvas`):** Screen-grid callout bubbles, telemetry text, and status pill badges must draw cleanly via pure `ImDrawList` geometry with zero ImGui widget, focus, or input capture, emit 0 vertices when idle, double-buffer immediate per-frame submissions to prevent 1-frame flicker, and honor dynamic top-edge clearance (`SetTopClampMargin`) when auto-hide menu bars appear.
+* **Keyboard-First Path Jumping & Two-Stage Escape (`FileDialog`):** In-viewport file modals should let power users press `/` or click the `Path:` bar to jump directly to any path (`~`, relative `..`, or cross-platform drive roots) while ensuring the first `Esc` exits path entry without dismissing the entire file dialog.
 
 ---
 <!-- pagebreak -->

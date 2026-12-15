@@ -2311,6 +2311,8 @@ if __name__ == "__main__":
         os.path.join(repo_root, "extensions", "Typography", "README.md"),
         os.path.join(repo_root, "extensions", "Viewport", "README.md"),
         os.path.join(repo_root, "extensions", "DocViewer", "README.md"),
+        os.path.join(repo_root, "extensions", "WindowChrome", "README.md"),
+        os.path.join(repo_root, "extensions", "Overlay", "README.md"),
         os.path.join(repo_root, "widgets", "README.md"),
         os.path.join(repo_root, "themes", "README.md"),
     ]
