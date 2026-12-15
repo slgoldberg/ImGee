@@ -254,10 +254,19 @@ namespace TimedTooltip {
     namespace Detail {
         typedef ImFont* (*BaseFontResolverFn)();
 
+        inline bool IsActiveItemTypingText(ImGuiID target_id = 0) {
+            if (!GImGui || GImGui->ActiveId == 0) return false;
+            if (target_id != 0 && GImGui->ActiveId != target_id) return false;
+            return ImGui::GetIO().WantTextInput || (GImGui->InputTextState.ID == GImGui->ActiveId);
+        }
+
         // Queries implicit hover on the preceding item while preserving hover continuity across
         // multi-frame clicks on non-ButtonBehavior items (such as Badge / Kbd) where Dear ImGui
         // assigns ActiveId = CurrentWindow->MoveId at end-of-frame on mouse-down.
         inline bool IsTooltipTargetItemHovered() {
+            if (ImGui::IsItemActive() && IsActiveItemTypingText(ImGui::GetItemID())) {
+                return false;
+            }
             ImGuiHoveredFlags flags = ImGuiHoveredFlags_None;
             if (GImGui && GImGui->CurrentWindow && GImGui->ActiveId != 0 && GImGui->ActiveId == GImGui->CurrentWindow->MoveId) {
                 flags |= ImGuiHoveredFlags_AllowWhenBlockedByActiveItem;
@@ -639,7 +648,8 @@ namespace TimedTooltip {
                                                  ImGui::IsMouseDragging(1) || ImGui::IsMouseDragging(2) ||
                                                  io.MouseDown[1] || io.MouseDown[2];
             const bool is_host_window_moving   = IsHostWindowMoving();
-            const bool is_input_suppressing    = is_mouse_wheel_active || is_mouse_dragging || is_host_window_moving;
+            const bool is_typing_in_target     = Detail::IsActiveItemTypingText(hash_id);
+            const bool is_input_suppressing    = is_mouse_wheel_active || is_mouse_dragging || is_host_window_moving || is_typing_in_target;
 
             if (is_host_window_moving) {
                 state.hover_cycles = 0;
@@ -655,6 +665,21 @@ namespace TimedTooltip {
                 }
                 if (GetActiveTooltipID() != 0) {
                     ClearActiveTooltip();
+                }
+                return false;
+            }
+
+            if (is_typing_in_target) {
+                state.hover_cycles = 0;
+                state.unhover_grace_cycles = 0;
+                state.manual_trigger = false;
+                state.pinned_by_click = false;
+                state.opening_click_held = false;
+                state.opened_frame = -1;
+                if (state.is_displayed) {
+                    state.is_displayed = false;
+                    if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
+                    state.is_cooldown = false;
                 }
                 return false;
             }

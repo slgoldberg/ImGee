@@ -11333,6 +11333,108 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(!ImGui::OpenFileDialog("V170OpenCharCheck", &openCharDlg, openBuf, sizeof(openBuf), ".", nullptr, "Load"));
                         }
                     }
+
+                    // 7zx. Single-ASCII Keycap Literal Preservation & InputText TimedTooltip Immediate Suppression:
+                    //      1) TokenizeKbdLabel keeps "<", ">", "^", "V", "X" (and lowercase "v", "x") as literal non-icon
+                    //         text segments while preserving bare icon names ("arrow-up", "undo") and UTF-8 glyphs ("\xE2\x86\x91").
+                    //      2) TimedTooltip suppresses immediately on frame 0 (zero unhover_grace linger) when typing in an
+                    //         active InputText (WantTextInput == true), for both implicit hover and explicit is_hovered = true.
+                    {
+                        // 1. Single-ASCII keycaps must NOT be hijacked as bare vector icons
+                        const char* const kLiteralAsciiKeys[] = { "<", ">", "^", "V", "v", "X", "x", " V " };
+                        for (const char* keyStr : kLiteralAsciiKeys) {
+                            std::vector<ImGui::Detail::KbdSegment> segs;
+                            ImGui::Detail::TokenizeKbdLabel(keyStr, keyStr + std::strlen(keyStr), segs);
+                            IMGEE_TEST_CHECK(segs.size() == 1);
+                            IMGEE_TEST_CHECK(!segs[0].is_icon);
+                        }
+
+                        // Multi-char bare icon names and UTF-8 arrow glyphs remain vector icons
+                        {
+                            std::vector<ImGui::Detail::KbdSegment> segsArrow;
+                            const char* sArrow = "arrow-up";
+                            ImGui::Detail::TokenizeKbdLabel(sArrow, sArrow + std::strlen(sArrow), segsArrow);
+                            IMGEE_TEST_CHECK(segsArrow.size() == 1 && segsArrow[0].is_icon && segsArrow[0].text == "arrow-up");
+
+                            std::vector<ImGui::Detail::KbdSegment> segsUtf8;
+                            const char* sUtf8 = "\xE2\x86\x91"; // U+2191 UPWARDS ARROW
+                            ImGui::Detail::TokenizeKbdLabel(sUtf8, sUtf8 + std::strlen(sUtf8), segsUtf8);
+                            IMGEE_TEST_CHECK(segsUtf8.size() == 1 && segsUtf8[0].is_icon && segsUtf8[0].text == "arrow-up");
+                        }
+
+                        // 2. TimedTooltip immediate suppression when typing in an active InputText
+                        {
+                            ImGui::TimedTooltip::ClearActiveTooltip();
+                            char inputBuf[64] = "hello";
+                            ImVec2 inputCenter(0.0f, 0.0f);
+                            ImGuiID inputId = 0;
+
+                            auto setPtr = [&](const ImVec2& p, bool btnDown) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                                io.AddMousePosEvent(p.x, p.y);
+                                io.AddMouseButtonEvent(0, btnDown);
+#else
+                                io.MousePos = p;
+                                io.MouseDown[0] = btnDown;
+#endif
+                            };
+
+                            auto runInputTooltipFrame = [&](bool explicitHovered, bool& outTooltipOpen) {
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(320.0f, 120.0f), ImGuiCond_Always);
+                                ImGui::Begin("V170InputTooltipWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                ImGui::InputText("##v170_tt_input", inputBuf, sizeof(inputBuf));
+                                inputId = ImGui::GetItemID();
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                inputCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                                ImGui::TimedTooltip::TooltipConfig cfg;
+                                cfg.hover_delay_cycles = 6;
+                                outTooltipOpen = explicitHovered
+                                    ? ImGui::TimedTooltip::BeginStationaryTooltipProxy(inputId, true, &cfg)
+                                    : ImGui::TimedTooltip::BeginStationaryTooltip(inputId, &cfg);
+                                if (outTooltipOpen) {
+                                    ImGui::TextUnformatted("Input help tooltip");
+                                    ImGui::TimedTooltip::EndStationaryTooltip();
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            // Hover InputText (without clicking it) long enough to display TimedTooltip
+                            bool ttOpen = false;
+                            setPtr(ImVec2(0.0f, 0.0f), false);
+                            runInputTooltipFrame(false, ttOpen); // prime rect
+                            setPtr(inputCenter, false);
+                            for (int f = 0; f < 10; ++f) {
+                                runInputTooltipFrame(false, ttOpen);
+                            }
+                            IMGEE_TEST_CHECK(ttOpen == true);
+
+                            // Click into InputText -> tooltip must dismiss IMMEDIATELY on frame 0 (zero linger!)
+                            setPtr(inputCenter, true);
+                            runInputTooltipFrame(false, ttOpen);
+                            IMGEE_TEST_CHECK(ttOpen == false);
+
+                            // Release mouse button: InputText remains active with WantTextInput == true;
+                            // both implicit hover and explicit is_hovered = true stay suppressed!
+                            setPtr(inputCenter, false);
+                            runInputTooltipFrame(false, ttOpen);
+                            IMGEE_TEST_CHECK(io.WantTextInput == true);
+                            IMGEE_TEST_CHECK(ttOpen == false);
+
+                            runInputTooltipFrame(true, ttOpen);
+                            IMGEE_TEST_CHECK(io.WantTextInput == true);
+                            IMGEE_TEST_CHECK(ttOpen == false);
+
+                            // Cleanup focus & mouse state
+                            setPtr(ImVec2(-FLT_MAX, -FLT_MAX), false);
+                            ImGui::TimedTooltip::ClearActiveTooltip();
+                        }
+                    }
                 }
             }
         }

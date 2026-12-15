@@ -431,15 +431,23 @@ namespace ImGui {
             flushRun(total_len);
 
             // 4. Optional whole-string bare icon name fallback (preserves ImGui::Key("arrow-up"),
-            //    ImGui::Key("up-arrow"), ImGui::Key("undo"), etc.)
+            //    ImGui::Key("up-arrow"), ImGui::Key("undo"), etc., without hijacking literal
+            //    single-ASCII keycaps like <key>V</key>, <key>X</key>, <key><</key>, <key>></key>, <key>^</key>).
             if (!found_inline_icon && allow_bare_whole_icon) {
-                std::string norm = NormalizeIconName(full_str.c_str());
-                if (IsVectorIcon(norm.c_str())) {
-                    out_segments.clear();
-                    CapsuleSegment seg;
-                    seg.is_icon = true;
-                    seg.text = norm;
-                    out_segments.push_back(seg);
+                size_t t0 = 0;
+                while (t0 < full_str.size() && (full_str[t0] == ' ' || full_str[t0] == '\t')) ++t0;
+                size_t t1 = full_str.size();
+                while (t1 > t0 && (full_str[t1 - 1] == ' ' || full_str[t1 - 1] == '\t')) --t1;
+                const bool is_single_ascii_key = (t1 - t0 == 1 && static_cast<unsigned char>(full_str[t0]) < 0x80);
+                if (!is_single_ascii_key) {
+                    std::string norm = NormalizeIconName(full_str.c_str());
+                    if (IsVectorIcon(norm.c_str())) {
+                        out_segments.clear();
+                        CapsuleSegment seg;
+                        seg.is_icon = true;
+                        seg.text = norm;
+                        out_segments.push_back(seg);
+                    }
                 }
             }
 #else
