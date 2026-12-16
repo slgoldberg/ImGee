@@ -10150,8 +10150,8 @@ int main(int argc, char** argv) {
                     //      VR Chrome Invariant & Wheel-Gesture Ownership Lock
                     // ------------------------------------------------------------------------
                     {
-                        IMGEE_TEST_CHECK(IMGEE_VERSION_NUM == 10700);
-                        IMGEE_TEST_CHECK(std::string(IMGEE_VERSION) == "1.7.0");
+                        IMGEE_TEST_CHECK(IMGEE_VERSION_NUM >= 10700);
+                        IMGEE_TEST_CHECK(std::string(IMGEE_VERSION).size() >= 5);
 
                         // 1. Level-1 Panel, CalcChromeMinWidth, [Fit] visibility gate, VR invariant, 1.0x font isolation & debounced zoom
                         {
@@ -11430,9 +11430,212 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(io.WantTextInput == true);
                             IMGEE_TEST_CHECK(ttOpen == false);
 
-                            // Cleanup focus & mouse state
+                            // Cleanup focus & mouse state (click empty space to deactivate InputText cleanly)
+                            setPtr(ImVec2(5.0f, 5.0f), true);
+                            runInputTooltipFrame(false, ttOpen);
                             setPtr(ImVec2(-FLT_MAX, -FLT_MAX), false);
+                            runInputTooltipFrame(false, ttOpen);
                             ImGui::TimedTooltip::ClearActiveTooltip();
+                        }
+                    }
+
+                    // 7zy. Unbounded Drag Wheel & Reset-Restore Fix (v1.7.1, widgets/imgui_mouse_wheel_controls.h):
+                    //      1) Unbounded MouseWheelDrag (float & int, v_min == v_max == 0): wheel steps from
+                    //         5.0 / -7.5 / 5 without snapping to 0.
+                    //      2) Unbounded DragWithReset (float & int, v_min == v_max == 0, v_default = 1):
+                    //         wheel steps cleanly; Reset -> Restore returns 5.0 / 5 (not 0).
+                    //      3) Equal non-zero bounds (v_min == v_max == 5): stays pinned at 5.
+                    //      4) ImGuiSliderFlags_ClampZeroRange (>= 19190): pins (0, 0) to 0.
+                    {
+                        IMGEE_TEST_CHECK(IMGEE_VERSION_NUM >= 10701);
+
+                        auto setDragPtrWheel = [&](const ImVec2& p, bool btnDown, float wheelY) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                            io.AddMousePosEvent(p.x, p.y);
+                            io.AddMouseButtonEvent(0, btnDown);
+                            if (wheelY != 0.0f) io.AddMouseWheelEvent(0.0f, wheelY);
+#else
+                            io.MousePos = p;
+                            io.MouseDown[0] = btnDown;
+                            io.MouseWheel = wheelY;
+#endif
+                        };
+
+                        // 1. Unbounded MouseWheelDrag (float positive, float negative, int)
+                        {
+                            float fPos = 5.0f;
+                            float fNeg = -7.5f;
+                            int   iPos = 5;
+                            float fPinned = 5.0f;
+                            int   iPinned = 5;
+                            float fClampZero = 5.0f;
+                            int   iClampZero = 5;
+
+                            ImVec2 cFPos(0, 0), cFNeg(0, 0), cIPos(0, 0), cFPin(0, 0), cIPin(0, 0), cFCZ(0, 0), cICZ(0, 0);
+                            auto runDragFrame = [&](const ImVec2& ptr, float wheelY) {
+                                ImGui::ClearWheelGestureLock();
+                                setDragPtrWheel(ptr, false, wheelY);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(360.0f, 300.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowFocus();
+                                ImGui::Begin("V171UnboundedDragWin", nullptr,
+                                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                                ImGui::SetNextItemWidth(160.0f);
+                                ImGui::MouseWheelDrag("FPos##v171", &fPos, 1.0f, 0.0f, 0.0f, "%.1f");
+                                cFPos = ImVec2(ImGui::GetItemRectMin().x + 40.0f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+
+                                ImGui::SetNextItemWidth(160.0f);
+                                ImGui::MouseWheelDrag("FNeg##v171", &fNeg, 1.0f, 0.0f, 0.0f, "%.1f");
+                                cFNeg = ImVec2(ImGui::GetItemRectMin().x + 40.0f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+
+                                ImGui::SetNextItemWidth(160.0f);
+                                ImGui::MouseWheelDrag("IPos##v171", &iPos, 1.0f, 0, 0);
+                                cIPos = ImVec2(ImGui::GetItemRectMin().x + 40.0f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+
+                                ImGui::SetNextItemWidth(160.0f);
+                                ImGui::MouseWheelDrag("FPin##v171", &fPinned, 1.0f, 5.0f, 5.0f, "%.1f");
+                                cFPin = ImVec2(ImGui::GetItemRectMin().x + 40.0f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+
+                                ImGui::SetNextItemWidth(160.0f);
+                                ImGui::MouseWheelDrag("IPin##v171", &iPinned, 1.0f, 5, 5);
+                                cIPin = ImVec2(ImGui::GetItemRectMin().x + 40.0f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19190)
+                                ImGui::SetNextItemWidth(160.0f);
+                                ImGui::MouseWheelDrag("FCZ##v171", &fClampZero, 1.0f, 0.0f, 0.0f, "%.1f", ImGuiSliderFlags_ClampZeroRange);
+                                cFCZ = ImVec2(ImGui::GetItemRectMin().x + 40.0f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+
+                                ImGui::SetNextItemWidth(160.0f);
+                                ImGui::MouseWheelDrag("ICZ##v171", &iClampZero, 1.0f, 0, 0, "%d", ImGuiSliderFlags_ClampZeroRange);
+                                cICZ = ImVec2(ImGui::GetItemRectMin().x + 40.0f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+#endif
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            auto wheelAt = [&](const ImVec2& pt, float wy) {
+                                runDragFrame(pt, 0.0f); // hover target cleanly
+                                runDragFrame(pt, wy);
+                            };
+
+                            runDragFrame(ImVec2(0, 0), 0.0f); // prime item rects
+
+                            // Unbounded float +5.0 -> +6.0 -> +5.0
+                            wheelAt(cFPos, +1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(fPos - 6.0f) < 0.01f);
+                            wheelAt(cFPos, -1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(fPos - 5.0f) < 0.01f);
+
+                            // Unbounded float -7.5 -> -8.5 -> -7.5
+                            wheelAt(cFNeg, -1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(fNeg - (-8.5f)) < 0.01f);
+                            wheelAt(cFNeg, +1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(fNeg - (-7.5f)) < 0.01f);
+
+                            // Unbounded int 5 -> 6 -> 5
+                            wheelAt(cIPos, +1.0f);
+                            IMGEE_TEST_CHECK(iPos == 6);
+                            wheelAt(cIPos, -1.0f);
+                            IMGEE_TEST_CHECK(iPos == 5);
+
+                            // Equal non-zero (5, 5) remains pinned at 5
+                            wheelAt(cFPin, +1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(fPinned - 5.0f) < 0.01f);
+                            wheelAt(cIPin, +1.0f);
+                            IMGEE_TEST_CHECK(iPinned == 5);
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19190)
+                            // ImGuiSliderFlags_ClampZeroRange pins (0, 0) to 0
+                            wheelAt(cFCZ, +1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(fClampZero - 0.0f) < 0.01f);
+                            wheelAt(cICZ, +1.0f);
+                            IMGEE_TEST_CHECK(iClampZero == 0);
+#else
+                            (void)fClampZero; (void)iClampZero; (void)cFCZ; (void)cICZ;
+#endif
+                        }
+
+                        // 2. Unbounded DragWithReset (float & int, v_min == v_max == 0, v_default = 1):
+                        //    wheel steps cleanly; Reset -> Restore returns 5.0 / 5 (NOT 0!)
+                        {
+                            float fVal = 5.0f;
+                            int   iVal = 5;
+                            ImVec2 fDragPt(0, 0), fResetPt(0, 0);
+                            ImVec2 iDragPt(0, 0), iResetPt(0, 0);
+
+                            auto runResetDragFrame = [&](const ImVec2& ptr, bool btnDown, float wheelY) {
+                                ImGui::ClearWheelGestureLock();
+                                setDragPtrWheel(ptr, btnDown, wheelY);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(360.0f, 180.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowFocus();
+                                ImGui::Begin("V171DragResetWin", nullptr,
+                                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                                ImGui::SetNextItemWidth(160.0f);
+                                ImGui::DragWithReset("##f_unbounded_rst", &fVal, 1.0f, 1.0f, 0.0f, 0.0f, "%.1f");
+                                {
+                                    const ImVec2 rMin = ImGui::GetItemRectMin();
+                                    const ImVec2 rMax = ImGui::GetItemRectMax();
+                                    const float midY = (rMin.y + rMax.y) * 0.5f;
+                                    fDragPt  = ImVec2(rMin.x + 40.0f, midY);
+                                    fResetPt = ImVec2(rMax.x - 8.0f, midY);
+                                }
+                                ImGui::SetNextItemWidth(160.0f);
+                                ImGui::DragWithReset("##i_unbounded_rst", &iVal, 1, 1.0f, 0, 0, "%d");
+                                {
+                                    const ImVec2 rMin = ImGui::GetItemRectMin();
+                                    const ImVec2 rMax = ImGui::GetItemRectMax();
+                                    const float midY = (rMin.y + rMax.y) * 0.5f;
+                                    iDragPt  = ImVec2(rMin.x + 40.0f, midY);
+                                    iResetPt = ImVec2(rMax.x - 8.0f, midY);
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            auto clickResetAt = [&](const ImVec2& pt) {
+                                runResetDragFrame(pt, false, 0.0f);
+                                runResetDragFrame(pt, true,  0.0f);
+                                runResetDragFrame(pt, false, 0.0f);
+                            };
+
+                            auto wheelResetDragAt = [&](const ImVec2& pt, float wy) {
+                                runResetDragFrame(pt, false, 0.0f);
+                                runResetDragFrame(pt, false, wy);
+                            };
+
+                            runResetDragFrame(ImVec2(0, 0), false, 0.0f);
+
+                            // Wheel steps cleanly on unbounded DragWithReset
+                            wheelResetDragAt(fDragPt, +1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(fVal - 6.0f) < 0.01f);
+                            wheelResetDragAt(fDragPt, -1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(fVal - 5.0f) < 0.01f);
+
+                            wheelResetDragAt(iDragPt, +1.0f);
+                            IMGEE_TEST_CHECK(iVal == 6);
+                            wheelResetDragAt(iDragPt, -1.0f);
+                            IMGEE_TEST_CHECK(iVal == 5);
+
+                            // Float Reset (5.0 -> 1.0) then Restore (1.0 -> 5.0, NOT 0.0!)
+                            clickResetAt(fResetPt);
+                            IMGEE_TEST_CHECK(std::fabs(fVal - 1.0f) < 0.01f);
+                            clickResetAt(fResetPt);
+                            IMGEE_TEST_CHECK(std::fabs(fVal - 5.0f) < 0.01f);
+
+                            // Int Reset (5 -> 1) then Restore (1 -> 5, NOT 0!)
+                            clickResetAt(iResetPt);
+                            IMGEE_TEST_CHECK(iVal == 1);
+                            clickResetAt(iResetPt);
+                            IMGEE_TEST_CHECK(iVal == 5);
+
+                            setDragPtrWheel(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
                         }
                     }
                 }

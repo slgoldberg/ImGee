@@ -746,13 +746,36 @@ namespace ImGui {
             return speed_mult;
         }
 
+        inline bool HasClampZeroRangeFlag(ImGuiSliderFlags flags)
+        {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19190)
+            return (flags & ImGuiSliderFlags_ClampZeroRange) != 0;
+#else
+            (void)flags;
+            return false;
+#endif
+        }
+
+        template <typename T>
+        inline T ApplyOptionalRangeClamp(T candidate, T minVal, T maxVal, bool clamp_zero_range = false)
+        {
+            const bool is_zero_range = (minVal == static_cast<T>(0) && maxVal == static_cast<T>(0));
+            if (is_zero_range && !clamp_zero_range) {
+                return candidate; // Unbounded drag (matches ImGui::DragBehaviorT)
+            }
+            const T lower = (std::min)(minVal, maxVal);
+            const T upper = (std::max)(minVal, maxVal);
+            return (lower < upper) ? Clamp(candidate, lower, upper) : lower;
+        }
+
         inline bool AdjustFloat(float* valRef,
                                 float minVal = 0.0f,
                                 float maxVal = 1.0f,
                                 float scale = 0.0f,
                                 bool setCustomCursor = true,
                                 bool allow_passive_click_toggle = false,
-                                float track_w_override = 0.0f)
+                                float track_w_override = 0.0f,
+                                bool clamp_zero_range = false)
         {
             if (!valRef || !IsItemHovered())
                 return false;
@@ -802,9 +825,7 @@ namespace ImGui {
                 float eff_scale = base_scale * WheelStepModifier(io);
                 float prev = *valRef;
                 float next = *valRef + eff_scale * clicks;
-                float lower = (std::min)(minVal, maxVal);
-                float upper = (std::max)(minVal, maxVal);
-                *valRef = (lower < upper) ? Clamp(next, lower, upper) : lower;
+                *valRef = ApplyOptionalRangeClamp(next, minVal, maxVal, clamp_zero_range);
                 if (*valRef != prev) {
                     isHandled = true;
                 }
@@ -826,7 +847,8 @@ namespace ImGui {
                               float scale = 1.0f,
                               bool setCustomCursor = true,
                               bool allow_passive_click_toggle = false,
-                              float track_w_override = 0.0f)
+                              float track_w_override = 0.0f,
+                              bool clamp_zero_range = false)
         {
             if (!valRef || !IsItemHovered())
                 return false;
@@ -874,9 +896,7 @@ namespace ImGui {
 
                 int prev = *valRef;
                 int next = *valRef + delta;
-                int lower = (std::min)(minVal, maxVal);
-                int upper = (std::max)(minVal, maxVal);
-                *valRef = (lower < upper) ? Clamp(next, lower, upper) : lower;
+                *valRef = ApplyOptionalRangeClamp(next, minVal, maxVal, clamp_zero_range);
                 if (*valRef != prev) {
                     isHandled = true;
                 }
@@ -1919,7 +1939,7 @@ namespace ImGui {
         const float frame_w = CalcItemWidth();
         bool changed = WheelSliderDetail::CallDragFloat(label, v, v_speed, v_min, v_max, format, flags);
         float step = (wheel_step > 0.0f) ? wheel_step : ((v_speed > 0.0f) ? v_speed : 1.0f);
-        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, step, true, false, frame_w))
+        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, step, true, false, frame_w, WheelSliderDetail::HasClampZeroRangeFlag(flags)))
             changed = true;
         return changed;
     }
@@ -1936,7 +1956,7 @@ namespace ImGui {
         const float frame_w = CalcItemWidth();
         bool changed = WheelSliderDetail::CallDragInt(label, v, v_speed, v_min, v_max, format, flags);
         float step = (wheel_step > 0.0f) ? wheel_step : (std::max)(1.0f, v_speed);
-        if (WheelSliderDetail::AdjustInt(v, v_min, v_max, step, true, false, frame_w))
+        if (WheelSliderDetail::AdjustInt(v, v_min, v_max, step, true, false, frame_w, WheelSliderDetail::HasClampZeroRangeFlag(flags)))
             changed = true;
         return changed;
     }
@@ -2057,9 +2077,7 @@ namespace ImGui {
                 *v = v_default;
                 changed = true;
             } else if (can_restore) {
-                float lower = (std::min)(v_min, v_max);
-                float upper = (std::max)(v_min, v_max);
-                *v = (lower < upper) ? WheelSliderDetail::Clamp(restore_val, lower, upper) : lower;
+                *v = WheelSliderDetail::ApplyOptionalRangeClamp(restore_val, v_min, v_max, WheelSliderDetail::HasClampZeroRangeFlag(flags));
                 changed = true;
             }
         }
@@ -2173,9 +2191,7 @@ namespace ImGui {
                 *v = v_default;
                 changed = true;
             } else if (can_restore) {
-                int lower = (std::min)(v_min, v_max);
-                int upper = (std::max)(v_min, v_max);
-                *v = (lower < upper) ? WheelSliderDetail::Clamp(restore_val, lower, upper) : lower;
+                *v = WheelSliderDetail::ApplyOptionalRangeClamp(restore_val, v_min, v_max, WheelSliderDetail::HasClampZeroRangeFlag(flags));
                 changed = true;
             }
         }
@@ -2292,9 +2308,7 @@ namespace ImGui {
                 *v = v_default;
                 changed = true;
             } else if (can_restore) {
-                float lower = (std::min)(v_min, v_max);
-                float upper = (std::max)(v_min, v_max);
-                *v = (lower < upper) ? WheelSliderDetail::Clamp(restore_val, lower, upper) : lower;
+                *v = WheelSliderDetail::ApplyOptionalRangeClamp(restore_val, v_min, v_max, WheelSliderDetail::HasClampZeroRangeFlag(flags));
                 changed = true;
             }
         }
@@ -2391,7 +2405,7 @@ namespace ImGui {
         bool is_scrolling = (wheel_clicks != 0.0f && IsItemHovered() && !WheelSliderDetail::IsCurrentWindowScrollableY());
 
         float step = (wheel_step > 0.0f) ? wheel_step : ((v_speed > 0.0f) ? v_speed : 1.0f);
-        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, step))
+        if (WheelSliderDetail::AdjustFloat(v, v_min, v_max, step, true, false, 0.0f, WheelSliderDetail::HasClampZeroRangeFlag(flags)))
             changed = true;
 
         // 2. Abutting Reset / Restore-Previous Button (0 gap, flat left edge):
@@ -2412,9 +2426,7 @@ namespace ImGui {
                 *v = v_default;
                 changed = true;
             } else if (can_restore) {
-                float lower = (std::min)(v_min, v_max);
-                float upper = (std::max)(v_min, v_max);
-                *v = (lower < upper) ? WheelSliderDetail::Clamp(restore_val, lower, upper) : lower;
+                *v = WheelSliderDetail::ApplyOptionalRangeClamp(restore_val, v_min, v_max, WheelSliderDetail::HasClampZeroRangeFlag(flags));
                 changed = true;
             }
         }
@@ -2510,7 +2522,7 @@ namespace ImGui {
         bool is_scrolling = (wheel_clicks != 0.0f && IsItemHovered() && !WheelSliderDetail::IsCurrentWindowScrollableY());
 
         float step = (wheel_step > 0.0f) ? wheel_step : (std::max)(1.0f, v_speed);
-        if (WheelSliderDetail::AdjustInt(v, v_min, v_max, step))
+        if (WheelSliderDetail::AdjustInt(v, v_min, v_max, step, true, false, 0.0f, WheelSliderDetail::HasClampZeroRangeFlag(flags)))
             changed = true;
 
         // 2. Abutting Reset / Restore-Previous Button (0 gap, flat left edge):
@@ -2530,9 +2542,7 @@ namespace ImGui {
                 *v = v_default;
                 changed = true;
             } else if (can_restore) {
-                int lower = (std::min)(v_min, v_max);
-                int upper = (std::max)(v_min, v_max);
-                *v = (lower < upper) ? WheelSliderDetail::Clamp(restore_val, lower, upper) : lower;
+                *v = WheelSliderDetail::ApplyOptionalRangeClamp(restore_val, v_min, v_max, WheelSliderDetail::HasClampZeroRangeFlag(flags));
                 changed = true;
             }
         }
