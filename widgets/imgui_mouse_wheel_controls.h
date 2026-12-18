@@ -816,6 +816,7 @@ namespace ImGui {
             if (clicks != 0.0f) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
                 TimedTooltip::ClearActiveTooltip();
+                TimedTooltip::MarkItemInteracted();
 #endif
                 float base_scale = scale;
                 if (base_scale <= 0.0f) {
@@ -889,6 +890,7 @@ namespace ImGui {
             if (clicks != 0.0f) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
                 TimedTooltip::ClearActiveTooltip();
+                TimedTooltip::MarkItemInteracted();
 #endif
                 float eff_scale = scale * WheelStepModifier(io);
                 int delta = (int)std::round(eff_scale * clicks);
@@ -1410,6 +1412,9 @@ namespace ImGui {
         if (cycled || raw_clicks != 0.0f || unlatched) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            if (cycled || raw_clicks != 0.0f) {
+                TimedTooltip::MarkItemInteracted();
+            }
 #endif
             if (raw_clicks != 0.0f) {
                 IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
@@ -1493,6 +1498,9 @@ namespace ImGui {
         if (changed || raw_clicks != 0.0f || unlatched) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            if (changed || raw_clicks != 0.0f) {
+                TimedTooltip::MarkItemInteracted();
+            }
 #endif
             if (raw_clicks != 0.0f) {
                 IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
@@ -2124,6 +2132,7 @@ namespace ImGui {
         if (slider_active || is_scrolling || changed) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
 #endif
         }
 
@@ -2238,6 +2247,7 @@ namespace ImGui {
         if (slider_active || is_scrolling || changed) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
 #endif
         }
 
@@ -2355,6 +2365,7 @@ namespace ImGui {
         if (slider_active || is_scrolling || changed) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
 #endif
         }
 
@@ -2473,6 +2484,7 @@ namespace ImGui {
         if (drag_active || is_scrolling || changed) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
 #endif
         }
 
@@ -2589,6 +2601,7 @@ namespace ImGui {
         if (drag_active || is_scrolling || changed) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
 #endif
         }
 
@@ -2715,6 +2728,7 @@ namespace ImGui {
         if (combo_header_active || is_scrolling || changed) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
 #endif
         }
         if (popup_open || combo_header_active || is_scrolling) {
@@ -2853,6 +2867,7 @@ namespace ImGui {
         if (combo_header_active || is_scrolling || changed) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
 #endif
         }
 

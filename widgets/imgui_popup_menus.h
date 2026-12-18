@@ -1166,6 +1166,7 @@ namespace ImGui {
         auto openThisMenu = [&]() {
 #if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
 #endif
             if (OpenPopupAtItem(popup_id, resolved_anchor, resolved_align)) {
                 st->is_latched              = true;
@@ -1523,6 +1524,10 @@ namespace ImGui {
 
         bool value_changed = false;
         if (clicked) {
+#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && !defined(IMGUI_CONTRIB_DISABLE_TIMED_TOOLTIP)
+            TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
+#endif
             OpenPopupAtItem(popup_id, anchor, align);
         }
 

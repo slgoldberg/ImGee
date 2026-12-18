@@ -211,6 +211,7 @@ namespace ImGui {
             }
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted(id);
 #endif
         }
 

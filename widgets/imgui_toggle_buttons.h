@@ -547,6 +547,11 @@ namespace ImGui {
 #if defined(IMGUI_TOOLTIP_EXT_H)
         if (changed || is_scrolling) {
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
+            if (item_tooltips) {
+                TimedTooltip::MarkItemInteracted(off_tt_id);
+                TimedTooltip::MarkItemInteracted(on_tt_id);
+            }
         }
 #endif
 
@@ -855,6 +860,11 @@ namespace ImGui {
 #if defined(IMGUI_TOOLTIP_EXT_H)
         if (changed || is_scrolling) {
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
+            if (item_tooltips) {
+                TimedTooltip::MarkItemInteracted(off_id);
+                TimedTooltip::MarkItemInteracted(on_id);
+            }
         }
 #endif
 

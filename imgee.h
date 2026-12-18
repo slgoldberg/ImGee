@@ -37,8 +37,8 @@
 // ============================================================================
 // ImGee Version Specifications
 // ============================================================================
-#define IMGEE_VERSION     "1.7.1"
-#define IMGEE_VERSION_NUM 10701
+#define IMGEE_VERSION     "1.7.2"
+#define IMGEE_VERSION_NUM 10702
 
 // ============================================================================
 // Granular Legacy Alias Bridge: CONTRIB_DISABLE_* -> IMGEE_DISABLE_*

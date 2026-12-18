@@ -189,6 +189,9 @@ namespace TimedTooltip {
         int grace_period_cycles = 12;     // Forgiveness cycles for slipping off the widget
         float size_skew_multiplier = 0.5f;// Add extra cycles per pixel of height for massive manuals
         bool enable_wiggle_latch = true;  // Keep alive if mouse wiggles
+        bool suppress_after_interaction = true; // Suppress hover re-trigger after click/drag/wheel/typing until unhover + cooldown
+        float dismiss_cooldown_sec = 5.0f;      // Per-widget seconds (ImGui::GetTime()) after last active interaction/release before passive hover re-arms (<= 0.0f re-arms immediately on unhover)
+        bool pin_click_toggled_tooltips = true; // Skip max_display_cycles high-water auto-hide while pinned_by_click is true
         
         float default_wrap_width = 360.0f;// Target comfortable sticky-note width (360.0f; short text shrink-wraps)
         float min_wrap_width = 240.0f;    // Minimum constraint before forced truncation/overflow
@@ -394,6 +397,9 @@ namespace TimedTooltip {
         bool pinned_by_click = false; // True when opened via click-to-toggle; survives unhover / (-FLT_MAX) cursor clear
         bool opening_click_held = false; // True while LMB remains held from the opening click; guards against VR trigger-release tremor
         int opened_frame = -1;        // Frame count when displayed, so same-frame click never self-dismisses
+        bool dismissed_until_unhover = false; // Latched on widget interaction / click-dismiss until pointer leaves widget
+        double last_interaction_time = -1e9;  // ImGui::GetTime() of most recent active interaction / click-dismiss
+        int last_interacted_frame = -1;       // Frame count of most recent MarkItemInteracted / click / interaction latch
         bool font_pushed = false;
         int last_frame_updated = 0;
         ImGuiContext* last_context_updated = nullptr;
@@ -447,6 +453,82 @@ namespace TimedTooltip {
             }
         }
     }
+
+    namespace Detail {
+        struct PendingInteractedRect {
+            ImGuiContext* context = nullptr;
+            int           frame   = -1;
+            ImVec2        rmin    = ImVec2(0.0f, 0.0f);
+            ImVec2        rmax    = ImVec2(0.0f, 0.0f);
+        };
+
+        inline PendingInteractedRect& GetPendingInteractedRect() {
+            static PendingInteractedRect s_Rect;
+            return s_Rect;
+        }
+    } // namespace Detail
+
+    // Marks a specific widget (or the preceding item when hash_id == 0) as interacted with
+    // (wheel-scrolled, dragged, clicked, or reset), dismissing any displayed tooltip for that
+    // item and latching its per-widget interaction suppression & release-timed cooldown.
+    inline void MarkItemInteracted(ImGuiID hash_id = 0, const TooltipConfig* config_override = nullptr) {
+        ImGuiContext* cur_ctx = ImGui::GetCurrentContext();
+        if (!cur_ctx) return;
+        const int cur_frame = ImGui::GetFrameCount();
+        const TooltipConfig* config = config_override ? config_override : GetDefaultTooltipConfig();
+        static const TooltipConfig fallback_config;
+        if (!config) config = &fallback_config;
+
+        if (hash_id == 0) {
+            hash_id = ImGui::GetItemID();
+            // Also stamp last item rect for 1 frame so composite EndGroup() widgets (whose
+            // trailing GetItemID() is 0 and whose trailing TimedTooltip falls back to text/coord ID)
+            // still latch cleanly onto their resolved tooltip state!
+            if (cur_ctx->CurrentWindow) {
+                Detail::PendingInteractedRect& pr = Detail::GetPendingInteractedRect();
+                pr.context = cur_ctx;
+                pr.frame   = cur_frame;
+                pr.rmin    = ImGui::GetItemRectMin();
+                pr.rmax    = ImGui::GetItemRectMax();
+            }
+        }
+        if (hash_id == 0) return;
+
+        TooltipState& state = GetTooltipStateMap()[hash_id];
+        if (state.is_displayed) {
+            state.is_displayed = false;
+            state.pinned_by_click = false;
+            state.opening_click_held = false;
+            state.opened_frame = -1;
+            if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
+        }
+        state.hover_cycles = 0;
+        state.unhover_grace_cycles = 0;
+        state.is_cooldown = false;
+        state.manual_trigger = false;
+        if (config->suppress_after_interaction) {
+            state.dismissed_until_unhover = true;
+            state.last_interaction_time = ImGui::GetTime();
+            state.last_interacted_frame = cur_frame;
+        }
+    }
+
+    namespace Detail {
+        inline void ApplyPendingInteractedRect(ImGuiID resolved_id, const TooltipConfig* config_override = nullptr) {
+            if (resolved_id == 0) return;
+            ImGuiContext* cur_ctx = ImGui::GetCurrentContext();
+            if (!cur_ctx || !cur_ctx->CurrentWindow) return;
+            const PendingInteractedRect& pr = GetPendingInteractedRect();
+            if (pr.context == cur_ctx && pr.frame == ImGui::GetFrameCount()) {
+                const ImVec2 rmin = ImGui::GetItemRectMin();
+                const ImVec2 rmax = ImGui::GetItemRectMax();
+                if (rmin.x == pr.rmin.x && rmin.y == pr.rmin.y &&
+                    rmax.x == pr.rmax.x && rmax.y == pr.rmax.y) {
+                    MarkItemInteracted(resolved_id, config_override);
+                }
+            }
+        }
+    } // namespace Detail
 
 #ifndef IMGEE_TIMED_TOOLTIP_MOVING_CALLBACK_DEFINED
 #define IMGEE_TIMED_TOOLTIP_MOVING_CALLBACK_DEFINED
@@ -597,6 +679,15 @@ namespace TimedTooltip {
                 state.last_rendered_frame = -1;
                 state.caller_override_frame = -1;
                 state.last_call_was_default = false;
+                if (prev_ctx_updated != cur_ctx) {
+                    state.dismissed_until_unhover = false;
+                    state.last_interaction_time = -1e9;
+                    state.last_interacted_frame = -1;
+                } else if (state.last_interacted_frame != cur_frame) {
+                    // Same context, widget was not hovered/rendered for >1 frame -> unhovered,
+                    // while preserving state.last_interaction_time for the release cooldown.
+                    state.dismissed_until_unhover = false;
+                }
             }
             const bool already_ticked_this_frame   = (prev_ctx_updated == cur_ctx && state.last_ticked_frame == cur_frame);
             const bool already_rendered_this_frame = (prev_ctx_updated == cur_ctx && state.last_rendered_frame == cur_frame);
@@ -649,9 +740,16 @@ namespace TimedTooltip {
                                                  io.MouseDown[1] || io.MouseDown[2];
             const bool is_host_window_moving   = IsHostWindowMoving();
             const bool is_typing_in_target     = Detail::IsActiveItemTypingText(hash_id);
-            const bool is_input_suppressing    = is_mouse_wheel_active || is_mouse_dragging || is_host_window_moving || is_typing_in_target;
+            const bool is_active_widget        = (hash_id != 0 && cur_ctx && cur_ctx->ActiveId == hash_id &&
+                                                  !state.manual_trigger && !ignore_opening_lmb_drag);
+            const bool is_widget_interacting   = is_typing_in_target || is_active_widget ||
+                                                 (is_hovered && (is_mouse_wheel_active || is_mouse_dragging));
+            const bool is_input_suppressing    = is_mouse_wheel_active || is_mouse_dragging ||
+                                                 is_host_window_moving || is_typing_in_target || is_active_widget;
 
             if (is_host_window_moving) {
+                // Moving the host window is not interacting with this specific widget:
+                // dismiss active tooltips cleanly WITHOUT latching dismissed_until_unhover or cooldown.
                 state.hover_cycles = 0;
                 state.unhover_grace_cycles = 0;
                 state.manual_trigger = false;
@@ -669,6 +767,14 @@ namespace TimedTooltip {
                 return false;
             }
 
+            const double now = ImGui::GetTime();
+            if (is_widget_interacting && config->suppress_after_interaction) {
+                // Refresh on EVERY active interaction frame so cooldown counts from release / end of interaction.
+                state.dismissed_until_unhover = true;
+                state.last_interaction_time = now;
+                state.last_interacted_frame = cur_frame;
+            }
+
             if (is_typing_in_target) {
                 state.hover_cycles = 0;
                 state.unhover_grace_cycles = 0;
@@ -684,10 +790,23 @@ namespace TimedTooltip {
                 return false;
             }
 
+            if (!is_hovered && !is_active_widget && state.last_interacted_frame != cur_frame) {
+                state.dismissed_until_unhover = false;
+            }
+
+            const bool in_dismiss_cooldown =
+                config->suppress_after_interaction &&
+                config->dismiss_cooldown_sec > 0.0f &&
+                (now >= state.last_interaction_time) &&
+                ((now - state.last_interaction_time) < static_cast<double>(config->dismiss_cooldown_sec));
+            const bool hover_suppressed =
+                config->suppress_after_interaction &&
+                (state.dismissed_until_unhover || in_dismiss_cooldown);
+
             // 1. Hover Latch (Low Watermark & Grace Period; tick at most once per frame per hash_id)
             if (!already_ticked_this_frame) {
                 if (is_input_suppressing) {
-                    // User input active (spinning wheel, dragging, or host window moving) -> slam low-water timer back to 0!
+                    // User input active (spinning wheel, dragging, active widget, or host window moving) -> slam low-water timer back to 0!
                     state.hover_cycles = 0;
                     state.unhover_grace_cycles = 0;
                     state.manual_trigger = false;
@@ -701,7 +820,11 @@ namespace TimedTooltip {
                     }
                 } else if (is_hovered) {
                     state.unhover_grace_cycles = 0;
-                    if (!state.is_cooldown) {
+                    if (hover_suppressed) {
+                        // Post-interaction latch or release cooldown active -> keep hover timer at 0
+                        // and block the is_cooldown mouse-wiggle shortcut from re-opening.
+                        state.hover_cycles = 0;
+                    } else if (!state.is_cooldown) {
                         if (effective_delay >= 0) {
                             state.hover_cycles++;
                         }
@@ -771,6 +894,7 @@ namespace TimedTooltip {
 
             // Trigger Display (With Global Mutex; effective_delay < 0 disables hover auto-trigger for click-only tooltips)
             const bool hover_ready = is_hovered &&
+                                     !hover_suppressed &&
                                      !state.is_cooldown &&
                                      !is_input_suppressing &&
                                      (effective_delay >= 0) &&
@@ -820,7 +944,7 @@ namespace TimedTooltip {
             
                 // Calculate size-skewed High Watermark using true inner content height (excluding window padding)
                 const ImVec2 scaled_padding = ImVec2(config->padding.x * scale, config->padding.y * scale);
-                if (config->max_display_cycles >= 0) {
+                if (config->max_display_cycles >= 0 && !(config->pin_click_toggled_tooltips && state.pinned_by_click)) {
                     const float inner_h = (state.perfect_size.y > 0.0f)
                         ? state.perfect_size.y
                         : ((state.last_size.y > 0.0f) ? (std::max)(0.0f, state.last_size.y - scaled_padding.y * 2.0f) : 0.0f);
@@ -1174,12 +1298,16 @@ namespace TimedTooltip {
     // Handles item click: dismisses if currently displayed; otherwise, if 'toggle_on_click'
     // is true (e.g. passive text, slider/drag/combo label, or unconsumed *Link widget),
     // immediately triggers tooltip display on click!
-    inline void HandleTooltipClick(ImGuiID hash_id, bool is_clicked, bool toggle_on_click = false) {
+    inline void HandleTooltipClick(ImGuiID hash_id, bool is_clicked, bool toggle_on_click = false, const TooltipConfig* config_override = nullptr) {
         if (IsHostWindowMoving()) {
             ClearActiveTooltip();
             return;
         }
         if (!is_clicked || hash_id == 0) return;
+        const TooltipConfig* config = config_override ? config_override : GetDefaultTooltipConfig();
+        static const TooltipConfig fallback_config;
+        if (!config) config = &fallback_config;
+
         TooltipState& state = GetTooltipStateMap()[hash_id];
         if (state.is_displayed) {
             state.is_displayed = false;
@@ -1191,10 +1319,19 @@ namespace TimedTooltip {
             state.unhover_grace_cycles = 0;
             state.is_cooldown = false;
             state.manual_trigger = false;
+            if (config->suppress_after_interaction) {
+                state.dismissed_until_unhover = true;
+                state.last_interaction_time = ImGui::GetTime();
+                state.last_interacted_frame = ImGui::GetFrameCount();
+            }
         } else if (toggle_on_click) {
             if (GetActiveTooltipID() != 0 && GetActiveTooltipID() != hash_id) {
                 ClearActiveTooltip();
             }
+            // Explicit click-to-toggle always bypasses interaction latch and release cooldown
+            state.dismissed_until_unhover = false;
+            state.last_interaction_time = -1e9;
+            state.last_interacted_frame = -1;
             state.is_cooldown = false;
             state.unhover_grace_cycles = 0;
             state.manual_trigger = true;
@@ -1207,6 +1344,11 @@ namespace TimedTooltip {
             state.pinned_by_click = false;
             state.opening_click_held = false;
             state.opened_frame = -1;
+            if (config->suppress_after_interaction) {
+                state.dismissed_until_unhover = true;
+                state.last_interaction_time = ImGui::GetTime();
+                state.last_interacted_frame = ImGui::GetFrameCount();
+            }
         }
     }
 
@@ -1248,7 +1390,8 @@ namespace TimedTooltip {
             toggle_on_click = ImGui::Detail::ShouldToggleTooltipOnClick(id, ImGui::IsItemActive());
         }
 
-        HandleTooltipClick(id, is_clicked, toggle_on_click);
+        Detail::ApplyPendingInteractedRect(id, config_override);
+        HandleTooltipClick(id, is_clicked, toggle_on_click, config_override);
 
         const TooltipConfig* config = config_override ? config_override : GetDefaultTooltipConfig();
         static const TooltipConfig fallback_config;

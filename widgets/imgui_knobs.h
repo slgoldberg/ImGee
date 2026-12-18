@@ -762,6 +762,7 @@ namespace Detail {
         if (input_interacted || dial_held) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted(id);
 #endif
             IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
         }
@@ -983,6 +984,7 @@ namespace Detail {
         if (knob_active || is_scrolling || changed) {
 #if defined(IMGUI_TOOLTIP_EXT_H)
             TimedTooltip::ClearActiveTooltip();
+            TimedTooltip::MarkItemInteracted();
 #endif
         }
 

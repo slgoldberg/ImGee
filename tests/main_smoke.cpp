@@ -2767,6 +2767,7 @@ int main(int argc, char** argv) {
                 ImGui::TimedTooltip::TooltipConfig s7TipCfg = ImGui::TimedTooltip::GetConfig();
                 s7TipCfg.hover_delay_cycles = 6;
                 s7TipCfg.grace_period_cycles = 0;
+                s7TipCfg.dismiss_cooldown_sec = 0.0f;
                 ImGui::TimedTooltip::SetDefaultTooltipConfig(&s7TipCfg);
 
                 ImGuiID capturedTipId = 0;
@@ -4430,9 +4431,10 @@ int main(int argc, char** argv) {
                 {
                     ImGui::TimedTooltip::ClearActiveTooltip();
                     ImGui::TimedTooltip::TooltipConfig tt154Cfg = ImGui::TimedTooltip::GetConfig();
-                    tt154Cfg.hover_delay_cycles  = 6;
-                    tt154Cfg.max_display_cycles  = 200;
-                    tt154Cfg.grace_period_cycles = 4;
+                    tt154Cfg.hover_delay_cycles         = 6;
+                    tt154Cfg.max_display_cycles         = 200;
+                    tt154Cfg.grace_period_cycles        = 4;
+                    tt154Cfg.suppress_after_interaction = false;
                     ImGui::TimedTooltip::SetDefaultTooltipConfig(&tt154Cfg);
 
                     bool tt154PrevDown = false;
@@ -8287,12 +8289,14 @@ int main(int argc, char** argv) {
                     IMGEE_TEST_CHECK(!ImGui::TimedTooltip::GetTooltipStateMap()[idA].pinned_by_click);
                     ImGui::TimedTooltip::SetHostWindowMovingCallback(nullptr);
 
-                    // 7. max_display_cycles naturally auto-expires a pinned tooltip even when mouse wiggles in 2D:
+                    // 7. With pin_click_toggled_tooltips = false, max_display_cycles auto-expires a pinned tooltip
+                    //    even when mouse wiggles in 2D (default pin_click_toggled_tooltips = true is verified in 7zz):
                     {
                         ImGui::TimedTooltip::TooltipConfig shortCfg = pinCfg;
-                        shortCfg.max_display_cycles   = 15;
-                        shortCfg.size_skew_multiplier = 0.0f;
-                        shortCfg.enable_wiggle_latch  = true;
+                        shortCfg.max_display_cycles         = 15;
+                        shortCfg.size_skew_multiplier       = 0.0f;
+                        shortCfg.enable_wiggle_latch        = true;
+                        shortCfg.pin_click_toggled_tooltips = false;
                         clickAt(ptA, &shortCfg);
                         IMGEE_TEST_CHECK(shownA);
                         for (int f = 0; f < 25; ++f) {
@@ -11637,6 +11641,286 @@ int main(int argc, char** argv) {
 
                             setDragPtrWheel(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
                         }
+                    }
+
+                    // 7zz. v1.7.2 TimedTooltip Interaction-Suppression Latch, Release-Timed Cooldown,
+                    //      Click-Pinned High-Water Bypass & MarkItemInteracted Widget Hooks:
+                    {
+                        IMGEE_TEST_CHECK(IMGEE_VERSION_NUM >= 10702);
+
+                        // Verify additive default TooltipConfig field values:
+                        {
+                            ImGui::TimedTooltip::TooltipConfig defCfg;
+                            IMGEE_TEST_CHECK(defCfg.suppress_after_interaction == true);
+                            IMGEE_TEST_CHECK(std::fabs(defCfg.dismiss_cooldown_sec - 5.0f) < 0.001f);
+                            IMGEE_TEST_CHECK(defCfg.pin_click_toggled_tooltips == true);
+                        }
+
+                        static bool s7zzHostMoving = false;
+                        auto s7zzMovingCb = []() -> bool { return s7zzHostMoving; };
+
+                        auto set7zzInput = [&](const ImVec2& pos, bool down, float wheelY) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                            io.AddMousePosEvent(pos.x, pos.y);
+                            io.AddMouseButtonEvent(0, down);
+                            if (wheelY != 0.0f) {
+                                io.AddMouseWheelEvent(0.0f, wheelY);
+                            }
+#else
+                            io.MousePos = pos;
+                            io.MouseDown[0] = down;
+                            io.MouseWheel = wheelY;
+#endif
+                        };
+
+                        ImGui::TimedTooltip::TooltipConfig cfg7zz;
+                        cfg7zz.hover_delay_cycles         = 4;
+                        cfg7zz.max_display_cycles         = 20;
+                        cfg7zz.grace_period_cycles        = 0;
+                        cfg7zz.suppress_after_interaction = true;
+                        cfg7zz.dismiss_cooldown_sec       = 5.0f;
+                        cfg7zz.pin_click_toggled_tooltips = true;
+                        ImGui::TimedTooltip::SetDefaultTooltipConfig(&cfg7zz);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+
+                        float sliderCVal = 0.5f;
+                        float knobVal    = 0.5f;
+                        float swrVal     = 0.5f;
+                        ImVec2 btnACenter(0, 0), btnBCenter(0, 0), sliderCCenter(0, 0);
+                        ImVec2 linkDCenter(0, 0), knobCenter(0, 0), swrCenter(0, 0);
+                        const ImVec2 emptyPt(420.0f, 320.0f);
+                        ImGuiID btnAId = 0, btnBId = 0, sliderCId = 0, linkDId = 0;
+                        ImGuiID activeTipId = 0;
+
+                        auto run7zzFrame = [&](const ImVec2& ptr, bool down, float wheelY, float dt = 1.0f / 60.0f) {
+                            set7zzInput(ptr, down, wheelY);
+                            io.DeltaTime = dt;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(480.0f, 360.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowFocus();
+                            ImGui::Begin("V172TooltipLatchWin", nullptr,
+                                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                            StackSnapshot snap7zz = StackSnapshot::Capture();
+
+                            (void)ImGui::Button("Action A##7zz_btnA", ImVec2(140.0f, 28.0f));
+                            btnAId = ImGui::GetItemID();
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                btnACenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::Text("Tooltip for Action A");
+
+                            ImGui::SameLine(0.0f, 20.0f);
+                            (void)ImGui::Button("Neighbor B##7zz_btnB", ImVec2(140.0f, 28.0f));
+                            btnBId = ImGui::GetItemID();
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                btnBCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::Text("Tooltip for Neighbor B");
+
+                            ImGui::SetNextItemWidth(200.0f);
+                            (void)ImGui::SliderFloat("Drag C##7zz_sliderC", &sliderCVal, 0.0f, 1.0f);
+                            sliderCId = ImGui::GetItemID();
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                sliderCCenter = ImVec2(rMin.x + 80.0f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::Text("Tooltip for Drag C");
+
+                            ImGui::TextUnformatted("Info Link D");
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                linkDCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::TextLink("Pinned Link D Tooltip");
+                            if (linkDId == 0 && ImGui::TimedTooltip::GetActiveTooltipID() != 0 &&
+                                ptr.x == linkDCenter.x && ptr.y == linkDCenter.y) {
+                                linkDId = ImGui::TimedTooltip::GetActiveTooltipID();
+                            }
+
+                            (void)ImGui::Knob("Dial E##7zz_knobE", &knobVal, 0.0f, 1.0f, "%.0f%%", 18.0f, 0.05f);
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                knobCenter = ImVec2(rMin.x + 18.0f, rMin.y + 18.0f);
+                            }
+                            ImGui::TimedTooltip::Text("Tooltip for Dial E");
+
+                            ImGui::SetNextItemWidth(200.0f);
+                            (void)ImGui::SliderWithReset("Gain F##7zz_swrF", &swrVal, 0.5f, 0.0f, 1.0f);
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                swrCenter = ImVec2(rMin.x + 60.0f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::Text("Tooltip for Gain F");
+
+                            activeTipId = ImGui::TimedTooltip::GetActiveTooltipID();
+                            snap7zz.VerifyBalanced("V172TooltipLatchWin");
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        // Initial layout frame at empty space:
+                        run7zzFrame(emptyPt, false, 0.0f);
+                        IMGEE_TEST_CHECK(btnAId != 0 && btnBId != 0 && sliderCId != 0);
+
+                        // 1. Click-dismissing an open hover tooltip latches dismissed_until_unhover:
+                        for (int f = 0; f < 6; ++f) run7zzFrame(btnACenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == btnAId);
+                        // Click Button A (press + release):
+                        run7zzFrame(btnACenter, true, 0.0f);
+                        run7zzFrame(btnACenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                        // Staying hovered > hover_delay_cycles (even with mouse wiggle) never re-opens it:
+                        for (int f = 0; f < 15; ++f) {
+                            const float dx = (f % 2 == 0) ? 1.5f : -1.5f;
+                            run7zzFrame(ImVec2(btnACenter.x + dx, btnACenter.y), false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                        }
+
+                        // 2. Unhovering and re-hovering within dismiss_cooldown_sec (5.0s) stays quiet on A,
+                        //    while Neighbor B opens normally:
+                        run7zzFrame(emptyPt, false, 0.0f, 0.25f);
+                        run7zzFrame(emptyPt, false, 0.0f, 0.25f);
+                        for (int f = 0; f < 8; ++f) {
+                            run7zzFrame(btnACenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                        }
+                        for (int f = 0; f < 6; ++f) run7zzFrame(btnBCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == btnBId);
+
+                        // 3. Re-hovering after unhover + >= 5.0s cleanly re-arms A:
+                        for (int f = 0; f < 6; ++f) run7zzFrame(emptyPt, false, 0.0f, 1.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                        for (int f = 0; f < 6; ++f) run7zzFrame(btnACenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == btnAId);
+                        run7zzFrame(emptyPt, false, 0.0f);
+
+                        // 4. Long 4s slider drag: cooldown counts from RELEASE, not initial grab:
+                        run7zzFrame(sliderCCenter, false, 0.0f);
+                        run7zzFrame(sliderCCenter, true, 0.0f, 0.05f);
+                        for (int f = 0; f < 8; ++f) {
+                            run7zzFrame(ImVec2(sliderCCenter.x + (float)(f + 1) * 3.0f, sliderCCenter.y), true, 0.0f, 0.5f);
+                        }
+                        // Release at +4.0s after grab:
+                        run7zzFrame(ImVec2(sliderCCenter.x + 24.0f, sliderCCenter.y), false, 0.0f, 0.05f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                        // Unhover and wait 3.0s (+7.0s since grab, but only +3.0s since release!):
+                        for (int f = 0; f < 6; ++f) run7zzFrame(emptyPt, false, 0.0f, 0.5f);
+                        for (int f = 0; f < 7; ++f) {
+                            run7zzFrame(sliderCCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                        }
+                        // Wait another 2.5s (+5.5s since release) -> cleanly re-arms:
+                        for (int f = 0; f < 5; ++f) run7zzFrame(emptyPt, false, 0.0f, 0.5f);
+                        for (int f = 0; f < 6; ++f) run7zzFrame(sliderCCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == sliderCId);
+                        run7zzFrame(emptyPt, false, 0.0f);
+
+                        // 5. Clicking a toggle_on_click Link pins past max_display_cycles, click-dismisses & latches,
+                        //    and immediately re-opens on explicit click even while latched/cooling down:
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(linkDId != 0);
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[linkDId].pinned_by_click == true);
+                        // Survives well past max_display_cycles (20) both hovered and unhovered:
+                        for (int f = 0; f < 30; ++f) {
+                            run7zzFrame((f < 15) ? linkDCenter : emptyPt, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        }
+                        // Click Link D again to dismiss -> latches so passive hover stays quiet:
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                        for (int f = 0; f < 8; ++f) {
+                            run7zzFrame(linkDCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                        }
+                        // Explicit click while latched & inside 5s cooldown bypasses both immediately:
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[linkDId].pinned_by_click == true);
+                        // Dismiss pinned Link D by clicking empty space:
+                        run7zzFrame(emptyPt, true, 0.0f);
+                        run7zzFrame(emptyPt, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+
+                        // 6. is_host_window_moving dismisses active tooltips WITHOUT latching or cooldown:
+                        ImGui::TimedTooltip::SetHostWindowMovingCallback(s7zzMovingCb);
+                        for (int f = 0; f < 6; ++f) run7zzFrame(btnBCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == btnBId);
+                        s7zzHostMoving = true;
+                        run7zzFrame(btnBCenter, false, 0.0f);
+                        run7zzFrame(btnBCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                        s7zzHostMoving = false;
+                        // Still hovered on Button B with NO unhover and NO 5s wait -> re-arms immediately:
+                        for (int f = 0; f < 6; ++f) run7zzFrame(btnBCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == btnBId);
+                        ImGui::TimedTooltip::SetHostWindowMovingCallback(nullptr);
+                        run7zzFrame(emptyPt, false, 0.0f);
+
+                        // 7. MarkItemInteracted via wheel-consuming ImGee widgets (Knob + composite SliderWithReset):
+                        //    Advance past any prior cooldown first, wheel-scroll both, confirm both stay latched:
+                        for (int f = 0; f < 6; ++f) run7zzFrame(emptyPt, false, 0.0f, 1.0f);
+                        ImGui::ClearWheelGestureLock();
+                        run7zzFrame(knobCenter, false, 0.0f);
+                        run7zzFrame(knobCenter, false, +1.0f);
+                        for (int f = 0; f < 8; ++f) {
+                            run7zzFrame(knobCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                        }
+                        ImGui::ClearWheelGestureLock();
+                        run7zzFrame(swrCenter, false, 0.0f);
+                        run7zzFrame(swrCenter, false, +1.0f);
+                        for (int f = 0; f < 8; ++f) {
+                            run7zzFrame(swrCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                        }
+                        // Unhover + wait >= 5.0s -> both Knob and SliderWithReset tooltips re-arm cleanly:
+                        for (int f = 0; f < 6; ++f) run7zzFrame(emptyPt, false, 0.0f, 1.0f);
+                        for (int f = 0; f < 6; ++f) run7zzFrame(knobCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId != 0);
+                        run7zzFrame(emptyPt, false, 0.0f);
+                        for (int f = 0; f < 6; ++f) run7zzFrame(swrCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId != 0);
+                        run7zzFrame(emptyPt, false, 0.0f);
+
+                        // 8. Opt-out flags (suppress_after_interaction = false, pin_click_toggled_tooltips = false)
+                        //    restore legacy behavior cleanly:
+                        cfg7zz.suppress_after_interaction = false;
+                        cfg7zz.pin_click_toggled_tooltips = false;
+                        // Hover Button A -> open -> click dismiss -> stay hovered -> re-opens under legacy mode:
+                        for (int f = 0; f < 6; ++f) run7zzFrame(btnACenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == btnAId);
+                        run7zzFrame(btnACenter, true, 0.0f);
+                        run7zzFrame(btnACenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                        for (int f = 0; f < 6; ++f) run7zzFrame(btnACenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == btnAId);
+                        run7zzFrame(emptyPt, false, 0.0f);
+                        // Click Link D with pin_click_toggled_tooltips = false -> auto-hides after max_display_cycles:
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        for (int f = 0; f < 25; ++f) run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+
+                        ImGui::TimedTooltip::SetDefaultTooltipConfig(nullptr);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        set7zzInput(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
                     }
                 }
             }

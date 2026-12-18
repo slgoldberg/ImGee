@@ -5014,7 +5014,8 @@ namespace TimedTooltip {
             previous_cursor = ImGuiMouseCursor_Hand;
         }
 
-        HandleTooltipClick(id, is_clicked, toggle_on_click);
+        Detail::ApplyPendingInteractedRect(id, config_override);
+        HandleTooltipClick(id, is_clicked, toggle_on_click, config_override);
         
         char buffer[4096];
         vsnprintf(buffer, sizeof(buffer), fmt, args);
