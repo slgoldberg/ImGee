@@ -134,7 +134,8 @@
 enum ImGuiKnobFlags_ {
     ImGuiKnobFlags_None             = 0,
     ImGuiKnobFlags_NoInput          = 1 << 0, // Display-only dial / gauge
-    ImGuiKnobFlags_NoDetente        = 1 << 1, // Disable two-step detente (clamp smoothly at min)
+    ImGuiKnobFlags_NoDetente        = 1 << 1, // Disable two-step detent (clamp smoothly at min)
+    ImGuiKnobFlags_NoDetent         = ImGuiKnobFlags_NoDetente, // Standard English spelling alias
     ImGuiKnobFlags_ShowTicks        = 1 << 2, // Draw perimeter graduation tick marks
     ImGuiKnobFlags_ValueBelow       = 1 << 3, // Stacked layout: Label top, knob center, readout below
     ImGuiKnobFlags_NoValueText      = 1 << 4, // Suppress formatted value text
@@ -337,7 +338,9 @@ namespace Detail {
         float kMinAngleActive = 0.75f * kPi; // ~135 deg (~7:30 o'clock)
         float kOffAngle       = 0.62f * kPi; // ~111 deg (~7:00 o'clock, across the detente gap)
 
-        if (has_off_detente) {
+        const bool eff_off_detente = has_off_detente && ((flags & ImGuiKnobFlags_NoDetente) == 0);
+
+        if (eff_off_detente) {
             kMinAngleActive = 0.82f * kPi; // ~148 deg (~8:00 o'clock)
             kOffAngle       = 0.65f * kPi; // ~117 deg (~7:00 o'clock)
         }
@@ -348,7 +351,7 @@ namespace Detail {
         // Format value readout text (with automatic 100x scaling for percentage formats)
         char val_buf[64] = "";
         const bool scale_pct_fmt = (format && format[0] && v_max <= 1.0f && v_min >= 0.0f && std::strstr(format, "%%") != nullptr);
-        const bool is_in_off_detente = has_off_detente && (*p_value <= v_off);
+        const bool is_in_off_detente = eff_off_detente && (*p_value <= v_off);
         if (!(flags & ImGuiKnobFlags_NoValueText)) {
             if (is_in_off_detente) {
                 ImFormatString(val_buf, sizeof(val_buf), "OFF");
@@ -382,7 +385,7 @@ namespace Detail {
                     ImFormatString(bound_buf, sizeof(bound_buf), format, disp_max);
                     max_val_w = ImMax(max_val_w, CalcTextSize(bound_buf, nullptr, true).x);
                 }
-                if (has_off_detente) {
+                if (eff_off_detente) {
                     max_val_w = ImMax(max_val_w, CalcTextSize("OFF", nullptr, true).x);
                 }
             }
@@ -526,7 +529,7 @@ namespace Detail {
             if (hovered && !label_hovered && IsMouseDoubleClicked(0)) {
                 input_interacted = true;
                 storage->SetBool(storage_key_dblclick_lock, true);
-                if (has_off_detente) {
+                if (eff_off_detente) {
                     if (*p_value <= v_off) {
                         *p_value = v_default; // Snap to calibrated default from OFF
                     } else if (std::abs(*p_value - v_default) < 0.001f) {
@@ -549,7 +552,7 @@ namespace Detail {
 
                 if (step_delta > 0.0f) {
                     // Clockwise rotation (Brightening / Incrementing)
-                    if (has_off_detente && *p_value <= v_off) {
+                    if (eff_off_detente && *p_value <= v_off) {
                         // First upward step clicks directly out of OFF to minimum active!
                         *p_value = v_min;
                         storage->SetBool(storage_key_was_min, true);
@@ -565,7 +568,7 @@ namespace Detail {
                     }
                 } else {
                     // Counter-Clockwise rotation (Dimming / Decrementing)
-                    if (has_off_detente) {
+                    if (eff_off_detente) {
                         if (*p_value <= v_off) {
                             // Already OFF, keep in detente
                         } else if (*p_value <= v_min + 0.0001f) {
@@ -617,7 +620,7 @@ namespace Detail {
 
         // Compute Needle/Pip Angle
         float current_angle = kMinAngleActive;
-        if (has_off_detente && *p_value <= v_off) {
+        if (eff_off_detente && *p_value <= v_off) {
             current_angle = kOffAngle;
         } else {
             float frac = 0.0f;
@@ -664,7 +667,7 @@ namespace Detail {
 #endif
         };
 
-        if (has_off_detente) {
+        if (eff_off_detente) {
             ImVec2 off_p1(center.x + std::cos(kOffAngle) * (track_radius - track_thickness * 0.5f),
                           center.y + std::sin(kOffAngle) * (track_radius - track_thickness * 0.5f));
             ImVec2 off_p2(center.x + std::cos(kOffAngle) * (track_radius + track_thickness * 0.5f + 1.5f),

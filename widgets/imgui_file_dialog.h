@@ -179,6 +179,179 @@ namespace ImGui {
 #endif
         }
 
+        inline std::string GetCurrentWorkingDir() {
+#if defined(_WIN32)
+            DWORD needed = GetCurrentDirectoryW(0, NULL);
+            if (needed == 0) return ".";
+            std::vector<wchar_t> wbuf(static_cast<size_t>(needed));
+            DWORD written = GetCurrentDirectoryW(needed, wbuf.data());
+            if (written == 0) return ".";
+            int nlen = WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), -1, NULL, 0, NULL, NULL);
+            if (nlen <= 0) return ".";
+            std::vector<char> nbuf(static_cast<size_t>(nlen));
+            WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), -1, nbuf.data(), nlen, NULL, NULL);
+            return NormalizePath(nbuf.data());
+#else
+            char buf[4096];
+            if (getcwd(buf, sizeof(buf)) != NULL) {
+                return NormalizePath(buf);
+            }
+            return ".";
+#endif
+        }
+
+        inline bool PathCharEqual(char a, char b) {
+#if defined(_WIN32)
+            return std::tolower(static_cast<unsigned char>(a)) ==
+                   std::tolower(static_cast<unsigned char>(b));
+#else
+            return a == b;
+#endif
+        }
+
+        // Normalizes slashes and lexically collapses '.' / '..' segments (no '~' expansion).
+        // Returns "" for empty input, "/" or "G:/" for roots, or normalized path without trailing '/'.
+        inline std::string NormalizeLexicalPath(const std::string& raw) {
+            if (raw.empty()) return std::string();
+            std::string p = raw;
+            for (char& c : p) {
+                if (c == '\\') c = '/';
+            }
+
+            std::string root;
+            size_t pos = 0;
+            if (IsWindowsDrivePrefix(p)) {
+                root = p.substr(0, 2) + "/";
+                pos = 2;
+                while (pos < p.size() && p[pos] == '/') ++pos;
+            } else if (!p.empty() && p[0] == '/') {
+                root = "/";
+                pos = 1;
+                while (pos < p.size() && p[pos] == '/') ++pos;
+            }
+
+            std::vector<std::string> segs;
+            while (pos < p.size()) {
+                size_t slash = p.find('/', pos);
+                size_t seg_end = (slash == std::string::npos) ? p.size() : slash;
+                std::string seg = p.substr(pos, seg_end - pos);
+                if (!seg.empty() && seg != ".") {
+                    if (seg == "..") {
+                        if (!segs.empty() && segs.back() != "..") {
+                            segs.pop_back();
+                        } else if (root.empty()) {
+                            segs.push_back("..");
+                        }
+                    } else {
+                        segs.push_back(std::move(seg));
+                    }
+                }
+                if (slash == std::string::npos) break;
+                pos = slash + 1;
+            }
+
+            if (!root.empty()) {
+                std::string out = root;
+                for (size_t i = 0; i < segs.size(); ++i) {
+                    if (i > 0) out.push_back('/');
+                    out += segs[i];
+                }
+                return out;
+            }
+            if (segs.empty()) return ".";
+            std::string out;
+            for (size_t i = 0; i < segs.size(); ++i) {
+                if (i > 0) out.push_back('/');
+                out += segs[i];
+            }
+            return out;
+        }
+
+        inline bool IsSameNormalizedPath(const std::string& a, const std::string& b) {
+            std::string na = NormalizeLexicalPath(a);
+            std::string nb = NormalizeLexicalPath(b);
+            if (na.size() != nb.size()) return false;
+            for (size_t i = 0; i < na.size(); ++i) {
+                if (!PathCharEqual(na[i], nb[i])) return false;
+            }
+            return true;
+        }
+
+        // Returns true iff 'candidate' equals 'root' or lies strictly underneath 'root'
+        // on an exact path-segment boundary (so "/foo/prefs_evil" never matches "/foo/prefs").
+        inline bool IsPathWithinRoot(const std::string& candidate, const std::string& root) {
+            std::string c = NormalizeLexicalPath(candidate);
+            std::string r = NormalizeLexicalPath(root);
+            if (c.empty() || r.empty()) return false;
+
+            if (r == "/") {
+                return !c.empty() && c[0] == '/';
+            }
+            if (r.size() == 3 && IsWindowsDrivePrefix(r) && r[2] == '/') {
+                return c.size() >= 3 && PathCharEqual(c[0], r[0]) && c[1] == ':' && c[2] == '/';
+            }
+            if (r == ".") {
+                if (c == ".") return true;
+                if (IsAbsolutePath(c)) return false;
+                if (c == ".." || (c.size() >= 3 && c[0] == '.' && c[1] == '.' && c[2] == '/')) return false;
+                return true;
+            }
+
+            if (c.size() < r.size()) return false;
+            for (size_t i = 0; i < r.size(); ++i) {
+                if (!PathCharEqual(c[i], r[i])) return false;
+            }
+            return (c.size() == r.size()) || (c[r.size()] == '/');
+        }
+
+        // Strict single-filename validator shared by OpenFileDialog and SaveFileDialog.
+        // Trims surrounding ASCII whitespace; rejects empty names, ".", "..", path separators,
+        // ASCII control chars (< 0x20 or 0x7F), and cross-platform illegal filename chars.
+        inline bool ValidateDialogFilename(const std::string& raw,
+                                           std::string& out_clean,
+                                           std::string& out_error) {
+            out_clean.clear();
+            out_error.clear();
+
+            size_t first = 0;
+            while (first < raw.size() && std::isspace(static_cast<unsigned char>(raw[first]))) {
+                ++first;
+            }
+            size_t last = raw.size();
+            while (last > first && std::isspace(static_cast<unsigned char>(raw[last - 1]))) {
+                --last;
+            }
+            if (first >= last) {
+                out_error = "Please enter a filename.";
+                return false;
+            }
+
+            std::string clean = raw.substr(first, last - first);
+            if (clean == "." || clean == "..") {
+                out_error = "Invalid filename.";
+                return false;
+            }
+
+            for (char c : clean) {
+                const unsigned char uc = static_cast<unsigned char>(c);
+                if (c == '/' || c == '\\') {
+                    out_error = "Filename cannot contain path separators (use / to jump directories).";
+                    return false;
+                }
+                if (uc < 0x20 || uc == 0x7F) {
+                    out_error = "Filename contains invalid control characters.";
+                    return false;
+                }
+                if (c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*') {
+                    out_error = "Filename contains invalid characters (< > : \" | ? *).";
+                    return false;
+                }
+            }
+
+            out_clean = std::move(clean);
+            return true;
+        }
+
         // Trims whitespace, converts '\' -> '/', expands leading '~' or '~/',
         // resolves relative paths against base_dir, and normalizes '.' / '..'
         // while preserving POSIX '/' and Windows drive roots like 'G:/'.
@@ -524,6 +697,9 @@ namespace ImGui {
             bool        goto_path_focus = false;
             char        goto_path_input[1024] = {0};
             std::string goto_path_error;
+            std::string filename_error;
+            std::string root_dir;
+            bool        restrict_to_root = false;
         };
 
         inline FileDialogState& GetDialogState(const char* title) {
@@ -554,10 +730,15 @@ namespace ImGui {
                 state.goto_path_error = "Please enter a path.";
                 return false;
             }
+            if (state.restrict_to_root && !IsPathWithinRoot(resolved, state.root_dir)) {
+                state.goto_path_error = "Access restricted to starting directory.";
+                return false;
+            }
             if (DirectoryExists(resolved)) {
                 state.current_dir = resolved;
                 state.needs_scan = true;
                 state.selected_file.clear();
+                state.filename_error.clear();
                 state.goto_path_open = false;
                 state.goto_path_focus = false;
                 state.goto_path_error.clear();
@@ -566,9 +747,14 @@ namespace ImGui {
             if (FileExists(resolved)) {
                 std::string parent, fname;
                 SplitParentAndName(resolved, parent, fname);
+                if (state.restrict_to_root && !IsPathWithinRoot(parent, state.root_dir)) {
+                    state.goto_path_error = "Access restricted to starting directory.";
+                    return false;
+                }
                 state.current_dir = parent;
                 state.needs_scan = true;
                 state.selected_file = fname;
+                state.filename_error.clear();
                 snprintf(state.filename_input, sizeof(state.filename_input), "%s", fname.c_str());
                 state.goto_path_open = false;
                 state.goto_path_focus = false;
@@ -578,10 +764,15 @@ namespace ImGui {
             if (allow_new_file_in_existing_parent) {
                 std::string parent, fname;
                 SplitParentAndName(resolved, parent, fname);
+                if (state.restrict_to_root && !IsPathWithinRoot(parent, state.root_dir)) {
+                    state.goto_path_error = "Access restricted to starting directory.";
+                    return false;
+                }
                 if (!fname.empty() && DirectoryExists(parent)) {
                     state.current_dir = parent;
                     state.needs_scan = true;
                     state.selected_file.clear();
+                    state.filename_error.clear();
                     snprintf(state.filename_input, sizeof(state.filename_input), "%s", fname.c_str());
                     state.goto_path_open = false;
                     state.goto_path_focus = false;
@@ -627,16 +818,34 @@ namespace ImGui {
                                                bool allow_slash_shortcut) {
             const bool show_goto_this_frame = state.goto_path_open;
 
-            if (ImGui::Button("< Back")) {
-                state.current_dir = Detail::GetParentDirectory(state.current_dir);
-                state.needs_scan = true;
-                ResetGotoPathState(state);
+            const bool up_blocked = state.restrict_to_root &&
+                (IsSameNormalizedPath(state.current_dir, state.root_dir) ||
+                 !IsPathWithinRoot(GetParentDirectory(state.current_dir), state.root_dir));
+            if (up_blocked) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18500)
+                ImGui::BeginDisabled(true);
+#else
+                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+#endif
             }
-            ImGui::SameLine();
-            if (ImGui::Button("Up")) {
-                state.current_dir = Detail::GetParentDirectory(state.current_dir);
-                state.needs_scan = true;
-                ResetGotoPathState(state);
+            if (ImGui::Button("Up") && !up_blocked) {
+                std::string parent = Detail::GetParentDirectory(state.current_dir);
+                if (!state.restrict_to_root || Detail::IsPathWithinRoot(parent, state.root_dir)) {
+                    state.current_dir = parent;
+                    state.needs_scan = true;
+                    state.filename_error.clear();
+                    ResetGotoPathState(state);
+                }
+            }
+            if (!up_blocked && ImGui::IsItemHovered()) {
+                SetFileDialogHandCursor();
+            }
+            if (up_blocked) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18500)
+                ImGui::EndDisabled();
+#else
+                ImGui::PopStyleVar();
+#endif
             }
             ImGui::SameLine();
 
@@ -748,7 +957,7 @@ namespace ImGui {
         }
     }
 
-    inline bool OpenFileDialog(const char* title, bool* is_open, std::string* out_filepath, const char* starting_dir = ".", const char* extensions = nullptr, const char* confirm_label = "Open") {
+    inline bool OpenFileDialog(const char* title, bool* is_open, std::string* out_filepath, const char* starting_dir = ".", const char* extensions = nullptr, const char* confirm_label = "Open", bool restrict_to_starting_dir = false) {
         if (!is_open || !*is_open) {
             Detail::FileDialogState& state = Detail::GetDialogState(title);
             state.was_open = false;
@@ -759,11 +968,25 @@ namespace ImGui {
         Detail::FileDialogState& state = Detail::GetDialogState(title);
 
         if (!state.was_open) {
-            state.current_dir = Detail::NormalizePath((starting_dir && starting_dir[0] != '\0') ? starting_dir : ".");
+            std::string init_dir = Detail::NormalizePath((starting_dir && starting_dir[0] != '\0') ? starting_dir : ".");
+            if (restrict_to_starting_dir) {
+                if (!Detail::IsAbsolutePath(init_dir)) {
+                    init_dir = Detail::ResolveGotoPathString(init_dir, Detail::GetCurrentWorkingDir());
+                } else {
+                    init_dir = Detail::NormalizeLexicalPath(init_dir);
+                }
+                state.root_dir = init_dir;
+                state.restrict_to_root = true;
+            } else {
+                state.root_dir.clear();
+                state.restrict_to_root = false;
+            }
+            state.current_dir = init_dir;
             state.needs_scan = true;
             state.selected_file.clear();
             state.filter_buf[0] = '\0';
             state.filename_input[0] = '\0';
+            state.filename_error.clear();
             Detail::ResetGotoPathState(state);
             state.was_open = true;
         }
@@ -814,7 +1037,8 @@ namespace ImGui {
         }
 
         // --- 3. Directory & File List Table ---
-        const float footer_h = (std::max)(42.0f, ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f);
+        const float open_err_h = state.filename_error.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing();
+        const float footer_h = (std::max)(42.0f, ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f) + open_err_h;
         float table_height = (std::max)(60.0f, ImGui::GetContentRegionAvail().y - footer_h);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
         if (ImGui::BeginChild("##file_list", ImVec2(0.0f, table_height), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
@@ -837,6 +1061,7 @@ namespace ImGui {
                     if (ImGui::Selectable(dir_label.c_str(), false)) {
                         state.current_dir = item.full_path;
                         state.needs_scan = true;
+                        state.filename_error.clear();
                         Detail::ResetGotoPathState(state);
                     }
                 } else {
@@ -845,10 +1070,12 @@ namespace ImGui {
                     std::string file_label = "       " + item.name;
                     if (ImGui::Selectable(file_label.c_str(), is_sel)) {
                         state.selected_file = item.name;
+                        state.filename_error.clear();
                         snprintf(state.filename_input, sizeof(state.filename_input), "%s", item.name.c_str());
                     }
                     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
                         state.selected_file = item.name;
+                        state.filename_error.clear();
                         if (out_filepath) *out_filepath = item.full_path;
                         confirmed = true;
                         *is_open = false;
@@ -865,6 +1092,28 @@ namespace ImGui {
         ImGui::Separator();
 
         // --- 4. Bottom Action Bar ---
+        auto try_open = [&]() {
+            std::string clean_name;
+            std::string val_err;
+            if (!Detail::ValidateDialogFilename(state.filename_input, clean_name, val_err)) {
+                state.filename_error = val_err;
+                return;
+            }
+            std::string chosen = Detail::JoinPath(state.current_dir, clean_name);
+            if (!Detail::FileExists(chosen)) {
+                state.filename_error = Detail::DirectoryExists(chosen)
+                    ? "Selected path is a directory, not a file."
+                    : ("File not found: " + clean_name);
+                return;
+            }
+            state.filename_error.clear();
+            if (out_filepath) *out_filepath = chosen;
+            confirmed = true;
+            *is_open = false;
+            state.was_open = false;
+            ImGui::CloseCurrentPopup();
+        };
+
         std::string confirm_btn_text;
         float confirm_btn_w = 75.0f;
         Detail::ResolveConfirmButton(confirm_label, "Open", "##imgee_fd_open", confirm_btn_text, confirm_btn_w);
@@ -874,27 +1123,17 @@ namespace ImGui {
         ImGui::TextUnformatted("File:");
         ImGui::SameLine();
         ImGui::SetNextItemWidth((std::max)(60.0f, ImGui::GetContentRegionAvail().x - action_reserve_w));
-        if (ImGui::InputText("##sel_file", state.filename_input, sizeof(state.filename_input), ImGuiInputTextFlags_EnterReturnsTrue)) {
-            if (state.filename_input[0] != '\0') {
-                std::string chosen = Detail::JoinPath(state.current_dir, state.filename_input);
-                if (out_filepath) *out_filepath = chosen;
-                confirmed = true;
-                *is_open = false;
-                state.was_open = false;
-                ImGui::CloseCurrentPopup();
-            }
+        const bool open_enter = ImGui::InputText("##sel_file", state.filename_input, sizeof(state.filename_input), ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsItemEdited()) {
+            state.filename_error.clear();
+        }
+        if (open_enter) {
+            try_open();
         }
 
         ImGui::SameLine();
         if (ImGui::Button(confirm_btn_text.c_str(), ImVec2(confirm_btn_w, 0.0f))) {
-            if (state.filename_input[0] != '\0') {
-                std::string chosen = Detail::JoinPath(state.current_dir, state.filename_input);
-                if (out_filepath) *out_filepath = chosen;
-                confirmed = true;
-                *is_open = false;
-                state.was_open = false;
-                ImGui::CloseCurrentPopup();
-            }
+            try_open();
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(cancel_btn_w, 0.0f))) {
@@ -903,11 +1142,15 @@ namespace ImGui {
             ImGui::CloseCurrentPopup();
         }
 
+        if (!state.filename_error.empty()) {
+            ImGui::TextColored(ImVec4(0.95f, 0.38f, 0.35f, 1.0f), "%s", state.filename_error.c_str());
+        }
+
         ImGui::EndPopup();
         return confirmed;
     }
 
-    inline bool SaveFileDialog(const char* title, bool* is_open, std::string* out_filepath, const char* starting_dir = ".", const char* default_filename = "", const char* extensions = nullptr, const char* confirm_label = "Save") {
+    inline bool SaveFileDialog(const char* title, bool* is_open, std::string* out_filepath, const char* starting_dir = ".", const char* default_filename = "", const char* extensions = nullptr, const char* confirm_label = "Save", bool restrict_to_starting_dir = false) {
         if (!is_open || !*is_open) {
             Detail::FileDialogState& state = Detail::GetDialogState(title);
             state.was_open = false;
@@ -918,7 +1161,20 @@ namespace ImGui {
         Detail::FileDialogState& state = Detail::GetDialogState(title);
 
         if (!state.was_open) {
-            state.current_dir = Detail::NormalizePath((starting_dir && starting_dir[0] != '\0') ? starting_dir : ".");
+            std::string init_dir = Detail::NormalizePath((starting_dir && starting_dir[0] != '\0') ? starting_dir : ".");
+            if (restrict_to_starting_dir) {
+                if (!Detail::IsAbsolutePath(init_dir)) {
+                    init_dir = Detail::ResolveGotoPathString(init_dir, Detail::GetCurrentWorkingDir());
+                } else {
+                    init_dir = Detail::NormalizeLexicalPath(init_dir);
+                }
+                state.root_dir = init_dir;
+                state.restrict_to_root = true;
+            } else {
+                state.root_dir.clear();
+                state.restrict_to_root = false;
+            }
+            state.current_dir = init_dir;
             if (default_filename && default_filename[0] != '\0') {
                 snprintf(state.filename_input, sizeof(state.filename_input), "%s", default_filename);
                 state.selected_file = default_filename;
@@ -927,6 +1183,7 @@ namespace ImGui {
                 state.selected_file.clear();
             }
             state.filter_buf[0] = '\0';
+            state.filename_error.clear();
             state.pending_target.clear();
             state.pending_full_path.clear();
             Detail::ResetGotoPathState(state);
@@ -971,33 +1228,41 @@ namespace ImGui {
             }
         }
 
-        // Helper to attempt save (with overwrite check)
+        // Helper to attempt save (with strict filename validation & overwrite check)
         auto try_save = [&]() {
-            if (state.filename_input[0] != '\0') {
-                std::string target = state.filename_input;
-                // Auto-append primary extension if missing and an extension filter is provided
-                if (extensions && extensions[0] != '\0' && target.find('.') == std::string::npos) {
-                    std::string first_ext = extensions;
-                    size_t sep = first_ext.find_first_of(";, ");
-                    if (sep != std::string::npos) first_ext = first_ext.substr(0, sep);
-                    while (!first_ext.empty() && first_ext.front() == '*') first_ext.erase(0, 1);
-                    if (!first_ext.empty() && first_ext != "." && first_ext != ".*") {
-                        if (first_ext.front() != '.') first_ext = "." + first_ext;
-                        target += first_ext;
-                    }
+            std::string target;
+            std::string val_err;
+            if (!Detail::ValidateDialogFilename(state.filename_input, target, val_err)) {
+                state.filename_error = val_err;
+                return;
+            }
+            // Auto-append primary extension if missing and an extension filter is provided
+            if (extensions && extensions[0] != '\0' && target.find('.') == std::string::npos) {
+                std::string first_ext = extensions;
+                size_t sep = first_ext.find_first_of(";, ");
+                if (sep != std::string::npos) first_ext = first_ext.substr(0, sep);
+                while (!first_ext.empty() && first_ext.front() == '*') first_ext.erase(0, 1);
+                if (!first_ext.empty() && first_ext != "." && first_ext != ".*") {
+                    if (first_ext.front() != '.') first_ext = "." + first_ext;
+                    target += first_ext;
                 }
-                std::string full_path = Detail::JoinPath(state.current_dir, target);
-                if (Detail::FileExists(full_path)) {
-                    state.pending_target = target;
-                    state.pending_full_path = full_path;
-                    ImGui::OpenPopup(overwrite_popup_title.c_str());
-                } else {
-                    if (out_filepath) *out_filepath = full_path;
-                    confirmed = true;
-                    *is_open = false;
-                    state.was_open = false;
-                    ImGui::CloseCurrentPopup();
-                }
+            }
+            std::string full_path = Detail::JoinPath(state.current_dir, target);
+            if (Detail::DirectoryExists(full_path)) {
+                state.filename_error = "Cannot overwrite a directory: " + target;
+                return;
+            }
+            state.filename_error.clear();
+            if (Detail::FileExists(full_path)) {
+                state.pending_target = target;
+                state.pending_full_path = full_path;
+                ImGui::OpenPopup(overwrite_popup_title.c_str());
+            } else {
+                if (out_filepath) *out_filepath = full_path;
+                confirmed = true;
+                *is_open = false;
+                state.was_open = false;
+                ImGui::CloseCurrentPopup();
             }
         };
 
@@ -1012,7 +1277,8 @@ namespace ImGui {
         }
 
         // --- 3. Directory & File List Table ---
-        const float footer_h = (std::max)(42.0f, ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f);
+        const float save_err_h = state.filename_error.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing();
+        const float footer_h = (std::max)(42.0f, ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f) + save_err_h;
         float table_height = (std::max)(60.0f, ImGui::GetContentRegionAvail().y - footer_h);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
         if (ImGui::BeginChild("##save_file_list", ImVec2(0.0f, table_height), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
@@ -1034,6 +1300,7 @@ namespace ImGui {
                     if (ImGui::Selectable(dir_label.c_str(), false)) {
                         state.current_dir = item.full_path;
                         state.needs_scan = true;
+                        state.filename_error.clear();
                         Detail::ResetGotoPathState(state);
                     }
                 } else {
@@ -1041,10 +1308,12 @@ namespace ImGui {
                     std::string file_label = "       " + item.name;
                     if (ImGui::Selectable(file_label.c_str(), is_sel)) {
                         state.selected_file = item.name;
+                        state.filename_error.clear();
                         snprintf(state.filename_input, sizeof(state.filename_input), "%s", item.name.c_str());
                     }
                     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
                         state.selected_file = item.name;
+                        state.filename_error.clear();
                         snprintf(state.filename_input, sizeof(state.filename_input), "%s", item.name.c_str());
                         try_save();
                     }
@@ -1067,7 +1336,11 @@ namespace ImGui {
         ImGui::TextUnformatted("Save As:");
         ImGui::SameLine();
         ImGui::SetNextItemWidth((std::max)(60.0f, ImGui::GetContentRegionAvail().x - action_reserve_w));
-        if (ImGui::InputText("##save_filename", state.filename_input, sizeof(state.filename_input), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        const bool save_enter = ImGui::InputText("##save_filename", state.filename_input, sizeof(state.filename_input), ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::IsItemEdited()) {
+            state.filename_error.clear();
+        }
+        if (save_enter) {
             try_save();
         }
 
@@ -1080,6 +1353,10 @@ namespace ImGui {
             *is_open = false;
             state.was_open = false;
             ImGui::CloseCurrentPopup();
+        }
+
+        if (!state.filename_error.empty()) {
+            ImGui::TextColored(ImVec4(0.95f, 0.38f, 0.35f, 1.0f), "%s", state.filename_error.c_str());
         }
 
         // --- 5. Overwrite Confirmation Modal ---
@@ -1124,20 +1401,20 @@ namespace ImGui {
     }
 
     // C-string buffer overloads for Lua / C-linkage
-    inline bool OpenFileDialog(const char* title, bool* is_open, char* out_buf, size_t out_buf_size, const char* starting_dir = ".", const char* extensions = nullptr, const char* confirm_label = "Open") {
+    inline bool OpenFileDialog(const char* title, bool* is_open, char* out_buf, size_t out_buf_size, const char* starting_dir = ".", const char* extensions = nullptr, const char* confirm_label = "Open", bool restrict_to_starting_dir = false) {
         if (!out_buf || out_buf_size == 0) return false;
         std::string chosen;
-        if (OpenFileDialog(title, is_open, &chosen, starting_dir, extensions, confirm_label)) {
+        if (OpenFileDialog(title, is_open, &chosen, starting_dir, extensions, confirm_label, restrict_to_starting_dir)) {
             snprintf(out_buf, out_buf_size, "%s", chosen.c_str());
             return true;
         }
         return false;
     }
 
-    inline bool SaveFileDialog(const char* title, bool* is_open, char* out_buf, size_t out_buf_size, const char* starting_dir = ".", const char* default_filename = "", const char* extensions = nullptr, const char* confirm_label = "Save") {
+    inline bool SaveFileDialog(const char* title, bool* is_open, char* out_buf, size_t out_buf_size, const char* starting_dir = ".", const char* default_filename = "", const char* extensions = nullptr, const char* confirm_label = "Save", bool restrict_to_starting_dir = false) {
         if (!out_buf || out_buf_size == 0) return false;
         std::string chosen;
-        if (SaveFileDialog(title, is_open, &chosen, starting_dir, default_filename, extensions, confirm_label)) {
+        if (SaveFileDialog(title, is_open, &chosen, starting_dir, default_filename, extensions, confirm_label, restrict_to_starting_dir)) {
             snprintf(out_buf, out_buf_size, "%s", chosen.c_str());
             return true;
         }

@@ -11922,6 +11922,357 @@ int main(int argc, char** argv) {
                         ImGui::TimedTooltip::ClearActiveTooltip();
                         set7zzInput(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
                     }
+
+                    // 7zza. v1.7.2 FileDialog Cleanup, Strict Filename Validation & Root Sandboxing
+                    //       + Knob ImGuiKnobFlags_NoDetent / ImGuiKnobFlags_NoDetente Fix:
+                    {
+                        // 1. ValidateDialogFilename() unit checks
+                        {
+                            std::string clean, err;
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("   \t  ", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename(".", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("..", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("../../../kernel.bin", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("sub/file.txt", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("sub\\file.txt", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("bad<name.txt", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("bad>name.txt", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("bad:name.txt", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("bad\"name.txt", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("bad|name.txt", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("bad?name.txt", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename("bad*name.txt", clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename(std::string("ctrl\x07.txt"), clean, err) && !err.empty());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::ValidateDialogFilename(std::string("del\x7F.txt"), clean, err) && !err.empty());
+
+                            IMGEE_TEST_CHECK(ImGui::Detail::ValidateDialogFilename("  notes.txt  ", clean, err) && clean == "notes.txt" && err.empty());
+                            IMGEE_TEST_CHECK(ImGui::Detail::ValidateDialogFilename("my_file-01.lua", clean, err) && clean == "my_file-01.lua" && err.empty());
+                            IMGEE_TEST_CHECK(ImGui::Detail::ValidateDialogFilename(".gitignore", clean, err) && clean == ".gitignore" && err.empty());
+                        }
+
+                        // 2. IsPathWithinRoot() lexical & exact segment boundary checks
+                        {
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsPathWithinRoot("/foo/prefs", "/foo/prefs"));
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsPathWithinRoot("/foo/prefs/", "/foo/prefs"));
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsPathWithinRoot("/foo/prefs/sub/a.txt", "/foo/prefs"));
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsPathWithinRoot("/foo/prefs/sub/..", "/foo/prefs"));
+                            IMGEE_TEST_CHECK(!ImGui::Detail::IsPathWithinRoot("/foo/prefs_evil", "/foo/prefs"));
+                            IMGEE_TEST_CHECK(!ImGui::Detail::IsPathWithinRoot("/foo/prefs/../prefs_evil", "/foo/prefs"));
+                            IMGEE_TEST_CHECK(!ImGui::Detail::IsPathWithinRoot("/foo/prefs/..", "/foo/prefs"));
+                            IMGEE_TEST_CHECK(!ImGui::Detail::IsPathWithinRoot("/foo", "/foo/prefs"));
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsPathWithinRoot("G:/foo/prefs/sub", "G:/foo/prefs"));
+                            IMGEE_TEST_CHECK(!ImGui::Detail::IsPathWithinRoot("G:/foo/prefs_other", "G:/foo/prefs"));
+                            IMGEE_TEST_CHECK(!ImGui::Detail::IsPathWithinRoot("G:/foo/prefs/..", "G:/foo/prefs"));
+                        }
+
+                        // Create a temporary child directory in CWD for live OpenFileDialog/SaveFileDialog tests
+                        const std::string childDirName = "imgee_smoke_sandbox_child";
+#if defined(_WIN32)
+                        (void)CreateDirectoryA(childDirName.c_str(), NULL);
+#else
+                        (void)mkdir(childDirName.c_str(), 0755);
+#endif
+                        IMGEE_TEST_CHECK(ImGui::Detail::DirectoryExists(childDirName));
+
+                        auto set7zzaMouse = [&](const ImVec2& pos, bool down, float wheelY = 0.0f) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                            io.AddMousePosEvent(pos.x, pos.y);
+                            io.AddMouseButtonEvent(0, down);
+                            if (wheelY != 0.0f) io.AddMouseWheelEvent(0.0f, wheelY);
+#else
+                            io.MousePos = pos;
+                            io.MouseDown[0] = down;
+                            io.MouseWheel = wheelY;
+#endif
+                        };
+
+                        // Helper: find an ImGui modal window's Up button / Confirm button position via layout
+                        // and submit filename_input cleanly via live modal click.
+                        // 3. Live OpenFileDialog filename validation + root sandboxing:
+                        {
+                            const char* kOpenValTitle = "V172OpenSandboxTest";
+                            bool openDlg = true;
+                            std::string chosenOpen;
+
+                            auto stepOpen = [&](const ImVec2& pt, bool down) -> bool {
+                                set7zzaMouse(pt, down);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                bool res = ImGui::OpenFileDialog(kOpenValTitle, &openDlg, &chosenOpen,
+                                                                 ".", nullptr, "Open", true);
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                                return res;
+                            };
+
+                            const ImVec2 offPt(4.0f, 4.0f);
+                            IMGEE_TEST_CHECK(!stepOpen(offPt, false));
+                            IMGEE_TEST_CHECK(!stepOpen(offPt, false));
+                            IMGEE_TEST_CHECK(openDlg == true);
+
+                            auto& stOpen = ImGui::Detail::GetDialogState(kOpenValTitle);
+                            IMGEE_TEST_CHECK(stOpen.restrict_to_root == true);
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsAbsolutePath(stOpen.root_dir));
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsSameNormalizedPath(stOpen.current_dir, stOpen.root_dir));
+                            const std::string savedRoot = stOpen.root_dir;
+
+                            // Compute the modal's "Up" button and "Open" button coordinates directly from modal rect:
+                            ImGuiWindow* modalWin = ImGui::FindWindowByName(kOpenValTitle);
+                            IMGEE_TEST_CHECK(modalWin != nullptr);
+                            const ImVec2 winPos  = modalWin->Pos;
+                            const ImVec2 winSize = modalWin->Size;
+                            const ImGuiStyle& st = ImGui::GetStyle();
+                            const float frameH   = ImGui::GetFrameHeight();
+                            // "Up" is now the ONLY left-most nav button (since "< Back" was removed):
+                            const ImVec2 upBtnPt(winPos.x + st.WindowPadding.x + 12.0f,
+                                                 winPos.y + frameH + st.WindowPadding.y + frameH * 0.5f);
+                            // "Open" button sits on the bottom action row just below the file list + separator:
+                            const float cancelW = 75.0f;
+                            const float baseFooterH = (std::max)(42.0f, ImGui::GetFrameHeightWithSpacing() + st.ItemSpacing.y * 2.0f);
+                            const float openBtnCenterX = winPos.x + winSize.x - st.WindowPadding.x - cancelW - st.ItemSpacing.x - 41.5f;
+                            const float openBtnBaseY = winPos.y + winSize.y - st.WindowPadding.y - baseFooterH + st.ItemSpacing.y * 2.0f + frameH * 0.5f;
+
+                            // Clicking disabled "Up" at root must NOT leave root_dir:
+                            stepOpen(upBtnPt, false);
+                            stepOpen(upBtnPt, true);
+                            stepOpen(upBtnPt, false);
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsSameNormalizedPath(stOpen.current_dir, savedRoot));
+
+                            // Sandbox Go-to-Path checks: reject "..", parent dir, and sibling prefix ("<root>_other")
+                            stOpen.goto_path_open = true;
+                            std::snprintf(stOpen.goto_path_input, sizeof(stOpen.goto_path_input), "..");
+                            IMGEE_TEST_CHECK(!ImGui::Detail::TryApplyGotoPath(stOpen, false));
+                            IMGEE_TEST_CHECK(stOpen.goto_path_error == "Access restricted to starting directory.");
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsSameNormalizedPath(stOpen.current_dir, savedRoot));
+
+                            std::string parentDir = ImGui::Detail::GetParentDirectory(savedRoot);
+                            if (!ImGui::Detail::IsSameNormalizedPath(parentDir, savedRoot)) {
+                                std::snprintf(stOpen.goto_path_input, sizeof(stOpen.goto_path_input), "%s", parentDir.c_str());
+                                IMGEE_TEST_CHECK(!ImGui::Detail::TryApplyGotoPath(stOpen, false));
+                                IMGEE_TEST_CHECK(stOpen.goto_path_error == "Access restricted to starting directory.");
+                            }
+
+                            std::string siblingPrefix = savedRoot + "_other";
+                            std::snprintf(stOpen.goto_path_input, sizeof(stOpen.goto_path_input), "%s", siblingPrefix.c_str());
+                            IMGEE_TEST_CHECK(!ImGui::Detail::TryApplyGotoPath(stOpen, false));
+                            IMGEE_TEST_CHECK(stOpen.goto_path_error == "Access restricted to starting directory.");
+
+                            // Descending into child dir succeeds, then "../.." is rejected, and "Up" returns to root:
+                            std::snprintf(stOpen.goto_path_input, sizeof(stOpen.goto_path_input), "%s", childDirName.c_str());
+                            IMGEE_TEST_CHECK(ImGui::Detail::TryApplyGotoPath(stOpen, false));
+                            IMGEE_TEST_CHECK(!ImGui::Detail::IsSameNormalizedPath(stOpen.current_dir, savedRoot));
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsPathWithinRoot(stOpen.current_dir, savedRoot));
+
+                            stOpen.goto_path_open = true;
+                            std::snprintf(stOpen.goto_path_input, sizeof(stOpen.goto_path_input), "../..");
+                            IMGEE_TEST_CHECK(!ImGui::Detail::TryApplyGotoPath(stOpen, false));
+                            IMGEE_TEST_CHECK(stOpen.goto_path_error == "Access restricted to starting directory.");
+                            ImGui::Detail::ResetGotoPathState(stOpen);
+
+                            // Clicking "Up" from child dir returns cleanly to root:
+                            stepOpen(offPt, false);
+                            stepOpen(upBtnPt, false);
+                            stepOpen(upBtnPt, true);
+                            stepOpen(upBtnPt, false);
+                            IMGEE_TEST_CHECK(ImGui::Detail::IsSameNormalizedPath(stOpen.current_dir, savedRoot));
+
+                            // Strict filename validation in OpenFileDialog: reject ".", "..", traversal,
+                            // path separator, illegal char, nonexistent file, and directory target:
+                            const char* badOpenNames[] = {
+                                ".", "..", "../../../kernel.bin", "sub/file.txt", "bad:file.txt",
+                                "imgee_definitely_missing_9999.txt", childDirName.c_str()
+                            };
+                            for (const char* bad : badOpenNames) {
+                                stOpen.filename_error.clear();
+                                std::snprintf(stOpen.filename_input, sizeof(stOpen.filename_input), "%s", bad);
+                                // Re-render one clean frame so button Y matches no-error layout before clicking:
+                                stepOpen(offPt, false);
+                                const ImVec2 openBtnPt(openBtnCenterX, openBtnBaseY);
+                                stepOpen(openBtnPt, false);
+                                bool c1 = stepOpen(openBtnPt, true);
+                                bool c2 = stepOpen(openBtnPt, false);
+                                IMGEE_TEST_CHECK(!c1 && !c2);
+                                IMGEE_TEST_CHECK(openDlg == true);
+                                IMGEE_TEST_CHECK(!stOpen.filename_error.empty());
+                            }
+
+                            // Valid existing file (tempPngName) confirms cleanly and closes the modal:
+                            stOpen.filename_error.clear();
+                            std::snprintf(stOpen.filename_input, sizeof(stOpen.filename_input), "%s", tempPngName.c_str());
+                            stepOpen(offPt, false);
+                            const ImVec2 openBtnPt(openBtnCenterX, openBtnBaseY);
+                            stepOpen(openBtnPt, false);
+                            bool ok1 = stepOpen(openBtnPt, true);
+                            bool ok2 = stepOpen(openBtnPt, false);
+                            IMGEE_TEST_CHECK(ok1 || ok2);
+                            IMGEE_TEST_CHECK(openDlg == false);
+                            IMGEE_TEST_CHECK(stOpen.filename_error.empty());
+                            IMGEE_TEST_CHECK(chosenOpen.find(tempPngName) != std::string::npos);
+                        }
+
+                        // 4. Live SaveFileDialog strict filename validation (before auto-extension + directory rejection):
+                        {
+                            const char* kSaveValTitle = "V172SaveValidationTest";
+                            bool saveDlg = true;
+                            std::string chosenSave;
+                            const char* curExt = ".txt";
+
+                            auto stepSave = [&](const ImVec2& pt, bool down) -> bool {
+                                set7zzaMouse(pt, down);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                bool res = ImGui::SaveFileDialog(kSaveValTitle, &saveDlg, &chosenSave,
+                                                                 ".", "", curExt, "Save", true);
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                                return res;
+                            };
+
+                            const ImVec2 offPt(4.0f, 4.0f);
+                            IMGEE_TEST_CHECK(!stepSave(offPt, false));
+                            IMGEE_TEST_CHECK(!stepSave(offPt, false));
+                            IMGEE_TEST_CHECK(saveDlg == true);
+
+                            auto& stSave = ImGui::Detail::GetDialogState(kSaveValTitle);
+                            ImGuiWindow* modalWin = ImGui::FindWindowByName(kSaveValTitle);
+                            IMGEE_TEST_CHECK(modalWin != nullptr);
+                            const ImVec2 winPos  = modalWin->Pos;
+                            const ImVec2 winSize = modalWin->Size;
+                            const ImGuiStyle& st = ImGui::GetStyle();
+                            const float frameH   = ImGui::GetFrameHeight();
+                            const float cancelW  = 75.0f;
+                            const float baseFooterH = (std::max)(42.0f, ImGui::GetFrameHeightWithSpacing() + st.ItemSpacing.y * 2.0f);
+                            const ImVec2 saveBtnPt(winPos.x + winSize.x - st.WindowPadding.x - cancelW - st.ItemSpacing.x - 41.5f,
+                                                   winPos.y + winSize.y - st.WindowPadding.y - baseFooterH + st.ItemSpacing.y * 2.0f + frameH * 0.5f);
+
+                            // Reject ".", "..", traversal, path separator, illegal chars (even with extensions = ".txt"!)
+                            const char* badSaveNames[] = {
+                                ".", "..", "../../../kernel.bin", "sub/file.txt", "bad*name.txt"
+                            };
+                            for (const char* bad : badSaveNames) {
+                                stSave.filename_error.clear();
+                                std::snprintf(stSave.filename_input, sizeof(stSave.filename_input), "%s", bad);
+                                stepSave(offPt, false);
+                                stepSave(saveBtnPt, false);
+                                bool c1 = stepSave(saveBtnPt, true);
+                                bool c2 = stepSave(saveBtnPt, false);
+                                IMGEE_TEST_CHECK(!c1 && !c2);
+                                IMGEE_TEST_CHECK(saveDlg == true);
+                                IMGEE_TEST_CHECK(!stSave.filename_error.empty());
+                            }
+
+                            // Reject saving over an existing directory (extensions = nullptr so exact name is checked):
+                            curExt = nullptr;
+                            stSave.filename_error.clear();
+                            std::snprintf(stSave.filename_input, sizeof(stSave.filename_input), "%s", childDirName.c_str());
+                            stepSave(offPt, false);
+                            stepSave(saveBtnPt, false);
+                            bool d1 = stepSave(saveBtnPt, true);
+                            bool d2 = stepSave(saveBtnPt, false);
+                            IMGEE_TEST_CHECK(!d1 && !d2);
+                            IMGEE_TEST_CHECK(saveDlg == true);
+                            IMGEE_TEST_CHECK(!stSave.filename_error.empty());
+
+                            // Valid filename with extensions = ".txt" auto-appends ".txt" and confirms cleanly:
+                            curExt = ".txt";
+                            stSave.filename_error.clear();
+                            std::snprintf(stSave.filename_input, sizeof(stSave.filename_input), "imgee_valid_save_target");
+                            stepSave(offPt, false);
+                            stepSave(saveBtnPt, false);
+                            bool s1 = stepSave(saveBtnPt, true);
+                            bool s2 = stepSave(saveBtnPt, false);
+                            IMGEE_TEST_CHECK(s1 || s2);
+                            IMGEE_TEST_CHECK(saveDlg == false);
+                            IMGEE_TEST_CHECK(stSave.filename_error.empty());
+                            IMGEE_TEST_CHECK(chosenSave.find("imgee_valid_save_target.txt") != std::string::npos);
+
+                            // Compile-check char* overloads with explicit restrict_to_starting_dir = true:
+                            bool cOpenFlag = false, cSaveFlag = false;
+                            char cBuf[256] = "";
+                            IMGEE_TEST_CHECK(!ImGui::OpenFileDialog("V172OpenCharSandbox", &cOpenFlag, cBuf, sizeof(cBuf), ".", nullptr, "Open", true));
+                            IMGEE_TEST_CHECK(!ImGui::SaveFileDialog("V172SaveCharSandbox", &cSaveFlag, cBuf, sizeof(cBuf), ".", "", nullptr, "Save", true));
+                        }
+
+                        // Remove temporary child directory cleanly
+#if defined(_WIN32)
+                        (void)RemoveDirectoryA(childDirName.c_str());
+#else
+                        (void)rmdir(childDirName.c_str());
+#endif
+
+                        // 5. DimmerKnob with ImGuiKnobFlags_NoDetent & ImGuiKnobFlags_NoDetente clamps at v_min
+                        //    instead of snapping to OFF (while default DimmerKnob still snaps to OFF):
+                        {
+                            IMGEE_TEST_CHECK(ImGuiKnobFlags_NoDetent == ImGuiKnobFlags_NoDetente);
+                            IMGEE_TEST_CHECK(ImGuiKnobFlags_NoDetent == (1 << 1));
+
+                            float valWithDetent   = 0.12f;
+                            float valNoDetent     = 0.12f;
+                            float valNoDetente    = 0.12f;
+                            ImVec2 ptWith(0, 0), ptNoDet(0, 0), ptNoDetE(0, 0);
+
+                            auto runDetentFrame = [&](const ImVec2& ptr, bool down, float wheelY) {
+                                ImGui::ClearWheelGestureLock();
+                                set7zzaMouse(ptr, down, wheelY);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(420.0f, 160.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowFocus();
+                                ImGui::Begin("V172NoDetentWin", nullptr,
+                                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                                (void)ImGui::DimmerKnob("##k_with_detent", &valWithDetent, 0.10f, 1.0f, 0.80f,
+                                                        "%.0f%%", 18.0f, 0.05f, true, 0.0f, ImGuiKnobFlags_None);
+                                {
+                                    const ImVec2 mn = ImGui::GetItemRectMin();
+                                    ptWith = ImVec2(mn.x + 18.0f, mn.y + 18.0f);
+                                }
+                                ImGui::SameLine(0.0f, 24.0f);
+                                (void)ImGui::DimmerKnob("##k_no_detent", &valNoDetent, 0.10f, 1.0f, 0.80f,
+                                                        "%.0f%%", 18.0f, 0.05f, true, 0.0f, ImGuiKnobFlags_NoDetent);
+                                {
+                                    const ImVec2 mn = ImGui::GetItemRectMin();
+                                    ptNoDet = ImVec2(mn.x + 18.0f, mn.y + 18.0f);
+                                }
+                                ImGui::SameLine(0.0f, 24.0f);
+                                (void)ImGui::DimmerKnob("##k_no_detente", &valNoDetente, 0.10f, 1.0f, 0.80f,
+                                                        "%.0f%%", 18.0f, 0.05f, true, 0.0f, ImGuiKnobFlags_NoDetente);
+                                {
+                                    const ImVec2 mn = ImGui::GetItemRectMin();
+                                    ptNoDetE = ImVec2(mn.x + 18.0f, mn.y + 18.0f);
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            runDetentFrame(ImVec2(4.0f, 4.0f), false, 0.0f);
+
+                            // Control knob (detent enabled): two downward wheel notches stop at v_min (0.10) then snap to OFF (0.0)
+                            runDetentFrame(ptWith, false, 0.0f);
+                            runDetentFrame(ptWith, false, -1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(valWithDetent - 0.10f) < 0.001f);
+                            runDetentFrame(ptWith, false, -1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(valWithDetent - 0.0f) < 0.001f);
+
+                            // ImGuiKnobFlags_NoDetent: repeated downward wheel notches clamp firmly at v_min (0.10), NEVER OFF
+                            runDetentFrame(ptNoDet, false, 0.0f);
+                            runDetentFrame(ptNoDet, false, -1.0f);
+                            runDetentFrame(ptNoDet, false, -1.0f);
+                            runDetentFrame(ptNoDet, false, -1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(valNoDetent - 0.10f) < 0.001f);
+
+                            // ImGuiKnobFlags_NoDetente (legacy spelling): also clamps firmly at v_min (0.10), NEVER OFF
+                            runDetentFrame(ptNoDetE, false, 0.0f);
+                            runDetentFrame(ptNoDetE, false, -1.0f);
+                            runDetentFrame(ptNoDetE, false, -1.0f);
+                            runDetentFrame(ptNoDetE, false, -1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(valNoDetente - 0.10f) < 0.001f);
+
+                            set7zzaMouse(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
+                        }
+                    }
                 }
             }
         }
