@@ -12272,6 +12272,44 @@ int main(int argc, char** argv) {
 
                             set7zzaMouse(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
                         }
+
+                        // 6. Detail::ElidePathLeft(): untouched short path, separator-snapped leaf preservation,
+                        //    and UTF-8-safe character fallback on ultra-narrow widths:
+                        {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::Begin("##V172ElidePathProbe");
+
+                            const std::string shortPath = "/Users/pilot/Scripts";
+                            IMGEE_TEST_CHECK(ImGui::Detail::ElidePathLeft(shortPath, 500.0f) == shortPath);
+                            IMGEE_TEST_CHECK(ImGui::Detail::ElidePathLeft(shortPath, 0.0f) == shortPath);
+
+                            const std::string longPath =
+                                "/Volumes/InateckBrat2T/brat/X-Plane 12/Resources/plugins/FlyWithLua/Scripts (disabled)";
+                            const std::string leafTail = ".../FlyWithLua/Scripts (disabled)";
+                            const float leafW = ImGui::CalcTextSize(leafTail.c_str()).x;
+                            const std::string elidedSep = ImGui::Detail::ElidePathLeft(longPath, leafW + 8.0f);
+                            IMGEE_TEST_CHECK(elidedSep.compare(0, 4, ".../") == 0);
+                            IMGEE_TEST_CHECK(elidedSep.find("Scripts (disabled)") != std::string::npos);
+                            IMGEE_TEST_CHECK(ImGui::CalcTextSize(elidedSep.c_str()).x <= leafW + 8.0f);
+
+                            // Ultra-narrow width with multi-byte UTF-8 leaf forces char-boundary fallback without
+                            // ever landing on a UTF-8 continuation byte (0x80..0xBF):
+                            const std::string utf8Path = "/root/caf\xC3\xA9_r\xC3\xA9sum\xC3\xA9_scripts";
+                            const float narrowW = ImGui::CalcTextSize("..._scripts").x + 12.0f;
+                            const std::string elidedUtf8 = ImGui::Detail::ElidePathLeft(utf8Path, narrowW);
+                            IMGEE_TEST_CHECK(elidedUtf8.compare(0, 3, "...") == 0);
+                            IMGEE_TEST_CHECK(elidedUtf8.size() > 3);
+                            IMGEE_TEST_CHECK((static_cast<unsigned char>(elidedUtf8[3]) & 0xC0u) != 0x80u);
+                            IMGEE_TEST_CHECK(ImGui::CalcTextSize(elidedUtf8.c_str()).x <= narrowW);
+
+                            // Tiny width smaller than "..." returns "..."
+                            IMGEE_TEST_CHECK(ImGui::Detail::ElidePathLeft(longPath, 2.0f) == "...");
+
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
                     }
                 }
             }

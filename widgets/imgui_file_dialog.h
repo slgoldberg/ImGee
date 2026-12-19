@@ -812,6 +812,42 @@ namespace ImGui {
 #endif
         }
 
+        // Left-elides a display path to fit within max_width pixels, preferring path-separator
+        // boundaries (".../FlyWithLua/Scripts") so the leaf folder remains visible, with a
+        // UTF-8-safe character-boundary fallback if even the final segment exceeds max_width.
+        inline std::string ElidePathLeft(const std::string& path, float max_width) {
+            if (max_width <= 0.0f || path.empty()) return path;
+            if (ImGui::CalcTextSize(path.c_str(), path.c_str() + path.size(), false).x <= max_width) {
+                return path;
+            }
+
+            const std::string ellipsis = "...";
+            const float ellipsis_w = ImGui::CalcTextSize(ellipsis.c_str(), ellipsis.c_str() + ellipsis.size(), false).x;
+            if (ellipsis_w >= max_width) {
+                return ellipsis;
+            }
+
+            for (size_t i = 0; i < path.size(); ++i) {
+                if ((path[i] == '/' || path[i] == '\\') && (i + 1 < path.size())) {
+                    std::string candidate = ellipsis + path.substr(i);
+                    if (ImGui::CalcTextSize(candidate.c_str(), candidate.c_str() + candidate.size(), false).x <= max_width) {
+                        return candidate;
+                    }
+                }
+            }
+
+            for (size_t i = 1; i < path.size(); ++i) {
+                const unsigned char uc = static_cast<unsigned char>(path[i]);
+                if ((uc & 0xC0u) == 0x80u) continue;
+                std::string candidate = ellipsis + path.substr(i);
+                if (ImGui::CalcTextSize(candidate.c_str(), candidate.c_str() + candidate.size(), false).x <= max_width) {
+                    return candidate;
+                }
+            }
+
+            return ellipsis;
+        }
+
         inline void RenderNavigationAndPathBar(FileDialogState& state,
                                                const char* search_id,
                                                bool allow_new_file_in_existing_parent,
@@ -908,14 +944,16 @@ namespace ImGui {
             const float search_box_w = 180.0f;
             const float search_reserve = search_box_w + ImGui::GetStyle().ItemSpacing.x * 2.0f;
             const float cursor_x = ImGui::GetCursorPosX();
-            const float path_text_w = ImGui::CalcTextSize(state.current_dir.c_str()).x;
+            const float path_text_w = ImGui::CalcTextSize(
+                state.current_dir.c_str(), state.current_dir.c_str() + state.current_dir.size(), false).x;
 
             // If window is wide enough and the path text doesn't collide, keep search on the same row.
             // Otherwise, wrap search to its own full-width row so path and search never collide.
             const bool can_fit_same_line = (win_w >= 520.0f) && ((cursor_x + path_text_w + search_reserve) < win_w);
 
-            auto draw_clickable_path_value = [&]() {
-                ImGui::TextUnformatted(state.current_dir.c_str());
+            auto draw_clickable_path_value = [&](float max_path_w) {
+                const std::string display_path = Detail::ElidePathLeft(state.current_dir, max_path_w);
+                ImGui::TextUnformatted(display_path.c_str());
                 if (ImGui::IsItemHovered()) {
                     SetFileDialogHandCursor();
                     const ImVec2 rmin = ImGui::GetItemRectMin();
@@ -935,14 +973,16 @@ namespace ImGui {
             };
 
             if (can_fit_same_line) {
-                draw_clickable_path_value();
+                const float max_path_w = (std::max)(24.0f, ImGui::GetContentRegionAvail().x - search_reserve);
+                draw_clickable_path_value(max_path_w);
                 ImGui::SameLine(win_w - search_box_w - ImGui::GetStyle().WindowPadding.x);
                 ImGui::SetNextItemWidth(search_box_w);
                 if (ImGui::InputTextWithHint(search_id, "Search...", state.filter_buf, sizeof(state.filter_buf))) {
                     // Filter string updated
                 }
             } else {
-                draw_clickable_path_value();
+                const float max_path_w = (std::max)(24.0f, ImGui::GetContentRegionAvail().x);
+                draw_clickable_path_value(max_path_w);
                 ImGui::SetNextItemWidth(-1.0f);
                 if (ImGui::InputTextWithHint(search_id, "Search...", state.filter_buf, sizeof(state.filter_buf))) {
                     // Filter string updated
