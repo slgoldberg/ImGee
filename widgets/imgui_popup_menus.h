@@ -670,6 +670,35 @@ namespace ImGui {
     // Anchored Popup Openers & Chasers
     // ========================================================================
 
+    namespace Detail {
+        inline float& GetDefaultPopupAnchorGapStorage() {
+            static float s_Gap = FLT_MAX; // FLT_MAX = auto-flush (-max(FrameBorderSize, PopupBorderSize) when both > 0, else 0.0f)
+            return s_Gap;
+        }
+
+        inline float ResolvePopupAnchorGap(float requested_gap_y, const ImGuiStyle& style) {
+            float eff = (requested_gap_y == FLT_MAX) ? GetDefaultPopupAnchorGapStorage() : requested_gap_y;
+            if (eff == FLT_MAX) {
+                if (style.FrameBorderSize > 0.0f && style.PopupBorderSize > 0.0f) {
+                    return -(std::max)(style.FrameBorderSize, style.PopupBorderSize);
+                }
+                return 0.0f;
+            }
+            return eff;
+        }
+    } // namespace Detail
+
+    /// Sets the global default vertical gap (in pixels) between a trigger item and its anchored popup.
+    /// Default is FLT_MAX (auto-flush: -max(FrameBorderSize, PopupBorderSize) when both borders > 0, else 0.0f).
+    inline IMGUI_API void SetDefaultPopupAnchorGap(float gap_y) {
+        Detail::GetDefaultPopupAnchorGapStorage() = gap_y;
+    }
+
+    /// Returns the current global default vertical anchor gap (FLT_MAX = auto-flush).
+    inline IMGUI_API float GetDefaultPopupAnchorGap() {
+        return Detail::GetDefaultPopupAnchorGapStorage();
+    }
+
     /// Open a popup anchored to the preceding item (Button, ButtonMD, Pill, Selectable, etc.).
     /// Call immediately after submitting the item:
     ///   if (ImGui::Button("View Mode")) {
@@ -679,7 +708,8 @@ namespace ImGui {
     inline IMGUI_API bool OpenPopupAtItem(const char* str_id,
                                           ImGuiPopupAnchor anchor = ImGuiPopupAnchor_Auto,
                                           ImGuiPopupAlign align = ImGuiPopupAlign_Auto,
-                                          ImGuiPopupFlags popup_flags = 0)
+                                          ImGuiPopupFlags popup_flags = 0,
+                                          float anchor_gap_y = FLT_MAX)
     {
         if (!str_id || !*str_id) return false;
         ImGuiID id = ImGui::GetID(str_id);
@@ -712,10 +742,11 @@ namespace ImGui {
                 : ImGuiPopupAlign_Left;
         }
 
-        // Calculate target anchor coordinates
+        // Calculate target anchor coordinates (symmetric for AboveItem & BelowItem)
+        const float eff_gap = Detail::ResolvePopupAnchorGap(anchor_gap_y, style);
         float target_y = (state.anchor == ImGuiPopupAnchor_AboveItem)
-            ? (state.item_min.y - style.ItemSpacing.y)
-            : (state.item_max.y + style.ItemSpacing.y);
+            ? (state.item_min.y - eff_gap)
+            : (state.item_max.y + eff_gap);
 
         float target_x = state.item_min.x;
         if (state.align == ImGuiPopupAlign_Right) {
@@ -778,7 +809,7 @@ namespace ImGui {
     ///       // ... menu items ...
     ///       ImGui::EndPopup();
     ///   }
-    inline IMGUI_API bool BeginAnchoredPopup(const char* str_id, ImGuiWindowFlags flags = 0) {
+    inline IMGUI_API bool BeginAnchoredPopup(const char* str_id, ImGuiWindowFlags flags = 0, bool opaque_popup = true) {
         if (!str_id || !*str_id) return false;
         ImGuiID id = ImGui::GetID(str_id);
         Detail::AnchoredPopupState* st = Detail::FindPopupState(id);
@@ -811,7 +842,20 @@ namespace ImGui {
             return false;
         }
 
+        // Enforce 100% opaque PopupBg over translucent Glass windows while keeping
+        // ColorStack strictly balanced (BeginPopup paints background before returning).
+        bool pushed_opaque_bg = false;
+        if (opaque_popup && ImGui::IsPopupOpen(str_id)) {
+            ImGui::SetNextWindowBgAlpha(1.0f);
+            ImVec4 pop_bg = ImGui::GetStyle().Colors[ImGuiCol_PopupBg];
+            pop_bg.w = 1.0f;
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, pop_bg);
+            pushed_opaque_bg = true;
+        }
         bool open = ImGui::BeginPopup(str_id, flags);
+        if (pushed_opaque_bg) {
+            ImGui::PopStyleColor();
+        }
         if (open) {
             if (st) {
                 st->last_size = ImGui::GetWindowSize();
@@ -839,6 +883,8 @@ namespace ImGui {
         bool             matchTriggerWidth = true;                  // Enforce popup min-width >= trigger button width
         bool             dynamicCursors    = true;                  // Active ImGuiMouseCursor_Hand on strip triggers
         ImGuiWindowFlags popupFlags        = 0;                     // Extra flags forwarded to BeginAnchoredPopup
+        float            anchorGapY        = FLT_MAX;               // Vertical gap in px (FLT_MAX inherits GetDefaultPopupAnchorGap())
+        bool             opaquePopup       = true;                  // Enforce 100% opaque PopupBg even under Glass themes
     };
 
     struct MenuStripState {
@@ -1049,7 +1095,22 @@ namespace ImGui {
             ? ImGui::CalcTextSize(safe_label, label_end, false)
             : ImVec2(0.0f, font_size);
 
-        const float caret_w = cfg.showCaret ? (font_size * 0.72f) : 0.0f;
+        const char* down_caret = GetDefaultPulldownCaretDown();
+        const char* up_caret   = GetDefaultPulldownCaretUp();
+        const bool has_down_caret = (down_caret != nullptr && down_caret[0] != '\0');
+        const bool has_up_caret   = (up_caret != nullptr && up_caret[0] != '\0');
+        const bool has_any_custom_caret = has_down_caret || has_up_caret;
+
+        float caret_w = 0.0f;
+        if (cfg.showCaret) {
+            if (has_any_custom_caret) {
+                const float w_down = has_down_caret ? ImGui::CalcTextSize(down_caret, nullptr, true).x : 0.0f;
+                const float w_up   = has_up_caret   ? ImGui::CalcTextSize(up_caret, nullptr, true).x   : 0.0f;
+                caret_w = (std::max)(w_down, w_up);
+            } else {
+                caret_w = font_size * 0.72f;
+            }
+        }
         const float caret_gap = (cfg.showCaret && label_end > safe_label) ? (pad_x * 0.65f) : 0.0f;
         const float min_btn_w = pad_x * 2.0f + text_sz.x + caret_gap + caret_w;
         float btn_w = min_btn_w;
@@ -1156,10 +1217,20 @@ namespace ImGui {
             const bool points_up = (eff_anchor == ImGuiPopupAnchor_AboveItem)
                 ? (cfg.flipCaretOnOpen ? !show_active_style : true)
                 : (cfg.flipCaretOnOpen ?  show_active_style : false);
-            const float arrow_x = item_max.x - pad_x - font_size * 0.85f;
-            const float arrow_y = item_min.y + (btn_h - font_size) * 0.5f;
-            DrawPulldownArrow(dl, ImVec2(arrow_x, arrow_y), txt_col,
-                              points_up ? ImGuiDir_Up : ImGuiDir_Down, font_size, 0.85f);
+            const char* custom_icon = points_up
+                ? (has_up_caret ? up_caret : down_caret)
+                : (has_down_caret ? down_caret : up_caret);
+            if (custom_icon != nullptr && custom_icon[0] != '\0') {
+                const ImVec2 icon_sz = ImGui::CalcTextSize(custom_icon, nullptr, true);
+                const float icon_x = item_max.x - pad_x - icon_sz.x;
+                const float icon_y = item_min.y + (btn_h - icon_sz.y) * 0.5f;
+                dl->AddText(ImVec2(icon_x, icon_y), txt_col, custom_icon);
+            } else {
+                const float arrow_x = item_max.x - pad_x - font_size * 0.85f;
+                const float arrow_y = item_min.y + (btn_h - font_size) * 0.5f;
+                DrawPulldownArrow(dl, ImVec2(arrow_x, arrow_y), txt_col,
+                                  points_up ? ImGuiDir_Up : ImGuiDir_Down, font_size, 0.85f);
+            }
         }
 
         // Open / Hover-Switch / Toggle-Close state transitions
@@ -1168,7 +1239,7 @@ namespace ImGui {
             TimedTooltip::ClearActiveTooltip();
             TimedTooltip::MarkItemInteracted();
 #endif
-            if (OpenPopupAtItem(popup_id, resolved_anchor, resolved_align)) {
+            if (OpenPopupAtItem(popup_id, resolved_anchor, resolved_align, 0, cfg.anchorGapY)) {
                 st->is_latched              = true;
                 st->active_menu_id          = menu_id;
                 st->active_menu_index       = item_idx;
@@ -1196,7 +1267,7 @@ namespace ImGui {
                 st->_opened_while_mouse_down_id = 0;
             } else if (was_open_before) {
                 // Single-frame toggle close
-                OpenPopupAtItem(popup_id, resolved_anchor, resolved_align);
+                OpenPopupAtItem(popup_id, resolved_anchor, resolved_align, 0, cfg.anchorGapY);
                 st->is_latched = false;
                 st->active_menu_id = 0;
                 st->active_menu_index = -1;
@@ -1225,7 +1296,7 @@ namespace ImGui {
             return false;
         }
 
-        const bool popup_open = BeginAnchoredPopup(popup_id, cfg.popupFlags);
+        const bool popup_open = BeginAnchoredPopup(popup_id, cfg.popupFlags, cfg.opaquePopup);
         if (popup_open) {
             const ImVec2 p_pos = ImGui::GetWindowPos();
             const ImVec2 p_sz  = ImGui::GetWindowSize();

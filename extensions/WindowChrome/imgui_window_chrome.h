@@ -191,6 +191,7 @@ struct WindowChromeConfig {
     // --- Feature Toggles ---
     bool                    enable_row1            = true;
     bool                    center_title           = true;  // Center Row-1 title across window (clamped safely to drag strip)
+    bool                    show_drag_bar          = true;  // Draw subtle drag-track visual affordance behind Row-1 title in-sim
     bool                    enable_close_button    = true;
     bool                    enable_popout_button   = true;
     bool                    enable_zoom            = true;
@@ -1434,6 +1435,58 @@ inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
         right_reserved_w += fh + (right_reserved_w > 0.0f ? sp : 0.0f);
     }
     const float drag_max_x = (std::max)(drag_min_x, content_right_x - right_reserved_w - (right_reserved_w > 0.0f ? sp : 0.0f));
+
+    // 2b. Subtle Row-1 Drag-Track Visual Affordance (paints behind title in-sim; omitted in VR & popped-out OS windows)
+    if (cfg.show_drag_bar && !host.is_in_vr && !host.is_popped_out && (drag_max_x - drag_min_x) > 8.0f) {
+        const ImVec2 strip_min(win_pos.x + drag_min_x, win_pos.y + row_top_y);
+        const ImVec2 strip_max(win_pos.x + drag_max_x, win_pos.y + row_top_y + fh);
+        const bool any_popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+        const bool drag_hovered = !any_popup_open && !host.is_moving &&
+                                  ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
+                                  ImGui::IsMouseHoveringRect(strip_min, strip_max);
+        const bool drag_active = host.is_moving;
+
+        const ImVec4 win_bg = st.Colors[ImGuiCol_WindowBg];
+        const bool is_light = (win_bg.x * 0.299f + win_bg.y * 0.587f + win_bg.z * 0.114f) > 0.55f;
+        const ImU32 track_col = is_light
+            ? ((drag_hovered || drag_active) ? IM_COL32(0, 0, 0, 26) : IM_COL32(0, 0, 0, 12))
+            : ((drag_hovered || drag_active) ? IM_COL32(255, 255, 255, 18) : IM_COL32(255, 255, 255, 7));
+
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(strip_min, strip_max, track_col, 3.0f);
+
+        if (!cfg.title || cfg.title[0] == '\0') {
+            const float strip_w = strip_max.x - strip_min.x;
+            const float pill_half_w = (std::min)(36.0f, 0.35f * strip_w);
+            const float pill_h = 3.5f;
+            const float cx = (strip_min.x + strip_max.x) * 0.5f;
+            const float cy = (strip_min.y + strip_max.y) * 0.5f;
+            const ImU32 pill_col = is_light
+                ? (drag_active ? IM_COL32(0, 0, 0, 140) : (drag_hovered ? IM_COL32(0, 0, 0, 100) : IM_COL32(0, 0, 0, 50)))
+                : (drag_active ? IM_COL32(255, 255, 255, 130) : (drag_hovered ? IM_COL32(255, 255, 255, 95) : IM_COL32(255, 255, 255, 45)));
+            dl->AddRectFilled(ImVec2(cx - pill_half_w, cy - pill_h * 0.5f),
+                              ImVec2(cx + pill_half_w, cy + pill_h * 0.5f),
+                              pill_col, 2.0f);
+        }
+
+        if (drag_hovered || drag_active) {
+            WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_ResizeAll);
+        }
+
+#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+#if defined(IMGUI_MARKDOWN_EXT_H) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+        ImGui::TimedTooltip::TextMDProxy(
+            ImGui::GetID("##wc_row1_drag_bar"),
+            drag_hovered,
+            "**Window Drag Bar**\n\nLeft-drag anywhere along this top bar to move the window.");
+#else
+        ImGui::TimedTooltip::TextProxy(
+            ImGui::GetID("##wc_row1_drag_bar"),
+            drag_hovered,
+            "Window Drag Bar\n\nLeft-drag anywhere along this top bar to move the window.");
+#endif
+#endif
+    }
 
     // 3. Monospace title (clipped gracefully into remaining drag strip)
     if (cfg.title && cfg.title[0] != '\0' && (drag_max_x - drag_min_x) > fh) {

@@ -12403,6 +12403,316 @@ int main(int argc, char** argv) {
                             CompleteHeadlessRenderTextures();
                         }
                     }
+
+                    // 7zzb. v1.7.2 Flush Anchored Popups, MenuStrip Caret Parity, Opaque Glass Popups
+                    //       & WindowChrome Row-1 Drag-Track Visual Affordance:
+                    {
+                        auto set7zzbMouse = [&](const ImVec2& pos, bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                            io.AddMousePosEvent(pos.x, pos.y);
+                            io.AddMouseButtonEvent(0, down);
+#else
+                            io.MousePos = pos;
+                            io.MouseDown[0] = down;
+#endif
+                        };
+
+                        // 1. OpenPopupAtItem auto-flush (-1.0f with 1px borders, 0.0f when borderless),
+                        //    global default & explicit anchor_gap_y overrides, symmetric AboveItem/BelowItem,
+                        //    and BeginStripMenu toggle-close + sibling hover-switch at -1.0f:
+                        {
+                            IMGEE_TEST_CHECK(ImGui::GetDefaultPopupAnchorGap() == FLT_MAX);
+                            ImGui::MenuStripConfig defStripCfg;
+                            IMGEE_TEST_CHECK(defStripCfg.anchorGapY == FLT_MAX);
+                            IMGEE_TEST_CHECK(defStripCfg.opaquePopup == true);
+
+                            ImGuiStyle& st = ImGui::GetStyle();
+                            const float prevFrameBorder = st.FrameBorderSize;
+                            const float prevPopupBorder = st.PopupBorderSize;
+
+                            // 1a. Both borders 1.0f -> auto-flush = -1.0f (BelowItem & AboveItem symmetric)
+                            st.FrameBorderSize = 1.0f;
+                            st.PopupBorderSize = 1.0f;
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(40.0f, 120.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(420.0f, 180.0f), ImGuiCond_Always);
+                            ImGui::Begin("V172FlushAnchorWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            (void)ImGui::Button("TrigBelow##7zzb");
+                            const ImVec2 rBelowMax = ImGui::GetItemRectMax();
+                            IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem("##7zzb_pop_below", ImGuiPopupAnchor_BelowItem, ImGuiPopupAlign_Left));
+                            const ImGui::Detail::AnchoredPopupState* stBelow = ImGui::Detail::FindPopupState(ImGui::GetID("##7zzb_pop_below"));
+                            IMGEE_TEST_CHECK(stBelow != nullptr && std::fabs(stBelow->anchor_pos.y - (rBelowMax.y - 1.0f)) < 0.01f);
+
+                            (void)ImGui::Button("TrigAbove##7zzb");
+                            const ImVec2 rAboveMin = ImGui::GetItemRectMin();
+                            IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem("##7zzb_pop_above", ImGuiPopupAnchor_AboveItem, ImGuiPopupAlign_Left));
+                            const ImGui::Detail::AnchoredPopupState* stAbove = ImGui::Detail::FindPopupState(ImGui::GetID("##7zzb_pop_above"));
+                            IMGEE_TEST_CHECK(stAbove != nullptr && std::fabs(stAbove->anchor_pos.y - (rAboveMin.y + 1.0f)) < 0.01f);
+
+                            // Explicit anchor_gap_y = +5.0f overrides auto-flush symmetrically:
+                            (void)ImGui::Button("TrigExpBelow##7zzb");
+                            const ImVec2 rExpBMax = ImGui::GetItemRectMax();
+                            IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem("##7zzb_pop_exp_b", ImGuiPopupAnchor_BelowItem, ImGuiPopupAlign_Left, 0, 5.0f));
+                            const ImGui::Detail::AnchoredPopupState* stExpB = ImGui::Detail::FindPopupState(ImGui::GetID("##7zzb_pop_exp_b"));
+                            IMGEE_TEST_CHECK(stExpB != nullptr && std::fabs(stExpB->anchor_pos.y - (rExpBMax.y + 5.0f)) < 0.01f);
+
+                            (void)ImGui::Button("TrigExpAbove##7zzb");
+                            const ImVec2 rExpAMin = ImGui::GetItemRectMin();
+                            IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem("##7zzb_pop_exp_a", ImGuiPopupAnchor_AboveItem, ImGuiPopupAlign_Left, 0, 5.0f));
+                            const ImGui::Detail::AnchoredPopupState* stExpA = ImGui::Detail::FindPopupState(ImGui::GetID("##7zzb_pop_exp_a"));
+                            IMGEE_TEST_CHECK(stExpA != nullptr && std::fabs(stExpA->anchor_pos.y - (rExpAMin.y - 5.0f)) < 0.01f);
+
+                            // Borderless (FrameBorderSize == 0.0f) -> auto-flush = 0.0f:
+                            st.FrameBorderSize = 0.0f;
+                            (void)ImGui::Button("TrigNoBorder##7zzb");
+                            const ImVec2 rNbMax = ImGui::GetItemRectMax();
+                            IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem("##7zzb_pop_nb", ImGuiPopupAnchor_BelowItem, ImGuiPopupAlign_Left));
+                            const ImGui::Detail::AnchoredPopupState* stNb = ImGui::Detail::FindPopupState(ImGui::GetID("##7zzb_pop_nb"));
+                            IMGEE_TEST_CHECK(stNb != nullptr && std::fabs(stNb->anchor_pos.y - rNbMax.y) < 0.01f);
+
+                            // Global SetDefaultPopupAnchorGap(3.0f) respected when anchor_gap_y == FLT_MAX:
+                            ImGui::SetDefaultPopupAnchorGap(3.0f);
+                            IMGEE_TEST_CHECK(std::fabs(ImGui::GetDefaultPopupAnchorGap() - 3.0f) < 0.001f);
+                            (void)ImGui::Button("TrigGlobGap##7zzb");
+                            const ImVec2 rGlobMax = ImGui::GetItemRectMax();
+                            IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem("##7zzb_pop_glob", ImGuiPopupAnchor_BelowItem, ImGuiPopupAlign_Left));
+                            const ImGui::Detail::AnchoredPopupState* stGlob = ImGui::Detail::FindPopupState(ImGui::GetID("##7zzb_pop_glob"));
+                            IMGEE_TEST_CHECK(stGlob != nullptr && std::fabs(stGlob->anchor_pos.y - (rGlobMax.y + 3.0f)) < 0.01f);
+                            ImGui::SetDefaultPopupAnchorGap(FLT_MAX);
+
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+
+                            // 1b. BeginStripMenu toggle-close & sibling hover-switch work cleanly at auto-flush (-1.0f):
+                            st.FrameBorderSize = 1.0f;
+                            st.PopupBorderSize = 1.0f;
+                            ImVec2 ptStripA(0, 0), ptStripB(0, 0);
+                            bool stripAOpen = false, stripBOpen = false;
+                            auto runFlushStripFrame = [&](const ImVec2& mPos, bool down) {
+                                set7zzbMouse(mPos, down);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(420.0f, 220.0f), ImGuiCond_Always);
+                                ImGui::Begin("V172FlushStripWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                ImGui::MenuStripConfig sc;
+                                sc.anchor = ImGuiPopupAnchor_BelowItem;
+                                sc.align  = ImGuiPopupAlign_Left;
+                                stripAOpen = false;
+                                stripBOpen = false;
+                                if (ImGui::BeginMenuStrip("##7zzb_flush_strip", &sc)) {
+                                    if (ImGui::BeginStripMenu("Alpha##7zzb_a")) {
+                                        stripAOpen = true;
+                                        ImGui::MenuItem("A1");
+                                        ImGui::EndStripMenu();
+                                    }
+                                    if (ptStripA.x == 0.0f) {
+                                        const ImVec2 mn = ImGui::GetItemRectMin();
+                                        const ImVec2 mx = ImGui::GetItemRectMax();
+                                        ptStripA = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                                    }
+                                    if (ImGui::BeginStripMenu("Beta##7zzb_b")) {
+                                        stripBOpen = true;
+                                        ImGui::MenuItem("B1");
+                                        ImGui::EndStripMenu();
+                                    }
+                                    if (ptStripB.x == 0.0f) {
+                                        const ImVec2 mn = ImGui::GetItemRectMin();
+                                        const ImVec2 mx = ImGui::GetItemRectMax();
+                                        ptStripB = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                                    }
+                                    ImGui::EndMenuStrip();
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            runFlushStripFrame(ImVec2(4, 4), false);
+                            // Click Alpha -> opens
+                            runFlushStripFrame(ptStripA, false);
+                            runFlushStripFrame(ptStripA, true);
+                            runFlushStripFrame(ptStripA, false);
+                            IMGEE_TEST_CHECK(stripAOpen && !stripBOpen);
+                            // Glide onto sibling Beta -> hover-switches cleanly at -1.0f flush overlap
+                            runFlushStripFrame(ptStripB, false);
+                            runFlushStripFrame(ptStripB, false);
+                            IMGEE_TEST_CHECK(!stripAOpen && stripBOpen);
+                            // Muscle-memory click on open Beta -> toggle-closes cleanly
+                            runFlushStripFrame(ptStripB, true);
+                            runFlushStripFrame(ptStripB, false);
+                            runFlushStripFrame(ptStripB, false);
+                            IMGEE_TEST_CHECK(!stripAOpen && !stripBOpen);
+
+                            st.FrameBorderSize = prevFrameBorder;
+                            st.PopupBorderSize = prevPopupBorder;
+                        }
+
+                        // 2. BeginStripMenu honoring SetDefaultPulldownCaret() (stable width across open/close + fallback):
+                        {
+                            float wDefault = 0.0f, wCustomClosed = 0.0f, wCustomOpen = 0.0f, wFallback = 0.0f;
+                            ImVec2 ptCaretBtn(0, 0);
+                            bool caretMenuOpen = false;
+                            auto runCaretStripFrame = [&](const ImVec2& mPos, bool down, float& outBtnW) {
+                                set7zzbMouse(mPos, down);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(360.0f, 160.0f), ImGuiCond_Always);
+                                ImGui::Begin("V172StripCaretWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                ImGui::MenuStripConfig sc;
+                                sc.anchor = ImGuiPopupAnchor_BelowItem;
+                                sc.align  = ImGuiPopupAlign_Left;
+                                caretMenuOpen = false;
+                                if (ImGui::BeginMenuStrip("##7zzb_caret_strip", &sc)) {
+                                    if (ImGui::BeginStripMenu("Menu##7zzb_cm")) {
+                                        caretMenuOpen = true;
+                                        ImGui::MenuItem("Entry");
+                                        ImGui::EndStripMenu();
+                                    }
+                                    const ImVec2 mn = ImGui::GetItemRectMin();
+                                    const ImVec2 mx = ImGui::GetItemRectMax();
+                                    outBtnW = mx.x - mn.x;
+                                    if (ptCaretBtn.x == 0.0f) {
+                                        ptCaretBtn = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                                    }
+                                    ImGui::EndMenuStrip();
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            ImGui::SetDefaultPulldownCaret(nullptr, nullptr);
+                            runCaretStripFrame(ImVec2(4, 4), false, wDefault);
+
+                            // Set asymmetric down/up custom carets -> button width uses max(down, up) and stays stable!
+                            ImGui::SetDefaultPulldownCaret("v", "^^^^");
+                            runCaretStripFrame(ImVec2(4, 4), false, wCustomClosed);
+                            IMGEE_TEST_CHECK(wCustomClosed > wDefault);
+                            runCaretStripFrame(ptCaretBtn, false, wCustomClosed);
+                            runCaretStripFrame(ptCaretBtn, true, wCustomOpen);
+                            runCaretStripFrame(ptCaretBtn, false, wCustomOpen);
+                            IMGEE_TEST_CHECK(caretMenuOpen);
+                            IMGEE_TEST_CHECK(std::fabs(wCustomOpen - wCustomClosed) < 0.01f);
+
+                            // Close & clear custom caret -> reverts cleanly to default width
+                            runCaretStripFrame(ImVec2(4, 4), true, wCustomOpen);
+                            runCaretStripFrame(ImVec2(4, 4), false, wCustomOpen);
+                            ImGui::SetDefaultPulldownCaret(nullptr, nullptr);
+                            runCaretStripFrame(ImVec2(4, 4), false, wFallback);
+                            IMGEE_TEST_CHECK(std::fabs(wFallback - wDefault) < 0.01f);
+                        }
+
+                        // 3. BeginAnchoredPopup with PopupBg.w = 0.35f renders opaque (alpha == 1.0f) by default
+                        //    and translucent when opaque_popup = false, with balanced ColorStack on open & closed frames:
+                        {
+                            ImGuiStyle& st = ImGui::GetStyle();
+                            const ImVec4 prevPopBg = st.Colors[ImGuiCol_PopupBg];
+                            st.Colors[ImGuiCol_PopupBg] = ImVec4(0.15f, 0.18f, 0.22f, 0.35f);
+
+                            auto testPopupOpacity = [&](const char* popId, bool opaqueFlag, int& outBgAlpha) {
+                                outBgAlpha = -1;
+                                // Frame 1 (closed): verify ColorStack balanced when popup is closed
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(320.0f, 160.0f), ImGuiCond_Always);
+                                ImGui::Begin("V172OpaquePopWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                const int csClosedBefore = GImGui->ColorStack.Size;
+                                IMGEE_TEST_CHECK(!ImGui::BeginAnchoredPopup(popId, 0, opaqueFlag));
+                                IMGEE_TEST_CHECK(GImGui->ColorStack.Size == csClosedBefore);
+                                (void)ImGui::Button("Opener##7zzb_op");
+                                IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem(popId, ImGuiPopupAnchor_BelowItem, ImGuiPopupAlign_Left));
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+
+                                // Frame 2 (open): inspect rendered popup bg vertex alpha & ColorStack balance
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(320.0f, 160.0f), ImGuiCond_Always);
+                                ImGui::Begin("V172OpaquePopWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                const int csOpenBefore = GImGui->ColorStack.Size;
+                                const bool opened = ImGui::BeginAnchoredPopup(popId, 0, opaqueFlag);
+                                IMGEE_TEST_CHECK(opened);
+                                IMGEE_TEST_CHECK(GImGui->ColorStack.Size == csOpenBefore);
+                                if (opened) {
+                                    ImDrawList* pdl = ImGui::GetWindowDrawList();
+                                    if (pdl && pdl->VtxBuffer.Size > 0) {
+                                        outBgAlpha = static_cast<int>((pdl->VtxBuffer[0].col >> IM_COL32_A_SHIFT) & 0xFFu);
+                                    }
+                                    ImGui::TextUnformatted("Popup body");
+                                    ImGui::CloseCurrentPopup();
+                                    ImGui::EndPopup();
+                                }
+                                IMGEE_TEST_CHECK(GImGui->ColorStack.Size == csOpenBefore);
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            int alphaOpaque = -1, alphaTranslucent = -1;
+                            testPopupOpacity("##7zzb_pop_opaque", true, alphaOpaque);
+                            testPopupOpacity("##7zzb_pop_trans", false, alphaTranslucent);
+                            IMGEE_TEST_CHECK(alphaOpaque == 255);
+                            IMGEE_TEST_CHECK(alphaTranslucent >= 75 && alphaTranslucent <= 105);
+
+                            st.Colors[ImGuiCol_PopupBg] = prevPopBg;
+                        }
+
+                        // 4. DrawWindowChromeRow1 subtle drag-track visual affordance:
+                        //    paints behind title in-sim (show_drag_bar = true), skips when show_drag_bar = false,
+                        //    is_popped_out = true, or is_in_vr = true, and paints grab pill when title is empty:
+                        {
+                            ImGui::WindowChromeConfig defWc;
+                            IMGEE_TEST_CHECK(defWc.show_drag_bar == true);
+
+                            auto measureRow1Vtx = [&](const char* title, bool showDragBar, bool poppedOut, bool inVr) -> int {
+                                set7zzbMouse(ImVec2(4.0f, 4.0f), false);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(420.0f, 160.0f), ImGuiCond_Always);
+                                ImGui::Begin("V172DragBarWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                ImDrawList* dl = ImGui::GetWindowDrawList();
+                                const int v0 = dl->VtxBuffer.Size;
+                                ImGui::WindowChromeConfig wc;
+                                wc.title = title;
+                                wc.show_drag_bar = showDragBar;
+                                wc.enable_popout_button = false; // Keep button count constant across inVr/poppedOut
+                                ImGui::WindowChromeHost host;
+                                host.is_popped_out = poppedOut;
+                                host.is_in_vr      = inVr;
+                                ImGui::WindowChromeState wst;
+                                ImGui::WindowChromeActions act;
+                                ImGui::DrawWindowChromeRow1(wc, host, wst, act, false);
+                                const int vDelta = dl->VtxBuffer.Size - v0;
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                                return vDelta;
+                            };
+
+                            const int vTitleNoBar   = measureRow1Vtx("Demo Window", false, false, false);
+                            const int vTitleWithBar = measureRow1Vtx("Demo Window", true,  false, false);
+                            const int vTitlePopOut  = measureRow1Vtx("Demo Window", true,  true,  false);
+                            const int vTitleInVr    = measureRow1Vtx("Demo Window", true,  false, true);
+                            IMGEE_TEST_CHECK(vTitleWithBar > vTitleNoBar);
+                            IMGEE_TEST_CHECK(vTitlePopOut == 0);
+                            IMGEE_TEST_CHECK(vTitleInVr   == vTitleNoBar);
+
+                            // Empty title adds both track rect + centered grab pill vertices:
+                            const int vEmptyNoBar   = measureRow1Vtx("", false, false, false);
+                            const int vEmptyWithBar = measureRow1Vtx("", true,  false, false);
+                            IMGEE_TEST_CHECK((vEmptyWithBar - vEmptyNoBar) > (vTitleWithBar - vTitleNoBar));
+                        }
+
+                        set7zzbMouse(ImVec2(-FLT_MAX, -FLT_MAX), false);
+                    }
                 }
             }
         }
