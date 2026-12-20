@@ -8224,7 +8224,7 @@ int main(int argc, char** argv) {
                     IMGEE_TEST_CHECK(shownA);
                     setPinInput(4.0f, 4.0f, false);
                     runPinFrame(false);
-                    IMGEE_TEST_CHECK(shownA); // Moving off in 2D keeps it pinned!
+                    IMGEE_TEST_CHECK(shownA); // Still within grace_period_cycles on frame 1; outside click dismisses immediately
                     setPinInput(4.0f, 4.0f, true);
                     runPinFrame(false);
                     IMGEE_TEST_CHECK(!shownA);
@@ -11654,10 +11654,13 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(defCfg.suppress_after_interaction == true);
                             IMGEE_TEST_CHECK(std::fabs(defCfg.dismiss_cooldown_sec - 5.0f) < 0.001f);
                             IMGEE_TEST_CHECK(defCfg.pin_click_toggled_tooltips == true);
+                            IMGEE_TEST_CHECK(std::fabs(defCfg.click_pin_timeout_multiplier - 2.0f) < 0.001f);
                         }
 
                         static bool s7zzHostMoving = false;
                         auto s7zzMovingCb = []() -> bool { return s7zzHostMoving; };
+                        static bool s7zzHoverlessPointer = false;
+                        auto s7zzHoverlessCb = []() -> bool { return s7zzHoverlessPointer; };
 
                         auto set7zzInput = [&](const ImVec2& pos, bool down, float wheelY) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
@@ -11824,21 +11827,39 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(activeTipId == sliderCId);
                         run7zzFrame(emptyPt, false, 0.0f);
 
-                        // 5. Clicking a toggle_on_click Link pins past max_display_cycles, click-dismisses & latches,
-                        //    and immediately re-opens on explicit click even while latched/cooling down:
+                        // 5a. 2D click-on-label + move off onto empty space (valid MousePos) dismisses after grace_period_cycles:
+                        s7zzHoverlessPointer = false;
+                        ImGui::TimedTooltip::SetHostHoverlessPointerCallback(s7zzHoverlessCb);
+                        cfg7zz.grace_period_cycles = 3;
                         run7zzFrame(linkDCenter, false, 0.0f);
                         run7zzFrame(linkDCenter, true, 0.0f);
                         run7zzFrame(linkDCenter, false, 0.0f);
                         IMGEE_TEST_CHECK(linkDId != 0);
                         IMGEE_TEST_CHECK(activeTipId == linkDId);
                         IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[linkDId].pinned_by_click == true);
-                        // Survives well past max_display_cycles (20) both hovered and unhovered:
-                        for (int f = 0; f < 30; ++f) {
-                            run7zzFrame((f < 15) ? linkDCenter : emptyPt, false, 0.0f);
+                        // Moving off onto empty space in 2D survives grace_period_cycles (3) and dismisses on frame 4:
+                        for (int f = 0; f < 3; ++f) {
+                            run7zzFrame(emptyPt, false, 0.0f);
                             IMGEE_TEST_CHECK(activeTipId == linkDId);
                         }
-                        // Click Link D again to dismiss -> latches so passive hover stays quiet:
+                        run7zzFrame(emptyPt, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+
+                        // 5b. 2D click-on-label + (-FLT_MAX) window exit with HostHoverlessPointer == false dismisses immediately:
+                        cfg7zz.grace_period_cycles = 10;
                         run7zzFrame(linkDCenter, false, 0.0f);
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        run7zzFrame(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+
+                        // 5c. Click-dismiss latches so passive hover stays quiet, while explicit re-click bypasses latch/cooldown:
+                        cfg7zz.grace_period_cycles = 0;
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
                         run7zzFrame(linkDCenter, true, 0.0f);
                         run7zzFrame(linkDCenter, false, 0.0f);
                         IMGEE_TEST_CHECK(activeTipId == 0);
@@ -11846,15 +11867,86 @@ int main(int argc, char** argv) {
                             run7zzFrame(linkDCenter, false, 0.0f);
                             IMGEE_TEST_CHECK(activeTipId == 0);
                         }
-                        // Explicit click while latched & inside 5s cooldown bypasses both immediately:
                         run7zzFrame(linkDCenter, true, 0.0f);
                         run7zzFrame(linkDCenter, false, 0.0f);
                         IMGEE_TEST_CHECK(activeTipId == linkDId);
                         IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[linkDId].pinned_by_click == true);
-                        // Dismiss pinned Link D by clicking empty space:
+
+                        // 5d. Composite opening click-hold (ActiveId != tooltip_id while opening_click_held) does NOT
+                        //     self-dismiss; activating a DIFFERENT widget on a subsequent frame dismisses immediately (0 grace):
                         run7zzFrame(emptyPt, true, 0.0f);
                         run7zzFrame(emptyPt, false, 0.0f);
                         IMGEE_TEST_CHECK(activeTipId == 0);
+                        cfg7zz.grace_period_cycles = 10;
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        run7zzFrame(linkDCenter, true, 0.0f); // Opens on press; opening_click_held == true
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[linkDId].opening_click_held == true);
+                        // Simulate inner composite child holding ActiveId != linkDId while opening LMB is still held:
+                        GImGui->ActiveId = sliderCId;
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        GImGui->ActiveId = 0;
+                        run7zzFrame(linkDCenter, false, 0.0f); // Release opening click
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap()[linkDId].opening_click_held == false);
+                        // Now press/activate Button A (a different widget) -> dismisses immediately with 0 grace!
+                        run7zzFrame(btnACenter, true, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                        run7zzFrame(btnACenter, false, 0.0f);
+                        cfg7zz.grace_period_cycles = 0;
+
+                        // 5e. VR wand click-on-label (HostHoverlessPointer == true, -FLT_MAX):
+                        //     survives past 1x adaptive timeout and auto-expires cleanly at 2x (click_pin_timeout_multiplier),
+                        //     and max_display_cycles < 0 still expires at the 60.0s wall-clock safety ceiling:
+                        s7zzHoverlessPointer = true;
+                        cfg7zz.max_display_cycles = 20;
+                        cfg7zz.click_pin_timeout_multiplier = 2.0f;
+                        // Measure 1x adaptive expiry count with pin_click_toggled_tooltips = false:
+                        cfg7zz.pin_click_toggled_tooltips = false;
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        int vr1xFrames = 0;
+                        while (activeTipId == linkDId && vr1xFrames < 60) {
+                            run7zzFrame(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
+                            ++vr1xFrames;
+                        }
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                        IMGEE_TEST_CHECK(vr1xFrames >= 4 && vr1xFrames <= 25);
+
+                        // With pin_click_toggled_tooltips = true (2.0x), survives past 1x and expires at ~2x:
+                        cfg7zz.pin_click_toggled_tooltips = true;
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        int vr2xFrames = 0;
+                        while (activeTipId == linkDId && vr2xFrames < 80) {
+                            run7zzFrame(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
+                            ++vr2xFrames;
+                        }
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+                        IMGEE_TEST_CHECK(vr2xFrames > vr1xFrames + 2);
+                        IMGEE_TEST_CHECK(vr2xFrames <= vr1xFrames * 2 + 5);
+
+                        // Unconditional 60.0s wall-clock safety cap even when max_display_cycles < 0:
+                        cfg7zz.max_display_cycles = -1;
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        run7zzFrame(linkDCenter, true, 0.0f);
+                        run7zzFrame(linkDCenter, false, 0.0f);
+                        IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        for (int f = 0; f < 5; ++f) {
+                            run7zzFrame(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f, 10.0f); // +50s
+                            IMGEE_TEST_CHECK(activeTipId == linkDId);
+                        }
+                        run7zzFrame(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f, 11.0f); // +61s -> safety cap fires!
+                        IMGEE_TEST_CHECK(activeTipId == 0);
+
+                        cfg7zz.max_display_cycles = 20;
+                        ImGui::TimedTooltip::SetHostHoverlessPointerCallback(nullptr);
+                        s7zzHoverlessPointer = false;
 
                         // 6. is_host_window_moving dismisses active tooltips WITHOUT latching or cooldown:
                         ImGui::TimedTooltip::SetHostWindowMovingCallback(s7zzMovingCb);
