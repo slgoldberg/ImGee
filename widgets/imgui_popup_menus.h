@@ -58,9 +58,11 @@
 #if defined(__has_include)
     #if __has_include("imgui_internal.h")
         #include "imgui_internal.h"
+        #define IMGEE_POPUP_HAS_IMGUI_INTERNAL 1
     #endif
 #else
     #include "imgui_internal.h"
+    #define IMGEE_POPUP_HAS_IMGUI_INTERNAL 1
 #endif
 #include <string>
 #include <cstring>
@@ -686,6 +688,33 @@ namespace ImGui {
             }
             return eff;
         }
+
+#if defined(IMGEE_POPUP_HAS_IMGUI_INTERNAL)
+        template <typename T>
+        inline auto GetPopupNextWindowDataFlags(const T& d, int) -> decltype(d.HasFlags) { return d.HasFlags; }
+        template <typename T>
+        inline auto GetPopupNextWindowDataFlags(const T& d, long) -> decltype(d.Flags) { return d.Flags; }
+#endif
+
+        // Peeks any pending SetNextWindowSize() or SetNextWindowSizeConstraints() min-width on Frame 1
+        // so wide popovers land at their final slide-to-fit X position with zero 1-frame jump.
+        inline float PeekNextWindowMinOrExplicitWidth() {
+#if defined(IMGEE_POPUP_HAS_IMGUI_INTERNAL) && defined(IMGUI_VERSION)
+            ImGuiContext* g = ImGui::GetCurrentContext();
+            if (!g) return 0.0f;
+            const auto flags = GetPopupNextWindowDataFlags(g->NextWindowData, 0);
+            float w = 0.0f;
+            if ((flags & ImGuiNextWindowDataFlags_HasSize) != 0 && g->NextWindowData.SizeVal.x > 0.0f) {
+                w = (std::max)(w, g->NextWindowData.SizeVal.x);
+            }
+            if ((flags & ImGuiNextWindowDataFlags_HasSizeConstraint) != 0 && g->NextWindowData.SizeConstraintRect.Min.x > 0.0f) {
+                w = (std::max)(w, g->NextWindowData.SizeConstraintRect.Min.x);
+            }
+            return w;
+#else
+            return 0.0f;
+#endif
+        }
     } // namespace Detail
 
     /// Sets the global default vertical gap (in pixels) between a trigger item and its anchored popup.
@@ -730,16 +759,12 @@ namespace ImGui {
         state.anchor   = anchor;
         state.align    = align;
 
-        // Auto resolution based on screen position
+        // Auto vertical resolution based on screen position (preserve ImGuiPopupAlign_Auto
+        // so BeginAnchoredPopup() resolves best-fit horizontal slide using actual popup width).
         if (state.anchor == ImGuiPopupAnchor_Auto) {
             state.anchor = (state.item_max.y > io.DisplaySize.y * 0.70f)
                 ? ImGuiPopupAnchor_AboveItem
                 : ImGuiPopupAnchor_BelowItem;
-        }
-        if (state.align == ImGuiPopupAlign_Auto) {
-            state.align = (state.item_max.x > io.DisplaySize.x * 0.75f)
-                ? ImGuiPopupAlign_Right
-                : ImGuiPopupAlign_Left;
         }
 
         // Calculate target anchor coordinates (symmetric for AboveItem & BelowItem)
@@ -790,11 +815,6 @@ namespace ImGui {
                 ? ImGuiPopupAnchor_AboveItem
                 : ImGuiPopupAnchor_BelowItem;
         }
-        if (state.align == ImGuiPopupAlign_Auto) {
-            state.align = (pos.x > io.DisplaySize.x * 0.75f)
-                ? ImGuiPopupAlign_Right
-                : ImGuiPopupAlign_Left;
-        }
 
         state.anchor_pos = pos;
         state.was_open   = true;
@@ -809,26 +829,72 @@ namespace ImGui {
     ///       // ... menu items ...
     ///       ImGui::EndPopup();
     ///   }
-    inline IMGUI_API bool BeginAnchoredPopup(const char* str_id, ImGuiWindowFlags flags = 0, bool opaque_popup = true) {
+    inline IMGUI_API bool BeginAnchoredPopup(const char* str_id,
+                                             ImGuiWindowFlags flags = 0,
+                                             bool opaque_popup = true,
+                                             bool clamp_to_viewport = true) {
         if (!str_id || !*str_id) return false;
         ImGuiID id = ImGui::GetID(str_id);
         Detail::AnchoredPopupState* st = Detail::FindPopupState(id);
 
         if (st && st->was_open) {
             ImVec2 pivot(0.0f, (st->anchor == ImGuiPopupAnchor_AboveItem) ? 1.0f : 0.0f);
-            if (st->align == ImGuiPopupAlign_Right) pivot.x = 1.0f;
-            else if (st->align == ImGuiPopupAlign_Center) pivot.x = 0.5f;
+            float pos_x = st->anchor_pos.x;
+
+            if (st->align == ImGuiPopupAlign_Right) {
+                pos_x = st->item_max.x;
+                pivot.x = 1.0f;
+            } else if (st->align == ImGuiPopupAlign_Center) {
+                pos_x = (st->item_min.x + st->item_max.x) * 0.5f;
+                pivot.x = 0.5f;
+            } else {
+                // ImGuiPopupAlign_Auto or ImGuiPopupAlign_Left: start aligned at item_min.x
+                pos_x = st->item_min.x;
+                pivot.x = 0.0f;
+            }
+
+            const ImGuiIO& io = ImGui::GetIO();
+            if (clamp_to_viewport && io.DisplaySize.x > 0.0f) {
+                const float display_w = io.DisplaySize.x;
+                const float raw_pad = (std::max)(4.0f, ImGui::GetStyle().DisplayWindowPadding.x);
+                const float pad = (display_w > raw_pad * 2.0f) ? raw_pad : 0.0f;
+                const float pop_w = (st->last_size.x > 0.0f)
+                    ? st->last_size.x
+                    : Detail::PeekNextWindowMinOrExplicitWidth();
+
+                if (st->align == ImGuiPopupAlign_Right) {
+                    if (pop_w > 0.0f && (pos_x - pop_w) < pad) {
+                        pos_x = pad;
+                        pivot.x = 0.0f;
+                    }
+                } else if (st->align == ImGuiPopupAlign_Center) {
+                    if (pop_w > 0.0f) {
+                        const float max_left = (std::max)(pad, display_w - pad - pop_w);
+                        float left_x = pos_x - pop_w * 0.5f;
+                        if (left_x < pad) left_x = pad;
+                        if (left_x > max_left) left_x = max_left;
+                        pos_x = left_x;
+                        pivot.x = 0.0f;
+                    }
+                } else {
+                    // Auto or Left: SlideToFit left only by the right-edge overflow
+                    if (pop_w > 0.0f && (pos_x + pop_w) > (display_w - pad)) {
+                        pos_x = (std::max)(pad, display_w - pad - pop_w);
+                    }
+                    pivot.x = 0.0f;
+                }
+            }
 
             if (st->last_size.y > 0.0f) {
                 // Known size from previous opening: exact pivot placement
-                ImGui::SetNextWindowPos(st->anchor_pos, ImGuiCond_Always, pivot);
+                ImGui::SetNextWindowPos(ImVec2(pos_x, st->anchor_pos.y), ImGuiCond_Always, pivot);
             } else {
                 // First appearance before measurement: estimate top-left to avoid jumping
                 float est_h = ImGui::GetFontSize() * 3.5f;
                 float start_y = (st->anchor == ImGuiPopupAnchor_AboveItem)
                     ? (st->anchor_pos.y - est_h)
                     : st->anchor_pos.y;
-                ImGui::SetNextWindowPos(ImVec2(st->anchor_pos.x, start_y), ImGuiCond_Always, ImVec2(pivot.x, 0.0f));
+                ImGui::SetNextWindowPos(ImVec2(pos_x, start_y), ImGuiCond_Always, ImVec2(pivot.x, 0.0f));
             }
         }
 
@@ -885,6 +951,7 @@ namespace ImGui {
         ImGuiWindowFlags popupFlags        = 0;                     // Extra flags forwarded to BeginAnchoredPopup
         float            anchorGapY        = FLT_MAX;               // Vertical gap in px (FLT_MAX inherits GetDefaultPopupAnchorGap())
         bool             opaquePopup       = true;                  // Enforce 100% opaque PopupBg even under Glass themes
+        bool             clampToViewport   = true;                  // Best-fit horizontal slide-to-fit clamping within DisplaySize.x
     };
 
     struct MenuStripState {
@@ -1296,7 +1363,7 @@ namespace ImGui {
             return false;
         }
 
-        const bool popup_open = BeginAnchoredPopup(popup_id, cfg.popupFlags, cfg.opaquePopup);
+        const bool popup_open = BeginAnchoredPopup(popup_id, cfg.popupFlags, cfg.opaquePopup, cfg.clampToViewport);
         if (popup_open) {
             const ImVec2 p_pos = ImGui::GetWindowPos();
             const ImVec2 p_sz  = ImGui::GetWindowSize();
@@ -1337,13 +1404,13 @@ namespace ImGui {
                                        ImGui::IsWindowHovered() ||
                                        ImGui::IsAnyItemHovered();
             bool wheel_stepped = false;
-            if (popup_hovered || btn_hovered) {
+            if (st->_wheel_nav_item_count > 0 && (popup_hovered || btn_hovered)) {
                 if (cfg.dynamicCursors && st->_wheel_nav_index >= 0) {
                     ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeNS);
                 }
                 const float clicks = Detail::GetPopupMouseWheel(menu_id, true);
                 if (clicks != 0.0f) {
-                    const int max_idx = (st->_wheel_nav_item_count > 0) ? (st->_wheel_nav_item_count - 1) : 0;
+                    const int max_idx = st->_wheel_nav_item_count - 1;
                     if (st->_wheel_nav_index < 0) {
                         st->_wheel_nav_index = (clicks < 0.0f) ? 0 : max_idx;
                     } else {
@@ -1403,7 +1470,12 @@ namespace ImGui {
             Detail::StripPopupWheelNavState& nav = Detail::GetStripPopupWheelNavState();
             if (nav.active && nav.context == ImGui::GetCurrentContext() && nav.frame_count == ImGui::GetFrameCount()) {
                 st->_wheel_nav_item_count = nav.total_enabled;
-                if (st->_wheel_nav_index >= 0 && nav.total_enabled > 0 && st->_wheel_nav_index >= nav.total_enabled) {
+                if (nav.total_enabled == 0) {
+                    st->_wheel_nav_index = -1;
+#if defined(IMGUI_LINK_CLICK_RESULT_DEFINED)
+                    Detail::GetLinkClickToggleState().wheel_latched = false;
+#endif
+                } else if (st->_wheel_nav_index >= 0 && st->_wheel_nav_index >= nav.total_enabled) {
                     st->_wheel_nav_index = nav.total_enabled - 1;
                 }
                 if (nav.consumed_activate) {

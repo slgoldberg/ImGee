@@ -138,6 +138,134 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_DYNAMIC_CURSORS_DEFINED
 
+#ifndef IMGEE_PROPORTIONAL_CHECKBOX_DEFINED
+#define IMGEE_PROPORTIONAL_CHECKBOX_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline float& GetDefaultCheckboxScaleStorage() {
+            static float s_Scale = 0.85f;
+            return s_Scale;
+        }
+
+        inline void CheckboxAddRect(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max, ImU32 col, float rounding, float thickness) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+            dl->AddRect(p_min, p_max, col, rounding, thickness, ImDrawFlags_None);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+            dl->AddRect(p_min, p_max, col, rounding, ImDrawFlags_None, thickness);
+#else
+            dl->AddRect(p_min, p_max, col, rounding, 0, thickness);
+#endif
+        }
+
+        inline void CheckboxAddPolyline(ImDrawList* dl, const ImVec2* pts, int count, ImU32 col, float thickness) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+            dl->AddPolyline(pts, count, col, thickness, ImDrawFlags_None);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+            dl->AddPolyline(pts, count, col, ImDrawFlags_None, thickness);
+#else
+            dl->AddPolyline(pts, count, col, false, thickness);
+#endif
+        }
+
+        inline bool ProportionalCheckbox(const char* label,
+                                         bool* v,
+                                         ImVec2* out_box_min = nullptr,
+                                         ImVec2* out_box_max = nullptr)
+        {
+            if (!v) return false;
+            const char* safe_label = label ? label : "";
+            const float scale = GetDefaultCheckboxScaleStorage();
+            const float row_h = ImGui::GetFrameHeight();
+
+            if (scale <= 0.0f || scale >= 1.0f) {
+                const bool pressed = ImGui::Checkbox(safe_label, v);
+                if (out_box_min || out_box_max) {
+                    const ImVec2 mn = ImGui::GetItemRectMin();
+                    if (out_box_min) *out_box_min = mn;
+                    if (out_box_max) *out_box_max = ImVec2(mn.x + row_h, mn.y + row_h);
+                }
+                return pressed;
+            }
+
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float font_sz = ImGui::GetFontSize();
+            const float raw_box = std::round(font_sz * scale);
+            const float min_box = (std::min)(10.0f, row_h);
+            const float box_sz  = (std::max)(min_box, (std::min)(row_h, raw_box));
+
+            const char* id_pos = std::strstr(safe_label, "##");
+            const bool has_visible_text = (id_pos != safe_label) && (safe_label[0] != '\0');
+            const ImVec2 label_sz = has_visible_text
+                ? ImGui::CalcTextSize(safe_label, id_pos, false)
+                : ImVec2(0.0f, 0.0f);
+
+            const float total_w = has_visible_text
+                ? (box_sz + style.ItemInnerSpacing.x + label_sz.x)
+                : box_sz;
+
+            ImGui::AlignTextToFramePadding();
+            const char* btn_id = (safe_label[0] != '\0') ? safe_label : "##imgee_checkbox";
+            const bool pressed = ImGui::InvisibleButton(btn_id, ImVec2(total_w, row_h));
+            if (pressed) {
+                *v = !(*v);
+            }
+
+            const bool hovered = ImGui::IsItemHovered();
+            const bool held    = ImGui::IsItemActive();
+
+            const ImVec2 item_min = ImGui::GetItemRectMin();
+            const float box_y = std::floor(item_min.y + (row_h - box_sz) * 0.5f + 0.5f);
+            const ImVec2 box_min(item_min.x, box_y);
+            const ImVec2 box_max(item_min.x + box_sz, box_y + box_sz);
+
+            if (out_box_min) *out_box_min = box_min;
+            if (out_box_max) *out_box_max = box_max;
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (dl) {
+                const ImU32 bg_col = ImGui::GetColorU32(
+                    (held && hovered) ? ImGuiCol_FrameBgActive
+                                      : (hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg));
+                const float rounding = (std::min)(style.FrameRounding, box_sz * 0.25f);
+                dl->AddRectFilled(box_min, box_max, bg_col, rounding);
+
+                if (style.FrameBorderSize > 0.0f) {
+                    CheckboxAddRect(dl, box_min, box_max, ImGui::GetColorU32(ImGuiCol_Border),
+                                    rounding, style.FrameBorderSize);
+                }
+
+                if (*v) {
+                    const float pad = (std::max)(2.0f, std::floor(box_sz * 0.20f));
+                    const float sz  = (std::max)(4.0f, box_sz - pad * 2.0f);
+                    const ImVec2 p0(box_min.x + pad + sz * 0.05f, box_min.y + pad + sz * 0.52f);
+                    const ImVec2 p1(box_min.x + pad + sz * 0.36f, box_min.y + pad + sz * 0.84f);
+                    const ImVec2 p2(box_min.x + pad + sz * 0.95f, box_min.y + pad + sz * 0.16f);
+                    const ImVec2 pts[3] = { p0, p1, p2 };
+                    const float thickness = (std::max)(1.5f, box_sz * 0.14f);
+                    CheckboxAddPolyline(dl, pts, 3, ImGui::GetColorU32(ImGuiCol_CheckMark), thickness);
+                }
+
+                if (has_visible_text) {
+                    const float text_x = box_max.x + style.ItemInnerSpacing.x;
+                    const float text_y = std::floor(item_min.y + (row_h - label_sz.y) * 0.5f + 0.5f);
+                    dl->AddText(ImVec2(text_x, text_y), ImGui::GetColorU32(ImGuiCol_Text), safe_label, id_pos);
+                }
+            }
+
+            return pressed;
+        }
+    } // namespace Detail
+
+    inline IMGUI_API void SetDefaultCheckboxScale(float scale) {
+        Detail::GetDefaultCheckboxScaleStorage() = scale;
+    }
+
+    inline IMGUI_API float GetDefaultCheckboxScale() {
+        return Detail::GetDefaultCheckboxScaleStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_PROPORTIONAL_CHECKBOX_DEFINED
+
 namespace ImGui {
     using ComboArrowStyle = ImGuiComboArrowStyle;
     constexpr ImGuiComboArrowStyle ComboArrowStyle_DownWhenClosed  = ImGuiComboArrowStyle_DownWhenClosed;
@@ -1435,78 +1563,101 @@ namespace ImGui {
     }
 
     // Boolean / Checkbox mouse-wheel chaser:
-    // When attached to an ImGui::Checkbox(label, &v), 'only_over_box = true' (default)
-    // restricts both the scroll cursor and mouse-wheel toggling strictly to the
-    // square [✓] box on the left (width = GetFrameHeight()), while hovering over
-    // the text label to the right shows ImGuiMouseCursor_Hand and ignores the wheel!
+    // When attached to a Checkbox, 'only_over_box = true' (default) restricts
+    // both the scroll cursor and mouse-wheel toggling strictly to the square
+    // [✓] box on the left, while hovering over the text label to the right
+    // shows ImGuiMouseCursor_Hand and ignores the wheel!
     // By default (wrap = false), scrolling up/right turns the checkbox ON (true)
     // and scrolling down/left turns it OFF (false), clamping cleanly at both ends.
+    namespace WheelSliderDetail {
+        inline bool CycleBoolOnMouseWheelImpl(bool* v,
+                                              bool wrap,
+                                              bool only_over_box,
+                                              bool consume,
+                                              ImGuiMouseCursor hover_cursor,
+                                              const ImVec2* box_min_override = nullptr,
+                                              const ImVec2* box_max_override = nullptr)
+        {
+            if (!v || !IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup))
+                return false;
+            if (IsCurrentWindowScrollableY()) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                return false;
+            }
+
+            if (only_over_box) {
+                const float mx = GetIO().MousePos.x;
+                if (box_min_override && box_max_override) {
+                    const float hit_min_x = box_min_override->x - 2.0f;
+                    const float hit_max_x = box_max_override->x + 2.0f;
+                    if (mx < hit_min_x || mx > hit_max_x) {
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                        return false;
+                    }
+                } else {
+                    ImVec2 item_min = GetItemRectMin();
+                    float box_max_x = item_min.x + GetFrameHeight();
+                    if (mx > box_max_x) {
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                        return false;
+                    }
+                }
+            }
+
+            if (hover_cursor != ImGuiMouseCursor_None) {
+                if (GetItemID() != 0 || GetMouseCursor() == ImGuiMouseCursor_Arrow) {
+                    ImGui::Detail::SetActiveMouseCursor(hover_cursor);
+                }
+            }
+
+            Detail::RegisterItemTooltipToggle(true);
+
+            const ImGuiID item_id = GetItemID();
+            float raw_clicks = ImGui::Detail::ConsumeLockedMouseWheel(item_id, -1.0f, consume);
+            float clicks = ImGui::Detail::ApplyDiscreteWheelRatchet(item_id, raw_clicks);
+            bool changed = false;
+            if (clicks != 0.0f) {
+                if (wrap) {
+                    int steps = (int)std::round(std::fabs(clicks));
+                    if (steps < 1) steps = 1;
+                    if (steps % 2 != 0) {
+                        *v = !(*v);
+                        changed = true;
+                    }
+                } else {
+                    if (clicks > 0.0f && !(*v)) {
+                        *v = true;
+                        changed = true;
+                    } else if (clicks < 0.0f && *v) {
+                        *v = false;
+                        changed = true;
+                    }
+                }
+            }
+
+            bool unlatched = Detail::KeepWheelLatchAlive(changed || raw_clicks != 0.0f);
+            if (changed || raw_clicks != 0.0f || unlatched) {
+#if defined(IMGUI_TOOLTIP_EXT_H)
+                TimedTooltip::ClearActiveTooltip();
+                if (changed || raw_clicks != 0.0f) {
+                    TimedTooltip::MarkItemInteracted();
+                }
+#endif
+                if (raw_clicks != 0.0f) {
+                    IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
+                }
+            }
+            return changed;
+        }
+    } // namespace WheelSliderDetail
+
     inline IMGUI_API bool CycleItemOnMouseWheel(bool* v,
                                                 bool wrap = false,
                                                 bool only_over_box = true,
                                                 bool consume = true,
                                                 ImGuiMouseCursor hover_cursor = IMGUI_EXTRA_WHEEL_CYCLE_DEFAULT_CURSOR)
     {
-        if (!v || !IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup))
-            return false;
-        if (WheelSliderDetail::IsCurrentWindowScrollableY())
-            return false;
-
-        if (only_over_box) {
-            ImVec2 item_min = GetItemRectMin();
-            float box_max_x = item_min.x + GetFrameHeight();
-            if (GetIO().MousePos.x > box_max_x) {
-                // Mouse is over the checkbox text label: show Hand cursor (clickable)
-                // and ignore mouse-wheel scrolling!
-                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
-                return false;
-            }
-        }
-
-        if (hover_cursor != ImGuiMouseCursor_None) {
-            if (GetItemID() != 0 || GetMouseCursor() == ImGuiMouseCursor_Arrow) {
-                ImGui::Detail::SetActiveMouseCursor(hover_cursor);
-            }
-        }
-
-        Detail::RegisterItemTooltipToggle(true);
-
-        const ImGuiID item_id = GetItemID();
-        float raw_clicks = ImGui::Detail::ConsumeLockedMouseWheel(item_id, -1.0f, consume);
-        float clicks = ImGui::Detail::ApplyDiscreteWheelRatchet(item_id, raw_clicks);
-        bool changed = false;
-        if (clicks != 0.0f) {
-            if (wrap) {
-                int steps = (int)std::round(std::fabs(clicks));
-                if (steps < 1) steps = 1;
-                if (steps % 2 != 0) {
-                    *v = !(*v);
-                    changed = true;
-                }
-            } else {
-                if (clicks > 0.0f && !(*v)) {
-                    *v = true;
-                    changed = true;
-                } else if (clicks < 0.0f && *v) {
-                    *v = false;
-                    changed = true;
-                }
-            }
-        }
-
-        bool unlatched = Detail::KeepWheelLatchAlive(changed || raw_clicks != 0.0f);
-        if (changed || raw_clicks != 0.0f || unlatched) {
-#if defined(IMGUI_TOOLTIP_EXT_H)
-            TimedTooltip::ClearActiveTooltip();
-            if (changed || raw_clicks != 0.0f) {
-                TimedTooltip::MarkItemInteracted();
-            }
-#endif
-            if (raw_clicks != 0.0f) {
-                IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER();
-            }
-        }
-        return changed;
+        return WheelSliderDetail::CycleBoolOnMouseWheelImpl(v, wrap, only_over_box, consume, hover_cursor);
     }
 
     inline IMGUI_API bool CycleItemOnMouseWheel(bool* v,
@@ -1536,7 +1687,7 @@ namespace ImGui {
         return CycleItemOnMouseWheel(v, wrap, only_over_box, consume, (ImGuiMouseCursor)hover_cursor);
     }
 
-    // Turnkey Mouse-Wheel Checkbox (toggles on wheel ONLY over the square [✓] box,
+    // Turnkey Mouse-Wheel Checkbox (toggles on wheel ONLY over the compact square [✓] box,
     // shows Hand cursor over the text label):
     inline IMGUI_API bool MouseWheelCheckbox(const char* label,
                                              bool* v,
@@ -1544,8 +1695,9 @@ namespace ImGui {
                                              bool only_over_box = true,
                                              ImGuiMouseCursor hover_cursor = IMGUI_EXTRA_WHEEL_CYCLE_DEFAULT_CURSOR)
     {
-        bool changed = Checkbox(label, v);
-        if (CycleItemOnMouseWheel(v, wrap, only_over_box, true, hover_cursor)) {
+        ImVec2 box_min(0.0f, 0.0f), box_max(0.0f, 0.0f);
+        bool changed = Detail::ProportionalCheckbox(label, v, &box_min, &box_max);
+        if (WheelSliderDetail::CycleBoolOnMouseWheelImpl(v, wrap, only_over_box, true, hover_cursor, &box_min, &box_max)) {
             changed = true;
         }
         return changed;

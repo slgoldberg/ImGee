@@ -47,6 +47,8 @@
 #include <string>
 #include <cstdlib>
 #include <cmath>
+#include <cstring>
+#include <algorithm>
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
@@ -93,6 +95,134 @@ namespace ImGui {
     }
 } // namespace ImGui
 #endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
+#ifndef IMGEE_PROPORTIONAL_CHECKBOX_DEFINED
+#define IMGEE_PROPORTIONAL_CHECKBOX_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline float& GetDefaultCheckboxScaleStorage() {
+            static float s_Scale = 0.85f;
+            return s_Scale;
+        }
+
+        inline void CheckboxAddRect(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max, ImU32 col, float rounding, float thickness) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+            dl->AddRect(p_min, p_max, col, rounding, thickness, ImDrawFlags_None);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+            dl->AddRect(p_min, p_max, col, rounding, ImDrawFlags_None, thickness);
+#else
+            dl->AddRect(p_min, p_max, col, rounding, 0, thickness);
+#endif
+        }
+
+        inline void CheckboxAddPolyline(ImDrawList* dl, const ImVec2* pts, int count, ImU32 col, float thickness) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+            dl->AddPolyline(pts, count, col, thickness, ImDrawFlags_None);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+            dl->AddPolyline(pts, count, col, ImDrawFlags_None, thickness);
+#else
+            dl->AddPolyline(pts, count, col, false, thickness);
+#endif
+        }
+
+        inline bool ProportionalCheckbox(const char* label,
+                                         bool* v,
+                                         ImVec2* out_box_min = nullptr,
+                                         ImVec2* out_box_max = nullptr)
+        {
+            if (!v) return false;
+            const char* safe_label = label ? label : "";
+            const float scale = GetDefaultCheckboxScaleStorage();
+            const float row_h = ImGui::GetFrameHeight();
+
+            if (scale <= 0.0f || scale >= 1.0f) {
+                const bool pressed = ImGui::Checkbox(safe_label, v);
+                if (out_box_min || out_box_max) {
+                    const ImVec2 mn = ImGui::GetItemRectMin();
+                    if (out_box_min) *out_box_min = mn;
+                    if (out_box_max) *out_box_max = ImVec2(mn.x + row_h, mn.y + row_h);
+                }
+                return pressed;
+            }
+
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float font_sz = ImGui::GetFontSize();
+            const float raw_box = std::round(font_sz * scale);
+            const float min_box = (std::min)(10.0f, row_h);
+            const float box_sz  = (std::max)(min_box, (std::min)(row_h, raw_box));
+
+            const char* id_pos = std::strstr(safe_label, "##");
+            const bool has_visible_text = (id_pos != safe_label) && (safe_label[0] != '\0');
+            const ImVec2 label_sz = has_visible_text
+                ? ImGui::CalcTextSize(safe_label, id_pos, false)
+                : ImVec2(0.0f, 0.0f);
+
+            const float total_w = has_visible_text
+                ? (box_sz + style.ItemInnerSpacing.x + label_sz.x)
+                : box_sz;
+
+            ImGui::AlignTextToFramePadding();
+            const char* btn_id = (safe_label[0] != '\0') ? safe_label : "##imgee_checkbox";
+            const bool pressed = ImGui::InvisibleButton(btn_id, ImVec2(total_w, row_h));
+            if (pressed) {
+                *v = !(*v);
+            }
+
+            const bool hovered = ImGui::IsItemHovered();
+            const bool held    = ImGui::IsItemActive();
+
+            const ImVec2 item_min = ImGui::GetItemRectMin();
+            const float box_y = std::floor(item_min.y + (row_h - box_sz) * 0.5f + 0.5f);
+            const ImVec2 box_min(item_min.x, box_y);
+            const ImVec2 box_max(item_min.x + box_sz, box_y + box_sz);
+
+            if (out_box_min) *out_box_min = box_min;
+            if (out_box_max) *out_box_max = box_max;
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (dl) {
+                const ImU32 bg_col = ImGui::GetColorU32(
+                    (held && hovered) ? ImGuiCol_FrameBgActive
+                                      : (hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg));
+                const float rounding = (std::min)(style.FrameRounding, box_sz * 0.25f);
+                dl->AddRectFilled(box_min, box_max, bg_col, rounding);
+
+                if (style.FrameBorderSize > 0.0f) {
+                    CheckboxAddRect(dl, box_min, box_max, ImGui::GetColorU32(ImGuiCol_Border),
+                                    rounding, style.FrameBorderSize);
+                }
+
+                if (*v) {
+                    const float pad = (std::max)(2.0f, std::floor(box_sz * 0.20f));
+                    const float sz  = (std::max)(4.0f, box_sz - pad * 2.0f);
+                    const ImVec2 p0(box_min.x + pad + sz * 0.05f, box_min.y + pad + sz * 0.52f);
+                    const ImVec2 p1(box_min.x + pad + sz * 0.36f, box_min.y + pad + sz * 0.84f);
+                    const ImVec2 p2(box_min.x + pad + sz * 0.95f, box_min.y + pad + sz * 0.16f);
+                    const ImVec2 pts[3] = { p0, p1, p2 };
+                    const float thickness = (std::max)(1.5f, box_sz * 0.14f);
+                    CheckboxAddPolyline(dl, pts, 3, ImGui::GetColorU32(ImGuiCol_CheckMark), thickness);
+                }
+
+                if (has_visible_text) {
+                    const float text_x = box_max.x + style.ItemInnerSpacing.x;
+                    const float text_y = std::floor(item_min.y + (row_h - label_sz.y) * 0.5f + 0.5f);
+                    dl->AddText(ImVec2(text_x, text_y), ImGui::GetColorU32(ImGuiCol_Text), safe_label, id_pos);
+                }
+            }
+
+            return pressed;
+        }
+    } // namespace Detail
+
+    inline IMGUI_API void SetDefaultCheckboxScale(float scale) {
+        Detail::GetDefaultCheckboxScaleStorage() = scale;
+    }
+
+    inline IMGUI_API float GetDefaultCheckboxScale() {
+        return Detail::GetDefaultCheckboxScaleStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_PROPORTIONAL_CHECKBOX_DEFINED
 
 #ifndef IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
 #define IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
@@ -442,7 +572,7 @@ namespace ImGui {
 
     inline IMGUI_API bool CheckboxLink(const char* label, bool* v)
     {
-        bool result = Checkbox(label, v);
+        bool result = Detail::ProportionalCheckbox(label, v);
         AttachItemCursor();
         return result;
     }

@@ -12713,6 +12713,348 @@ int main(int argc, char** argv) {
 
                         set7zzbMouse(ImVec2(-FLT_MAX, -FLT_MAX), false);
                     }
+
+                    // 7zzc. v1.7.2 Rich BeginStripMenu Wheel Fix, Slide-to-Fit Anchored Popups
+                    //       & Proportional Compact Checkboxes:
+                    {
+                        auto set7zzcInput = [&](const ImVec2& pos, bool down, float wheelY) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                            io.AddMousePosEvent(pos.x, pos.y);
+                            io.AddMouseButtonEvent(0, down);
+                            if (wheelY != 0.0f) io.AddMouseWheelEvent(0.0f, wheelY);
+#else
+                            io.MousePos = pos;
+                            io.MouseDown[0] = down;
+                            io.MouseWheel = wheelY;
+#endif
+                        };
+
+                        // 1. Rich BeginStripMenu popover (0 MenuItemLink items) must NOT consume io.MouseWheel
+                        //    or force ResizeNS, while a MenuItemLink strip menu still wheel-navs cleanly:
+                        {
+                            bool richChk = false;
+                            ImVec2 ptRichTrig(0, 0), ptLinkTrig(0, 0);
+                            ImVec2 ptRichChkBox(0, 0), ptRichChild(0, 0), ptLinkBody(0, 0);
+                            bool richOpen = false, linkOpen = false;
+                            float childScrollY = 0.0f;
+                            ImGuiMouseCursor cursorInsideRich = ImGuiMouseCursor_Arrow;
+                            ImGui::MenuStripState richStripSt;
+
+                            auto run7zzcStripFrame = [&](const ImVec2& mPos, bool down, float wheelY) {
+                                ImGui::ClearWheelGestureLock();
+                                set7zzcInput(mPos, down, wheelY);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(30.0f, 30.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(420.0f, 220.0f), ImGuiCond_Always);
+                                ImGui::Begin("V172RichStripWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                ImGui::MenuStripConfig sc;
+                                sc.anchor = ImGuiPopupAnchor_BelowItem;
+                                sc.align  = ImGuiPopupAlign_Left;
+                                IMGEE_TEST_CHECK(sc.clampToViewport == true);
+                                richOpen = false;
+                                linkOpen = false;
+                                if (ImGui::BeginMenuStrip("##7zzc_strip", &sc, &richStripSt)) {
+                                    if (ImGui::BeginStripMenu("Scripts##7zzc_rich")) {
+                                        richOpen = true;
+                                        cursorInsideRich = ImGui::GetMouseCursor();
+                                        ImGui::MouseWheelCheckbox("Enable Script##7zzc_rchk", &richChk);
+                                        {
+                                            const ImVec2 mn = ImGui::GetItemRectMin();
+                                            const ImVec2 mx = ImGui::GetItemRectMax();
+                                            ptRichChkBox = ImVec2(mn.x + 6.0f, (mn.y + mx.y) * 0.5f);
+                                        }
+                                        ImGui::BeginChild("##7zzc_rich_child", ImVec2(180.0f, 50.0f));
+                                        {
+                                            const ImVec2 cPos = ImGui::GetWindowPos();
+                                            const ImVec2 cSz  = ImGui::GetWindowSize();
+                                            ptRichChild = ImVec2(cPos.x + cSz.x * 0.5f, cPos.y + cSz.y * 0.5f);
+                                        }
+                                        childScrollY = ImGui::GetScrollY();
+                                        for (int r = 0; r < 15; ++r) {
+                                            ImGui::Text("Script Row %d", r);
+                                        }
+                                        ImGui::EndChild();
+                                        ImGui::EndStripMenu();
+                                    }
+                                    if (ptRichTrig.x == 0.0f) {
+                                        const ImVec2 mn = ImGui::GetItemRectMin();
+                                        const ImVec2 mx = ImGui::GetItemRectMax();
+                                        ptRichTrig = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                                    }
+
+                                    if (ImGui::BeginStripMenu("Actions##7zzc_links")) {
+                                        linkOpen = true;
+                                        const ImVec2 pPos = ImGui::GetWindowPos();
+                                        const ImVec2 pSz  = ImGui::GetWindowSize();
+                                        ptLinkBody = ImVec2(pPos.x + pSz.x * 0.5f, pPos.y + pSz.y * 0.5f);
+                                        (void)ImGui::MenuItemLink("Reload All");
+                                        (void)ImGui::MenuItemLink("Debug Info");
+                                        (void)ImGui::MenuItemLink("Settings");
+                                        ImGui::EndStripMenu();
+                                    }
+                                    if (ptLinkTrig.x == 0.0f) {
+                                        const ImVec2 mn = ImGui::GetItemRectMin();
+                                        const ImVec2 mx = ImGui::GetItemRectMax();
+                                        ptLinkTrig = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                                    }
+                                    ImGui::EndMenuStrip();
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            run7zzcStripFrame(ImVec2(4.0f, 4.0f), false, 0.0f);
+                            // Click rich "Scripts" popover to open
+                            run7zzcStripFrame(ptRichTrig, false, 0.0f);
+                            run7zzcStripFrame(ptRichTrig, true,  0.0f);
+                            run7zzcStripFrame(ptRichTrig, false, 0.0f);
+                            run7zzcStripFrame(ptRichChkBox, false, 0.0f);
+                            IMGEE_TEST_CHECK(richOpen && !linkOpen);
+                            IMGEE_TEST_CHECK(richStripSt._wheel_nav_item_count == 0);
+                            // Wheel over MouseWheelCheckbox inside rich popover: BeginStripMenu does NOT steal wheel
+                            // or force ResizeNS, so MouseWheelCheckbox toggles cleanly and nav index stays -1:
+                            run7zzcStripFrame(ptRichChkBox, false, +1.0f);
+                            IMGEE_TEST_CHECK(richOpen);
+                            IMGEE_TEST_CHECK(richChk == true);
+                            IMGEE_TEST_CHECK(cursorInsideRich != ImGuiMouseCursor_ResizeNS);
+                            IMGEE_TEST_CHECK(richStripSt._wheel_nav_index == -1);
+                            IMGEE_TEST_CHECK(!ImGui::Detail::GetLinkClickToggleState().wheel_latched);
+                            // Wheel inside scrollable BeginChild scrolls the child cleanly:
+                            run7zzcStripFrame(ptRichChild, false, 0.0f);
+                            run7zzcStripFrame(ptRichChild, false, -1.0f);
+                            run7zzcStripFrame(ptRichChild, false, 0.0f);
+                            IMGEE_TEST_CHECK(childScrollY > 0.0f);
+                            IMGEE_TEST_CHECK(cursorInsideRich != ImGuiMouseCursor_ResizeNS);
+
+                            // Switch to sibling "Actions" (3 MenuItemLink items) and verify wheel-nav still works cleanly
+                            run7zzcStripFrame(ptLinkTrig, false, 0.0f);
+                            run7zzcStripFrame(ptLinkTrig, false, 0.0f);
+                            run7zzcStripFrame(ptLinkBody, false, 0.0f);
+                            IMGEE_TEST_CHECK(!richOpen && linkOpen);
+                            IMGEE_TEST_CHECK(richStripSt._wheel_nav_item_count == 3);
+                            run7zzcStripFrame(ptLinkBody, false, -1.0f);
+                            IMGEE_TEST_CHECK(richStripSt._wheel_nav_index == 0);
+                            // Dismiss strip cleanly
+                            run7zzcStripFrame(ImVec2(4.0f, 4.0f), true,  0.0f);
+                            run7zzcStripFrame(ImVec2(4.0f, 4.0f), false, 0.0f);
+                        }
+
+                        // 2. BeginAnchoredPopup Best-Fit Horizontal Slide (SlideToFit) across Auto/Left/Right/Center
+                        //    including Frame-1 clamping with SetNextWindowSizeConstraints:
+                        {
+                            const ImVec2 savedDisp = io.DisplaySize;
+                            io.DisplaySize = ImVec2(830.0f, 600.0f);
+                            const float pad = (std::max)(4.0f, ImGui::GetStyle().DisplayWindowPadding.x);
+
+                            auto testSlideCase = [&](const char* popId,
+                                                     float btnX,
+                                                     float btnW,
+                                                     float popW,
+                                                     ImGuiPopupAlign align,
+                                                     bool clampFlag,
+                                                     float& outFrame1X,
+                                                     float& outFrame2X) {
+                                outFrame1X = -9999.0f;
+                                outFrame2X = -9999.0f;
+
+                                // Frame 0: open popup anchored to button at [btnX, btnX + btnW]
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(830.0f, 200.0f), ImGuiCond_Always);
+                                ImGui::Begin("V172SlideHostWin", nullptr,
+                                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration);
+                                ImGui::SetCursorScreenPos(ImVec2(btnX, 20.0f));
+                                (void)ImGui::Button("AnchorBtn##7zzc", ImVec2(btnW, 24.0f));
+                                IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem(popId, ImGuiPopupAnchor_BelowItem, align));
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+
+                                // Frame 1 (last_size.x == 0 -> uses PeekNextWindowMinOrExplicitWidth!) & Frame 2:
+                                for (int step = 0; step < 2; ++step) {
+                                    io.DeltaTime = 1.0f / 60.0f;
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(830.0f, 200.0f), ImGuiCond_Always);
+                                    ImGui::Begin("V172SlideHostWin", nullptr,
+                                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration);
+                                    ImGui::SetNextWindowSizeConstraints(ImVec2(popW, 60.0f), ImVec2(popW, 180.0f));
+                                    if (ImGui::BeginAnchoredPopup(popId, 0, true, clampFlag)) {
+                                        if (step == 0) outFrame1X = ImGui::GetWindowPos().x;
+                                        else           outFrame2X = ImGui::GetWindowPos().x;
+                                        ImGui::Dummy(ImVec2(popW - 16.0f, 40.0f));
+                                        if (step == 1) ImGui::CloseCurrentPopup();
+                                        ImGui::EndPopup();
+                                    }
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                            };
+
+                            // 2a. Auto: 604px wide popup from button x=545..645 in 830px viewport -> slides to 830 - pad - 604 on Frame 1!
+                            float f1Auto = 0.0f, f2Auto = 0.0f;
+                            testSlideCase("##7zzc_slide_auto", 545.0f, 100.0f, 604.0f, ImGuiPopupAlign_Auto, true, f1Auto, f2Auto);
+                            const float expectedSlideX = 830.0f - pad - 604.0f;
+                            IMGEE_TEST_CHECK(std::fabs(f1Auto - expectedSlideX) < 1.5f);
+                            IMGEE_TEST_CHECK(std::fabs(f2Auto - expectedSlideX) < 1.5f);
+
+                            // 2b. Left with clamp_to_viewport = true also slides; clamp_to_viewport = false stays at 545:
+                            float f1LeftC = 0.0f, f2LeftC = 0.0f;
+                            testSlideCase("##7zzc_slide_left_c", 545.0f, 100.0f, 604.0f, ImGuiPopupAlign_Left, true, f1LeftC, f2LeftC);
+                            IMGEE_TEST_CHECK(std::fabs(f1LeftC - expectedSlideX) < 1.5f);
+
+                            float f1LeftU = 0.0f, f2LeftU = 0.0f;
+                            testSlideCase("##7zzc_slide_left_u", 545.0f, 100.0f, 604.0f, ImGuiPopupAlign_Left, false, f1LeftU, f2LeftU);
+                            IMGEE_TEST_CHECK(std::fabs(f1LeftU - 545.0f) < 1.5f);
+
+                            // 2c. Right: 300px popup from button x=20..120 -> overflows left, clamps cleanly to pad:
+                            float f1Right = 0.0f, f2Right = 0.0f;
+                            testSlideCase("##7zzc_slide_right", 20.0f, 100.0f, 300.0f, ImGuiPopupAlign_Right, true, f1Right, f2Right);
+                            IMGEE_TEST_CHECK(std::fabs(f1Right - pad) < 1.5f);
+                            IMGEE_TEST_CHECK(std::fabs(f2Right - pad) < 1.5f);
+
+                            // 2d. Center: 300px popup from button x=700..780 -> clamps cleanly to 830 - pad - 300:
+                            float f1Center = 0.0f, f2Center = 0.0f;
+                            testSlideCase("##7zzc_slide_center", 700.0f, 80.0f, 300.0f, ImGuiPopupAlign_Center, true, f1Center, f2Center);
+                            IMGEE_TEST_CHECK(std::fabs(f1Center - (830.0f - pad - 300.0f)) < 1.5f);
+                            IMGEE_TEST_CHECK(std::fabs(f2Center - (830.0f - pad - 300.0f)) < 1.5f);
+
+                            io.DisplaySize = savedDisp;
+                        }
+
+                        // 3. Proportional Compact Checkboxes (CheckboxLink & MouseWheelCheckbox):
+                        //    default 0.85f scale, empty ##id width, click toggle, compact only_over_box hit-test,
+                        //    Hand cursor inside scrollable child, and scale = 1.0f stock fallback:
+                        {
+                            IMGEE_TEST_CHECK(std::fabs(ImGui::GetDefaultCheckboxScale() - 0.85f) < 0.001f);
+
+                            bool vEmpty = false, vClick = false, vWheel = false, vScroll = false, vStock = false;
+                            float emptyW = 0.0f, emptyH = 0.0f, frameH = 0.0f, stockW = 0.0f;
+                            ImVec2 clickCenter(0, 0), wheelBoxPt(0, 0), wheelLabelPt(0, 0), scrollChkPt(0, 0);
+                            ImGuiMouseCursor wheelBoxCur = ImGuiMouseCursor_Arrow;
+                            ImGuiMouseCursor wheelLblCur = ImGuiMouseCursor_Arrow;
+                            ImGuiMouseCursor scrollChkCur = ImGuiMouseCursor_Arrow;
+
+                            auto run7zzcCheckboxFrame = [&](const ImVec2& mPos, bool down, float wheelY, float scaleOverride = 0.85f) {
+                                ImGui::SetDefaultCheckboxScale(scaleOverride);
+                                ImGui::ClearWheelGestureLock();
+                                set7zzcInput(mPos, down, wheelY);
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(30.0f, 30.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(380.0f, 240.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowFocus();
+                                ImGui::Begin("V172PropCheckboxWin", nullptr,
+                                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                                frameH = ImGui::GetFrameHeight();
+
+                                // Empty-label table-cell checkbox
+                                (void)ImGui::CheckboxLink("##7zzc_empty", &vEmpty);
+                                {
+                                    const ImVec2 mn = ImGui::GetItemRectMin();
+                                    const ImVec2 mx = ImGui::GetItemRectMax();
+                                    if (scaleOverride < 1.0f) {
+                                        emptyW = mx.x - mn.x;
+                                        emptyH = mx.y - mn.y;
+                                    } else {
+                                        stockW = mx.x - mn.x;
+                                    }
+                                }
+
+                                // Labeled CheckboxLink
+                                (void)ImGui::CheckboxLink("Click Toggle##7zzc_cl", &vClick);
+                                {
+                                    const ImVec2 mn = ImGui::GetItemRectMin();
+                                    const ImVec2 mx = ImGui::GetItemRectMax();
+                                    clickCenter = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                                }
+
+                                // Labeled MouseWheelCheckbox (non-scrollable parent)
+                                const ImGuiMouseCursor prevCur = ImGui::GetMouseCursor();
+                                (void)ImGui::MouseWheelCheckbox("Wheel Label Target##7zzc_mw", &vWheel);
+                                {
+                                    const ImVec2 mn = ImGui::GetItemRectMin();
+                                    const ImVec2 mx = ImGui::GetItemRectMax();
+                                    const float midY = (mn.y + mx.y) * 0.5f;
+                                    wheelBoxPt   = ImVec2(mn.x + emptyW * 0.5f, midY);
+                                    wheelLabelPt = ImVec2(mx.x - 16.0f, midY);
+                                    if (std::fabs(mPos.x - wheelBoxPt.x) < 1.0f && std::fabs(mPos.y - wheelBoxPt.y) < 1.0f) {
+                                        wheelBoxCur = ImGui::GetMouseCursor();
+                                    }
+                                    if (std::fabs(mPos.x - wheelLabelPt.x) < 1.0f && std::fabs(mPos.y - wheelLabelPt.y) < 1.0f) {
+                                        wheelLblCur = ImGui::GetMouseCursor();
+                                    }
+                                }
+                                (void)prevCur;
+
+                                // Scrollable child with MouseWheelCheckbox -> must set Hand cursor (Zero-Inert Law!)
+                                ImGui::BeginChild("##7zzc_scroll_child", ImVec2(240.0f, 52.0f));
+                                (void)ImGui::MouseWheelCheckbox("Inside Scrollable##7zzc_sc", &vScroll);
+                                {
+                                    const ImVec2 mn = ImGui::GetItemRectMin();
+                                    const ImVec2 mx = ImGui::GetItemRectMax();
+                                    scrollChkPt = ImVec2(mn.x + 6.0f, (mn.y + mx.y) * 0.5f);
+                                    if (std::fabs(mPos.x - scrollChkPt.x) < 1.0f && std::fabs(mPos.y - scrollChkPt.y) < 1.0f) {
+                                        scrollChkCur = ImGui::GetMouseCursor();
+                                    }
+                                }
+                                for (int k = 0; k < 10; ++k) {
+                                    ImGui::Text("Filler line %d", k);
+                                }
+                                ImGui::EndChild();
+
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            };
+
+                            run7zzcCheckboxFrame(ImVec2(4.0f, 4.0f), false, 0.0f, 0.85f);
+                            // Compact box is smaller than stock GetFrameHeight() while preserving row_h alignment
+                            IMGEE_TEST_CHECK(emptyW >= 10.0f && emptyW < frameH);
+                            IMGEE_TEST_CHECK(std::fabs(emptyH - frameH) < 0.01f);
+
+                            // Click toggle on CheckboxLink
+                            run7zzcCheckboxFrame(clickCenter, false, 0.0f, 0.85f);
+                            run7zzcCheckboxFrame(clickCenter, true,  0.0f, 0.85f);
+                            run7zzcCheckboxFrame(clickCenter, false, 0.0f, 0.85f);
+                            IMGEE_TEST_CHECK(vClick == true);
+                            run7zzcCheckboxFrame(clickCenter, true,  0.0f, 0.85f);
+                            run7zzcCheckboxFrame(clickCenter, false, 0.0f, 0.85f);
+                            IMGEE_TEST_CHECK(vClick == false);
+
+                            // Compact only_over_box wheel hit-test: box wheels ON/OFF; label shows Hand and ignores wheel
+                            run7zzcCheckboxFrame(wheelBoxPt, false, 0.0f, 0.85f);
+                            IMGEE_TEST_CHECK(wheelBoxCur == IMGUI_EXTRA_WHEEL_CYCLE_DEFAULT_CURSOR);
+                            run7zzcCheckboxFrame(wheelBoxPt, false, +1.0f, 0.85f);
+                            IMGEE_TEST_CHECK(vWheel == true);
+                            run7zzcCheckboxFrame(wheelBoxPt, false, -1.0f, 0.85f);
+                            IMGEE_TEST_CHECK(vWheel == false);
+
+                            run7zzcCheckboxFrame(wheelLabelPt, false, 0.0f, 0.85f);
+                            IMGEE_TEST_CHECK(wheelLblCur == ImGuiMouseCursor_Hand);
+                            run7zzcCheckboxFrame(wheelLabelPt, false, +1.0f, 0.85f);
+                            IMGEE_TEST_CHECK(vWheel == false);
+
+                            // Scrollable child: Hand cursor set (Zero-Inert Law!) and wheel passes through without toggling
+                            run7zzcCheckboxFrame(scrollChkPt, false, 0.0f, 0.85f);
+                            IMGEE_TEST_CHECK(scrollChkCur == ImGuiMouseCursor_Hand);
+                            run7zzcCheckboxFrame(scrollChkPt, false, +1.0f, 0.85f);
+                            IMGEE_TEST_CHECK(vScroll == false);
+
+                            // Scale = 1.0f falls back to stock ImGui::Checkbox() (full GetFrameHeight() box)
+                            run7zzcCheckboxFrame(ImVec2(4.0f, 4.0f), false, 0.0f, 1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(stockW - frameH) < 0.01f);
+                            (void)vStock;
+
+                            ImGui::SetDefaultCheckboxScale(0.85f);
+                        }
+
+                        set7zzcInput(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
+                    }
                 }
             }
         }
