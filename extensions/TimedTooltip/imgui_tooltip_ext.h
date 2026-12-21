@@ -403,6 +403,7 @@ namespace TimedTooltip {
         bool dismissed_until_unhover = false; // Latched on widget interaction / click-dismiss until pointer leaves widget
         double last_interaction_time = -1e9;  // ImGui::GetTime() of most recent active interaction / click-dismiss
         int last_interacted_frame = -1;       // Frame count of most recent MarkItemInteracted / click / interaction latch
+        ImGuiID suppressed_text_hash = 0;     // Text hash latched at interaction/dismiss; changing text bypasses dismiss_cooldown_sec
         bool font_pushed = false;
         int last_frame_updated = 0;
         ImGuiContext* last_context_updated = nullptr;
@@ -516,6 +517,7 @@ namespace TimedTooltip {
             state.dismissed_until_unhover = true;
             state.last_interaction_time = ImGui::GetTime();
             state.last_interacted_frame = cur_frame;
+            state.suppressed_text_hash = state.last_text_hash;
         }
     }
 
@@ -718,10 +720,12 @@ namespace TimedTooltip {
                     state.dismissed_until_unhover = false;
                     state.last_interaction_time = -1e9;
                     state.last_interacted_frame = -1;
+                    state.suppressed_text_hash = 0;
                 } else if (state.last_interacted_frame != cur_frame) {
                     // Same context, widget was not hovered/rendered for >1 frame -> unhovered,
                     // while preserving state.last_interaction_time for the release cooldown.
                     state.dismissed_until_unhover = false;
+                    state.suppressed_text_hash = 0;
                 }
             }
             const bool already_ticked_this_frame   = (prev_ctx_updated == cur_ctx && state.last_ticked_frame == cur_frame);
@@ -813,6 +817,12 @@ namespace TimedTooltip {
             const double now = ImGui::GetTime();
             if (is_widget_interacting && config->suppress_after_interaction) {
                 // Refresh on EVERY active interaction frame so cooldown counts from release / end of interaction.
+                // Never overwrite an earlier suppressed_text_hash once the tooltip text has already flipped to
+                // a new, unseen string during this interaction.
+                if (!(state.last_text_hash != 0 && state.suppressed_text_hash != 0 &&
+                      state.last_text_hash != state.suppressed_text_hash)) {
+                    state.suppressed_text_hash = state.last_text_hash;
+                }
                 state.dismissed_until_unhover = true;
                 state.last_interaction_time = now;
                 state.last_interacted_frame = cur_frame;
@@ -838,7 +848,11 @@ namespace TimedTooltip {
                 state.dismissed_until_unhover = false;
             }
 
+            const bool same_suppressed_text =
+                (state.suppressed_text_hash == 0 || state.last_text_hash == 0 ||
+                 state.last_text_hash == state.suppressed_text_hash);
             const bool in_dismiss_cooldown =
+                same_suppressed_text &&
                 config->suppress_after_interaction &&
                 config->dismiss_cooldown_sec > 0.0f &&
                 (now >= state.last_interaction_time) &&
@@ -969,6 +983,8 @@ namespace TimedTooltip {
                     state.opened_time = now;
                     state.manual_trigger = false;
                     state.display_cycles = 0;
+                    state.suppressed_text_hash = 0;
+                    state.last_interaction_time = -1e9;
                     // Lock anchor position (offset slightly so the cursor doesn't cover the text).
                     // If MousePos is invalidated (-FLT_MAX, e.g. VR post-click clear), anchor from ItemRectMax.
                     ImVec2 anchor = ImGui::GetMousePos();
@@ -1399,6 +1415,7 @@ namespace TimedTooltip {
                 state.dismissed_until_unhover = true;
                 state.last_interaction_time = ImGui::GetTime();
                 state.last_interacted_frame = ImGui::GetFrameCount();
+                state.suppressed_text_hash = state.last_text_hash;
             }
         } else if (toggle_on_click) {
             if (GetActiveTooltipID() != 0 && GetActiveTooltipID() != hash_id) {
@@ -1408,6 +1425,7 @@ namespace TimedTooltip {
             state.dismissed_until_unhover = false;
             state.last_interaction_time = -1e9;
             state.last_interacted_frame = -1;
+            state.suppressed_text_hash = 0;
             state.is_cooldown = false;
             state.unhover_grace_cycles = 0;
             state.manual_trigger = true;
@@ -1425,6 +1443,7 @@ namespace TimedTooltip {
                 state.dismissed_until_unhover = true;
                 state.last_interaction_time = ImGui::GetTime();
                 state.last_interacted_frame = ImGui::GetFrameCount();
+                state.suppressed_text_hash = state.last_text_hash;
             }
         }
     }

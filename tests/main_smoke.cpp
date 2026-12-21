@@ -11689,10 +11689,15 @@ int main(int argc, char** argv) {
                         float sliderCVal = 0.5f;
                         float knobVal    = 0.5f;
                         float swrVal     = 0.5f;
+                        bool  cbTxtVal   = true;
+                        bool  cbMdVal    = true;
+                        bool  cbWheelVal = true;
                         ImVec2 btnACenter(0, 0), btnBCenter(0, 0), sliderCCenter(0, 0);
                         ImVec2 linkDCenter(0, 0), knobCenter(0, 0), swrCenter(0, 0);
+                        ImVec2 btnMdStaticCenter(0, 0), cbTxtCenter(0, 0), cbMdCenter(0, 0), cbWheelCenter(0, 0);
                         const ImVec2 emptyPt(420.0f, 320.0f);
                         ImGuiID btnAId = 0, btnBId = 0, sliderCId = 0, linkDId = 0;
+                        ImGuiID btnMdStaticId = 0, cbTxtId = 0, cbMdId = 0, cbWheelId = 0;
                         ImGuiID activeTipId = 0;
 
                         auto run7zzFrame = [&](const ImVec2& ptr, bool down, float wheelY, float dt = 1.0f / 60.0f) {
@@ -11762,6 +11767,43 @@ int main(int argc, char** argv) {
                                 swrCenter = ImVec2(rMin.x + 60.0f, (rMin.y + rMax.y) * 0.5f);
                             }
                             ImGui::TimedTooltip::Text("Tooltip for Gain F");
+
+                            (void)ImGui::Button("Static MD G##7zz_mdStatic", ImVec2(140.0f, 24.0f));
+                            btnMdStaticId = ImGui::GetItemID();
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                btnMdStaticCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::TextMD("**Static** Markdown tip");
+
+                            (void)ImGui::Checkbox("Skip Text##7zz_cbTxt", &cbTxtVal);
+                            cbTxtId = ImGui::GetItemID();
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                cbTxtCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::Text(cbTxtVal ? "Checked tip" : "Unchecked tip");
+
+                            ImGui::SameLine(0.0f, 16.0f);
+                            (void)ImGui::Checkbox("Skip MD##7zz_cbMd", &cbMdVal);
+                            cbMdId = ImGui::GetItemID();
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                cbMdCenter = ImVec2((rMin.x + rMax.x) * 0.5f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::TextMD(cbMdVal ? "**Checked** tip" : "**Unchecked** tip");
+
+                            (void)ImGui::MouseWheelCheckbox("Wheel MD##7zz_cbWheel", &cbWheelVal);
+                            cbWheelId = ImGui::GetItemID();
+                            {
+                                const ImVec2 rMin = ImGui::GetItemRectMin();
+                                const ImVec2 rMax = ImGui::GetItemRectMax();
+                                cbWheelCenter = ImVec2(rMin.x + 8.0f, (rMin.y + rMax.y) * 0.5f);
+                            }
+                            ImGui::TimedTooltip::TextMD(cbWheelVal ? "**Wheel Checked** tip" : "**Wheel Unchecked** tip");
 
                             activeTipId = ImGui::TimedTooltip::GetActiveTooltipID();
                             snap7zz.VerifyBalanced("V172TooltipLatchWin");
@@ -11988,6 +12030,87 @@ int main(int argc, char** argv) {
                         for (int f = 0; f < 6; ++f) run7zzFrame(swrCenter, false, 0.0f);
                         IMGEE_TEST_CHECK(activeTipId != 0);
                         run7zzFrame(emptyPt, false, 0.0f);
+
+                        // 7b. Bypass dismiss_cooldown_sec when tooltip text changes, while preserving full 5.0s
+                        //     cooldown when tooltip text is unchanged (both TimedTooltip::Text and TextMD):
+                        {
+                            // (a) Unchanged TextMD after click -> unhover + rehover at +1.0s stays suppressed by 5.0s cooldown:
+                            for (int f = 0; f < 6; ++f) run7zzFrame(btnMdStaticCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == btnMdStaticId);
+                            run7zzFrame(btnMdStaticCenter, true, 0.0f);
+                            run7zzFrame(btnMdStaticCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                            run7zzFrame(emptyPt, false, 0.0f, 0.5f);
+                            run7zzFrame(emptyPt, false, 0.0f, 0.5f); // +1.0s since click
+                            for (int f = 0; f < 8; ++f) {
+                                run7zzFrame(btnMdStaticCenter, false, 0.0f);
+                                IMGEE_TEST_CHECK(activeTipId == 0);
+                            }
+                            run7zzFrame(emptyPt, false, 0.0f);
+
+                            // (b) Plain TimedTooltip::Text checkbox click ("Checked tip" -> "Unchecked tip"):
+                            //     staying hovered stays suppressed (dismissed_until_unhover), while unhover +
+                            //     rehover at +0.5s bypasses dismiss_cooldown_sec and opens after hover_delay_cycles!
+                            IMGEE_TEST_CHECK(cbTxtVal == true);
+                            for (int f = 0; f < 6; ++f) run7zzFrame(cbTxtCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == cbTxtId);
+                            run7zzFrame(cbTxtCenter, true, 0.0f);
+                            run7zzFrame(cbTxtCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(cbTxtVal == false);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                            for (int f = 0; f < 10; ++f) {
+                                run7zzFrame(cbTxtCenter, false, 0.0f);
+                                IMGEE_TEST_CHECK(activeTipId == 0);
+                            }
+                            run7zzFrame(emptyPt, false, 0.0f, 0.25f);
+                            run7zzFrame(emptyPt, false, 0.0f, 0.25f); // +0.5s since click
+                            for (int f = 0; f < 6; ++f) run7zzFrame(cbTxtCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == cbTxtId);
+                            run7zzFrame(emptyPt, false, 0.0f);
+
+                            // (c) TimedTooltip::TextMD checkbox click ("**Checked** tip" -> "**Unchecked** tip"):
+                            IMGEE_TEST_CHECK(cbMdVal == true);
+                            for (int f = 0; f < 6; ++f) run7zzFrame(cbMdCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == cbMdId);
+                            run7zzFrame(cbMdCenter, true, 0.0f);
+                            run7zzFrame(cbMdCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(cbMdVal == false);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                            for (int f = 0; f < 10; ++f) {
+                                run7zzFrame(cbMdCenter, false, 0.0f);
+                                IMGEE_TEST_CHECK(activeTipId == 0);
+                            }
+                            run7zzFrame(emptyPt, false, 0.0f, 0.25f);
+                            run7zzFrame(emptyPt, false, 0.0f, 0.25f); // +0.5s since click
+                            for (int f = 0; f < 6; ++f) run7zzFrame(cbMdCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == cbMdId);
+                            // Clicking a second time flips back ("**Unchecked** tip" -> "**Checked** tip") and bypasses again:
+                            run7zzFrame(cbMdCenter, true, 0.0f);
+                            run7zzFrame(cbMdCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(cbMdVal == true);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                            run7zzFrame(emptyPt, false, 0.0f, 0.5f);
+                            for (int f = 0; f < 6; ++f) run7zzFrame(cbMdCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == cbMdId);
+                            run7zzFrame(emptyPt, false, 0.0f);
+
+                            // (d) Wheel-toggled MouseWheelCheckbox (MarkItemInteracted path) flipping TextMD:
+                            ImGui::ClearWheelGestureLock();
+                            IMGEE_TEST_CHECK(cbWheelVal == true);
+                            for (int f = 0; f < 6; ++f) run7zzFrame(cbWheelCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == cbWheelId);
+                            run7zzFrame(cbWheelCenter, false, -1.0f);
+                            IMGEE_TEST_CHECK(cbWheelVal == false);
+                            IMGEE_TEST_CHECK(activeTipId == 0);
+                            for (int f = 0; f < 10; ++f) {
+                                run7zzFrame(cbWheelCenter, false, 0.0f);
+                                IMGEE_TEST_CHECK(activeTipId == 0);
+                            }
+                            run7zzFrame(emptyPt, false, 0.0f, 0.5f);
+                            for (int f = 0; f < 6; ++f) run7zzFrame(cbWheelCenter, false, 0.0f);
+                            IMGEE_TEST_CHECK(activeTipId == cbWheelId);
+                            run7zzFrame(emptyPt, false, 0.0f);
+                        }
 
                         // 8. Opt-out flags (suppress_after_interaction = false, pin_click_toggled_tooltips = false)
                         //    restore legacy behavior cleanly:
