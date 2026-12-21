@@ -13055,6 +13055,211 @@ int main(int argc, char** argv) {
 
                         set7zzcInput(ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f);
                     }
+
+                    // 7zzd. v1.7.2 Adaptive TimedTooltip Wrap-Width Expansion for Unbreakable Tokens
+                    //       & 12% Single-Line Orphan Prevention (TextMDProxy & TextProxy):
+                    {
+                        const ImVec2 savedDisp = io.DisplaySize;
+                        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+
+                        ImGui::TimedTooltip::TooltipConfig cfg7zzd;
+                        cfg7zzd.hover_delay_cycles         = 6;
+                        cfg7zzd.max_display_cycles         = 200;
+                        cfg7zzd.grace_period_cycles        = 0;
+                        cfg7zzd.default_wrap_width         = 360.0f;
+                        cfg7zzd.max_wrap_width             = 600.0f;
+                        cfg7zzd.suppress_after_interaction = false;
+                        ImGui::TimedTooltip::SetDefaultTooltipConfig(&cfg7zzd);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+
+                        // Pin explicit typography roles for deterministic 16px body/mono metrics
+                        // (prior sections end with ClearFontRoles(), where legacy slot 5 maps to wideBold24):
+                        ImGui::SetFontRole(ImGui::ImFontRole::Regular,   atlasFonts.regular16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Bold,      atlasFonts.bold16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Monospace, atlasFonts.regular16);
+
+                        // Measure single-line height and build font-metric-exact test strings dynamically
+                        float singleLineH = 14.0f;
+                        std::string pathTok = "Scripts/SGES/Simple_Ground_Equipment_and_Services.lua";
+                        std::string ultraTok = "Scripts/UltraLongPath/Segment_One/Segment_Two/Segment_Three/Very_Long_Unbreakable_Script_Name.lua";
+                        std::string orphanProse = "Click here to inspect this setting";
+                        std::string longProse;
+                        {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::Begin("##V172WrapProbe");
+                            singleLineH = ImGui::GetTextLineHeight();
+                            while (ImGui::CalcTextSize(pathTok.c_str()).x < 410.0f) {
+                                pathTok.insert(pathTok.size() - 4, "_Ext");
+                            }
+                            IMGEE_TEST_CHECK(ImGui::CalcTextSize(pathTok.c_str()).x > 405.0f &&
+                                             ImGui::CalcTextSize(pathTok.c_str()).x < 560.0f);
+                            while (ImGui::CalcTextSize(ultraTok.c_str()).x < 680.0f) {
+                                ultraTok.insert(ultraTok.size() - 4, "_MoreSegment");
+                            }
+                            IMGEE_TEST_CHECK(ImGui::CalcTextSize(ultraTok.c_str()).x > 660.0f);
+                            while (ImGui::CalcTextSize(orphanProse.c_str()).x < 376.0f) {
+                                orphanProse += " tip";
+                            }
+                            IMGEE_TEST_CHECK(ImGui::CalcTextSize(orphanProse.c_str()).x > 372.0f &&
+                                             ImGui::CalcTextSize(orphanProse.c_str()).x < 400.0f);
+                            longProse = orphanProse + " and see more detail across multiple normal prose sentences that wrap cleanly.";
+                            IMGEE_TEST_CHECK(ImGui::CalcTextSize(longProse.c_str()).x > 520.0f);
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+
+                        auto runTooltipMeasureAndDisplay = [&](const char* winId,
+                                                               bool isMd,
+                                                               const std::string& tipText,
+                                                               ImGuiID& outId) {
+                            outId = 0;
+                            ImGui::TimedTooltip::ClearActiveTooltip();
+                            // Hover for 8 frames so Frame 1 measures, Frame 6 displays, and Frame 7-8 render Frame 2+:
+                            for (int f = 0; f < 8; ++f) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                                io.AddMousePosEvent(100.0f, 100.0f);
+#else
+                                io.MousePos = ImVec2(100.0f, 100.0f);
+#endif
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(240.0f, 120.0f), ImGuiCond_Always);
+                                ImGui::Begin(winId, nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                ImGui::TextUnformatted("Hover Target");
+                                outId = ImGui::GetID(winId);
+                                if (isMd) {
+                                    ImGui::TimedTooltip::TextMDProxy(outId, true, "%s", tipText.c_str());
+                                } else {
+                                    ImGui::TimedTooltip::TextProxy(outId, true, "%s", tipText.c_str());
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+                        };
+
+                        const float maxSingleLineWindowH = singleLineH * 1.65f + cfg7zzd.padding.y * 2.0f + 8.0f;
+
+                        // 1. Markdown tooltip with unbreakable monospace path (~420px): expands > 360px, stays 1 line on Frame 1 & Frame 2+
+                        {
+                            ImGuiID idMdPath = 0;
+                            const std::string mdPath = "`" + pathTok + "`";
+                            runTooltipMeasureAndDisplay("V172MdPath", true, mdPath, idMdPath);
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(idMdPath);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.cached_wrap_width > 360.0f && st.cached_wrap_width <= 600.0f);
+                            IMGEE_TEST_CHECK(st.perfect_size.x > 360.0f && st.perfect_size.x <= 604.0f);
+                            IMGEE_TEST_CHECK(st.perfect_size.y < singleLineH * 1.65f + 6.0f);
+                            IMGEE_TEST_CHECK(st.last_size.x > 360.0f);
+                            IMGEE_TEST_CHECK(st.last_size.y < maxSingleLineWindowH);
+                        }
+
+                        // 1b. Markdown tooltip with multi-line prose + unbreakable path (Pass 2 expanded width):
+                        {
+                            ImGuiID idMdMix = 0;
+                            const std::string mdMix = "Reloads script file:\n\n`" + pathTok + "`\n\n" + longProse;
+                            runTooltipMeasureAndDisplay("V172MdMix", true, mdMix, idMdMix);
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(idMdMix);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.cached_wrap_width > 360.0f && st.cached_wrap_width <= 600.0f);
+                            IMGEE_TEST_CHECK(st.perfect_size.x > 360.0f && st.perfect_size.x <= 608.0f);
+                        }
+
+                        // 1c. Wider ImFontRole::Monospace (16px) over compact Regular (12px) with default MarkdownConfig == nullptr:
+                        //     Proves TextMDProxyV resolves ImFontRole::Monospace before token measurement so inline code
+                        //     paths that fit in Regular (< 360px) yet exceed 360px in Monospace still expand cleanly!
+                        {
+                            ImGui::SetFontRole(ImGui::ImFontRole::Regular,   atlasFonts.compact12);
+                            ImGui::SetFontRole(ImGui::ImFontRole::Monospace, atlasFonts.regular16);
+                            ImGuiID idMdWideMono = 0;
+                            const std::string mdWideMono = "`" + pathTok + "`";
+                            runTooltipMeasureAndDisplay("V172MdWideMono", true, mdWideMono, idMdWideMono);
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(idMdWideMono);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.cached_wrap_width > 360.0f && st.cached_wrap_width <= 600.0f);
+                            IMGEE_TEST_CHECK(st.perfect_size.x > 360.0f && st.perfect_size.x <= 604.0f);
+                            IMGEE_TEST_CHECK(st.perfect_size.y < singleLineH * 1.65f + 6.0f);
+                            IMGEE_TEST_CHECK(st.last_size.y < maxSingleLineWindowH);
+                            ImGui::SetFontRole(ImGui::ImFontRole::Regular,   atlasFonts.regular16);
+                            ImGui::SetFontRole(ImGui::ImFontRole::Monospace, atlasFonts.regular16);
+                        }
+
+                        // 2. Ultra-long unbreakable token (> 600px): clamps cleanly to max_wrap_width (600px) and wraps
+                        {
+                            ImGuiID idMdUltra = 0;
+                            const std::string mdUltra = "`" + ultraTok + "`";
+                            runTooltipMeasureAndDisplay("V172MdUltra", true, mdUltra, idMdUltra);
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(idMdUltra);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.cached_wrap_width <= 600.5f);
+                            IMGEE_TEST_CHECK(st.perfect_size.x <= 608.0f);
+                            IMGEE_TEST_CHECK(st.perfect_size.y > singleLineH * 1.5f);
+                        }
+
+                        // 3a. Short Markdown prose (~385px, <= 360 * 1.12): stays 1 line (no orphan wrap)
+                        {
+                            ImGuiID idMdOrphan = 0;
+                            runTooltipMeasureAndDisplay("V172MdOrphan", true, orphanProse, idMdOrphan);
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(idMdOrphan);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.perfect_size.x > 360.0f && st.perfect_size.x <= 410.0f);
+                            IMGEE_TEST_CHECK(st.perfect_size.y < singleLineH * 1.65f + 6.0f);
+                            IMGEE_TEST_CHECK(st.last_size.y < maxSingleLineWindowH);
+                        }
+
+                        // 3b. Long multi-sentence Markdown prose (> 520px): wraps tightly at 360px
+                        {
+                            ImGuiID idMdLong = 0;
+                            runTooltipMeasureAndDisplay("V172MdLongProse", true, longProse, idMdLong);
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(idMdLong);
+                            IMGEE_TEST_CHECK(st.is_displayed);
+                            IMGEE_TEST_CHECK(st.cached_wrap_width <= 360.5f);
+                            IMGEE_TEST_CHECK(st.perfect_size.x <= 368.0f);
+                            IMGEE_TEST_CHECK(st.perfect_size.y > singleLineH * 1.5f);
+                        }
+
+                        // 4. Plain TimedTooltip::TextProxy parity (unbreakable token, ultra-long clamp, 12% orphan, long prose):
+                        {
+                            ImGuiID idTxtPath = 0, idTxtUltra = 0, idTxtOrphan = 0, idTxtLong = 0;
+
+                            runTooltipMeasureAndDisplay("V172TxtPath", false, pathTok, idTxtPath);
+                            const auto& stPath = ImGui::TimedTooltip::GetTooltipStateMap().at(idTxtPath);
+                            IMGEE_TEST_CHECK(stPath.is_displayed);
+                            IMGEE_TEST_CHECK(stPath.cached_wrap_width > 360.0f && stPath.cached_wrap_width <= 600.0f);
+                            IMGEE_TEST_CHECK(stPath.perfect_size.x > 360.0f && stPath.perfect_size.x <= 600.0f);
+                            IMGEE_TEST_CHECK(stPath.perfect_size.y < singleLineH * 1.65f);
+                            IMGEE_TEST_CHECK(stPath.last_size.y < maxSingleLineWindowH);
+
+                            runTooltipMeasureAndDisplay("V172TxtUltra", false, ultraTok, idTxtUltra);
+                            const auto& stUltra = ImGui::TimedTooltip::GetTooltipStateMap().at(idTxtUltra);
+                            IMGEE_TEST_CHECK(stUltra.is_displayed);
+                            IMGEE_TEST_CHECK(stUltra.cached_wrap_width <= 600.5f);
+                            IMGEE_TEST_CHECK(stUltra.perfect_size.x <= 601.0f);
+                            IMGEE_TEST_CHECK(stUltra.perfect_size.y > singleLineH * 1.5f);
+
+                            runTooltipMeasureAndDisplay("V172TxtOrphan", false, orphanProse, idTxtOrphan);
+                            const auto& stOrph = ImGui::TimedTooltip::GetTooltipStateMap().at(idTxtOrphan);
+                            IMGEE_TEST_CHECK(stOrph.is_displayed);
+                            IMGEE_TEST_CHECK(stOrph.perfect_size.x > 360.0f && stOrph.perfect_size.x <= 405.0f);
+                            IMGEE_TEST_CHECK(stOrph.perfect_size.y < singleLineH * 1.65f);
+                            IMGEE_TEST_CHECK(stOrph.last_size.y < maxSingleLineWindowH);
+
+                            runTooltipMeasureAndDisplay("V172TxtLong", false, longProse, idTxtLong);
+                            const auto& stLong = ImGui::TimedTooltip::GetTooltipStateMap().at(idTxtLong);
+                            IMGEE_TEST_CHECK(stLong.is_displayed);
+                            IMGEE_TEST_CHECK(stLong.cached_wrap_width <= 360.5f);
+                            IMGEE_TEST_CHECK(stLong.perfect_size.x <= 362.0f);
+                            IMGEE_TEST_CHECK(stLong.perfect_size.y > singleLineH * 1.5f);
+                        }
+
+                        ImGui::ClearFontRoles();
+                        ImGui::TimedTooltip::SetDefaultTooltipConfig(nullptr);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        io.DisplaySize = savedDisp;
+                    }
                 }
             }
         }

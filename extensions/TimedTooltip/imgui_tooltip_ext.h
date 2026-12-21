@@ -390,6 +390,7 @@ namespace TimedTooltip {
         ImVec2 locked_pos = ImVec2(-1, -1);
         ImVec2 last_size = ImVec2(0, 0);
         ImVec2 perfect_size = ImVec2(0, 0);
+        float cached_wrap_width = 0.0f; // Resolved effective wrap width cached per text/scale for Frame 2+ parity
         float last_scale = 1.0f;
         ImGuiID last_text_hash = 0;
         bool is_displayed = false;
@@ -946,6 +947,7 @@ namespace TimedTooltip {
                 if (prev_frame_updated < cur_frame) {
                     state.perfect_size = ImVec2(0.0f, 0.0f);
                     state.last_size = ImVec2(0.0f, 0.0f);
+                    state.cached_wrap_width = 0.0f;
                 }
             }
 
@@ -1427,6 +1429,27 @@ namespace TimedTooltip {
         }
     }
 
+    namespace Detail {
+        // Single-pass O(N) helper: measures the widest whitespace-delimited unbreakable token
+        // (e.g. long file path, dataref, URL) in plain text using the exact tooltip font & size.
+        inline float MeasureMaxUnbreakableTokenWidth(const char* text, ImFont* font, float effective_font_size) {
+            if (!text || !text[0] || !font || effective_font_size <= 0.0f) return 0.0f;
+            float max_w = 0.0f;
+            const char* p = text;
+            while (*p) {
+                while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+                if (!*p) break;
+                const char* start = p;
+                while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') ++p;
+                if (p > start) {
+                    const float w = font->CalcTextSizeA(effective_font_size, FLT_MAX, -1.0f, start, p).x;
+                    if (w > max_w) max_w = w;
+                }
+            }
+            return max_w;
+        }
+    } // namespace Detail
+
     inline bool TextProxyV(ImGuiID id, bool is_hovered, const TooltipConfig* config_override, const char* fmt, va_list args, bool is_clicked = false, bool toggle_on_click = false) {
         if (id == 0) {
             // When id == 0 (e.g. after EndGroup() or custom layout), derive a unique ID
@@ -1479,9 +1502,19 @@ namespace TimedTooltip {
         if (scale_changed) {
             state.perfect_size = ImVec2(0.0f, 0.0f);
             state.last_size = ImVec2(0.0f, 0.0f);
+            state.cached_wrap_width = 0.0f;
             state.last_scale = scale;
         }
 
+        const ImGuiContext* cur_ctx = ImGui::GetCurrentContext();
+        const int cur_frame = ImGui::GetFrameCount();
+        if (state.last_frame_updated > 0 && (state.last_context_updated != cur_ctx || (cur_frame - state.last_frame_updated) > 1)) {
+            state.perfect_size = ImVec2(0.0f, 0.0f);
+            state.last_size = ImVec2(0.0f, 0.0f);
+            state.cached_wrap_width = 0.0f;
+        }
+
+        const bool no_wrap = (config->default_wrap_width < 0.0f);
         float max_screen_w = (std::max)(100.0f, ImGui::GetIO().DisplaySize.x - 40.0f);
         float min_w = config->min_wrap_width * scale;
         float max_w = config->max_wrap_width * scale;
@@ -1505,6 +1538,7 @@ namespace TimedTooltip {
                 state.last_text_hash = cur_text_hash;
                 state.perfect_size = ImVec2(0.0f, 0.0f);
                 state.last_size = ImVec2(0.0f, 0.0f);
+                state.cached_wrap_width = 0.0f;
             }
 
             if (state.perfect_size.x <= 0.0f) {
@@ -1530,14 +1564,33 @@ namespace TimedTooltip {
                 if (global_font_scale <= 0.0f) global_font_scale = 1.0f;
                 float effective_font_size = base_font_size * global_font_scale * scale;
 
-                if (config->default_wrap_width < 0.0f) {
+                if (no_wrap) {
                     state.perfect_size = font->CalcTextSizeA(effective_font_size, FLT_MAX, -1.0f, sz_buf);
+                    state.cached_wrap_width = -1.0f;
                 } else {
-                    state.perfect_size = font->CalcTextSizeA(effective_font_size, FLT_MAX, wrap_limit, sz_buf);
+                    float eff_wrap_limit = wrap_limit;
+                    const float max_tok_w = Detail::MeasureMaxUnbreakableTokenWidth(sz_buf, font, effective_font_size);
+                    if (max_tok_w > eff_wrap_limit) {
+                        eff_wrap_limit = (std::min)(ceilf(max_tok_w) + 6.0f * scale, max_w);
+                    }
+                    const ImVec2 raw_size = font->CalcTextSizeA(effective_font_size, FLT_MAX, -1.0f, sz_buf);
+                    const float orphan_limit = (std::min)(eff_wrap_limit * 1.12f, max_w);
+                    if (raw_size.x <= orphan_limit) {
+                        eff_wrap_limit = (std::min)((std::max)(eff_wrap_limit, ceilf(raw_size.x) + 4.0f * scale), max_w);
+                        state.perfect_size = raw_size;
+                    } else {
+                        state.perfect_size = font->CalcTextSizeA(effective_font_size, FLT_MAX, eff_wrap_limit, sz_buf);
+                    }
+                    state.cached_wrap_width = eff_wrap_limit;
                 }
                 state.perfect_size.x = ceilf(state.perfect_size.x);
                 state.perfect_size.y = ceilf(state.perfect_size.y);
             }
+        }
+
+        float render_wrap_limit = wrap_limit;
+        if (!no_wrap && state.cached_wrap_width > 0.0f) {
+            render_wrap_limit = (std::min)(state.cached_wrap_width, max_w);
         }
 
         bool displayed = false;
@@ -1545,11 +1598,11 @@ namespace TimedTooltip {
             displayed = true;
 
             // 1. Audit and sanitize wrap constraints against screen boundaries
-            if (config->default_wrap_width < 0.0f) {
+            if (no_wrap) {
                 // Explicit non-wrapping mode (single line per '\n'):
                 ImGui::TextV(fmt, args);
             } else {
-                ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + wrap_limit);
+                ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + render_wrap_limit);
                 ImGui::TextV(fmt, args);
                 ImGui::PopTextWrapPos();
             }

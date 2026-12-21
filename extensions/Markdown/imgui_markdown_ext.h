@@ -4977,6 +4977,191 @@ namespace ImGui {
 namespace ImGui {
 namespace TimedTooltip {
 
+    namespace Detail {
+        inline float MeasureMarkdownSpanWidth(const char* start, const char* end, ImFont* font, float scale) {
+            if (!start || !end || end <= start) return 0.0f;
+            ImFont* f = font ? font : ImGui::GetFont();
+            if (!f) return 0.0f;
+            float base_sz = TimedTooltip::Detail::GetFontNativePixelSize(f);
+            if (base_sz <= 0.0f) {
+                base_sz = (ImGui::GetFontSize() > 0.0f) ? ImGui::GetFontSize() : 14.0f;
+            }
+            float global_scale = 1.0f;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            if (GImGui) {
+                global_scale = GImGui->Style.FontScaleMain * GImGui->Style.FontScaleDpi;
+            }
+#else
+            if (ImGui::GetIO().FontGlobalScale > 0.0f) {
+                global_scale = ImGui::GetIO().FontGlobalScale;
+            }
+#endif
+            if (global_scale <= 0.0f) global_scale = 1.0f;
+            return f->CalcTextSizeA(base_sz * global_scale * scale, FLT_MAX, -1.0f, start, end).x;
+        }
+
+        // Single-pass O(N) Markdown unbreakable-token width estimator (called only during the
+        // one-time measurement pass). Measures inline `code` spans with monoFont (+4px padding),
+        // **bold** spans with boldFont, strips emphasis delimiters, skips raw <tag ...> markup
+        // and hidden [label](url) targets, and returns the widest non-whitespace token.
+        inline float MeasureMaxUnbreakableMarkdownTokenWidth(const char* text,
+                                                             ImFont* base_font,
+                                                             const MarkdownConfig& md_cfg,
+                                                             float scale) {
+            if (!text || !text[0]) return 0.0f;
+            ImFont* reg_font  = md_cfg.regularFont ? md_cfg.regularFont : (base_font ? base_font : ImGui::GetFont());
+            ImFont* bold_font = md_cfg.boldFont    ? md_cfg.boldFont    : reg_font;
+            ImFont* mono_font = md_cfg.monoFont    ? md_cfg.monoFont    : reg_font;
+
+            float max_w = 0.0f;
+            float cur_w = 0.0f;
+            bool in_bold = false;
+            bool in_mono_tag = false;
+            bool in_fence = false;
+            bool at_line_start = true;
+
+            auto flush_token = [&]() {
+                if (cur_w > max_w) max_w = cur_w;
+                cur_w = 0.0f;
+            };
+
+            const char* p = text;
+            while (*p) {
+                const char c = *p;
+                if (c == '\n' || c == '\r') {
+                    flush_token();
+                    in_bold = false;
+                    at_line_start = true;
+                    ++p;
+                    continue;
+                }
+                if (c == ' ' || c == '\t') {
+                    flush_token();
+                    ++p;
+                    continue;
+                }
+
+                // Fenced code block delimiter ``` or ~~~ at line start
+                if (at_line_start && ((p[0] == '`' && p[1] == '`' && p[2] == '`') ||
+                                      (p[0] == '~' && p[1] == '~' && p[2] == '~'))) {
+                    in_fence = !in_fence;
+                    while (*p && *p != '\n' && *p != '\r') ++p;
+                    continue;
+                }
+                at_line_start = false;
+
+                if (in_fence) {
+                    const char* start = p;
+                    while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') ++p;
+                    cur_w += MeasureMarkdownSpanWidth(start, p, mono_font, scale);
+                    continue;
+                }
+
+                // Inline backtick code span `...`
+                if (c == '`') {
+                    const char* close = p + 1;
+                    while (*close && *close != '`' && *close != '\n' && *close != '\r') ++close;
+                    if (*close == '`') {
+                        const char* inner = p + 1;
+                        bool has_space = false;
+                        for (const char* q = inner; q < close; ++q) {
+                            if (*q == ' ' || *q == '\t') { has_space = true; break; }
+                        }
+                        if (!has_space) {
+                            cur_w += MeasureMarkdownSpanWidth(inner, close, mono_font, scale) + 4.0f * scale;
+                        } else {
+                            const char* q = inner;
+                            while (q < close) {
+                                while (q < close && (*q == ' ' || *q == '\t')) { flush_token(); ++q; }
+                                const char* t0 = q;
+                                while (q < close && *q != ' ' && *q != '\t') ++q;
+                                if (q > t0) {
+                                    cur_w += MeasureMarkdownSpanWidth(t0, q, mono_font, scale) + 4.0f * scale;
+                                }
+                            }
+                        }
+                        p = close + 1;
+                        continue;
+                    }
+                    ++p;
+                    continue;
+                }
+
+                // Skip Markdown link URL target in ](url) so hidden URLs never bloat tooltip width
+                if (c == ']' && p[1] == '(') {
+                    const char* close = p + 2;
+                    while (*close && *close != ')' && *close != '\n' && *close != '\r') ++close;
+                    if (*close == ')') {
+                        p = close + 1;
+                        continue;
+                    }
+                }
+                if (c == '[') {
+                    ++p;
+                    continue;
+                }
+
+                // Skip HTML comments <!-- ... --> and inline tags <icon .../>, <color=...>, <b>, <mono>, etc.
+                if (c == '<') {
+                    if (p[1] == '!' && p[2] == '-' && p[3] == '-') {
+                        const char* end_c = std::strstr(p + 4, "-->");
+                        if (end_c) { p = end_c + 3; continue; }
+                    }
+                    if (p[1] == '/' || (p[1] >= 'a' && p[1] <= 'z') || (p[1] >= 'A' && p[1] <= 'Z')) {
+                        const char* gt = p + 1;
+                        while (*gt && *gt != '>' && *gt != '\n' && *gt != '\r') ++gt;
+                        if (*gt == '>') {
+                            const size_t tlen = static_cast<size_t>(gt - (p + 1));
+                            if (tlen >= 4 && std::strncmp(p + 1, "icon", 4) == 0) {
+                                cur_w += 14.0f * scale;
+                            } else if ((tlen == 1 && (p[1] == 'b' || p[1] == 'B')) ||
+                                       (tlen == 6 && std::strncmp(p + 1, "strong", 6) == 0)) {
+                                in_bold = true;
+                            } else if ((tlen == 2 && (p[1] == '/' && (p[2] == 'b' || p[2] == 'B'))) ||
+                                       (tlen == 7 && std::strncmp(p + 1, "/strong", 7) == 0)) {
+                                in_bold = false;
+                            } else if ((tlen == 4 && (std::strncmp(p + 1, "mono", 4) == 0 || std::strncmp(p + 1, "code", 4) == 0))) {
+                                in_mono_tag = true;
+                            } else if ((tlen == 5 && (std::strncmp(p + 1, "/mono", 5) == 0 || std::strncmp(p + 1, "/code", 5) == 0))) {
+                                in_mono_tag = false;
+                            }
+                            p = gt + 1;
+                            continue;
+                        }
+                    }
+                }
+
+                // Strip Markdown emphasis delimiters (** / __ / ~~ / *)
+                if ((c == '*' && p[1] == '*') || (c == '_' && p[1] == '_')) {
+                    in_bold = !in_bold;
+                    p += 2;
+                    continue;
+                }
+                if (c == '~' && p[1] == '~') {
+                    p += 2;
+                    continue;
+                }
+                if (c == '*') {
+                    ++p;
+                    continue;
+                }
+
+                // Plain character run up to next whitespace or markup delimiter
+                const char* start = p;
+                ++p;
+                while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r' &&
+                       *p != '`' && *p != '*' && *p != '~' && *p != '<' && *p != '[' && *p != ']') {
+                    if (*p == '_' && p[1] == '_') break;
+                    ++p;
+                }
+                ImFont* active_font = in_mono_tag ? mono_font : (in_bold ? bold_font : reg_font);
+                cur_w += MeasureMarkdownSpanWidth(start, p, active_font, scale);
+            }
+            flush_token();
+            return max_w;
+        }
+    } // namespace Detail
+
     inline bool TextMDProxyV(ImGuiID id, bool is_hovered, const TooltipConfig* config_override, const char* fmt, va_list args, bool is_clicked = false, bool toggle_on_click = false) {
         if (id == 0) {
             // When id == 0 (e.g. after EndGroup() or custom layout), derive a unique ID
@@ -5030,10 +5215,11 @@ namespace TimedTooltip {
         // 1. Audit and sanitize wrap constraints against screen boundaries
         float max_screen_w = ImMax(100.0f, ImGui::GetIO().DisplaySize.x - 40.0f);
         bool no_wrap = (config->default_wrap_width < 0.0f);
+        float max_w = max_screen_w;
         float wrap_limit = max_screen_w;
         if (!no_wrap) {
             float min_w = config->min_wrap_width * scale;
-            float max_w = config->max_wrap_width * scale;
+            max_w = config->max_wrap_width * scale;
             if (min_w < 50.0f * scale) min_w = 50.0f * scale;
             if (max_w < min_w) max_w = min_w;
             if (max_w > max_screen_w) max_w = max_screen_w;
@@ -5065,7 +5251,16 @@ namespace TimedTooltip {
         if (scale_changed) {
             state.perfect_size = ImVec2(0.0f, 0.0f);
             state.last_size = ImVec2(0.0f, 0.0f);
+            state.cached_wrap_width = 0.0f;
             state.last_scale = scale;
+        }
+
+        const ImGuiContext* cur_ctx = ImGui::GetCurrentContext();
+        const int cur_frame = ImGui::GetFrameCount();
+        if (state.last_frame_updated > 0 && (state.last_context_updated != cur_ctx || (cur_frame - state.last_frame_updated) > 1)) {
+            state.perfect_size = ImVec2(0.0f, 0.0f);
+            state.last_size = ImVec2(0.0f, 0.0f);
+            state.cached_wrap_width = 0.0f;
         }
 
         const bool active_or_hovered = (is_hovered || state.is_displayed || state.hover_cycles > 0);
@@ -5075,6 +5270,7 @@ namespace TimedTooltip {
                 state.last_text_hash = cur_text_hash;
                 state.perfect_size = ImVec2(0.0f, 0.0f);
                 state.last_size = ImVec2(0.0f, 0.0f);
+                state.cached_wrap_width = 0.0f;
             }
         }
 
@@ -5082,6 +5278,18 @@ namespace TimedTooltip {
             ImFont* isolated_font = TimedTooltip::Detail::ResolveBaseTooltipFont(config);
             if (isolated_font) {
                 ImGui::ImGeeCompat::PushFont(isolated_font);
+            }
+
+            // Expand wrap_limit up to max_w only when an unbreakable token (path, dataref, URL)
+            // exceeds default_wrap_width, preventing mid-word slicing without bloating normal prose.
+            if (!no_wrap) {
+                MarkdownConfig resolved_md = local_md;
+                ResolveMarkdownConfigFonts(resolved_md);
+                const float max_tok_w = Detail::MeasureMaxUnbreakableMarkdownTokenWidth(
+                    buffer, isolated_font ? isolated_font : ImGui::GetFont(), resolved_md, scale);
+                if (max_tok_w > wrap_limit) {
+                    wrap_limit = ImMin(ceilf(max_tok_w) + 6.0f * scale, max_w);
+                }
             }
 
             // Pass 1: Dry-run unwrapped to measure the natural single-line width
@@ -5093,8 +5301,11 @@ namespace TimedTooltip {
                 raw_size.x = fb.x * scale;
                 raw_size.y = fb.y * scale;
             }
-            
-            if (no_wrap || raw_size.x <= wrap_limit) {
+
+            // Allow tight 12% orphan tolerance so near-fit 1-line tips stay on 1 line
+            // while longer multi-sentence paragraphs still wrap strictly at wrap_limit.
+            const float orphan_limit = ImMin(wrap_limit * 1.12f, max_w);
+            if (no_wrap || raw_size.x <= orphan_limit) {
                 // Short or non-wrapping content: Shrink-wrap perfectly with extra clearance so rightmost glyphs never clip!
                 state.perfect_size.x = ceilf(raw_size.x) + 4.0f * scale;
                 if (state.perfect_size.x > max_screen_w) state.perfect_size.x = max_screen_w;
@@ -5105,10 +5316,13 @@ namespace TimedTooltip {
                     line_h = ImMax(line_h, pill_base_sz * scale + 4.0f * scale);
                 }
                 state.perfect_size.y = line_h + 2.0f * scale; // Symmetric 1px top + 1px bottom headroom
-                local_md.wrapWidth = no_wrap ? -1.0f : wrap_limit;
+                const float eff_wrap = no_wrap ? -1.0f : ImMin(ImMax(wrap_limit, state.perfect_size.x), max_w);
+                local_md.wrapWidth = eff_wrap;
+                state.cached_wrap_width = eff_wrap;
             } else {
-                // Content exceeds wrap_limit: Do Pass 2 wrapped at the STRICT wrap_limit!
+                // Content exceeds orphan_limit: Do Pass 2 wrapped at the resolved wrap_limit!
                 local_md.wrapWidth = wrap_limit;
+                state.cached_wrap_width = wrap_limit;
                 ImVec2 wrapped_size = MD::CalcMarkdownSize(id, 2, std::string(buffer), wrap_limit, scale, &local_md);
                 if (wrapped_size.y <= 0.0f) {
                     ImVec2 fb = ImGui::CalcTextSize(buffer, nullptr, false, wrap_limit);
@@ -5128,7 +5342,11 @@ namespace TimedTooltip {
                 ImGui::PopFont();
             }
         } else {
-            local_md.wrapWidth = no_wrap ? -1.0f : wrap_limit;
+            float resolved_wrap = wrap_limit;
+            if (!no_wrap && state.cached_wrap_width > 0.0f) {
+                resolved_wrap = ImMin(state.cached_wrap_width, max_w);
+            }
+            local_md.wrapWidth = no_wrap ? -1.0f : resolved_wrap;
         }
 
         bool displayed = false;
