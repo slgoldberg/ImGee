@@ -3453,9 +3453,9 @@ namespace ImGui
             return true;
         }
 
-        inline float CalcInlineSpanVisualWidth( const char* p, const char* end, bool is_header, const MarkdownConfig& mdConfig_, int depth = 0 )
+        inline float CalcInlineSpanVisualWidth( const char* p, const char* end, bool is_header, const MarkdownConfig& mdConfig_, int depth = 0, bool force_bold = false )
         {
-            if( !p || p >= end || depth > 4 ) return 0.0f;
+            if( !p || p >= end || depth > 6 ) return 0.0f;
 
             const float scale = ImGui::GetVisualScale();
             const float font_size = ImGui::GetFontSize();
@@ -3466,11 +3466,13 @@ namespace ImGui
                 ImFont* f = override_font;
                 if( !f )
                 {
-                    if( is_header )
+                    if( is_header || force_bold )
                     {
                         if( mdConfig_.boldFont ) f = mdConfig_.boldFont;
-                        else if( mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font )
+                        else if( is_header && mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font )
                             f = mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font;
+                        else if( mdConfig_.regularFont )
+                            f = mdConfig_.regularFont;
                     }
                     else if( mdConfig_.regularFont )
                     {
@@ -3555,13 +3557,13 @@ namespace ImGui
                                 {
                                     inner_w = measurePlain( content_start, found_close, mdConfig_.monoFont );
                                 }
-                                else if( ( tag_name == "b" || tag_name == "strong" ) && mdConfig_.boldFont )
+                                else if( tag_name == "b" || tag_name == "strong" )
                                 {
-                                    inner_w = measurePlain( content_start, found_close, mdConfig_.boldFont );
+                                    inner_w = CalcInlineSpanVisualWidth( content_start, found_close, is_header, mdConfig_, depth + 1, true );
                                 }
                                 else
                                 {
-                                    inner_w = CalcInlineSpanVisualWidth( content_start, found_close, is_header, mdConfig_, depth + 1 );
+                                    inner_w = CalcInlineSpanVisualWidth( content_start, found_close, is_header, mdConfig_, depth + 1, force_bold );
                                 }
 
                                 if( tag_name == "pill" )
@@ -3637,7 +3639,7 @@ namespace ImGui
                         if( p_close )
                         {
                             flushRun( cur );
-                            total_w += CalcInlineSpanVisualWidth( cur + 1, b_close, is_header, mdConfig_, depth + 1 );
+                            total_w += CalcInlineSpanVisualWidth( cur + 1, b_close, is_header, mdConfig_, depth + 1, force_bold );
                             cur = p_close + 1;
                             run_start = cur;
                             continue;
@@ -3660,14 +3662,8 @@ namespace ImGui
                     if( close_d )
                     {
                         flushRun( cur );
-                        if( ( d == '*' || d == '_' ) && mdConfig_.boldFont )
-                        {
-                            total_w += measurePlain( cur + 2, close_d, mdConfig_.boldFont );
-                        }
-                        else
-                        {
-                            total_w += CalcInlineSpanVisualWidth( cur + 2, close_d, is_header, mdConfig_, depth + 1 );
-                        }
+                        const bool is_bold_delim = ( d == '*' ) || ( d == '_' && !mdConfig_.underlineWithUnderscores );
+                        total_w += CalcInlineSpanVisualWidth( cur + 2, close_d, is_header, mdConfig_, depth + 1, is_bold_delim ? true : force_bold );
                         cur = close_d + 2;
                         run_start = cur;
                         continue;
@@ -4426,10 +4422,24 @@ namespace ImGui
         float text_w = TableDetail::CalcCellVisualWidth( cell, is_header, mdConfig_ );
         float scale = ImGui::GetVisualScale();
 
+        bool header_has_sort = is_header;
+#if !defined(IMGUI_VERSION_NUM) || IMGUI_VERSION_NUM >= 18000
+        if( is_header )
+        {
+            if( ImGuiTable* cur_t = ImGui::GetCurrentTable() )
+            {
+                header_has_sort = ( ( cur_t->Flags & ImGuiTableFlags_Sortable ) != 0 ) &&
+                                  ( ( ImGui::TableGetColumnFlags() & ImGuiTableColumnFlags_NoSort ) == 0 );
+            }
+        }
+#endif
         // In Dear ImGui table cells, GetContentRegionAvail().x already accounts for style.CellPadding.x.
-        // For header cells, reserve margin for the sort arrow (14px).
-        // For body cells, reserve a 6px breathing gutter so right-aligned glyphs don't clip against the border.
-        float right_margin = ( is_header ? 14.0f : 6.0f ) * scale;
+        // Reserve 14px for sortable header sort arrows, 6px for RIGHT-aligned glyphs so they never clip
+        // against the cell border, and only 2px slack when deciding whether LEFT/CENTER cells need wrapping.
+        const float right_margin = ( header_has_sort ? 14.0f : 6.0f ) * scale;
+        const float wrap_margin  = header_has_sort
+                                       ? ( 14.0f * scale )
+                                       : ( ( align == TableColumnAlign::RIGHT ) ? ( 6.0f * scale ) : ( 2.0f * scale ) );
 
         // Apply alignment offset if CENTER or RIGHT
         if( align == TableColumnAlign::RIGHT )
@@ -4478,9 +4488,9 @@ namespace ImGui
             if( *sp == ' ' || *sp == '\t' || *sp == '\n' ) { has_space = true; break; }
         }
 
-        // If text fits comfortably in the column, do NOT wrap (prevents right-aligned sub-pixel wrap anomalies)
+        // If text fits comfortably in the column, do NOT wrap (prevents sub-pixel & margin orphan wraps)
         // If multi-word text genuinely exceeds available column width, enable wrapping!
-        if( has_space && ( text_w + right_margin > avail + 0.5f ) )
+        if( has_space && ( text_w + wrap_margin > avail + 0.5f ) )
         {
             cell_config.wrapWidth = avail;
         }
@@ -4672,16 +4682,17 @@ namespace ImGui
         float scale = ImGui::GetVisualScale();
         float user_table_w = ( user_norm_w > 0.0f ) ? ( user_norm_w * scale ) : 0.0f;
 
-        // 2. Measure natural content width for each column to prevent 100% window width blowout
-        float total_content_w = 0.0f;
-        std::vector<float> col_widths( num_cols, 0.0f );
+        // 2. Measure pure inner content width for each column separately from ImGui's unscaled
+        //    table overhead (CellPadding.x + outer/inner borders) so WidthStretch proportions and
+        //    compact 2-column WidthFixed columns never suffer outer-width bias or double-padding.
+        float sum_col_inner_w = 0.0f;
+        std::vector<float> col_inner_widths( num_cols, 0.0f );
         for( size_t col = 0; col < num_cols; ++col )
         {
             float custom_cw = ImGui::GetStateStorage()->GetFloat( header_hash + 100 + (ImGuiID)col, 0.0f );
             if( custom_cw > 0.0f )
             {
-                col_widths[col] = custom_cw * scale;
-                total_content_w += col_widths[col];
+                col_inner_widths[col] = std::ceil( custom_cw * scale );
             }
             else
             {
@@ -4699,14 +4710,27 @@ namespace ImGui
                         if( cw > max_w ) max_w = cw;
                     }
                 }
-                // Add padding: left + right cell padding + breathing room (compact inside tooltips)
-                const float extra_pad = is_tooltip_table ? 6.0f : 16.0f;
-                max_w += ( ImGui::GetStyle().CellPadding.x * 2.0f + extra_pad ) * scale;
-                if( max_w < 30.0f * scale ) max_w = 30.0f * scale;
-                col_widths[col] = max_w;
-                total_content_w += max_w;
+                const float extra_pad = is_tooltip_table ? 8.0f : 16.0f;
+                col_inner_widths[col] = std::ceil( ImMax( max_w + extra_pad * scale, 24.0f * scale ) );
             }
+            sum_col_inner_w += col_inner_widths[col];
         }
+
+        // Exact unscaled table overhead matching ImGui's TableBeginInitMemory / TableUpdateLayout:
+        const float cell_pad_x_style = ImGui::GetStyle().CellPadding.x;
+        const bool pad_outer_x = ( flags & ImGuiTableFlags_NoPadOuterX ) ? false
+                               : ( flags & ImGuiTableFlags_PadOuterX )   ? true
+                               : ( ( flags & ImGuiTableFlags_BordersOuterV ) != 0 );
+        const bool pad_inner_x = ( flags & ImGuiTableFlags_NoPadInnerX ) == 0;
+        const float inner_border_w = ( flags & ImGuiTableFlags_BordersInnerV ) ? 1.0f : 0.0f;
+        const float inner_spacing  = ( pad_inner_x && ( flags & ImGuiTableFlags_BordersInnerV ) == 0 ) ? cell_pad_x_style : 0.0f;
+        const float cell_pad_x     = ( pad_inner_x && ( flags & ImGuiTableFlags_BordersInnerV ) != 0 ) ? cell_pad_x_style : 0.0f;
+        const float outer_border_w = ( flags & ImGuiTableFlags_BordersOuterV ) ? 1.0f : 0.0f;
+        const float outer_pad_exp  = pad_outer_x ? cell_pad_x_style : 0.0f;
+        const float outer_pad_x    = ( outer_border_w + outer_pad_exp ) - cell_pad_x;
+        const float width_spacings = ( outer_pad_x * 2.0f ) + ( inner_spacing * 2.0f + inner_border_w ) * (float)( num_cols - 1 );
+        const float table_overhead_w = width_spacings + ( cell_pad_x * 2.0f ) * (float)num_cols;
+        const float total_content_w  = sum_col_inner_w + table_overhead_w;
 
         bool has_h_scroll = ( ImGui::GetCurrentWindow() && ( ImGui::GetCurrentWindow()->Flags & ImGuiWindowFlags_HorizontalScrollbar ) != 0 );
         float min_table_w = (float)num_cols * 28.0f * scale;
@@ -4781,8 +4805,9 @@ namespace ImGui
                 if( col_name.empty() ) col_name = "##col";
                 if( compact_two_col_tooltip && col == 0 )
                 {
-                    const float max_col0 = ( table_w > 0.0f ) ? ( table_w * 0.48f ) : col_widths[0];
-                    const float col0_fixed = ImMin( col_widths[0], max_col0 );
+                    const float avail_inner = ImMax( 1.0f, table_w - table_overhead_w );
+                    const float max_col0_inner = ImMax( avail_inner * 0.48f, avail_inner - col_inner_widths[1] );
+                    const float col0_fixed = ImMin( col_inner_widths[0], max_col0_inner );
                     ImGui::TableSetupColumn( col_name.c_str(), ImGuiTableColumnFlags_WidthFixed, col0_fixed );
                 }
                 else if( compact_two_col_tooltip && col == 1 )
@@ -4791,7 +4816,7 @@ namespace ImGui
                 }
                 else
                 {
-                    ImGui::TableSetupColumn( col_name.c_str(), ImGuiTableColumnFlags_WidthStretch, col_widths[col] );
+                    ImGui::TableSetupColumn( col_name.c_str(), ImGuiTableColumnFlags_WidthStretch, col_inner_widths[col] );
                 }
             }
 
@@ -4800,10 +4825,10 @@ namespace ImGui
             {
                 for( size_t c = 0; c < num_cols; ++c )
                 {
-                    if( c < (size_t)table->ColumnsCount && col_widths[c] > 0.0f )
+                    if( c < (size_t)table->ColumnsCount && col_inner_widths[c] > 0.0f )
                     {
-                        table->Columns[(int)c].WidthRequest = col_widths[c];
-                        table->Columns[(int)c].StretchWeight = col_widths[c];
+                        table->Columns[(int)c].WidthRequest = col_inner_widths[c];
+                        table->Columns[(int)c].StretchWeight = col_inner_widths[c];
                         table->Columns[(int)c].AutoFitQueue = 0x00;
                     }
                 }

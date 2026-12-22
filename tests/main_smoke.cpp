@@ -13383,6 +13383,201 @@ int main(int argc, char** argv) {
                         ImGui::TimedTooltip::ClearActiveTooltip();
                         io.DisplaySize = savedDisp;
                     }
+
+                    // 7zze. v1.7.2 GFM Table Auto-Width, Inner-vs-Outer Column Math,
+                    //       Nested-Bold Visual Width & Premature Orphan Wrapping Fix:
+                    {
+                        const ImVec2 savedDisp = io.DisplaySize;
+                        const ImGuiStyle savedStyle = ImGui::GetStyle();
+                        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+
+                        ImGui::SetFontRole(ImGui::ImFontRole::Regular,   atlasFonts.regular16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Bold,      atlasFonts.bold16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Monospace, atlasFonts.regular16);
+
+                        // 1. Recursive bold visual width parity in CalcInlineSpanVisualWidth():
+                        //    <b><color=...>text</color></b> and **<color=...>text</color>** must strip
+                        //    nested markup and match <b>text</b> / <color=...><b>text</b></color> exactly!
+                        {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::Begin("##V172TableBoldWidthProbe", nullptr, ImGuiWindowFlags_NoSavedSettings);
+
+                            ImGui::MarkdownConfig boldProbeCfg;
+                            boldProbeCfg.regularFont = atlasFonts.regular16;
+                            boldProbeCfg.boldFont    = atlasFonts.wideBold24; // Distinct 24px size proves boldFont is used
+
+                            auto measureCellStr = [&](const char* s) -> float {
+                                ImGui::TableCell c;
+                                c.start = s;
+                                c.end   = s + std::strlen(s);
+                                return ImGui::TableDetail::CalcCellVisualWidth(c, false, boldProbeCfg);
+                            };
+
+                            const float wRegular      = measureCellStr("Wind direction toggle");
+                            const float wPlainBold    = measureCellStr("<b>Wind direction toggle</b>");
+                            const float wColorOutside = measureCellStr("<color=#ffd27d><b>Wind direction toggle</b></color>");
+                            const float wColorInside  = measureCellStr("<b><color=#ffd27d>Wind direction toggle</color></b>");
+                            const float wStrongInside = measureCellStr("<strong><color=#ffd27d>Wind direction toggle</color></strong>");
+                            const float wMdBoldInside = measureCellStr("**<color=#ffd27d>Wind direction toggle</color>**");
+
+                            IMGEE_TEST_CHECK(wPlainBold > wRegular * 1.25f);
+                            IMGEE_TEST_CHECK(std::fabs(wColorOutside - wPlainBold) < 0.01f);
+                            IMGEE_TEST_CHECK(std::fabs(wColorInside  - wPlainBold) < 0.01f);
+                            IMGEE_TEST_CHECK(std::fabs(wStrongInside - wPlainBold) < 0.01f);
+                            IMGEE_TEST_CHECK(std::fabs(wMdBoldInside - wPlainBold) < 0.01f);
+
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+
+                        // 2. 2-column tooltip table at scale = 0.92f with styled bold cells
+                        //    (<color=...><b>...</b></color> and <b><color=...>...</color></b>) and wide CellPadding.x:
+                        //    Neither column may wrap prematurely, and Col 0 must NOT receive double CellPadding.x * 2!
+                        {
+                            const std::string tipTableMd =
+                                "| Key | Action |\n"
+                                "| :--- | :--- |\n"
+                                "| <key>Shift</key>+<key>W</key> | <color=#ffd27d><b>Wind direction toggle</b></color> |\n"
+                                "| <key>Ctrl</key>+<key>D</key> | <b><color=#9ad0ff>Toggle Modern UI Demo window</color></b> |\n";
+
+                            ImGui::GetStyle().CellPadding = ImVec2(10.0f, 3.0f);
+                            const float cellPadX = ImGui::GetStyle().CellPadding.x;
+
+                            float tipCol0Given = 0.0f;
+                            float tipCol1Given = 0.0f;
+                            float tipTableH    = 0.0f;
+                            float expectedCol0Inner = 0.0f;
+                            float expectedCol1TextW = 0.0f;
+                            float scaledLineH       = 0.0f;
+                            int   tipTableIdx       = -1;
+
+                            for (int f = 0; f < 2; ++f) {
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(640.0f, 320.0f), ImGuiCond_Always);
+                                ImGui::Begin("##V172TipTableWin", nullptr,
+                                             ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings);
+                                ImGui::ImGeeCompat::SetWindowFontScale(0.92f);
+                                const float sc = ImGui::GetVisualScale();
+                                scaledLineH = ImGui::GetTextLineHeight();
+
+                                ImGui::MarkdownConfig tipMdCfg;
+                                tipMdCfg.regularFont = atlasFonts.regular16;
+                                tipMdCfg.boldFont    = atlasFonts.bold16;
+                                tipMdCfg.wrapWidth   = 560.0f;
+
+                                ImGui::TableCell c0a, c0b, c1b;
+                                const char* s0a = "<key>Shift</key>+<key>W</key>";
+                                const char* s0b = "<key>Ctrl</key>+<key>D</key>";
+                                const char* s1b = "<b><color=#9ad0ff>Toggle Modern UI Demo window</color></b>";
+                                c0a.start = s0a; c0a.end = s0a + std::strlen(s0a);
+                                c0b.start = s0b; c0b.end = s0b + std::strlen(s0b);
+                                c1b.start = s1b; c1b.end = s1b + std::strlen(s1b);
+                                const float rawCol0W = (std::max)(ImGui::TableDetail::CalcCellVisualWidth(c0a, false, tipMdCfg),
+                                                                  ImGui::TableDetail::CalcCellVisualWidth(c0b, false, tipMdCfg));
+                                expectedCol0Inner = std::ceil((std::max)(rawCol0W + 8.0f * sc, 24.0f * sc));
+                                expectedCol1TextW = ImGui::TableDetail::CalcCellVisualWidth(c1b, false, tipMdCfg);
+
+                                const int tablesBefore = ImGui::GetCurrentContext()->Tables.GetBufSize();
+                                ImGui::MD::TextWrapped(tipTableMd, &tipMdCfg);
+                                const int tablesAfter = ImGui::GetCurrentContext()->Tables.GetBufSize();
+                                if (tablesAfter > tablesBefore) {
+                                    tipTableIdx = tablesAfter - 1;
+                                }
+                                if (tipTableIdx >= 0) {
+                                    ImGuiTable* tbl = ImGui::GetCurrentContext()->Tables.GetByIndex(tipTableIdx);
+                                    if (tbl && tbl->ColumnsCount == 2) {
+                                        tipCol0Given = tbl->Columns[0].WidthGiven;
+                                        tipCol1Given = tbl->Columns[1].WidthGiven;
+                                        tipTableH    = tbl->OuterRect.GetHeight();
+                                    }
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+
+                            // Col 0 gets exact inner width (NOT inflated by double CellPadding.x * 2 = +20px!):
+                            IMGEE_TEST_CHECK(tipCol0Given >= expectedCol0Inner - 1.5f);
+                            IMGEE_TEST_CHECK(tipCol0Given <= expectedCol0Inner + 2.5f);
+                            IMGEE_TEST_CHECK(tipCol0Given < expectedCol0Inner + cellPadX * 1.5f);
+                            // Col 1 gets its full inner width (zero pixels stolen by Col 0):
+                            IMGEE_TEST_CHECK(tipCol1Given >= expectedCol1TextW + 2.0f);
+                            // Total height for 1 header + 2 single-line body rows (no premature orphan line wrap!):
+                            const float singleRowBudget = ImGui::GetStyle().CellPadding.y * 2.0f + scaledLineH + 6.0f;
+                            IMGEE_TEST_CHECK(tipTableH > scaledLineH * 2.5f && tipTableH < singleRowBudget * 3.0f + scaledLineH * 0.75f);
+                        }
+
+                        // 3. Regular (non-tooltip) 2-column Markdown table with one narrow + one wide column
+                        //    and generous CellPadding.x = 12px: WidthStretch must use pure inner widths so narrow
+                        //    Col 0 does not steal pixels from wide Col 1 or trigger single-word orphan wrapping!
+                        {
+                            const std::string regTableMd =
+                                "| ID | Action Description |\n"
+                                "| :--- | :--- |\n"
+                                "| 1 | Wind direction toggle |\n"
+                                "| 2 | Toggle FlyWithLua Modern UI Demo window |\n";
+
+                            ImGui::GetStyle().CellPadding = ImVec2(12.0f, 3.0f);
+
+                            float regCol0Given = 0.0f;
+                            float regCol1Given = 0.0f;
+                            float regTableH    = 0.0f;
+                            float regCol1TextW = 0.0f;
+                            float regLineH     = 0.0f;
+                            int   regTableIdx  = -1;
+
+                            for (int f = 0; f < 2; ++f) {
+                                io.DeltaTime = 1.0f / 60.0f;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(760.0f, 320.0f), ImGuiCond_Always);
+                                ImGui::Begin("##V172RegTableWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                                regLineH = ImGui::GetTextLineHeight();
+
+                                ImGui::MarkdownConfig regMdCfg;
+                                regMdCfg.regularFont = atlasFonts.regular16;
+                                regMdCfg.boldFont    = atlasFonts.bold16;
+
+                                ImGui::TableCell c1;
+                                const char* s1 = "Toggle FlyWithLua Modern UI Demo window";
+                                c1.start = s1; c1.end = s1 + std::strlen(s1);
+                                regCol1TextW = ImGui::TableDetail::CalcCellVisualWidth(c1, false, regMdCfg);
+
+                                const int tablesBefore = ImGui::GetCurrentContext()->Tables.GetBufSize();
+                                ImGui::MD::TextWrapped(regTableMd, &regMdCfg);
+                                const int tablesAfter = ImGui::GetCurrentContext()->Tables.GetBufSize();
+                                if (tablesAfter > tablesBefore) {
+                                    regTableIdx = tablesAfter - 1;
+                                }
+                                if (regTableIdx >= 0) {
+                                    ImGuiTable* tbl = ImGui::GetCurrentContext()->Tables.GetByIndex(regTableIdx);
+                                    if (tbl && tbl->ColumnsCount == 2) {
+                                        regCol0Given = tbl->Columns[0].WidthGiven;
+                                        regCol1Given = tbl->Columns[1].WidthGiven;
+                                        regTableH    = tbl->OuterRect.GetHeight();
+                                    }
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+
+                            // Wide Col 1 receives full inner width + breathing room (never starved by narrow Col 0's padding):
+                            IMGEE_TEST_CHECK(regCol0Given > 20.0f && regCol0Given < 90.0f);
+                            IMGEE_TEST_CHECK(regCol1Given >= regCol1TextW + 8.0f);
+                            // Total height stays strictly 3 single-line rows (1 header + 2 body rows, zero orphan wrap):
+                            const float regRowBudget = ImGui::GetStyle().CellPadding.y * 2.0f + regLineH + 6.0f;
+                            IMGEE_TEST_CHECK(regTableH > regLineH * 2.5f && regTableH < regRowBudget * 3.0f + regLineH * 0.75f);
+                        }
+
+                        ImGui::ClearFontRoles();
+                        ImGui::GetStyle() = savedStyle;
+                        io.DisplaySize = savedDisp;
+                    }
                 }
             }
         }
