@@ -13387,8 +13387,8 @@ int main(int argc, char** argv) {
                     // 7zze. v1.7.2 GFM Table Auto-Width, Inner-vs-Outer Column Math,
                     //       Nested-Bold Visual Width & Premature Orphan Wrapping Fix:
                     {
-                        const ImVec2 savedDisp = io.DisplaySize;
-                        const ImGuiStyle savedStyle = ImGui::GetStyle();
+                        const ImVec2 savedDisp7zze = io.DisplaySize;
+                        const ImGuiStyle savedStyle7zze = ImGui::GetStyle();
                         io.DisplaySize = ImVec2(1280.0f, 720.0f);
 
                         ImGui::SetFontRole(ImGui::ImFontRole::Regular,   atlasFonts.regular16);
@@ -13575,8 +13575,8 @@ int main(int argc, char** argv) {
                         }
 
                         ImGui::ClearFontRoles();
-                        ImGui::GetStyle() = savedStyle;
-                        io.DisplaySize = savedDisp;
+                        ImGui::GetStyle() = savedStyle7zze;
+                        io.DisplaySize = savedDisp7zze;
                     }
                 }
             }
