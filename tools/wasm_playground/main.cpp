@@ -130,6 +130,10 @@ static const char* WasmGetClipboardText(ImGuiContext*) {
     return g_ClipboardCache.c_str();
 }
 
+static void WasmMarkdownSetClipboardText(const char* text, void*) {
+    WasmSetClipboardText(ImGui::GetCurrentContext(), text);
+}
+
 static ImTextureID WasmCreateTextureRGBA8(const unsigned char* pixels, int width, int height, void*) {
     if (!pixels || width <= 0 || height <= 0) {
         return static_cast<ImTextureID>(0);
@@ -230,6 +234,7 @@ static void LoadCrispFonts(float dpr) {
         s_WasmMdCfg.headingFormats[1].font  = s_WasmMdCfg.h2Font;
         s_WasmMdCfg.headingFormats[2].font  = s_WasmMdCfg.h3Font;
         s_WasmMdCfg.linkCallback            = &WasmMarkdownLinkCallback;
+        s_WasmMdCfg.setClipboardTextFn      = &WasmMarkdownSetClipboardText;
         ImGui::SetDefaultMarkdownConfig(&s_WasmMdCfg);
     } else {
         io.Fonts->AddFontDefault();
@@ -449,10 +454,6 @@ int main(int, char**) {
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-    ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
-    pio.Platform_SetClipboardTextFn = &WasmSetClipboardText;
-    pio.Platform_GetClipboardTextFn = &WasmGetClipboardText;
-
     // Apply canonical Charcoal default before taking the Demo's host-style snapshot
     ImGui::ApplyDefaultTheme();
 
@@ -465,6 +466,12 @@ int main(int, char**) {
 
     ImGui_ImplSDL2_InitForOpenGL(g_App.window, g_App.glContext);
     ImGui_ImplOpenGL3_Init("#version 300 es");
+
+    // Install browser clipboard bridge AFTER ImGui_ImplSDL2_InitForOpenGL() so SDL2's
+    // default clipboard handlers do not overwrite Platform_SetClipboardTextFn / GetClipboardTextFn.
+    ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+    pio.Platform_SetClipboardTextFn = &WasmSetClipboardText;
+    pio.Platform_GetClipboardTextFn = &WasmGetClipboardText;
 
     LoadCrispFonts(g_App.dpr);
 
