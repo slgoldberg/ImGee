@@ -463,8 +463,12 @@ namespace ImGui {
             ImVec2 item_min    = ImVec2(0.0f, 0.0f);
             ImVec2 item_max    = ImVec2(0.0f, 0.0f);
             ImVec2 last_size   = ImVec2(0.0f, 0.0f);
-            ImGuiPopupAnchor anchor = ImGuiPopupAnchor_Auto;
-            ImGuiPopupAlign  align  = ImGuiPopupAlign_Auto;
+            ImGuiPopupAnchor anchor           = ImGuiPopupAnchor_Auto;
+            ImGuiPopupAnchor requested_anchor = ImGuiPopupAnchor_BelowItem;
+            ImGuiPopupAlign  align            = ImGuiPopupAlign_Auto;
+            float   anchor_gap_y   = 0.0f;
+            float   last_content_h = 0.0f;
+            ImGuiID popup_win_id   = 0;
             bool was_open = false;
             bool force_close = false;
             int  last_frame_seen = -1;
@@ -715,6 +719,38 @@ namespace ImGui {
             return 0.0f;
 #endif
         }
+
+        // Merges a viewport vertical max-height cap into any caller-supplied size constraints
+        // without clobbering caller min/max width, min height, or custom SizeCallback.
+        inline void ApplyPopupMaxHeightConstraint(float max_h) {
+            if (max_h <= 0.0f) return;
+#if defined(IMGEE_POPUP_HAS_IMGUI_INTERNAL) && defined(IMGUI_VERSION)
+            ImGuiContext* g = ImGui::GetCurrentContext();
+            if (g) {
+                const auto flags = GetPopupNextWindowDataFlags(g->NextWindowData, 0);
+                if ((flags & ImGuiNextWindowDataFlags_HasSizeConstraint) != 0) {
+                    ImVec2 min_sz = g->NextWindowData.SizeConstraintRect.Min;
+                    ImVec2 max_sz = g->NextWindowData.SizeConstraintRect.Max;
+                    if (max_sz.y >= 0.0f) {
+                        max_sz.y = (std::min)(max_sz.y, max_h);
+                        if (min_sz.y >= 0.0f) {
+                            min_sz.y = (std::min)(min_sz.y, max_sz.y);
+                        }
+                    }
+                    ImGui::SetNextWindowSizeConstraints(min_sz, max_sz,
+                                                        g->NextWindowData.SizeCallback,
+                                                        g->NextWindowData.SizeCallbackUserData);
+                    return;
+                }
+                if ((flags & ImGuiNextWindowDataFlags_HasSize) != 0 &&
+                    g->NextWindowData.SizeVal.y > 0.0f &&
+                    g->NextWindowData.SizeVal.y <= max_h) {
+                    return;
+                }
+            }
+#endif
+            ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, max_h));
+        }
     } // namespace Detail
 
     /// Sets the global default vertical gap (in pixels) between a trigger item and its anchored popup.
@@ -766,9 +802,11 @@ namespace ImGui {
                 ? ImGuiPopupAnchor_AboveItem
                 : ImGuiPopupAnchor_BelowItem;
         }
+        state.requested_anchor = state.anchor;
 
         // Calculate target anchor coordinates (symmetric for AboveItem & BelowItem)
         const float eff_gap = Detail::ResolvePopupAnchorGap(anchor_gap_y, style);
+        state.anchor_gap_y = eff_gap;
         float target_y = (state.anchor == ImGuiPopupAnchor_AboveItem)
             ? (state.item_min.y - eff_gap)
             : (state.item_max.y + eff_gap);
@@ -815,6 +853,8 @@ namespace ImGui {
                 ? ImGuiPopupAnchor_AboveItem
                 : ImGuiPopupAnchor_BelowItem;
         }
+        state.requested_anchor = state.anchor;
+        state.anchor_gap_y     = 0.0f;
 
         state.anchor_pos = pos;
         state.was_open   = true;
@@ -838,8 +878,13 @@ namespace ImGui {
         Detail::AnchoredPopupState* st = Detail::FindPopupState(id);
 
         if (st && st->was_open) {
-            ImVec2 pivot(0.0f, (st->anchor == ImGuiPopupAnchor_AboveItem) ? 1.0f : 0.0f);
+            const ImGuiIO& io = ImGui::GetIO();
+            const ImGuiStyle& style = ImGui::GetStyle();
+
+            ImGuiPopupAnchor eff_anchor = st->requested_anchor;
+            ImVec2 pivot(0.0f, (eff_anchor == ImGuiPopupAnchor_AboveItem) ? 1.0f : 0.0f);
             float pos_x = st->anchor_pos.x;
+            float pos_y = st->anchor_pos.y;
 
             if (st->align == ImGuiPopupAlign_Right) {
                 pos_x = st->item_max.x;
@@ -853,10 +898,9 @@ namespace ImGui {
                 pivot.x = 0.0f;
             }
 
-            const ImGuiIO& io = ImGui::GetIO();
             if (clamp_to_viewport && io.DisplaySize.x > 0.0f) {
                 const float display_w = io.DisplaySize.x;
-                const float raw_pad = (std::max)(4.0f, ImGui::GetStyle().DisplayWindowPadding.x);
+                const float raw_pad = (std::max)(4.0f, style.DisplayWindowPadding.x);
                 const float pad = (display_w > raw_pad * 2.0f) ? raw_pad : 0.0f;
                 const float pop_w = (st->last_size.x > 0.0f)
                     ? st->last_size.x
@@ -885,15 +929,73 @@ namespace ImGui {
                 }
             }
 
-            if (st->last_size.y > 0.0f) {
-                // Known size from previous opening: exact pivot placement
-                ImGui::SetNextWindowPos(ImVec2(pos_x, st->anchor_pos.y), ImGuiCond_Always, pivot);
+            bool clamped_v = false;
+            if (clamp_to_viewport && io.DisplaySize.y > 0.0f) {
+#if defined(IMGEE_POPUP_HAS_IMGUI_INTERNAL) && defined(IMGUI_VERSION)
+                // Peek live CursorMaxPos delta from hidden Frame 1 (or previous frame) so Frame 2
+                // immediately flips or un-clamps with zero 1-frame wrong-side jump.
+                if (st->popup_win_id != 0) {
+                    if (ImGuiWindow* prev_win = ImGui::FindWindowByID(st->popup_win_id)) {
+                        const float raw_content_y = (prev_win->ContentSizeExplicit.y > 0.0f)
+                            ? prev_win->ContentSizeExplicit.y
+                            : (prev_win->DC.CursorMaxPos.y - prev_win->DC.CursorStartPos.y);
+                        if (raw_content_y > 0.0f) {
+                            const float border_h = (style.PopupBorderSize > 0.0f) ? (style.PopupBorderSize * 2.0f) : 0.0f;
+                            const float pad_win_y = (prev_win->WindowPadding.y > 0.0f) ? prev_win->WindowPadding.y : style.WindowPadding.y;
+                            st->last_content_h = raw_content_y + pad_win_y * 2.0f + border_h;
+                        }
+                    }
+                }
+#endif
+                const float display_h   = io.DisplaySize.y;
+                const float raw_pad_y   = (std::max)(4.0f, style.DisplayWindowPadding.y);
+                const float pad_y       = (display_h > raw_pad_y * 2.0f) ? raw_pad_y : 0.0f;
+                const float below_y     = st->item_max.y + st->anchor_gap_y;
+                const float above_y     = st->item_min.y - st->anchor_gap_y;
+                const float avail_below = (std::max)(0.0f, (display_h - pad_y) - below_y);
+                const float avail_above = (std::max)(0.0f, above_y - pad_y);
+
+                const float nat_h = (st->last_content_h > 0.0f) ? st->last_content_h : st->last_size.y;
+                if (nat_h > 0.0f) {
+                    if (eff_anchor == ImGuiPopupAnchor_BelowItem && nat_h > avail_below && avail_above > avail_below) {
+                        eff_anchor = ImGuiPopupAnchor_AboveItem;
+                    } else if (eff_anchor == ImGuiPopupAnchor_AboveItem && nat_h > avail_above && avail_below > avail_above) {
+                        eff_anchor = ImGuiPopupAnchor_BelowItem;
+                    }
+                }
+
+                const float chosen_avail = (eff_anchor == ImGuiPopupAnchor_AboveItem) ? avail_above : avail_below;
+                const float max_vp_h     = (std::max)(1.0f, display_h - pad_y * 2.0f);
+                const float min_usable_h = (std::min)(max_vp_h, (std::max)(80.0f, ImGui::GetFrameHeightWithSpacing() * 3.0f));
+
+                float max_h = chosen_avail;
+                if (chosen_avail >= min_usable_h || (nat_h > 0.0f && nat_h <= chosen_avail)) {
+                    pos_y   = (eff_anchor == ImGuiPopupAnchor_AboveItem) ? above_y : below_y;
+                    pivot.y = (eff_anchor == ImGuiPopupAnchor_AboveItem) ? 1.0f : 0.0f;
+                    max_h   = chosen_avail;
+                } else {
+                    // Both sides cramped in a very short window: clamp into the full viewport height
+                    max_h = max_vp_h;
+                    const float eff_h = (nat_h > 0.0f) ? (std::min)(nat_h, max_vp_h) : max_vp_h;
+                    const float max_top = (std::max)(pad_y, display_h - pad_y - eff_h);
+                    pos_y   = (std::max)(pad_y, (std::min)(below_y, max_top));
+                    pivot.y = 0.0f;
+                }
+
+                Detail::ApplyPopupMaxHeightConstraint(max_h);
+                st->anchor = eff_anchor;
+                clamped_v = true;
+            }
+
+            if (st->last_size.y > 0.0f || st->last_content_h > 0.0f || (clamped_v && pivot.y == 0.0f)) {
+                // Known size (or top-anchored clamped popup): exact pivot placement
+                ImGui::SetNextWindowPos(ImVec2(pos_x, pos_y), ImGuiCond_Always, pivot);
             } else {
                 // First appearance before measurement: estimate top-left to avoid jumping
                 float est_h = ImGui::GetFontSize() * 3.5f;
-                float start_y = (st->anchor == ImGuiPopupAnchor_AboveItem)
-                    ? (st->anchor_pos.y - est_h)
-                    : st->anchor_pos.y;
+                float start_y = (eff_anchor == ImGuiPopupAnchor_AboveItem)
+                    ? (pos_y - est_h)
+                    : pos_y;
                 ImGui::SetNextWindowPos(ImVec2(pos_x, start_y), ImGuiCond_Always, ImVec2(pivot.x, 0.0f));
             }
         }
@@ -926,6 +1028,18 @@ namespace ImGui {
             if (st) {
                 st->last_size = ImGui::GetWindowSize();
                 st->last_frame_seen = ImGui::GetFrameCount();
+#if defined(IMGEE_POPUP_HAS_IMGUI_INTERNAL) && defined(IMGUI_VERSION)
+                if (ImGuiWindow* pop_win = ImGui::GetCurrentWindowRead()) {
+                    st->popup_win_id = pop_win->ID;
+                    const float border_h = (ImGui::GetStyle().PopupBorderSize > 0.0f)
+                        ? (ImGui::GetStyle().PopupBorderSize * 2.0f) : 0.0f;
+                    if (pop_win->ContentSize.y > 0.0f) {
+                        st->last_content_h = pop_win->ContentSize.y + pop_win->WindowPadding.y * 2.0f + border_h;
+                    } else if (!pop_win->Hidden) {
+                        st->last_content_h = st->last_size.y;
+                    }
+                }
+#endif
             }
         } else {
             if (st) {
@@ -951,7 +1065,7 @@ namespace ImGui {
         ImGuiWindowFlags popupFlags        = 0;                     // Extra flags forwarded to BeginAnchoredPopup
         float            anchorGapY        = FLT_MAX;               // Vertical gap in px (FLT_MAX inherits GetDefaultPopupAnchorGap())
         bool             opaquePopup       = true;                  // Enforce 100% opaque PopupBg even under Glass themes
-        bool             clampToViewport   = true;                  // Best-fit horizontal slide-to-fit clamping within DisplaySize.x
+        bool             clampToViewport   = true;                  // Best-fit horizontal slide-to-fit & vertical flip/clamp/scroll within DisplaySize
     };
 
     struct MenuStripState {

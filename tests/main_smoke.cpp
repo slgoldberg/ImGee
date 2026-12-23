@@ -13730,6 +13730,202 @@ int main(int argc, char** argv) {
                         ImGui::TimedTooltip::ClearActiveTooltip();
                         io.DisplaySize = savedDisp7zzf;
                     }
+
+                    // 7zzg. v1.7.2 Vertical Viewport Clamping, Auto-Flip & Auto-Scroll in BeginAnchoredPopup:
+                    //       (a) Tall BelowItem popup overflowing DisplaySize.y with avail_above <= avail_below stays
+                    //           flush below, clamps inside DisplaySize.y - pad_y, enables vertical scroll, and
+                    //           preserves caller min_width constraint (matchTriggerWidth);
+                    //       (b) Overflowing BelowItem popup with avail_above > avail_below flips cleanly to AboveItem
+                    //           flush with item_min.y - anchor_gap_y and stays inside [pad_y, DisplaySize.y - pad_y];
+                    //       (c) Growing DisplaySize.y recovers full unconstrained height (and un-flips back to BelowItem)
+                    //           without getting trapped at the previously clamped height;
+                    //       (d) Tiny-headroom fallback clamps into full viewport height when both sides are cramped;
+                    //       (e) clamp_to_viewport = false leaves vertical height unconstrained.
+                    {
+                        const ImVec2 savedDisp7zzg = io.DisplaySize;
+                        const float padY7zzg = (std::max)(4.0f, ImGui::GetStyle().DisplayWindowPadding.y);
+                        const float gapY7zzg = ImGui::Detail::ResolvePopupAnchorGap(FLT_MAX, ImGui::GetStyle());
+
+                        auto run7zzgPopupFrame = [&](const char* popId,
+                                                     float dispH,
+                                                     float btnY,
+                                                     int itemCount,
+                                                     bool openNow,
+                                                     bool closeAfter,
+                                                     bool clampFlag,
+                                                     float minWidthConstraint,
+                                                     ImVec2& outItemMin,
+                                                     ImVec2& outItemMax,
+                                                     bool& outOpened,
+                                                     ImVec2& outPopPos,
+                                                     ImVec2& outPopSize,
+                                                     float& outScrollMaxY,
+                                                     float& outLastContentH) {
+                            io.DisplaySize = ImVec2(800.0f, dispH);
+                            io.DeltaTime   = 1.0f / 60.0f;
+                            outOpened       = false;
+                            outPopPos       = ImVec2(0.0f, 0.0f);
+                            outPopSize      = ImVec2(0.0f, 0.0f);
+                            outScrollMaxY   = 0.0f;
+                            outLastContentH = 0.0f;
+
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(800.0f, dispH), ImGuiCond_Always);
+                            ImGui::Begin("##V172VertPopupHost", nullptr,
+                                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration |
+                                         ImGuiWindowFlags_NoBringToFrontOnFocus);
+                            ImGui::SetCursorScreenPos(ImVec2(40.0f, btnY));
+                            (void)ImGui::Button("Cmds##7zzg_btn", ImVec2(110.0f, 22.0f));
+                            outItemMin = ImGui::GetItemRectMin();
+                            outItemMax = ImGui::GetItemRectMax();
+                            if (openNow) {
+                                IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem(popId, ImGuiPopupAnchor_BelowItem, ImGuiPopupAlign_Left));
+                            }
+                            if (minWidthConstraint > 0.0f) {
+                                ImGui::SetNextWindowSizeConstraints(ImVec2(minWidthConstraint, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+                            }
+                            if (ImGui::BeginAnchoredPopup(popId, 0, true, clampFlag)) {
+                                outOpened     = true;
+                                outPopPos     = ImGui::GetWindowPos();
+                                outPopSize    = ImGui::GetWindowSize();
+                                outScrollMaxY = ImGui::GetScrollMaxY();
+                                for (int idx = 0; idx < itemCount; ++idx) {
+                                    char itemBuf[48];
+                                    std::snprintf(itemBuf, sizeof(itemBuf), "Command Item %02d##7zzg_%d", idx + 1, idx);
+                                    (void)ImGui::Selectable(itemBuf, idx == 0);
+                                }
+                                if (closeAfter) {
+                                    ImGui::CloseCurrentPopup();
+                                }
+                                ImGui::EndPopup();
+                            }
+                            if (const ImGui::Detail::AnchoredPopupState* pst = ImGui::Detail::FindPopupState(ImGui::GetID(popId))) {
+                                outLastContentH = pst->last_content_h;
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        // (a) Tall 14-item BelowItem popup in 220px viewport (btn at y=16..38 -> avail_above << avail_below):
+                        {
+                            const char* popA = "##7zzg_tall_below";
+                            ImVec2 iMin(0, 0), iMax(0, 0), pPos(0, 0), pSz(0, 0);
+                            bool op = false;
+                            float sMaxY = 0.0f, lastNatH = 0.0f;
+
+                            // Frame 0: open popup
+                            run7zzgPopupFrame(popA, 220.0f, 16.0f, 14, true, false, true, 220.0f,
+                                              iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                            // Frame 1 (hidden measure) + Frame 2 (visible) + Frame 3 (steady)
+                            for (int step = 0; step < 3; ++step) {
+                                run7zzgPopupFrame(popA, 220.0f, 16.0f, 14, false, false, true, 220.0f,
+                                                  iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                                IMGEE_TEST_CHECK(op);
+                                if (step >= 1) {
+                                    const float expectedBelowY = iMax.y + gapY7zzg;
+                                    IMGEE_TEST_CHECK(std::fabs(pPos.y - expectedBelowY) <= 1.5f);
+                                    IMGEE_TEST_CHECK(pPos.y + pSz.y <= 220.0f - padY7zzg + 1.0f);
+                                    IMGEE_TEST_CHECK(sMaxY > 0.0f);
+                                    IMGEE_TEST_CHECK(pSz.x >= 220.0f - 0.5f);
+                                    IMGEE_TEST_CHECK(lastNatH > pSz.y + 15.0f);
+                                }
+                            }
+                            const float clampedH   = pSz.y;
+                            const float measuredNat = lastNatH;
+
+                            // (c-1) Expand viewport from 220px to 720px while still open: must un-clamp back to full height!
+                            for (int step = 0; step < 2; ++step) {
+                                run7zzgPopupFrame(popA, 720.0f, 16.0f, 14, false, step == 1, true, 220.0f,
+                                                  iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                                IMGEE_TEST_CHECK(op);
+                            }
+                            IMGEE_TEST_CHECK(pSz.y > clampedH + 20.0f);
+                            IMGEE_TEST_CHECK(std::fabs(pSz.y - measuredNat) <= 6.0f);
+                            IMGEE_TEST_CHECK(sMaxY <= 1.0f);
+                            IMGEE_TEST_CHECK(pSz.x >= 220.0f - 0.5f);
+                        }
+
+                        // (b) & (c-2) Overflowing BelowItem popup where avail_above > avail_below flips cleanly to AboveItem,
+                        //             then un-flips back to BelowItem when DisplaySize.y grows!
+                        {
+                            const char* popB = "##7zzg_auto_flip";
+                            ImVec2 iMin(0, 0), iMax(0, 0), pPos(0, 0), pSz(0, 0);
+                            bool op = false;
+                            float sMaxY = 0.0f, lastNatH = 0.0f;
+
+                            // Display height 460px, trigger at y=350..372 (avail_below ~ 80px, avail_above ~ 342px)
+                            run7zzgPopupFrame(popB, 460.0f, 350.0f, 12, true, false, true, 0.0f,
+                                              iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                            for (int step = 0; step < 3; ++step) {
+                                run7zzgPopupFrame(popB, 460.0f, 350.0f, 12, false, false, true, 0.0f,
+                                                  iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                                IMGEE_TEST_CHECK(op);
+                                if (step >= 1) {
+                                    // Flipped cleanly to AboveItem on Frame 2 (first visible frame) and Frame 3!
+                                    const float expectedAboveY = iMin.y - gapY7zzg;
+                                    IMGEE_TEST_CHECK(std::fabs((pPos.y + pSz.y) - expectedAboveY) <= 1.5f);
+                                    IMGEE_TEST_CHECK(pPos.y >= padY7zzg - 1.0f);
+                                    IMGEE_TEST_CHECK(pPos.y + pSz.y <= 460.0f - padY7zzg + 1.0f);
+                                    IMGEE_TEST_CHECK(sMaxY <= 1.0f);
+                                }
+                            }
+
+                            // Grow viewport to 800px: requested_anchor (BelowItem) now fits -> un-flips cleanly back below!
+                            for (int step = 0; step < 2; ++step) {
+                                run7zzgPopupFrame(popB, 800.0f, 350.0f, 12, false, step == 1, true, 0.0f,
+                                                  iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                                IMGEE_TEST_CHECK(op);
+                            }
+                            const float expectedBelowY = iMax.y + gapY7zzg;
+                            IMGEE_TEST_CHECK(std::fabs(pPos.y - expectedBelowY) <= 1.5f);
+                            IMGEE_TEST_CHECK(sMaxY <= 1.0f);
+                        }
+
+                        // (d) Tiny-headroom fallback: both sides < min_usable_h -> uses full viewport height inside [pad_y, H - pad_y]:
+                        {
+                            const char* popD = "##7zzg_tiny_headroom";
+                            ImVec2 iMin(0, 0), iMax(0, 0), pPos(0, 0), pSz(0, 0);
+                            bool op = false;
+                            float sMaxY = 0.0f, lastNatH = 0.0f;
+
+                            // Display height 130px, trigger centered at y=54..76 (avail_above ~ 46px, avail_below ~ 46px)
+                            run7zzgPopupFrame(popD, 130.0f, 54.0f, 12, true, false, true, 0.0f,
+                                              iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                            for (int step = 0; step < 3; ++step) {
+                                run7zzgPopupFrame(popD, 130.0f, 54.0f, 12, false, step == 2, true, 0.0f,
+                                                  iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                                IMGEE_TEST_CHECK(op);
+                                if (step >= 1) {
+                                    IMGEE_TEST_CHECK(pPos.y >= padY7zzg - 1.0f);
+                                    IMGEE_TEST_CHECK(pPos.y + pSz.y <= 130.0f - padY7zzg + 1.0f);
+                                    IMGEE_TEST_CHECK(pSz.y > 70.0f); // Uses full viewport height, not crushed to 46px!
+                                    IMGEE_TEST_CHECK(sMaxY > 0.0f);
+                                }
+                            }
+                        }
+
+                        // (e) clamp_to_viewport = false opt-out preserves legacy unconstrained vertical sizing:
+                        {
+                            const char* popE = "##7zzg_unclamped";
+                            ImVec2 iMin(0, 0), iMax(0, 0), pPos(0, 0), pSz(0, 0);
+                            bool op = false;
+                            float sMaxY = 0.0f, lastNatH = 0.0f;
+
+                            run7zzgPopupFrame(popE, 220.0f, 16.0f, 14, true, false, false, 0.0f,
+                                              iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                            for (int step = 0; step < 3; ++step) {
+                                run7zzgPopupFrame(popE, 220.0f, 16.0f, 14, false, step == 2, false, 0.0f,
+                                                  iMin, iMax, op, pPos, pSz, sMaxY, lastNatH);
+                                IMGEE_TEST_CHECK(op);
+                            }
+                            // Unclamped BelowItem popup overflows 220px - padY7zzg (ImGui WorkSize clamps only to full display height)
+                            IMGEE_TEST_CHECK(pPos.y + pSz.y > 220.0f - padY7zzg + 10.0f);
+                        }
+
+                        io.DisplaySize = savedDisp7zzg;
+                    }
                 }
             }
         }
