@@ -13578,6 +13578,158 @@ int main(int argc, char** argv) {
                         ImGui::GetStyle() = savedStyle7zze;
                         io.DisplaySize = savedDisp7zze;
                     }
+
+                    // 7zzf. v1.7.2 Eliminate 1-2 Frame First-Open Jump on Custom BeginStationaryTooltip Cards:
+                    //       Frame 1 measures exact layout size via DC.CursorMaxPos offscreen; Frame 2 lands
+                    //       immediately in the edge-clamped/flipped position with zero Frame 2 -> Frame 3 jump
+                    //       (both brand-new and reused after clearing last_size = (0,0)), and tiny cards never stall offscreen.
+                    {
+                        const ImVec2 savedDisp7zzf = io.DisplaySize;
+                        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+
+                        ImGui::TimedTooltip::TooltipConfig cfg7zzf;
+                        cfg7zzf.hover_delay_cycles         = 6;
+                        cfg7zzf.max_display_cycles         = 200;
+                        cfg7zzf.grace_period_cycles        = 0;
+                        cfg7zzf.suppress_after_interaction = false;
+                        ImGui::TimedTooltip::SetDefaultTooltipConfig(&cfg7zzf);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+
+                        const ImVec2 brCursor(1200.0f, 670.0f); // Near bottom-right display edge (forces both X and Y flip)
+                        ImGuiID cardId = 0;
+
+                        auto runCustomCardFrame = [&](const ImVec2& cursorPos,
+                                                      bool hovered,
+                                                      float dummyW,
+                                                      float dummyH,
+                                                      bool& outOpened,
+                                                      ImVec2& outWinPos,
+                                                      ImVec2& outWinSize) {
+                            outOpened  = false;
+                            outWinPos  = ImVec2(0.0f, 0.0f);
+                            outWinSize = ImVec2(0.0f, 0.0f);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                            io.AddMousePosEvent(cursorPos.x, cursorPos.y);
+#else
+                            io.MousePos = cursorPos;
+#endif
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(980.0f, 580.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(260.0f, 120.0f), ImGuiCond_Always);
+                            ImGui::Begin("##V172CustomCardHost", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            ImGui::TextUnformatted("Custom Card Target");
+                            cardId = ImGui::GetID("##v172_custom_card_tip");
+                            if (ImGui::TimedTooltip::BeginStationaryTooltipProxy(cardId, hovered, &cfg7zzf)) {
+                                outOpened  = true;
+                                outWinPos  = ImGui::GetWindowPos();
+                                outWinSize = ImGui::GetWindowSize();
+                                ImGui::Dummy(ImVec2(dummyW, dummyH));
+                                ImGui::TimedTooltip::EndStationaryTooltip(cardId);
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+
+                        // 1. Brand-new custom BeginStationaryTooltipProxy near bottom-right display edge:
+                        bool opened = false;
+                        ImVec2 posF1(0, 0), szF1(0, 0), posF2(0, 0), szF2(0, 0), posF3(0, 0), szF3(0, 0);
+                        for (int f = 0; f < 5; ++f) {
+                            runCustomCardFrame(brCursor, true, 260.0f, 140.0f, opened, posF1, szF1);
+                            IMGEE_TEST_CHECK(!opened);
+                        }
+                        // Frame 1 of open: offscreen measurement frame captures exact >= 260x140 layout size in last_size!
+                        runCustomCardFrame(brCursor, true, 260.0f, 140.0f, opened, posF1, szF1);
+                        IMGEE_TEST_CHECK(opened);
+                        IMGEE_TEST_CHECK(posF1.x < -5000.0f && posF1.y < -5000.0f);
+                        {
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(cardId);
+                            IMGEE_TEST_CHECK(st.did_offscreen_measure == true);
+                            IMGEE_TEST_CHECK(st.last_size.x >= 260.0f && st.last_size.y >= 140.0f);
+                        }
+
+                        // Frame 2 (first visible onscreen frame): lands immediately in flipped UP+LEFT spot!
+                        runCustomCardFrame(brCursor, true, 260.0f, 140.0f, opened, posF2, szF2);
+                        IMGEE_TEST_CHECK(opened);
+                        IMGEE_TEST_CHECK(posF2.x >= 0.0f && posF2.y >= 0.0f);
+                        IMGEE_TEST_CHECK(posF2.x + szF2.x <= brCursor.x + 1.0f);
+                        IMGEE_TEST_CHECK(posF2.y + szF2.y <= brCursor.y + 1.0f);
+                        IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap().at(cardId).did_offscreen_measure == false);
+
+                        // Frame 3: zero Frame 2 -> Frame 3 position jump!
+                        runCustomCardFrame(brCursor, true, 260.0f, 140.0f, opened, posF3, szF3);
+                        IMGEE_TEST_CHECK(opened);
+                        IMGEE_TEST_CHECK(std::fabs(posF3.x - posF2.x) < 0.5f);
+                        IMGEE_TEST_CHECK(std::fabs(posF3.y - posF2.y) < 0.5f);
+
+                        // 2. Reused tooltip after invalidating last_size = (0, 0) for larger dynamic card (320 x 200):
+                        ImGui::TimedTooltip::GetTooltipStateMap().at(cardId).last_size = ImVec2(0.0f, 0.0f);
+                        ImVec2 posA(0, 0), szA(0, 0), posB(0, 0), szB(0, 0), posC(0, 0), szC(0, 0);
+                        // Frame A: one-shot offscreen measure ignores stale GetWindowSize() and captures new >= 320x200!
+                        runCustomCardFrame(brCursor, true, 320.0f, 200.0f, opened, posA, szA);
+                        IMGEE_TEST_CHECK(opened);
+                        IMGEE_TEST_CHECK(posA.x < -5000.0f && posA.y < -5000.0f);
+                        {
+                            const auto& st = ImGui::TimedTooltip::GetTooltipStateMap().at(cardId);
+                            IMGEE_TEST_CHECK(st.did_offscreen_measure == true);
+                            IMGEE_TEST_CHECK(st.last_size.x >= 320.0f && st.last_size.y >= 200.0f);
+                        }
+                        // Frame B: immediately onscreen in new flipped position!
+                        runCustomCardFrame(brCursor, true, 320.0f, 200.0f, opened, posB, szB);
+                        IMGEE_TEST_CHECK(opened);
+                        IMGEE_TEST_CHECK(posB.x >= 0.0f && posB.y >= 0.0f);
+                        IMGEE_TEST_CHECK(posB.x + szB.x <= brCursor.x + 1.0f);
+                        IMGEE_TEST_CHECK(posB.y + szB.y <= brCursor.y + 1.0f);
+                        IMGEE_TEST_CHECK(posB.x < posF2.x - 40.0f && posB.y < posF2.y - 40.0f);
+                        // Frame C: zero Frame B -> Frame C jump!
+                        runCustomCardFrame(brCursor, true, 320.0f, 200.0f, opened, posC, szC);
+                        IMGEE_TEST_CHECK(opened);
+                        IMGEE_TEST_CHECK(std::fabs(posC.x - posB.x) < 0.5f);
+                        IMGEE_TEST_CHECK(std::fabs(posC.y - posB.y) < 0.5f);
+
+                        // 3. One-shot safety guard: tiny custom card (< 35x20) never gets stuck offscreen on Frame 2:
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        ImGuiID tinyCardId = 0;
+                        ImVec2 tinyPos1(0, 0), tinyPos2(0, 0);
+                        auto runTinyCard = [&](bool hov, bool& outOp, ImVec2& outP) {
+                            outOp = false;
+                            outP  = ImVec2(0.0f, 0.0f);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+                            io.AddMousePosEvent(200.0f, 200.0f);
+#else
+                            io.MousePos = ImVec2(200.0f, 200.0f);
+#endif
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(120.0f, 120.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(180.0f, 100.0f), ImGuiCond_Always);
+                            ImGui::Begin("##V172TinyCardHost", nullptr, ImGuiWindowFlags_NoSavedSettings);
+                            tinyCardId = ImGui::GetID("##v172_tiny_card_tip");
+                            if (ImGui::TimedTooltip::BeginStationaryTooltipProxy(tinyCardId, hov, &cfg7zzf)) {
+                                outOp = true;
+                                outP  = ImGui::GetWindowPos();
+                                ImGui::Dummy(ImVec2(4.0f, 4.0f));
+                                ImGui::TimedTooltip::EndStationaryTooltip(tinyCardId);
+                            }
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        };
+                        for (int f = 0; f < 5; ++f) runTinyCard(true, opened, tinyPos1);
+                        runTinyCard(true, opened, tinyPos1);
+                        IMGEE_TEST_CHECK(opened && tinyPos1.x < -5000.0f);
+                        runTinyCard(true, opened, tinyPos2);
+                        IMGEE_TEST_CHECK(opened && tinyPos2.x >= 0.0f && tinyPos2.y >= 0.0f);
+                        // Unhovering resets did_offscreen_measure cleanly:
+                        runTinyCard(false, opened, tinyPos2);
+                        IMGEE_TEST_CHECK(!opened);
+                        IMGEE_TEST_CHECK(ImGui::TimedTooltip::GetTooltipStateMap().at(tinyCardId).did_offscreen_measure == false);
+
+                        ImGui::TimedTooltip::SetDefaultTooltipConfig(nullptr);
+                        ImGui::TimedTooltip::ClearActiveTooltip();
+                        io.DisplaySize = savedDisp7zzf;
+                    }
                 }
             }
         }

@@ -34,12 +34,19 @@
 #endif
 
 #include "imgui.h"
+#ifndef IMGUI_CONTRIB_INTERNAL_INCLUDED
 #if defined(__has_include)
     #if __has_include("imgui_internal.h")
         #include "imgui_internal.h"
+        #define IMGUI_CONTRIB_INTERNAL_INCLUDED 1
     #endif
 #else
     #include "imgui_internal.h"
+    #define IMGUI_CONTRIB_INTERNAL_INCLUDED 1
+#endif
+#endif
+#if !defined(IMGUI_CONTRIB_INTERNAL_INCLUDED) && (defined(IMGUI_WINDOW_HARD_MIN_SIZE) || defined(IMGUI_INTERNAL_H))
+    #define IMGUI_CONTRIB_INTERNAL_INCLUDED 1
 #endif
 #include <map>
 #include <unordered_map>
@@ -405,6 +412,7 @@ namespace TimedTooltip {
         int last_interacted_frame = -1;       // Frame count of most recent MarkItemInteracted / click / interaction latch
         ImGuiID suppressed_text_hash = 0;     // Text hash latched at interaction/dismiss; changing text bypasses dismiss_cooldown_sec
         bool font_pushed = false;
+        bool did_offscreen_measure = false; // One-shot guard for Frame-1 offscreen sizing of custom BeginStationaryTooltip cards
         int last_frame_updated = 0;
         ImGuiContext* last_context_updated = nullptr;
         int last_ticked_frame = -1;
@@ -435,6 +443,7 @@ namespace TimedTooltip {
         if (active_id != 0) {
             TooltipState& state = state_map[active_id];
             state.is_displayed = false;
+            state.did_offscreen_measure = false;
             state.pinned_by_click = false;
             state.opening_click_held = false;
             state.opened_frame = -1;
@@ -448,6 +457,7 @@ namespace TimedTooltip {
         for (auto& kv : state_map) {
             if (kv.second.is_displayed || kv.second.hover_cycles > 0 || kv.second.pinned_by_click || kv.second.opening_click_held || kv.second.manual_trigger) {
                 kv.second.is_displayed = false;
+                kv.second.did_offscreen_measure = false;
                 kv.second.pinned_by_click = false;
                 kv.second.opening_click_held = false;
                 kv.second.opened_frame = -1;
@@ -509,6 +519,7 @@ namespace TimedTooltip {
             state.opened_time = -1e9;
             if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
         }
+        state.did_offscreen_measure = false;
         state.hover_cycles = 0;
         state.unhover_grace_cycles = 0;
         state.is_cooldown = false;
@@ -705,6 +716,7 @@ namespace TimedTooltip {
                     GetActiveTooltipID() = 0;
                 }
                 state.is_displayed = false;
+                state.did_offscreen_measure = false;
                 state.pinned_by_click = false;
                 state.opening_click_held = false;
                 state.opened_frame = -1;
@@ -748,6 +760,7 @@ namespace TimedTooltip {
                                               active_state.last_frame_updated < cur_frame - 1);
                 if (is_hovered || state.manual_trigger || abandoned_in_same_ctx || !active_state.is_displayed) {
                     active_state.is_displayed = false;
+                    active_state.did_offscreen_measure = false;
                     active_state.pinned_by_click = false;
                     active_state.opening_click_held = false;
                     active_state.opened_frame = -1;
@@ -803,6 +816,7 @@ namespace TimedTooltip {
                 state.opening_click_held = false;
                 state.opened_frame = -1;
                 state.opened_time = -1e9;
+                state.did_offscreen_measure = false;
                 if (state.is_displayed) {
                     state.is_displayed = false;
                     if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
@@ -836,6 +850,7 @@ namespace TimedTooltip {
                 state.opening_click_held = false;
                 state.opened_frame = -1;
                 state.opened_time = -1e9;
+                state.did_offscreen_measure = false;
                 if (state.is_displayed) {
                     state.is_displayed = false;
                     if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
@@ -873,6 +888,7 @@ namespace TimedTooltip {
                     state.opening_click_held = false;
                     state.opened_frame = -1;
                     state.opened_time = -1e9;
+                    state.did_offscreen_measure = false;
                     if (state.is_displayed) {
                         state.is_displayed = false;
                         if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
@@ -911,6 +927,7 @@ namespace TimedTooltip {
                             // keep click-pinned tooltip alive until preemption, click, active widget, or timeout.
                             if (preempted_by_other_widget || outside_click) {
                                 state.is_displayed = false;
+                                state.did_offscreen_measure = false;
                                 state.pinned_by_click = false;
                                 state.opening_click_held = false;
                                 state.opened_frame = -1;
@@ -928,6 +945,7 @@ namespace TimedTooltip {
                             if (preempted_by_other_widget || outside_click || cursor_invalidated ||
                                 state.unhover_grace_cycles > config->grace_period_cycles) {
                                 state.is_displayed = false;
+                                state.did_offscreen_measure = false;
                                 state.pinned_by_click = false;
                                 state.opening_click_held = false;
                                 state.opened_frame = -1;
@@ -946,6 +964,7 @@ namespace TimedTooltip {
                         state.opening_click_held = false;
                         state.opened_frame = -1;
                         state.opened_time = -1e9;
+                        state.did_offscreen_measure = false;
                         // Preserve state.manual_trigger so click-to-toggle arriving on an unhovered frame opens below!
                     }
                 }
@@ -977,6 +996,7 @@ namespace TimedTooltip {
                     const bool opened_via_click = state.manual_trigger;
                     GetActiveTooltipID() = hash_id; // CLAIM THE MUTEX!
                     state.is_displayed = true;
+                    state.did_offscreen_measure = false;
                     state.pinned_by_click = opened_via_click;
                     state.opening_click_held = opened_via_click && io.MouseDown[0];
                     state.opened_frame = cur_frame;
@@ -1049,6 +1069,7 @@ namespace TimedTooltip {
                 // High Watermark or wall-clock safety cap: Auto-hide triggered
                 if (high_water_expired) {
                     state.is_displayed = false;
+                    state.did_offscreen_measure = false;
                     state.pinned_by_click = false;
                     state.opening_click_held = false;
                     state.opened_frame = -1;
@@ -1089,6 +1110,17 @@ namespace TimedTooltip {
                         render_pos.x = 10.0f;
                         pivot.x = 0.0f;
                     }
+                }
+
+                // One-shot offscreen measurement frame for unmeasured custom BeginStationaryTooltip cards
+                // (where perfect_size == (0,0) and last_size == (0,0)): avoids a 1-frame flash in the
+                // unflipped position before EndStationaryTooltip captures exact Frame-1 layout bounds.
+                if ((expected_w <= 0.0f || expected_h <= 0.0f) && !state.did_offscreen_measure) {
+                    render_pos = ImVec2(-10000.0f, -10000.0f);
+                    pivot = ImVec2(0.0f, 0.0f);
+                    state.did_offscreen_measure = true;
+                } else if (expected_w >= 35.0f && expected_h >= 20.0f) {
+                    state.did_offscreen_measure = false;
                 }
 
                 ImGui::SetNextWindowPos(render_pos, ImGuiCond_Always, pivot);
@@ -1174,9 +1206,23 @@ namespace TimedTooltip {
         }
         TooltipState& state = GetTooltipStateMap()[hash_id];
         
-        // Capture size mathematically so the next frame can calculate the skew ratio!
-        // Only store realistic sizes to prevent degenerate 0/empty frames from poisoning cache
+        // Capture size mathematically so the next frame can calculate the skew ratio and edge-flip!
+        // On Frame 1 of a brand-new AlwaysAutoResize window (or after last_size is cleared on content
+        // change), GetWindowSize() still reflects ImGui's (32, 32) default or stale prior bounds;
+        // measure directly from DC.CursorMaxPos (translation-invariant) so Frame 2 flips with zero jump.
         ImVec2 cur_size = ImGui::GetWindowSize();
+#if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
+        if (cur_size.x < 35.0f || cur_size.y < 20.0f || state.last_size.x <= 0.0f || state.last_size.y <= 0.0f) {
+            if (ImGuiWindow* cur_win = ImGui::GetCurrentWindowRead()) {
+                ImVec2 measured(
+                    std::ceil((cur_win->DC.CursorMaxPos.x - cur_win->Pos.x) + cur_win->WindowPadding.x),
+                    std::ceil((cur_win->DC.CursorMaxPos.y - cur_win->Pos.y) + cur_win->WindowPadding.y));
+                if (measured.x >= 35.0f && measured.y >= 20.0f) {
+                    cur_size = measured;
+                }
+            }
+        }
+#endif
         if (cur_size.x >= 35.0f && cur_size.y >= 20.0f) {
             state.last_size = cur_size;
         }
@@ -1402,6 +1448,7 @@ namespace TimedTooltip {
         TooltipState& state = GetTooltipStateMap()[hash_id];
         if (state.is_displayed) {
             state.is_displayed = false;
+            state.did_offscreen_measure = false;
             state.pinned_by_click = false;
             state.opening_click_held = false;
             state.opened_frame = -1;
@@ -1426,6 +1473,7 @@ namespace TimedTooltip {
             state.last_interaction_time = -1e9;
             state.last_interacted_frame = -1;
             state.suppressed_text_hash = 0;
+            state.did_offscreen_measure = false;
             state.is_cooldown = false;
             state.unhover_grace_cycles = 0;
             state.manual_trigger = true;
@@ -1439,6 +1487,7 @@ namespace TimedTooltip {
             state.opening_click_held = false;
             state.opened_frame = -1;
             state.opened_time = -1e9;
+            state.did_offscreen_measure = false;
             if (config->suppress_after_interaction) {
                 state.dismissed_until_unhover = true;
                 state.last_interaction_time = ImGui::GetTime();
