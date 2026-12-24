@@ -14048,9 +14048,12 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(wHelloSmall < wHelloReg * 0.92f && wHelloSmall > wHelloTiny * 1.08f);
                         IMGEE_TEST_CHECK(wHelloTiny < wHelloReg * 0.80f);
 #else
-                        // On pre-1.92 ImGui, <big> switches to baked Title font role (wideBold24 > regular16)
+                        // On pre-1.92 ImGui, <big>/<huge> switch to baked Title/BoldLarge font roles (wideBold24 > regular16)
                         IMGEE_TEST_CHECK(wLineBigPlain > wLinePlainBadge * 1.15f);
                         IMGEE_TEST_CHECK(wLineBigMono >= wLineMono - 0.5f);
+                        IMGEE_TEST_CHECK(wHelloBig > wHelloReg * 1.20f);
+                        IMGEE_TEST_CHECK(wHelloHuge > wHelloReg * 1.20f);
+                        IMGEE_TEST_CHECK(wHelloSmall > 0.0f && wHelloTiny > 0.0f);
 #endif
 
                         // Bold nested cell, header cell bold push, and literal C++ / snake_case preservation
