@@ -14080,7 +14080,7 @@ int main(int argc, char** argv) {
                         ImGui::SetNamedTextureResolver([](const char* name, ImVec2* out_sz) -> ImTextureID {
                             s_LastQueriedImg7zzi = name ? name : "";
                             if (out_sz) *out_sz = ImVec2(16.0f, 16.0f);
-                            return static_cast<ImTextureID>(static_cast<uintptr_t>(1));
+                            return (ImTextureID)(uintptr_t)1;
                         });
 
                         io.DeltaTime = 1.0f / 60.0f;
