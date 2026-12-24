@@ -359,7 +359,7 @@ Standard CommonMark pipe tables render as full-featured, interactive Dear ImGui 
 
 * **Features:**
   * **CommonMark Syntax & Cell Alignment:** Parses headers, separator row, and data rows with cell text alignments (`:---` left, `:---:` center, `---:` right).
-  * **Rich Cell Content:** Cells support full inline Markdown formatting (bold, italic, code spans, `<pill>`, `<badge>`, etc.).
+  * **Rich Cell Content & Exact Auto-Width Math (`v1.7.2`):** Cells support full inline Markdown formatting (bold, italic, code spans, `<big>`/`<small>` size tags, `<pill>`, `<badge>`, `<key>`, etc.). `RenderTableBlock()` separates `std::ceil`-rounded pure inner column widths from exact unscaled `table_overhead_w` (`CellPadding.x` and vertical borders) so narrow columns never steal pixels from wide columns under `WidthStretch` and 2-column tooltip tables never double-pad Col 0 under `WidthFixed`. `TableDetail::CalcCellVisualWidth()` delegates to `MeasureMarkdownLineWidth()` (pushing header `boldFont` for header cells), which recurses across dynamic `<tiny>`..`<huge>` size tags (`0.72x`..`1.50x` on `v1.92+`), nested formatting wrappers, and capsules (such as `<big><badge mono>...</badge></big>`) while preserving intraword underscores and literal tokens like `C++`.
   * **Tristate Header Sorting:** Click any column header to cycle between `Ascending` ▲, `Descending` ▼, and `None` (unsorted). Renders directional arrows and native hand cursor (`ImGuiMouseCursor_Hand`).
   * **Internal Column Divider Dragging:** Drag any column boundary separator to adjust relative column widths.
   * **Rightmost Width Grip Handle:** An interactive grab-handle on the rightmost edge of the table allows stretching or contracting the overall table width up to 5x available window space.

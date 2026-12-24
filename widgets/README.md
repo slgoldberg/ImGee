@@ -101,6 +101,7 @@ Drop-in replacements overloaded for both `float*` and `int*` (`MouseWheelSlider`
 
 * **1-Click A/B Comparison ("Reset with Undo"):** When modified (`*v != v_default`), clicking `↺` saves your custom value into per-ID session memory (or an optional `float* v_last` pointer), resets `*v = v_default`, and flips the glyph to **`↻`**. Clicking **`↻`** swaps right back to your custom setting so you can A/B test changes in one click.
 * **Precision Wheel Modifiers:** Hold `Shift` (`0.25x` fine step) or `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`, `4.0x` coarse step) while rolling the mouse wheel over any slider or drag box -- matching rotary knob wheel precision across Windows, Linux, macOS, and WebAssembly.
+* **Unbounded Drags (`v1.7.1`):** `MouseWheelDrag` and `DragWithReset` honor ImGui's unbounded drag contract (`v_min == v_max == 0`) on mouse-wheel notches and Reset -> Restore clicks instead of clamping to `0` (while honoring `ImGuiSliderFlags_ClampZeroRange` on ImGui `>= v1.91.9`).
 * **Automatic 3-State Tooltips:** Formats `"Click to revert to default (85%)."`, `"At default (85%). Click to restore previous (42%)."`, and `"Already at default (85%)."` automatically from your `format` string.
 
 ```cpp
@@ -117,7 +118,7 @@ ImGui::DragWithReset("Pitch Trim",     &s_Pitch,   0.0f   /* default */, 0.1f, -
 
 #### C. Turnkey Mouse-Wheel Combos & Checkboxes (`MouseWheelCombo` / `ComboWithReset` / `MouseWheelCheckbox`)
 * **Split Preview vs. Chevron Zones:** In `MouseWheelCombo` and `ComboWithReset`, hovering the preview field shows `ResizeNS` and cycles items on wheel scroll, while hovering the right-hand `[▼]` chevron shows `Hand` and acts strictly as the popup opener. Inside the open dropdown, spinning the wheel latches per-item `TimedTooltip`s to `*current_item` ("Lens UI") until the mouse moves deliberately (`> 6 px`).
-* **Track-Only Wheel Checkboxes:** `MouseWheelCheckbox` (and `ToggleItemOnMouseWheel`) responds to wheel scrolling strictly over the square `[✓]` box while leaving the clickable text label scroll-safe.
+* **Track-Only Proportional Wheel Checkboxes (`v1.7.2`):** `MouseWheelCheckbox` (and `ToggleItemOnMouseWheel`) responds to wheel scrolling strictly over the square `[✓]` box while leaving the clickable text label scroll-safe, and scales its checkbox square proportionally via `ImGui::SetDefaultCheckboxScale(float)` (default `0.85f`, pass `1.0f` for stock ImGui sizing).
 * **Scrollable Viewport Auto-Defeat:** All wheel controls inspect parent windows for active vertical scrolling (`ScrollMax.y > 0.0f`) and automatically pass wheel events through to window scrolling unless `bAllowMouseWheelOnScrollable = true` is requested.
 
 ```cpp
@@ -139,7 +140,7 @@ Stock Dear ImGui leaves buttons, checkboxes, menu items, and clickable labels on
 
 * **Ambient Color Preservation:** Unlike ImGui 1.91+'s sky-blue underlined `TextLink`, `ImGui::TextLink` preserves your ambient `ImGuiCol_Text` color by default (with ImGui's hyperlink preserved as `ImGui::NativeTextLink`).
 * **Smart Click-to-Toggle Tooltips (`LinkClickResult`):** Testing `if (ImGui::ButtonLink("Save"))` marks the click handled and dismisses any open tooltip; calling `ImGui::TextLink("(i) Help");` as a standalone statement leaves the click unconsumed so clicking toggles a trailing `TimedTooltip` ON and OFF immediately.
-* **Global Dynamic Cursor Switch (`v1.5.5`):** Call `ImGui::SetDynamicCursorsEnabled(false)` (or query `ImGui::GetDynamicCursorsEnabled()`) to globally suppress ImGee's `Hand`, `ResizeNS`, and `ResizeEW` hover cursors across all widgets and extensions when users prefer the native OS pointer.
+* **Global Dynamic Cursor Switch (`v1.5.5`) & Proportional Checkboxes (`v1.7.2`):** Call `ImGui::SetDynamicCursorsEnabled(false)` (or query `ImGui::GetDynamicCursorsEnabled()`) to globally suppress ImGee's `Hand`, `ResizeNS`, and `ResizeEW` hover cursors across all widgets and extensions when users prefer the native OS pointer. `CheckboxLink` (sharing storage with `MouseWheelCheckbox`) renders a proportional compact checkbox square controlled by `ImGui::SetDefaultCheckboxScale(float)` / `GetDefaultCheckboxScale()` (default `0.85f`).
 
 <br clear="all"/>
 
@@ -258,7 +259,7 @@ ImGui::Knob("Input Trim", &s_InputTrim, 0.0f, 1.0f, "%.2f", 20.0f, 0.01f,
 
 ![Rotary Knobs & Dimmer Dials: 270-degree Omega arc, two-step OFF detente, and 1-click Reset](../docs/images/fig_rotary_knobs.png)
 
-* **Two-Step `OFF` Detente Safety:** Rotating counter-clockwise stops cleanly at the minimum active floor (`5%`) so users never cut lighting or output power by accident during rapid adjustments. One deliberate extra downward wheel notch (or drag) snaps across the detente into amber `"OFF"`; rotating clockwise from `"OFF"` restores active power immediately.
+* **Two-Step `OFF` Detente Safety & `NoDetent` Opt-Out (`v1.7.2`):** Rotating counter-clockwise stops cleanly at the minimum active floor (`5%`) so users never cut lighting or output power by accident during rapid adjustments. One deliberate extra downward wheel notch (or drag) snaps across the detente into amber `"OFF"`; rotating clockwise from `"OFF"` restores active power immediately. Pass `ImGuiKnobFlags_NoDetent` (alias `ImGuiKnobFlags_NoDetente`) to disable the OFF detent and clamp smoothly at the minimum.
 * **Precision Modifiers, Double-Click Reset & Label Tooltips:** Hold `Shift` or macOS `Opt` (`io.KeyShift || io.KeyAlt`, `0.25x` fine wheel / `0.1x` fine drag) or `Ctrl` / `Cmd` (`io.KeyCtrl || io.KeySuper`, `4.0x` coarse wheel / `2.0x` coarse drag), hover the dial for `ResizeEW` cursor feedback, double-click the dial to restore baseline default, or hover/click the knob's label text (`Hand` cursor) to show or toggle any trailing `TimedTooltip` ON/OFF cleanly.
 
 ---
@@ -307,9 +308,9 @@ if (ImGui::BeginAnchoredPopup("##BusMenu")) {
 }
 ```
 
-* **Hover-Latching Menu Strips (`v1.3.0`):** Click any trigger to open its anchored popup and latch the strip active; gliding over sibling triggers switches menus on the exact same frame with zero extra clicks and zero bounce. Clicking the active trigger toggles closed cleanly, clicking outside or pressing `Esc` unlatches automatically, closed-trigger `TimedTooltip`s are suppressed while any menu is open (silent fallback when `TimedTooltip` is disabled), and all internal state is keyed per `(ImGuiContext*, ImGuiID)` with recycled-context frame guards so `state = nullptr` works cleanly across multi-window C++, Lua (`LuiGee`), and Python (`PyGee`) hosts.
+* **Hover-Latching Menu Strips (`v1.3.0` / `v1.7.2`):** Click any trigger to open its anchored popup and latch the strip active; gliding over sibling triggers switches menus on the exact same frame with zero extra clicks and zero bounce. Clicking the active trigger toggles closed cleanly, clicking outside or pressing `Esc` unlatches automatically, closed-trigger `TimedTooltip`s are suppressed while any menu is open (silent fallback when `TimedTooltip` is disabled), trigger carets honor `SetDefaultPulldownCaret()`, rich widget popovers containing zero `MenuItemLink` items leave `io.MouseWheel` and cursor untouched for inner scrolling, and all internal state is keyed per `(ImGuiContext*, ImGuiID)` with recycled-context frame guards so `state = nullptr` works cleanly across multi-window C++, Lua (`LuiGee`), and Python ([`imgee`](https://pypi.org/project/imgee/) / XPPython3) hosts.
 * **Scroll Pass-Through When Closed, Live Wheel Cycling When Open:** Closed `SelectPulldown` buttons never hijack parent window scrolling. Once clicked open, spinning the wheel anywhere over the popup list or opener button cycles items live (`ResizeNS` cursor) and latches `TimedTooltip`s to `*current_item` ("Lens UI" with `> 6 px` motion hysteresis).
-* **Font-Scale Invariant Anchoring & Caret Clipping:** Anchors directly to live `GetItemRectMin`/`Max` geometry (both `BelowItem` and upward `AboveItem`), draws zero-font procedural vector carets (`▼` / `▲`), clips long preview labels cleanly before the caret zone, and exposes `ImGui::GetLastPopupHeight(str_id)` and `ImGui::GetMenuStripLastPopupSize(str_id)` for host window headroom queries.
+* **Flush Anchoring, Opaque Glass Popups & Viewport Clamping (`v1.7.2`):** Anchors flush against live `GetItemRectMin`/`Max` geometry via auto-flush border-overlap gap (`SetDefaultPopupAnchorGap(FLT_MAX)` / `anchor_gap_y`), composites 100% opaque `PopupBg` over translucent Glass windows (`opaque_popup = true`), slides horizontally to fit within `DisplaySize.x` (`SlideToFit`), and automatically flips (`BelowItem <-> AboveItem`) or clamps height with ImGui auto-scrolling while preserving caller `SetNextWindowSizeConstraints()` (`clamp_to_viewport = true`). Clips long preview labels cleanly before the right-docked caret and exposes `ImGui::GetLastPopupHeight(str_id)` and `ImGui::GetMenuStripLastPopupSize(str_id)` for host headroom queries.
 
 ---
 
@@ -335,8 +336,8 @@ if (ImGui::OpenFileDialog("Load Workspace Preset", &s_BrowserOpen, &s_ChosenPath
 }
 ```
 
-* **Custom Confirm Label (`v1.7.0`):** All four overloads of `OpenFileDialog` and `SaveFileDialog` (`std::string*` and `char*`) accept an optional trailing `confirm_label` (`"Open"` / `"Save"` default; falls back safely on `nullptr`/empty) with automatic primary-button width sizing.
-* **Direct Go-to-Path (`/` Shortcut & Clickable `Path:` Bar, `v1.7.0`):** Pressing `/` (when not typing in a text field) or clicking the `Path:` bar opens an inline Go-to-Path input pre-filled with the current directory. Supports `~` home expansion, relative `.`/`..`, mixed Windows slashes and drive roots (`G:/`), direct file or directory jumps (plus new filenames in existing parent directories in `SaveFileDialog`), inline error feedback, and two-stage `Escape` (exits Go-to-Path first without closing the modal).
+* **Custom Confirm Label & Optional Root Sandboxing (`v1.7.0` / `v1.7.2`):** All four overloads of `OpenFileDialog` and `SaveFileDialog` (`std::string*` and `char*`) accept an optional trailing `confirm_label` (`"Open"` / `"Save"` default; falls back safely on `nullptr`/empty) with automatic primary-button width sizing, plus an optional `bool restrict_to_starting_dir = false` flag confining `Up`, `..` traversal, and `/` Go-to-Path inside `starting_dir`.
+* **Left-Elided `Path:` Bar, Direct `/` Go-to-Path & Strict Validation (`v1.7.0` / `v1.7.2`):** Navigation keeps a single clean `"Up"` button (duplicate `"< Back"` removed), and long paths are pixel-measured and left-elided (`.../FlyWithLua/Scripts`) so the leaf folder remains visible while hovering reveals the full path in a `TimedTooltip`. Pressing `/` (when not typing in a text field) or clicking the `Path:` bar opens an inline Go-to-Path input supporting `~` expansion, relative `.`/`..`, mixed Windows slashes and drive roots (`G:/`), inline error feedback, and two-stage `Escape` (exits Go-to-Path first without closing the modal). Typed filenames are strictly validated against `.`/`..`, path separators, illegal characters, and nonexistent files in `OpenFileDialog` with inline errors.
 
 ![Non-Blocking File Picker & Modal Browser](../docs/images/fig_file_dialog.png)
 

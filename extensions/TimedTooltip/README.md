@@ -13,19 +13,20 @@ Unlike standard Dear ImGui tooltips which move with the mouse and can flicker, o
 
 <img src="../../docs/images/fig_timed_tooltips.png" align="right" width="390" alt="Stationary TimedTooltip with dwell delay and embedded status pills"/>
 
-* **Configurable Delay & Lifetime:**
+* **Configurable Delay, Cooldown & Lifetime:**
   * **Low Watermark (Hover Delay):** Prevents tooltip spam by waiting for the user to pause over a widget before showing.
-  * **Active Input Low-Water Reset:** Spinning the mouse wheel (`io.MouseWheel` / `io.MouseWheelH`) or dragging (`IsMouseDragging`) over any widget immediately slams the hover timer back to 0 and dismisses any active tooltip, preventing tooltips from popping up or obstructing adjustments during continuous wheel scrolling or slider interaction.
-  * **High Watermark (Auto-Dismiss):** Automatically hides tooltips after a readable duration, with adaptive time-scaling for taller/multi-line text.
+  * **Active Input Low-Water Reset & Post-Interaction Suppression (`v1.7.2`):** Clicking, dragging, wheel-scrolling, typing in an `InputText`, or calling `MarkItemInteracted()` immediately dismisses any active tooltip, latches `dismissed_until_unhover` (`suppress_after_interaction = true`), and starts a per-widget release cooldown (`dismiss_cooldown_sec = 5.0f`) measured from the last active interaction frame so tooltips never nag right after you use a control. If a stateful toggle or button changes its tooltip text after interaction, the cooldown is automatically bypassed on re-hover (`suppressed_text_hash`) so the user can inspect the new state immediately.
+  * **High Watermark (Auto-Dismiss) & Bounded Click-Pinning (`v1.7.2`):** Automatically hides tooltips after a readable duration, with adaptive time-scaling for taller/multi-line text. Click-opened tooltips (`pin_click_toggled_tooltips = true`) receive `click_pin_timeout_multiplier` (`2.0x` default) bounded by an unconditional `60s` wall-clock cap, stay open across post-click `(-FLT_MAX, -FLT_MAX)` clears when the host reports a hoverless pointer (`SetHostHoverlessPointerCallback()` / `IsHostHoverlessPointer()`), dismiss after grace on 2D unhover, and dismiss at 0-grace when activating another widget or moving the host window (`SetHostWindowMovingCallback()`).
   * **Grace Period:** Forgives micro-slips off the target widget so users don't lose their place.
   * **Wiggle Latch:** Micro-mouse movements reset the auto-hide timer so users can continue reading long descriptions.
 * **Hermetic Style Isolation:**
   * Pushes and pops its own `WindowPadding`, `ItemSpacing`, `FramePadding`, and `IndentSpacing`. Outer parent window style modifications (such as `ItemSpacing.x = 0` in menu bars or compressed button pads) can never distort tooltip typography, and tooltip styles never leak back out.
   * Precise vertical line pitch (`item_spacing.y = 0.0f`) preserves native font leading across DPI scales, preventing vertical bloat and viewport overrun.
-* **Smart Bounds Clamping & Docking:**
+* **Smart Bounds Clamping, Adaptive Wrap & Zero-Jump Custom Cards (`v1.7.2`):**
   * **Cursor-Safe Viewport Clamping (Flip Above Cursor):** If a tooltip would clip off the bottom of the screen (e.g. over a bottom control strip or footer slider), it automatically flips **above the mouse cursor**, ensuring the tooltip never covers the cursor or the widget being manipulated.
   * **Leftward Shift:** If a tooltip approaches the right screen border, it automatically shifts leftwards.
-  * **Adaptive Wrap:** Shrink-wraps tightly around concise text while wrapping paragraphs at a readable width (80% of available viewport width by default).
+  * **Adaptive Unbreakable-Token Wrap & 12% Orphan Tolerance:** Shrink-wraps tightly around concise text, expands wrap width up to `max_wrap_width` for long unbreakable tokens (file paths, datarefs, URLs, inline `` `code` `` measured with resolved `ImFontRole::Monospace`), and applies a 12% single-line orphan tolerance so near-fit 1-line tips stay on one crisp line.
+  * **Zero-Jump Frame-1 Measure on Custom Cards:** Custom `BeginStationaryTooltip` / `BeginStationaryTooltipProxy` cards perform a one-shot offscreen Frame-1 `DC.CursorMaxPos` measurement so Frame 2 opens directly in its final edge-clamped/flipped position with zero 1-2 frame bounce.
 * **Interactive Cursor Protection & Click-to-Toggle Ergonomics:**
   * Preserves and restores custom widget cursors (e.g., `ImGuiMouseCursor_Hand` or `ImGuiMouseCursor_ResizeEW`), and automatically shows a Hand cursor on passive text/labels that have a tooltip attached.
   * Clicking passive text, right-side Slider/Drag/Combo labels, dimmed at-default reset buttons, read-only indicator widgets, or standalone `*Link` widgets immediately toggles the tooltip ON/OFF without waiting for `hover_delay_cycles`.
@@ -87,7 +88,11 @@ The `TooltipConfig` (aliased as `ImGui::TimedTooltip::Config`) controls timing, 
 | `grace_period_cycles`| `int` | `12` | Allowable frame cycles off the widget before cancelling hover state. |
 | `size_skew_multiplier`| `float` | `0.5f` | Extra cycles added to display timeout per pixel of vertical height. |
 | `enable_wiggle_latch`| `bool` | `true` | When `true`, subtle mouse movements inside the tooltip reset the dismiss timer. |
-| `default_wrap_width` | `float` | `360.0f` | Target comfortable sticky-note width (~50-60 chars). Short text shrink-wraps tightly to its natural size. |
+| `suppress_after_interaction` | `bool` | `true` | Suppresses hover re-trigger after click/drag/wheel/typing until unhover + `dismiss_cooldown_sec` (`v1.7.2`). |
+| `dismiss_cooldown_sec` | `float` | `5.0f` | Per-widget seconds (`ImGui::GetTime()`) after last interaction/release before passive hover re-arms (`<= 0` re-arms on unhover; automatically bypassed when tooltip text changes). |
+| `pin_click_toggled_tooltips` | `bool` | `true` | Applies `click_pin_timeout_multiplier` to click-toggled tooltips (still bounded by adaptive timeout & `60s` wall-clock cap). |
+| `click_pin_timeout_multiplier` | `float` | `2.0f` | Multiplier on adaptive `max_display_cycles` for click-toggled tooltips (clamped `>= 1.0f`). |
+| `default_wrap_width` | `float` | `360.0f` | Target comfortable sticky-note width (~50-60 chars). Short text shrink-wraps tightly to its natural size; automatically widens up to `max_wrap_width` for unbreakable tokens and 12% single-line orphan tolerance. |
 | `min_wrap_width`     | `float` | `240.0f` | Minimum width boundary before forced truncation/overflow. |
 | `max_wrap_width`     | `float` | `600.0f` | Maximum width ceiling for wide documentation/manuals. |
 | `padding`            | `ImVec2` | `(8.0f, 6.0f)` | Internal window padding around the tooltip contents. |
@@ -252,6 +257,15 @@ namespace ImGui {
 
         // Explicitly opt the preceding widget into click-to-toggle tooltip behavior for the current frame:
         void ToggleOnClick(bool enable = true);
+
+        // Mark an item as interacted (latches post-interaction suppression & 5.0s release cooldown):
+        void MarkItemInteracted(ImGuiID hash_id = 0, const TooltipConfig* config_override = nullptr);
+
+        // Optional pure-C host hooks (zero host coupling):
+        void SetHostWindowMovingCallback(bool (*fn)());
+        bool IsHostWindowMoving();
+        void SetHostHoverlessPointerCallback(bool (*fn)());
+        bool IsHostHoverlessPointer();
 
         // Configuration:
         using Config = TooltipConfig;

@@ -140,8 +140,8 @@ ImGui::StyledTextWrapped("Notice: Route clearance is <i>pending</i> from <color=
 | **Badges** | `<badge=primary>v1.14</badge>` | Inline rounded badge pill |
 | **Pills** | `<pill color=#2ecc71>ARMED</pill>` | Interactive status pill with background color |
 | **Keys** | `<key>Ctrl+C</key>` *(aliases: `<kbd>`, `<kdb>`, `<keycap>`)* | 3D-styled keyboard keycap (proportional font, matching Markdown) |
-| **Textures** | `<img name="my_logo" width=24 height=24 />` | Named texture resolved via `ImGui::SetNamedTextureResolver` / `ImGee::HostBackend::ResolveNamedTexture` (or `ImgWindow::RegisterNamedTexture` / `RegisterMemoryImage` when hosted in `ImgWindow`) |
-| **Vector Icons**| `<icon caret-up />`, `:gear:`, `▲` | Procedural vector icon from `imgui_icons.h` |
+| **Textures** | `<img name="my_logo" width=24 height=24/>` or `<img ... />` | Named texture resolved via `ImGui::SetNamedTextureResolver` / `ImGee::HostBackend::ResolveNamedTexture` (or `ImgWindow::RegisterNamedTexture` / `RegisterMemoryImage` when hosted in `ImgWindow`); accepts self-closing `/>` with or without a preceding space |
+| **Vector Icons**| `<icon caret-up/>`, `<icon undo color=#ffaa00/>`, `:gear:`, `▲` | Procedural vector icon from `imgui_icons.h`; self-closing `/>` works with or without a preceding space (matching Markdown) |
 
 ---
 

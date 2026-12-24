@@ -52,7 +52,7 @@ FEATURE_CATALOG = [
         "title": "Unified Pure-ImGui Window Chrome",
         "category": "Extensions",
         "demoTab": 1,
-        "summary": "Standalone Layer-2 window chrome with plain POD Data-In/Actions-Out API, centered Row-1 title, Level-1 Panel (left-pinned Zoom + [Fit], right-justified Theme/Glass/Cursor, exact CalcChromeMinWidth/OuterMinWidth), Level-2 [Gear] Configurator popover (narrow-widget left-shift), binary AdaptiveCollapse (16px hysteresis), 325ms debounced zoom + 0ms Reset, and opaque backdrop saturation compositing.",
+        "summary": "Standalone Layer-2 window chrome with plain POD Data-In/Actions-Out API, centered Row-1 title over a subtle luminance-aware drag track (show_drag_bar), Level-1 Panel (left-pinned Zoom + [Fit], right-justified Theme/Glass/Cursor, exact CalcChromeMinWidth/OuterMinWidth), Level-2 [Gear] Configurator popover (narrow-widget left-shift), binary AdaptiveCollapse (16px hysteresis), 325ms debounced zoom + 0ms Reset, and opaque backdrop saturation compositing.",
         "apis": ["DrawWindowChromeBar", "CalcChromeMinWidth", "CalcChromeOuterMinWidth", "DrawWindowChromeBackdrop", "WindowChromeConfig", "WindowChromeHost", "WindowChromeState", "WindowChromeActions"],
         "figures": [
             {"label": "Panel (80% Glass)", "short": "Panel", "file": "fig_chrome_panel.png"},
@@ -88,7 +88,7 @@ FEATURE_CATALOG = [
         "title": "CommonMark Parser, GFM Tables & Code Blocks",
         "category": "Extensions",
         "demoTab": 8,
-        "summary": "Core Markdown renderer with tristate sortable and drag-resizable GFM tables (fast '|' pre-filter), proportional heading scales, doc-style/vspace directives, document-scoped regularFont, syntax-tinted code blocks with 1-click Copy, and typographic word wrapping.",
+        "summary": "Core Markdown renderer with tristate sortable and drag-resizable GFM tables (exact inner-vs-outer column width math, recursive size-tag/capsule width delegation, and fast '|' pre-filter), proportional heading scales, doc-style/vspace directives, document-scoped regularFont, syntax-tinted code blocks with 1-click Copy, and typographic word wrapping.",
         "apis": ["Markdown", "MarkdownConfig", "MarkdownHeadingFormat", "ApplyProportionalHeadings", "MarkdownTableState"],
         "figures": [
             {"label": "GFM Tables", "short": "GFM Tables", "file": "fig_gfm_tables.png"},
@@ -123,8 +123,8 @@ FEATURE_CATALOG = [
         "title": "Stationary Delayed TimedTooltips",
         "category": "Extensions",
         "demoTab": 4,
-        "summary": "Replaces cursor-chasing stock tooltips with dwell-verified stationary cards featuring viewport clamping, base-font isolation, damped zoom scaling, Markdown rendering, and zero-arg EndStationaryTooltip().",
-        "apis": ["TimedTooltip::Text", "TimedTooltip::TextMD", "TimedTooltip::TextMDLink", "BeginStationaryTooltip", "EndStationaryTooltip"],
+        "summary": "Replaces cursor-chasing stock tooltips with dwell-verified stationary cards featuring post-interaction suppression + 5.0s release cooldown (auto-bypassed on text change), bounded 2.0x/60s click-pinning + SetHostHoverlessPointerCallback, adaptive unbreakable-token wrap & 12% orphan tolerance, zero-jump Frame-1 custom card measure, base-font isolation, damped zoom scaling, and Markdown rendering.",
+        "apis": ["TimedTooltip::Text", "TimedTooltip::TextMD", "TimedTooltip::TextMDLink", "SetHostHoverlessPointerCallback", "BeginStationaryTooltip", "EndStationaryTooltip"],
         "figures": [
             {"label": "Stationary TimedTooltips", "short": "Tooltips", "file": "fig_timed_tooltips.png"},
         ],
@@ -168,8 +168,8 @@ FEATURE_CATALOG = [
         "title": "Anchored Popups, SelectPulldown & Menu Strips",
         "category": "Widgets",
         "demoTab": 3,
-        "summary": "Item-anchored directional popups (AboveItem/BelowItem), 1-line SelectPulldown with scroll pass-through and Lens UI wheel latching, and zero-callback Hover-Latching Menu Strips.",
-        "apis": ["BeginMenuStrip", "BeginStripMenu", "EndStripMenu", "IsMenuStripOpen", "SelectPulldown", "SelectPulldownMD", "BeginAnchoredPopup"],
+        "summary": "Item-anchored directional popups (auto-flush border overlap, opaque Glass PopupBg, horizontal SlideToFit, and vertical auto-flip/clamp/auto-scroll), 1-line SelectPulldown with scroll pass-through and Lens UI wheel latching, and zero-callback Hover-Latching Menu Strips with rich widget popover scroll hygiene.",
+        "apis": ["BeginMenuStrip", "BeginStripMenu", "EndStripMenu", "SetDefaultPopupAnchorGap", "SelectPulldown", "SelectPulldownMD", "BeginAnchoredPopup"],
         "figures": [
             {"label": "Pulldowns & Menu Strip", "short": "Popups", "file": "fig_popup_menus.png"},
         ],
@@ -179,8 +179,8 @@ FEATURE_CATALOG = [
         "title": "Mouse-Wheel Sliders, Combos & Reset-with-Undo",
         "category": "Widgets",
         "demoTab": 2,
-        "summary": "Tactile sliders, drags, and combos with Natural List Order wheel stepping, scrollable-container auto-defeat, and abutting 1-click Reset-with-Undo (A/B compare) chasers.",
-        "apis": ["SliderWithReset", "PercentSliderWithReset", "MouseWheelCombo", "ComboWithReset", "ResetButton"],
+        "summary": "Tactile sliders, unbounded-safe drags, proportional compact checkboxes (SetDefaultCheckboxScale 0.85f), and combos with Natural List Order wheel stepping, scrollable-container auto-defeat, and abutting 1-click Reset-with-Undo (A/B compare) chasers.",
+        "apis": ["SliderWithReset", "PercentSliderWithReset", "MouseWheelCombo", "ComboWithReset", "MouseWheelCheckbox", "SetDefaultCheckboxScale", "ResetButton"],
         "figures": [
             {"label": "Sliders & Reset Chasers", "short": "Sliders", "file": "fig_sliders_reset.png"},
         ],
@@ -190,8 +190,8 @@ FEATURE_CATALOG = [
         "title": "270-Degree Rotary Knobs & OFF Dimmer Dials",
         "category": "Widgets",
         "demoTab": 2,
-        "summary": "Compact vector potentiometers with 270-degree Omega arcs, perimeter ticks, wheel fine/coarse modifiers, two-step tactile OFF detents, and 1-click Reset-with-Undo.",
-        "apis": ["Knob", "KnobWithReset", "DimmerKnob", "ImGuiKnobFlags_ShowTicks"],
+        "summary": "Compact vector potentiometers with 270-degree Omega arcs, perimeter ticks, wheel fine/coarse modifiers, two-step tactile OFF detents (opt-out via ImGuiKnobFlags_NoDetent), and 1-click Reset-with-Undo.",
+        "apis": ["Knob", "KnobWithReset", "DimmerKnob", "ImGuiKnobFlags_ShowTicks", "ImGuiKnobFlags_NoDetent"],
         "figures": [
             {"label": "Rotary Knobs & Dimmers", "short": "Knobs", "file": "fig_rotary_knobs.png"},
         ],
@@ -245,8 +245,8 @@ FEATURE_CATALOG = [
         "title": "Active-Cursor Clickable Links & Info Triggers",
         "category": "Widgets",
         "demoTab": 3,
-        "summary": "Zero-inert-arrow drop-in wrappers (ButtonLink, TextLink, CheckboxLink, RadioButtonLink, MenuItemLink) returning LinkClickResult with automatic click-to-toggle tooltip support.",
-        "apis": ["ButtonLink", "TextLink", "CheckboxLink", "RadioButtonLink", "MenuItemLink", "SetDynamicCursorsEnabled"],
+        "summary": "Zero-inert-arrow drop-in wrappers (ButtonLink, TextLink, proportional 0.85f CheckboxLink, RadioButtonLink, MenuItemLink) returning LinkClickResult with automatic click-to-toggle tooltip support.",
+        "apis": ["ButtonLink", "TextLink", "CheckboxLink", "RadioButtonLink", "MenuItemLink", "SetDefaultCheckboxScale", "SetDynamicCursorsEnabled"],
         "figures": [
             {"label": "Clickable Links", "short": "Links", "file": "fig_clickable_links.png"},
         ],
@@ -267,7 +267,7 @@ FEATURE_CATALOG = [
         "title": "Non-Blocking In-Viewport File Dialogs & Pickers",
         "category": "Widgets",
         "demoTab": 6,
-        "summary": "Pure C++11 non-blocking Open/Save modals (custom confirm_label + '/' and clickable Path: Go-to-Path with ~ & G:/ root handling) and inline FilePickerCombo using native POSIX/Win32 APIs -- VR-safe and overwrite-guarded.",
+        "summary": "Pure C++11 non-blocking Open/Save modals (custom confirm_label, optional restrict_to_starting_dir sandboxing, strict filename validation, left-elided Path: bar + '/' Go-to-Path) and inline FilePickerCombo using native POSIX/Win32 APIs -- VR-safe and overwrite-guarded.",
         "apis": ["OpenFileDialog", "SaveFileDialog", "FilePickerCombo"],
         "figures": [
             {"label": "File Picker & Modal Browser", "short": "File Dialog", "file": "fig_file_dialog.png"},
