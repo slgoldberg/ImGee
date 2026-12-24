@@ -14065,6 +14065,74 @@ int main(int argc, char** argv) {
                         ImGui::GetStyle() = savedSty7zzh;
                         io.DisplaySize    = savedDisp7zzh;
                     }
+
+                    // 7zzi. v1.7.2 StyledText self-closing <icon .../> & <img .../> without preceding space:
+                    //       Verify <icon undo/>, <icon undo color=#ffaa00/>, <icon undo orange/>, and <icon undo />
+                    //       produce identical non-zero icon layout width (and parsed color), and <img name=foo/>
+                    //       passes "foo" without a trailing '/'.
+                    {
+                        float wTight = 0.0f, wColorHex = 0.0f, wColorBare = 0.0f, wSpaced = 0.0f;
+                        int   vtxTight = 0, vtxColorHex = 0, vtxColorBare = 0, vtxSpaced = 0;
+                        bool  sawAmberCol = false;
+                        static std::string s_LastQueriedImg7zzi;
+                        s_LastQueriedImg7zzi.clear();
+                        const auto prevResolver7zzi = ImGui::Detail::GetNamedTextureResolver();
+                        ImGui::SetNamedTextureResolver([](const char* name, ImVec2* out_sz) -> ImTextureID {
+                            s_LastQueriedImg7zzi = name ? name : "";
+                            if (out_sz) *out_sz = ImVec2(16.0f, 16.0f);
+                            return static_cast<ImTextureID>(static_cast<uintptr_t>(1));
+                        });
+
+                        io.DeltaTime = 1.0f / 60.0f;
+                        ImGui::NewFrame();
+                        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(420.0f, 220.0f), ImGuiCond_Always);
+                        ImGui::Begin("##V172StyledSelfCloseWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+
+                        ImDrawList* dl7zzi = ImGui::GetWindowDrawList();
+                        auto measureStyledIcon = [&](const char* markup, int& outVtx, bool checkAmber) -> float {
+                            const int vBefore = dl7zzi->VtxBuffer.Size;
+                            ImGui::BeginGroup();
+                            ImGui::StyledText("%s", markup);
+                            ImGui::EndGroup();
+                            const int vAfter = dl7zzi->VtxBuffer.Size;
+                            outVtx = vAfter - vBefore;
+                            if (checkAmber) {
+                                const ImU32 wantAmber = IM_COL32(0xFF, 0xAA, 0x00, 0xFF);
+                                for (int vi = vBefore; vi < vAfter; ++vi) {
+                                    if (dl7zzi->VtxBuffer[vi].col == wantAmber) {
+                                        sawAmberCol = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            return ImGui::GetItemRectSize().x;
+                        };
+
+                        wTight     = measureStyledIcon("<icon undo/>",                vtxTight,     false);
+                        wColorHex  = measureStyledIcon("<icon undo color=#ffaa00/>",  vtxColorHex,  true);
+                        wColorBare = measureStyledIcon("<icon undo orange/>",         vtxColorBare, false);
+                        wSpaced    = measureStyledIcon("<icon undo />",               vtxSpaced,    false);
+
+                        ImGui::StyledText("<img name=smoke_tight_img width=20 height=16/>");
+
+                        ImGui::End();
+                        ImGui::Render();
+                        CompleteHeadlessRenderTextures();
+
+                        ImGui::SetNamedTextureResolver(prevResolver7zzi);
+
+                        IMGEE_TEST_CHECK(wSpaced > 4.0f);
+                        IMGEE_TEST_CHECK(vtxSpaced > 0);
+                        IMGEE_TEST_CHECK(std::fabs(wTight - wSpaced) < 0.05f);
+                        IMGEE_TEST_CHECK(vtxTight == vtxSpaced);
+                        IMGEE_TEST_CHECK(std::fabs(wColorHex - wSpaced) < 0.05f);
+                        IMGEE_TEST_CHECK(vtxColorHex == vtxSpaced);
+                        IMGEE_TEST_CHECK(sawAmberCol);
+                        IMGEE_TEST_CHECK(std::fabs(wColorBare - wSpaced) < 0.05f);
+                        IMGEE_TEST_CHECK(vtxColorBare == vtxSpaced);
+                        IMGEE_TEST_CHECK(s_LastQueriedImg7zzi == "smoke_tight_img");
+                    }
                 }
             }
         }

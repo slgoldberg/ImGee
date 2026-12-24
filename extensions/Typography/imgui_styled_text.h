@@ -1030,15 +1030,23 @@ namespace ImGui {
 
                 // <img name=...> or <image name=...>
                 if (tagName == "img" || tagName == "image") {
+                    std::string imgTag = tagStr;
+                    size_t imgEnd = imgTag.find_last_not_of(" \t\r\n");
+                    if (imgEnd != std::string::npos) {
+                        imgTag.erase(imgEnd + 1);
+                        if (!imgTag.empty() && imgTag.back() == '/') {
+                            imgTag.pop_back();
+                        }
+                    }
                     std::string imgName;
-                    Detail::ExtractAttribute(tagStr, "name", imgName);
-                    if (imgName.empty()) Detail::ExtractAttribute(tagStr, "src", imgName);
+                    Detail::ExtractAttribute(imgTag, "name", imgName);
+                    if (imgName.empty()) Detail::ExtractAttribute(imgTag, "src", imgName);
 
                     if (!imgName.empty()) {
                         std::string wStr, hStr;
                         float w = 0.0f, h = 0.0f;
-                        if (Detail::ExtractAttribute(tagStr, "width", wStr)) w = (float)std::atof(wStr.c_str());
-                        if (Detail::ExtractAttribute(tagStr, "height", hStr)) h = (float)std::atof(hStr.c_str());
+                        if (Detail::ExtractAttribute(imgTag, "width", wStr)) w = (float)std::atof(wStr.c_str());
+                        if (Detail::ExtractAttribute(imgTag, "height", hStr)) h = (float)std::atof(hStr.c_str());
 
                         const float est_w = (w > 0.0f) ? w : ((h > 0.0f) ? h : ImGui::GetFontSize());
                         placeInlineItem(est_w);
@@ -1053,15 +1061,17 @@ namespace ImGui {
                 // <icon name=...> or <icon caret-up /> or <icon orange undo />
 #if defined(IMGUI_STYLED_TEXT_HAS_ICONS)
                 if (tagName == "icon") {
+                    std::string iconTag = tagStr;
                     bool isSelfClosing = false;
-                    size_t slashPos = tagStr.find_last_not_of(" \t\r\n");
-                    if (slashPos != std::string::npos && tagStr[slashPos] == '/') {
+                    size_t slashPos = iconTag.find_last_not_of(" \t\r\n");
+                    if (slashPos != std::string::npos && iconTag[slashPos] == '/') {
                         isSelfClosing = true;
+                        iconTag.erase(slashPos);
                     }
                     std::string iconName;
-                    if (!Detail::ExtractAttribute(tagStr, "name", iconName)) {
-                        if (!Detail::ExtractAttribute(tagStr, "icon", iconName)) {
-                            std::istringstream iss(tagStr);
+                    if (!Detail::ExtractAttribute(iconTag, "name", iconName)) {
+                        if (!Detail::ExtractAttribute(iconTag, "icon", iconName)) {
+                            std::istringstream iss(iconTag);
                             std::string token;
                             iss >> token; // skip "icon"
                             while (iss >> token) {
@@ -1076,10 +1086,10 @@ namespace ImGui {
                     }
                     std::string colVal;
                     ImU32 iconCol = 0;
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal) || Detail::ExtractAttribute(tagStr, "col", colVal)) {
+                    if (Detail::ExtractAttribute(iconTag, "color", colVal) || Detail::ExtractAttribute(iconTag, "col", colVal)) {
                         Detail::ParseColor(colVal.c_str(), colVal.length(), iconCol);
                     } else {
-                        std::istringstream iss(tagStr);
+                        std::istringstream iss(iconTag);
                         std::string token;
                         iss >> token; // skip "icon"
                         while (iss >> token) {
@@ -1093,7 +1103,7 @@ namespace ImGui {
                     }
                     std::string szVal;
                     float customSz = 0.0f;
-                    if (Detail::ExtractAttribute(tagStr, "size", szVal)) customSz = (float)std::atof(szVal.c_str());
+                    if (Detail::ExtractAttribute(iconTag, "size", szVal)) customSz = (float)std::atof(szVal.c_str());
 
                     if (isSelfClosing) {
                         if (!iconName.empty()) {
