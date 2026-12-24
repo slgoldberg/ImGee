@@ -3486,31 +3486,219 @@ namespace ImGui {
     }
 
     // Transforms inline markdown emphasis (*, **, ***, _, __, ___, ~~, ++, `)
-    // outside of XML tags into corresponding tags (`<i>`, `<b>`, `<bi>`, `<s>`, `<u>`, `<code>`).
+    // outside of XML tags (and outside literal/capsule tag bodies such as <badge>, <pill>, <key>, <code>, <mono>, <btn>)
+    // into corresponding tags (`<i>`, `<b>`, `<bi>`, `<s>`, `<u>`, `<code>`), honoring CommonMark 6.2
+    // intraword underscore rules, backslash escapes, whitespace boundaries, C++ preservation, and tag boundaries.
     inline std::string ExpandInlineMarkdownEmphasisToTags(const std::string& input) {
         if (input.empty()) return "";
 
         std::string out;
         out.reserve(input.length() + 32);
 
+        auto isAlnumChar = [](char c) -> bool {
+            return std::isalnum(static_cast<unsigned char>(c)) != 0;
+        };
+        auto isWsChar = [](char c) -> bool {
+            return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+        };
+        auto isXmlTagStart = [&](size_t pos) -> bool {
+            const size_t n = input.length();
+            if (pos + 1 >= n || input[pos] != '<') return false;
+            const char c1 = input[pos + 1];
+            if (std::isalpha(static_cast<unsigned char>(c1)) != 0) return true;
+            if (c1 == '/' && pos + 2 < n && std::isalpha(static_cast<unsigned char>(input[pos + 2])) != 0) return true;
+            if (c1 == '!' && pos + 3 < n && input[pos + 2] == '-' && input[pos + 3] == '-') return true;
+            return false;
+        };
+        auto isVerbatimBodyTag = [](const std::string& name) -> bool {
+            return name == "code" || name == "mono" ||
+                   name == "badge" || name == "tag" || name == "pill" ||
+                   name == "kbd" || name == "key" || name == "kdb" || name == "keycap" ||
+                   name == "btn";
+        };
+        auto findMatchingVerbatimClose = [&](const std::string& tag_name, size_t search_start) -> size_t {
+            const size_t n = input.length();
+            const std::string close_pat = "</" + tag_name;
+            for (size_t k = search_start; k + close_pat.size() < n; ++k) {
+                if (input[k] == '<' && input[k + 1] == '/') {
+                    bool matched = true;
+                    for (size_t m = 2; m < close_pat.size(); ++m) {
+                        if (static_cast<char>(std::tolower(static_cast<unsigned char>(input[k + m]))) != close_pat[m]) {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if (matched) {
+                        size_t ce = k + close_pat.size();
+                        while (ce < n && isWsChar(input[ce])) ++ce;
+                        if (ce < n && input[ce] == '>') {
+                            return ce;
+                        }
+                    }
+                }
+            }
+            return std::string::npos;
+        };
+        auto findClosingDelim = [&](char delim, size_t dlen, size_t content_start, bool reject_following_alnum) -> size_t {
+            const size_t n = input.length();
+            if (content_start >= n || isWsChar(input[content_start])) {
+                return std::string::npos;
+            }
+            int tag_depth = 0;
+            for (size_t k = content_start; k + dlen <= n; ) {
+                if (input[k] == '\\' && k + 1 < n) {
+                    k += 2;
+                    continue;
+                }
+                if (isXmlTagStart(k)) {
+                    size_t tag_end = input.find('>', k);
+                    if (tag_end != std::string::npos) {
+                        size_t ns = k + 1;
+                        while (ns < tag_end && isWsChar(input[ns])) ++ns;
+                        const bool is_comment = (ns + 2 < tag_end && input[ns] == '!' && input[ns + 1] == '-' && input[ns + 2] == '-');
+                        if (is_comment) {
+                            const size_t comment_end = input.find("-->", ns + 3);
+                            k = (comment_end != std::string::npos) ? (comment_end + 3) : (tag_end + 1);
+                            continue;
+                        }
+                        const bool is_closing = (ns < tag_end && input[ns] == '/');
+                        size_t te = tag_end;
+                        while (te > ns && isWsChar(input[te - 1])) --te;
+                        const bool is_self_closing = (!is_closing && te > ns && input[te - 1] == '/');
+
+                        if (is_closing) {
+                            if (tag_depth <= 0) {
+                                return std::string::npos; // Never cross an enclosing outer closing tag
+                            }
+                            --tag_depth;
+                            k = tag_end + 1;
+                            continue;
+                        }
+                        if (is_self_closing) {
+                            k = tag_end + 1;
+                            continue;
+                        }
+                        if (ns < te) {
+                            size_t ne = ns;
+                            while (ne < te && !isWsChar(input[ne]) && input[ne] != '=' && input[ne] != ':' && input[ne] != '/') {
+                                ++ne;
+                            }
+                            std::string inner_name(input, ns, ne - ns);
+                            for (char& ch : inner_name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                            if (isVerbatimBodyTag(inner_name)) {
+                                const size_t close_end = findMatchingVerbatimClose(inner_name, tag_end + 1);
+                                if (close_end != std::string::npos) {
+                                    k = close_end + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                        ++tag_depth;
+                        k = tag_end + 1;
+                        continue;
+                    }
+                }
+                if (tag_depth == 0 && input[k] == delim) {
+                    bool all_match = true;
+                    for (size_t d = 1; d < dlen; ++d) {
+                        if (input[k + d] != delim) {
+                            all_match = false;
+                            break;
+                        }
+                    }
+                    if (all_match) {
+                        const bool exact_run =
+                            !(k > content_start && input[k - 1] == delim) &&
+                            !(k + dlen < n && input[k + dlen] == delim);
+                        const bool prev_ok = (k > content_start) && !isWsChar(input[k - 1]);
+                        const bool next_ok = !reject_following_alnum || !(k + dlen < n && isAlnumChar(input[k + dlen]));
+                        if (exact_run && prev_ok && next_ok) {
+                            return k;
+                        }
+                    }
+                }
+                ++k;
+            }
+            return std::string::npos;
+        };
+
         size_t i = 0;
-        size_t len = input.length();
+        const size_t len = input.length();
 
         while (i < len) {
-            // Skip existing XML tags verbatim:
-            if (input[i] == '<') {
+            // Preserve backslash-escaped emphasis/backtick characters without opening emphasis:
+            if (input[i] == '\\' && i + 1 < len) {
+                const char nxt = input[i + 1];
+                if (nxt == '_' || nxt == '*' || nxt == '~' || nxt == '+' || nxt == '`' || nxt == '\\') {
+                    out.push_back(input[i]);
+                    out.push_back(input[i + 1]);
+                    i += 2;
+                    continue;
+                }
+            }
+
+            // Skip existing XML tags verbatim -- and for literal/capsule tags, copy their entire
+            // <name ...>...</name> span verbatim so underscores/symbols inside badges or code are never rewritten:
+            if (isXmlTagStart(i)) {
                 size_t tag_end = input.find('>', i);
                 if (tag_end != std::string::npos) {
+                    size_t ns = i + 1;
+                    while (ns < tag_end && isWsChar(input[ns])) ++ns;
+                    const bool is_comment = (ns + 2 < tag_end && input[ns] == '!' && input[ns + 1] == '-' && input[ns + 2] == '-');
+                    if (is_comment) {
+                        const size_t comment_end = input.find("-->", ns + 3);
+                        const size_t end_pos = (comment_end != std::string::npos) ? (comment_end + 3) : (tag_end + 1);
+                        out.append(input, i, end_pos - i);
+                        i = end_pos;
+                        continue;
+                    }
+                    const bool is_closing = (ns < tag_end && input[ns] == '/');
+                    size_t te = tag_end;
+                    while (te > ns && isWsChar(input[te - 1])) --te;
+                    const bool is_self_closing = (!is_closing && te > ns && input[te - 1] == '/');
+
+                    if (!is_closing && !is_self_closing && ns < te) {
+                        size_t ne = ns;
+                        while (ne < te && !isWsChar(input[ne]) && input[ne] != '=' && input[ne] != ':' && input[ne] != '/') {
+                            ++ne;
+                        }
+                        std::string tag_name(input, ns, ne - ns);
+                        for (char& ch : tag_name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+                        if (isVerbatimBodyTag(tag_name)) {
+                            const size_t close_end = findMatchingVerbatimClose(tag_name, tag_end + 1);
+                            if (close_end != std::string::npos) {
+                                out.append(input, i, close_end - i + 1);
+                                i = close_end + 1;
+                                continue;
+                            }
+                        }
+                    }
+
                     out.append(input, i, tag_end - i + 1);
                     i = tag_end + 1;
                     continue;
                 }
             }
 
-            // Inline code span `...`
+            // Inline code span `...` (cannot cross XML/HTML tag boundaries or match escaped \`)
             if (input[i] == '`') {
-                size_t close_pos = input.find('`', i + 1);
-                if (close_pos != std::string::npos && close_pos > i + 1) {
+                size_t close_pos = std::string::npos;
+                for (size_t k = i + 1; k < len; ) {
+                    if (input[k] == '\\' && k + 1 < len) {
+                        k += 2;
+                        continue;
+                    }
+                    if (isXmlTagStart(k)) {
+                        break;
+                    }
+                    if (input[k] == '`') {
+                        if (k > i + 1) close_pos = k;
+                        break;
+                    }
+                    ++k;
+                }
+                if (close_pos != std::string::npos) {
                     out.append("<code>");
                     out.append(input, i + 1, close_pos - (i + 1));
                     out.append("</code>");
@@ -3519,72 +3707,85 @@ namespace ImGui {
                 }
             }
 
+            // Reject entire intraword underscore runs (CommonMark 6.2) and alnum-preceded '+' runs (e.g. C++ / C++17)
+            if ((input[i] == '_' || input[i] == '+') && i > 0 && isAlnumChar(input[i - 1])) {
+                const char run_ch = input[i];
+                while (i < len && input[i] == run_ch) {
+                    out.push_back(input[i++]);
+                }
+                continue;
+            }
+
             // Strikethrough ~~...~~
             if (input[i] == '~' && i + 1 < len && input[i + 1] == '~') {
-                size_t close_pos = input.find("~~", i + 2);
-                if (close_pos != std::string::npos && close_pos > i + 2) {
+                const size_t close_pos = findClosingDelim('~', 2, i + 2, false);
+                if (close_pos != std::string::npos) {
                     out.append("<s>");
                     out.append(input, i + 2, close_pos - (i + 2));
                     out.append("</s>");
                     i = close_pos + 2;
                     continue;
                 }
+                while (i < len && input[i] == '~') out.push_back(input[i++]);
+                continue;
             }
 
             // Underline ++...++
             if (input[i] == '+' && i + 1 < len && input[i + 1] == '+') {
-                size_t close_pos = input.find("++", i + 2);
-                if (close_pos != std::string::npos && close_pos > i + 2) {
+                const size_t close_pos = findClosingDelim('+', 2, i + 2, true);
+                if (close_pos != std::string::npos) {
                     out.append("<u>");
                     out.append(input, i + 2, close_pos - (i + 2));
                     out.append("</u>");
                     i = close_pos + 2;
                     continue;
                 }
+                while (i < len && input[i] == '+') out.push_back(input[i++]);
+                continue;
             }
 
             // Triple delimiter: ***...*** or ___...___ (Bold-Italic)
             if ((input[i] == '*' && i + 2 < len && input[i + 1] == '*' && input[i + 2] == '*') ||
                 (input[i] == '_' && i + 2 < len && input[i + 1] == '_' && input[i + 2] == '_')) {
-                std::string delim(3, input[i]);
-                size_t close_pos = input.find(delim, i + 3);
-                if (close_pos != std::string::npos && close_pos > i + 3) {
+                const char delim = input[i];
+                const size_t close_pos = findClosingDelim(delim, 3, i + 3, delim == '_');
+                if (close_pos != std::string::npos) {
                     out.append("<bi>");
                     out.append(input, i + 3, close_pos - (i + 3));
                     out.append("</bi>");
                     i = close_pos + 3;
                     continue;
                 }
+                while (i < len && input[i] == delim) out.push_back(input[i++]);
+                continue;
             }
 
             // Double delimiter: **...** or __...__ (Bold)
             if ((input[i] == '*' && i + 1 < len && input[i + 1] == '*') ||
                 (input[i] == '_' && i + 1 < len && input[i + 1] == '_')) {
-                std::string delim(2, input[i]);
-                size_t close_pos = input.find(delim, i + 2);
-                if (close_pos != std::string::npos && close_pos > i + 2) {
+                const char delim = input[i];
+                const size_t close_pos = findClosingDelim(delim, 2, i + 2, delim == '_');
+                if (close_pos != std::string::npos) {
                     out.append("<b>");
                     out.append(input, i + 2, close_pos - (i + 2));
                     out.append("</b>");
                     i = close_pos + 2;
                     continue;
                 }
+                while (i < len && input[i] == delim) out.push_back(input[i++]);
+                continue;
             }
 
             // Single delimiter: *...* or _..._ (Italic)
             if (input[i] == '*' || input[i] == '_') {
-                char delim = input[i];
-                size_t close_pos = input.find(delim, i + 1);
-                if (close_pos != std::string::npos && close_pos > i + 1) {
-                    bool valid = true;
-                    if (close_pos + 1 < len && input[close_pos + 1] == delim) valid = false;
-                    if (valid) {
-                        out.append("<i>");
-                        out.append(input, i + 1, close_pos - (i + 1));
-                        out.append("</i>");
-                        i = close_pos + 1;
-                        continue;
-                    }
+                const char delim = input[i];
+                const size_t close_pos = findClosingDelim(delim, 1, i + 1, delim == '_');
+                if (close_pos != std::string::npos) {
+                    out.append("<i>");
+                    out.append(input, i + 1, close_pos - (i + 1));
+                    out.append("</i>");
+                    i = close_pos + 1;
+                    continue;
                 }
             }
 

@@ -14133,6 +14133,60 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(vtxColorBare == vtxSpaced);
                         IMGEE_TEST_CHECK(s_LastQueriedImg7zzi == "smoke_tight_img");
                     }
+
+                    // 7zzj. v1.7.2 ExpandInlineMarkdownEmphasisToTags() hygiene:
+                    //       Preserve literal/capsule tag bodies (<badge>, <pill>, <key>, <code>, <mono>, <btn>),
+                    //       honor CommonMark 6.2 intraword underscores (_, __, ___), preserve C++ / C++17,
+                    //       reject whitespace inside delimiters, skip backslash escapes, prevent cross-tag
+                    //       spanning, and keep normal inline emphasis intact.
+                    {
+                        const std::string badgeRepro =
+                            "<big><badge bg=#273952 fg=#E6F1FF mono>FlyWithLua/toggle_HUD_style</badge></big>";
+                        IMGEE_TEST_CHECK(ImGui::ExpandInlineMarkdownEmphasisToTags(badgeRepro) == badgeRepro);
+
+                        const std::string capsuleMix =
+                            "<big><pill>*bold*</pill> <key>Ctrl+_</key> <code>a_b_c</code> <mono>C++ and C++17</mono> <btn>run_all_tests</btn></big>";
+                        IMGEE_TEST_CHECK(ImGui::ExpandInlineMarkdownEmphasisToTags(capsuleMix) == capsuleMix);
+
+                        const std::string snakeAndCpp =
+                            "<big>my_var_name, foo__bar__baz, a___b___c, and C++ and C++17</big>";
+                        IMGEE_TEST_CHECK(ImGui::ExpandInlineMarkdownEmphasisToTags(snakeAndCpp) == snakeAndCpp);
+
+                        const std::string wsAndEscapes =
+                            "<big>a * b * c and \\_escaped\\_ and \\*lit\\*</big>";
+                        IMGEE_TEST_CHECK(ImGui::ExpandInlineMarkdownEmphasisToTags(wsAndEscapes) == wsAndEscapes);
+
+                        const std::string crossTag =
+                            "<big>*unclosed</big> <big>other*</big>";
+                        IMGEE_TEST_CHECK(ImGui::ExpandInlineMarkdownEmphasisToTags(crossTag) == crossTag);
+
+                        IMGEE_TEST_CHECK(
+                            ImGui::ExpandInlineMarkdownEmphasisToTags("<big>hello _world_ **bold** ~~del~~ ++ins++ `code_1`</big>") ==
+                            "<big>hello <i>world</i> <b>bold</b> <s>del</s> <u>ins</u> <code>code_1</code></big>");
+
+                        IMGEE_TEST_CHECK(
+                            ImGui::ExpandInlineMarkdownEmphasisToTags("<big>_leading_and_trailing_ and ***both***</big>") ==
+                            "<big><i>leading_and_trailing</i> and <bi>both</bi></big>");
+
+                        IMGEE_TEST_CHECK(
+                            ImGui::ExpandInlineMarkdownEmphasisToTags("<big>**<color=#ffd27d>bold_color</color>**</big>") ==
+                            "<big><b><color=#ffd27d>bold_color</color></b></big>");
+
+                        const std::string overlapTag = "<big>**<color=#fff>bad** overlap</color></big>";
+                        IMGEE_TEST_CHECK(ImGui::ExpandInlineMarkdownEmphasisToTags(overlapTag) == overlapTag);
+
+                        IMGEE_TEST_CHECK(
+                            ImGui::ExpandInlineMarkdownEmphasisToTags("<big>**a < b** and a < b and _world_ and c > d</big>") ==
+                            "<big><b>a < b</b> and a < b and <i>world</i> and c > d</big>");
+
+                        IMGEE_TEST_CHECK(
+                            ImGui::ExpandInlineMarkdownEmphasisToTags("<big>Use C++ with ++underline++ and ++i and ++j</big>") ==
+                            "<big>Use C++ with <u>underline</u> and ++i and ++j</big>");
+
+                        IMGEE_TEST_CHECK(
+                            ImGui::ExpandInlineMarkdownEmphasisToTags("<big>**<badge bg=#273952>foo_bar</badge> text**</big>") ==
+                            "<big><b><badge bg=#273952>foo_bar</badge> text</b></big>");
+                    }
                 }
             }
         }
