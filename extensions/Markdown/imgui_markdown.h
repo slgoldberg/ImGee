@@ -3552,12 +3552,37 @@ namespace ImGui
                             if( found_close )
                             {
                                 flushRun( cur );
+                                auto hasAttrToken = []( const char* a, const char* b, const char* tok ) -> bool
+                                {
+                                    const size_t tlen = strlen( tok );
+                                    const char* q = a;
+                                    while( q < b )
+                                    {
+                                        while( q < b && ( *q == ' ' || *q == '\t' || *q == ';' || *q == ',' ) ) ++q;
+                                        const char* tok_s = q;
+                                        while( q < b && *q != ' ' && *q != '\t' && *q != ';' && *q != ',' && *q != '=' ) ++q;
+                                        if( static_cast<size_t>( q - tok_s ) == tlen && StrCaseEqualN( tok_s, tok, tlen ) )
+                                            return true;
+                                        while( q < b && *q != ' ' && *q != '\t' && *q != ';' && *q != ',' ) ++q;
+                                    }
+                                    return false;
+                                };
+                                const bool is_capsule_tag = ( tag_name == "pill" || tag_name == "badge" || tag_name == "tag" ||
+                                                              tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap" );
+                                const bool attr_mono = is_capsule_tag &&
+                                                       ( hasAttrToken( tn_end, before_gt, "mono" ) ||
+                                                         hasAttrToken( tn_end, before_gt, "monospace" ) ||
+                                                         hasAttrToken( tn_end, before_gt, "code" ) );
+                                const bool attr_bold = is_capsule_tag &&
+                                                       ( hasAttrToken( tn_end, before_gt, "bold" ) ||
+                                                         hasAttrToken( tn_end, before_gt, "b" ) );
+
                                 float inner_w = 0.0f;
-                                if( ( tag_name == "mono" || tag_name == "code" ) && mdConfig_.monoFont )
+                                if( ( tag_name == "mono" || tag_name == "code" || attr_mono ) && mdConfig_.monoFont )
                                 {
                                     inner_w = measurePlain( content_start, found_close, mdConfig_.monoFont );
                                 }
-                                else if( tag_name == "b" || tag_name == "strong" )
+                                else if( tag_name == "b" || tag_name == "strong" || attr_bold )
                                 {
                                     inner_w = CalcInlineSpanVisualWidth( content_start, found_close, is_header, mdConfig_, depth + 1, true );
                                 }
@@ -3588,9 +3613,21 @@ namespace ImGui
                                 {
                                     total_w += inner_w + 5.0f * scale;
                                 }
-                                else if( tag_name == "small" || tag_name == "tiny" )
+                                else if( tag_name == "tiny" )
+                                {
+                                    total_w += inner_w * 0.72f;
+                                }
+                                else if( tag_name == "small" )
                                 {
                                     total_w += inner_w * 0.85f;
+                                }
+                                else if( tag_name == "big" || tag_name == "large" )
+                                {
+                                    total_w += inner_w * 1.25f;
+                                }
+                                else if( tag_name == "huge" )
+                                {
+                                    total_w += inner_w * 1.50f;
                                 }
                                 else
                                 {
@@ -3686,6 +3723,26 @@ namespace ImGui
             while( p < end && ( *p == ' ' || *p == '\t' ) ) ++p;
             while( end > p && ( end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n' ) ) --end;
             if( p >= end ) return 0.0f;
+
+            if( MarkdownDetail::GetMeasureInlineWidthFn() )
+            {
+                if( is_header )
+                {
+                    ImFont* hdr_font = mdConfig_.boldFont
+                        ? mdConfig_.boldFont
+                        : mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font;
+                    if( hdr_font )
+                    {
+                        MarkdownConfig hdr_cfg = mdConfig_;
+                        hdr_cfg.regularFont = hdr_font;
+                        MarkdownDetail::PushMarkdownFont( hdr_font );
+                        const float w = MarkdownDetail::GetMeasureInlineWidthFn()( p, static_cast<size_t>( end - p ), &hdr_cfg );
+                        ImGui::PopFont();
+                        return w;
+                    }
+                }
+                return MarkdownDetail::GetMeasureInlineWidthFn()( p, static_cast<size_t>( end - p ), &mdConfig_ );
+            }
 
             return CalcInlineSpanVisualWidth( p, end, is_header, mdConfig_, 0 );
         }

@@ -876,38 +876,49 @@ namespace ImGui {
 #endif
     }
 
-    // Pre-measures the total rendered horizontal advance width of an inline Markdown line,
-    // accounting for font headers (#, ##, ###), bold/italic/code spans, and inline capsules (<pill>, <badge>, <kbd>).
-    inline float MeasureMarkdownLineWidth(const char* text, size_t len, const MarkdownConfig* config = nullptr) {
-        if (!text || len == 0) return 0.0f;
+    // Internal recursive implementation for MeasureMarkdownLineWidth().
+    // Tracks dynamic v1.92+ size-tag scaling (size_scale), inherited bold/italic state across
+    // nested wrapper tags (<b>, <color>, <big>, etc.), and pre-1.92 baked font role overrides.
+    inline float MeasureMarkdownLineWidthImpl(const char* text,
+                                              size_t len,
+                                              const MarkdownConfig* config,
+                                              float size_scale,
+                                              bool force_bold,
+                                              bool force_italic,
+                                              int depth,
+                                              ImFont* override_base_font) {
+        if (!text || len == 0 || depth > 6) return 0.0f;
+        if (size_scale <= 0.0f) size_scale = 1.0f;
         if (!config) config = GetActiveMarkdownConfig() ? GetActiveMarkdownConfig() : GetDefaultMarkdownConfig();
 
 #if defined(CONTRIB_HAS_ICONS)
         std::string processed_icons;
-        if (PreprocessMarkdownIconsAndShortcodes(text, len, processed_icons)) {
+        if (depth == 0 && PreprocessMarkdownIconsAndShortcodes(text, len, processed_icons)) {
             text = processed_icons.c_str();
             len = processed_icons.length();
         }
 #endif
 
-        // Check for leading header (#, ##, ###)
+        // Check for leading header (#, ##, ###) at top level only
         int heading_level = 0;
         size_t i = 0;
-        while (i < len && text[i] == ' ') ++i;
-        size_t h_start = i;
-        while (i < len && text[i] == '#') {
-            ++heading_level;
-            ++i;
-        }
-        if (heading_level > 0 && i < len && (text[i] == ' ' || text[i] == '\t')) {
-            ++i; // skip space after '#'
-            // CommonMark 4.2: Strip optional trailing closing '#' sequence
-            const char* h_end = text + len;
-            TrimTrailingHeadingHashes(text + i, h_end);
-            len = (size_t)(h_end - text);
-        } else {
-            heading_level = 0;
-            i = h_start;
+        if (depth == 0) {
+            while (i < len && text[i] == ' ') ++i;
+            size_t h_start = i;
+            while (i < len && text[i] == '#') {
+                ++heading_level;
+                ++i;
+            }
+            if (heading_level > 0 && i < len && (text[i] == ' ' || text[i] == '\t')) {
+                ++i; // skip space after '#'
+                // CommonMark 4.2: Strip optional trailing closing '#' sequence
+                const char* h_end = text + len;
+                TrimTrailingHeadingHashes(text + i, h_end);
+                len = (size_t)(h_end - text);
+            } else {
+                heading_level = 0;
+                i = h_start;
+            }
         }
 
         ImFont* ambient_font = ImGui::GetFont();
@@ -917,7 +928,9 @@ namespace ImGui {
                                      ? (ambient_size / ambient_native)
                                      : ImGui::MarkdownDetail::GetActiveContentZoom();
 
-        ImFont* base_font = (config && config->regularFont) ? config->regularFont : ambient_font;
+        ImFont* base_font = override_base_font
+                                ? override_base_font
+                                : ((config && config->regularFont) ? config->regularFont : ambient_font);
         if (heading_level == 1 && config) {
             if (config->h1Font) base_font = config->h1Font;
             else if (config->headingFormats[0].font) base_font = config->headingFormats[0].font;
@@ -939,7 +952,7 @@ namespace ImGui {
         float body_italic_size = 0.0f;
         if (config && config->italicFont) {
             const float italic_native = MarkdownDetail::GetNativeFontPixelSize(config->italicFont);
-            if (italic_native > 0.0f) body_italic_size = italic_native * zoom_ratio;
+            if (italic_native > 0.0f) body_italic_size = italic_native * zoom_ratio * size_scale;
         }
 
         float font_size = ambient_size;
@@ -948,6 +961,7 @@ namespace ImGui {
             if (base_native > 0.0f) font_size = base_native * zoom_ratio;
         }
         if (font_size <= 0.0f) font_size = 14.0f * zoom_ratio;
+        font_size *= size_scale;
         const float scale = (font_size > 0.0f) ? (font_size / 14.0f) : 1.0f;
         const float line_avail_w = MarkdownDetail::ResolveFullLineAvailWidth(config);
 
@@ -961,6 +975,41 @@ namespace ImGui {
             }
         } measure_cfg_scope(config);
 
+        auto resolveStyledFont = [&](bool want_mono, bool want_bold, bool want_italic, ImFont* fallback) -> ImFont* {
+            if (want_mono) {
+                ImFont* mono = (config && config->monoFont) ? config->monoFont : nullptr;
+#if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
+                if (!mono) {
+                    if (want_bold) mono = ImGui::GetFont(ImFontRole::MonospaceMedium);
+                    if (!mono) mono = ImGui::GetFont(ImFontRole::Monospace);
+                }
+#endif
+                if (mono) return mono;
+            }
+            if (want_bold && want_italic) {
+                ImFont* bi = (config && config->boldItalicFont) ? config->boldItalicFont : nullptr;
+#if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
+                if (!bi) bi = ImGui::GetFont(ImFontRole::BoldItalic);
+#endif
+                if (bi) return bi;
+            }
+            if (want_bold) {
+                ImFont* b = (config && config->boldFont) ? config->boldFont : nullptr;
+#if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
+                if (!b) b = ImGui::GetFont(ImFontRole::Bold);
+#endif
+                if (b) return b;
+            }
+            if (want_italic) {
+                ImFont* it = (config && config->italicFont) ? config->italicFont : nullptr;
+#if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
+                if (!it) it = ImGui::GetFont(ImFontRole::Italic);
+#endif
+                if (it) return it;
+            }
+            return fallback;
+        };
+
         float total_w = 0.0f;
         std::string seg;
 
@@ -972,7 +1021,7 @@ namespace ImGui {
                 float seg_sz = font_size;
                 if (f != base_font) {
                     const float f_native = (clamp_ovr > 0.0f) ? clamp_ovr : MarkdownDetail::GetNativeFontPixelSize(f);
-                    if (f_native > 0.0f) seg_sz = f_native * zoom_ratio;
+                    if (f_native > 0.0f) seg_sz = f_native * zoom_ratio * size_scale;
                 }
                 ImVec2 sz = f->CalcTextSizeA(seg_sz, FLT_MAX, 0.0f, seg.c_str(), seg.c_str() + seg.size());
                 total_w += sz.x;
@@ -980,18 +1029,53 @@ namespace ImGui {
             }
         };
 
-        ImFont* cur_font = base_font;
         bool in_code_span = false;
+        bool in_md_bold = false;
+        bool in_md_italic = false;
+        char active_double_delim = '\0';
+        char active_single_delim = '\0';
+
+        auto computeCurrentFont = [&]() -> ImFont* {
+            if (in_code_span) {
+                return resolveStyledFont(true, false, false, base_font);
+            }
+            if (heading_level > 0) {
+                if (force_italic || in_md_italic) {
+                    if (heading_italic) return heading_italic;
+                    if (body_italic_size > 0.0f && body_italic_size >= (font_size - 0.5f) && config && config->italicFont) {
+                        return config->italicFont;
+                    }
+                }
+                return base_font;
+            }
+            return resolveStyledFont(false, force_bold || in_md_bold, force_italic || in_md_italic, base_font);
+        };
+
+        ImFont* cur_font = computeCurrentFont();
 
         while (i < len) {
             char c = text[i];
 
             if (c == '`') {
-                flush_seg(cur_font);
-                in_code_span = !in_code_span;
-                cur_font = (in_code_span && config && config->monoFont) ? config->monoFont : base_font;
-                ++i;
-                continue;
+                if (in_code_span) {
+                    flush_seg(cur_font);
+                    in_code_span = false;
+                    cur_font = computeCurrentFont();
+                    ++i;
+                    continue;
+                } else {
+                    bool has_close_bt = false;
+                    for (size_t k = i + 1; k < len; ++k) {
+                        if (text[k] == '`') { has_close_bt = true; break; }
+                    }
+                    if (has_close_bt) {
+                        flush_seg(cur_font);
+                        in_code_span = true;
+                        cur_font = computeCurrentFont();
+                        ++i;
+                        continue;
+                    }
+                }
             }
 
             if (in_code_span) {
@@ -1000,28 +1084,64 @@ namespace ImGui {
                 continue;
             }
 
-            // Markdown bold/italic/strikethrough/underline delimiters
+            // Markdown bold/italic/strikethrough/underline delimiters (require matching closing delimiter
+            // and never strip intraword underscores like lua_rudder_control or literal C++)
             if (c == '*' || c == '_' || c == '~' || c == '+') {
                 if (i + 1 < len && text[i + 1] == c) {
-                    flush_seg(cur_font);
-                    if (heading_level > 0) {
-                        cur_font = base_font;
-                    } else {
-                        cur_font = (cur_font == base_font && config && config->boldFont) ? config->boldFont : base_font;
+                    const bool is_bold_delim = (c == '*') || (c == '_' && !(config && config->underlineWithUnderscores));
+                    if (active_double_delim == c) {
+                        flush_seg(cur_font);
+                        active_double_delim = '\0';
+                        if (is_bold_delim) in_md_bold = false;
+                        cur_font = computeCurrentFont();
+                        i += 2;
+                        continue;
+                    } else if (active_double_delim == '\0') {
+                        bool has_close_dbl = false;
+                        for (size_t k = i + 2; k + 1 < len; ++k) {
+                            if (text[k] == c && text[k + 1] == c) { has_close_dbl = true; break; }
+                        }
+                        if (has_close_dbl) {
+                            flush_seg(cur_font);
+                            active_double_delim = c;
+                            if (is_bold_delim) in_md_bold = true;
+                            cur_font = computeCurrentFont();
+                            i += 2;
+                            continue;
+                        }
                     }
-                    i += 2;
-                    continue;
                 } else if (c == '*' || c == '_') {
-                    flush_seg(cur_font);
-                    if (heading_level > 0) {
-                        if (heading_italic) cur_font = heading_italic;
-                        else if (body_italic_size > 0.0f && body_italic_size >= (font_size - 0.5f) && config && config->italicFont) cur_font = config->italicFont;
-                        else cur_font = base_font;
-                    } else {
-                        cur_font = (cur_font == base_font && config && config->italicFont) ? config->italicFont : base_font;
+                    const bool is_intraword_u = (c == '_' && i > 0 && i + 1 < len &&
+                                                 isalnum((unsigned char)text[i - 1]) &&
+                                                 isalnum((unsigned char)text[i + 1]));
+                    if (!is_intraword_u) {
+                        if (active_single_delim == c) {
+                            flush_seg(cur_font);
+                            active_single_delim = '\0';
+                            in_md_italic = false;
+                            cur_font = computeCurrentFont();
+                            ++i;
+                            continue;
+                        } else if (active_single_delim == '\0') {
+                            bool has_close_sgl = false;
+                            for (size_t k = i + 1; k < len; ++k) {
+                                if (text[k] == c && !(c == '_' && k > 0 && k + 1 < len &&
+                                                      isalnum((unsigned char)text[k - 1]) &&
+                                                      isalnum((unsigned char)text[k + 1]))) {
+                                    has_close_sgl = true;
+                                    break;
+                                }
+                            }
+                            if (has_close_sgl) {
+                                flush_seg(cur_font);
+                                active_single_delim = c;
+                                in_md_italic = true;
+                                cur_font = computeCurrentFont();
+                                ++i;
+                                continue;
+                            }
+                        }
                     }
-                    ++i;
-                    continue;
                 }
             }
 
@@ -1108,7 +1228,12 @@ namespace ImGui {
                                 total_w += pf->CalcTextSizeA(font_size, FLT_MAX, 0.0f, ph.c_str(), ph.c_str() + ph.size()).x;
                             }
                         } else {
-                            total_w += MeasureMarkdownLineWidth(label_ptr, label_len, config);
+                            total_w += MeasureMarkdownLineWidthImpl(label_ptr, label_len, config,
+                                                                    size_scale,
+                                                                    force_bold || in_md_bold,
+                                                                    force_italic || in_md_italic,
+                                                                    depth + 1,
+                                                                    override_base_font);
                         }
 
                         i = next_idx;
@@ -1158,36 +1283,88 @@ namespace ImGui {
                         }
                         std::string inner(text + tag_close + 1, close_pos - (tag_close + 1));
                         std::string params = (name_end < tag_close) ? std::string(text + name_end, tag_close - name_end) : "";
-                        bool is_literal_code_tag = (tag_name == "mono" || tag_name == "code");
-                        bool is_capsule_measure = (tag_name == "pill" || tag_name == "badge" || tag_name == "tag" ||
-                                                   tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap" ||
-                                                   tag_name == "btn");
+                        const bool is_literal_code_tag = (tag_name == "mono" || tag_name == "code");
+                        const bool is_capsule_measure = (tag_name == "pill" || tag_name == "badge" || tag_name == "tag" ||
+                                                         tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap" ||
+                                                         tag_name == "btn");
+                        const bool is_size_tag = (tag_name == "tiny" || tag_name == "small" ||
+                                                  tag_name == "big"  || tag_name == "large" ||
+                                                  tag_name == "huge" ||
+                                                  tag_name == "regular" || tag_name == "prop" || tag_name == "sans");
+                        const bool is_wrapper_tag = is_size_tag ||
+                                                    tag_name == "b" || tag_name == "strong" ||
+                                                    tag_name == "i" || tag_name == "em" || tag_name == "bi" ||
+                                                    tag_name == "color" || tag_name == "col" ||
+                                                    tag_name == "u" || tag_name == "ins" ||
+                                                    tag_name == "s" || tag_name == "del" || tag_name == "strike" ||
+                                                    tag_name == "center" || tag_name == "right";
+
+                        float child_scale = size_scale;
+                        ImFont* next_override_font = override_base_font;
+                        if (is_size_tag) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                            if (tag_name == "tiny")                                          child_scale = 0.72f;
+                            else if (tag_name == "small")                                    child_scale = 0.85f;
+                            else if (tag_name == "big" || tag_name == "large")               child_scale = 1.25f;
+                            else if (tag_name == "huge")                                     child_scale = 1.50f;
+                            else                                                             child_scale = 1.00f;
+                            if (tag_name == "regular" || tag_name == "prop" || tag_name == "sans") {
+                                next_override_font = (config && config->regularFont) ? config->regularFont : nullptr;
+                            }
+#else
+#if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
+                            if (tag_name == "small")                                         next_override_font = ImGui::GetFont(ImFontRole::Small);
+                            else if (tag_name == "tiny")                                     next_override_font = ImGui::GetFont(ImFontRole::Tiny);
+                            else if (tag_name == "big" || tag_name == "large")               next_override_font = ImGui::GetFont(ImFontRole::Title);
+                            else if (tag_name == "huge")                                     next_override_font = ImGui::GetFont(ImFontRole::BoldLarge);
+                            else if (tag_name == "regular" || tag_name == "prop" || tag_name == "sans") next_override_font = ImGui::GetFont(ImFontRole::Regular);
+#endif
+#endif
+                        }
+
+                        const bool has_nested_markup =
+                            (inner.find('<') != std::string::npos) ||
+                            (inner.find('*') != std::string::npos) ||
+                            (inner.find('`') != std::string::npos) ||
+                            (inner.find('[') != std::string::npos) ||
+                            (inner.find('{') != std::string::npos) ||
+                            (inner.find("__") != std::string::npos) ||
+                            (inner.find("~~") != std::string::npos) ||
+                            (inner.find("++") != std::string::npos);
+
+                        if (is_wrapper_tag && has_nested_markup && depth < 6) {
+                            MarkdownTagStyle wrap_style = ParseMarkdownTagStyle("", params, false, false);
+                            const bool next_bold   = force_bold || in_md_bold || wrap_style.is_bold ||
+                                                     (tag_name == "b" || tag_name == "strong" || tag_name == "bi");
+                            const bool next_italic = force_italic || in_md_italic || wrap_style.is_italic ||
+                                                     (tag_name == "i" || tag_name == "em" || tag_name == "bi");
+                            if (wrap_style.is_mono) {
+                                ImFont* mono = resolveStyledFont(true, next_bold, false, nullptr);
+                                if (mono) next_override_font = mono;
+                            }
+                            total_w += MeasureMarkdownLineWidthImpl(inner.data(), inner.size(), config,
+                                                                    child_scale, next_bold, next_italic,
+                                                                    depth + 1, next_override_font);
+                            i = close_pos + close_tag.size();
+                            continue;
+                        }
+
                         MarkdownTagStyle style = ParseMarkdownTagStyle(inner, params, is_capsule_measure, !is_literal_code_tag);
                         if (is_literal_code_tag) style.is_mono = true;
-                        ImFont* tf = cur_font ? cur_font : base_font;
-                        if (style.is_mono) {
-                            ImFont* mono = (config && config->monoFont) ? config->monoFont : nullptr;
-#if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
-                            if (!mono) {
-                                if (style.is_bold) mono = ImGui::GetFont(ImFontRole::MonospaceMedium);
-                                if (!mono) mono = ImGui::GetFont(ImFontRole::Monospace);
-                            }
-#endif
-                            if (mono) tf = mono;
-                        }
-#if defined(CONTRIB_HAS_TYPOGRAPHY) || defined(IMGUI_FONT_ROLES_H)
-                        if (tag_name == "small") tf = ImGui::GetFont(ImFontRole::Small);
-                        else if (tag_name == "tiny") tf = ImGui::GetFont(ImFontRole::Tiny);
-                        else if (tag_name == "big" || tag_name == "large") tf = ImGui::GetFont(ImFontRole::Title);
-                        else if (tag_name == "huge") tf = ImGui::GetFont(ImFontRole::BoldLarge);
-                        else if (tag_name == "regular" || tag_name == "prop" || tag_name == "sans") tf = ImGui::GetFont(ImFontRole::Regular);
-#endif
+                        const bool want_bold   = force_bold || in_md_bold || style.is_bold ||
+                                                 (tag_name == "b" || tag_name == "strong" || tag_name == "bi");
+                        const bool want_italic = force_italic || in_md_italic || style.is_italic ||
+                                                 (tag_name == "i" || tag_name == "em" || tag_name == "bi");
+                        ImFont* tag_base = (is_size_tag && next_override_font) ? next_override_font : (cur_font ? cur_font : base_font);
+                        ImFont* tf = resolveStyledFont(style.is_mono, want_bold, want_italic, tag_base);
                         if (!tf) tf = ImGui::GetFont();
-                        float tf_size = font_size;
-                        if (tf != base_font) {
+
+                        float tf_size = font_size * ((size_scale > 0.0f) ? (child_scale / size_scale) : child_scale);
+                        if (tf != base_font || child_scale != size_scale) {
                             const float tf_native = (clamp_ovr > 0.0f) ? clamp_ovr : MarkdownDetail::GetNativeFontPixelSize(tf);
-                            if (tf_native > 0.0f) tf_size = tf_native * zoom_ratio;
+                            if (tf_native > 0.0f) tf_size = tf_native * zoom_ratio * child_scale;
                         }
+                        const float eff_scale = (tf_size > 0.0f) ? (tf_size / 14.0f) : scale;
                         const bool is_key_capsule = (tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap");
                         const bool is_compact_capsule = (tag_name == "pill" || tag_name == "badge" || tag_name == "tag" || is_key_capsule);
                         const float measure_font_sz = is_key_capsule
@@ -1214,28 +1391,29 @@ namespace ImGui {
                             if (Detail::GetNamedTextureResolver()) {
                                 Detail::GetNamedTextureResolver()(style.icon_name.c_str(), &isz);
                             }
-                            const float base_icon_h = is_compact_capsule ? std::round(measure_font_sz * 0.92f) : font_size;
+                            const float base_icon_h = is_compact_capsule ? std::round(measure_font_sz * 0.92f) : tf_size;
                             if (isz.y > 0.0f) {
                                 float aspect = (isz.x > 0.0f) ? (isz.x / isz.y) : 1.0f;
                                 icon_w = base_icon_h * aspect;
                             } else {
                                 icon_w = base_icon_h;
                             }
-                            if (!style.clean_text.empty()) gap_x = is_compact_capsule ? ImMax(3.5f * scale, 2.5f) : ImMax(4.0f * scale, 3.0f);
+                            if (!style.clean_text.empty()) gap_x = is_compact_capsule ? ImMax(3.5f * eff_scale, 2.5f) : ImMax(4.0f * eff_scale, 3.0f);
                         }
                         float pad_x = 0.0f;
                         if (tag_name == "pill") {
-                            pad_x = !style.clean_text.empty() ? ImMax(6.0f * scale, 5.0f) : ImMax(4.5f * scale, 3.5f);
+                            pad_x = !style.clean_text.empty() ? ImMax(6.0f * eff_scale, 5.0f) : ImMax(4.5f * eff_scale, 3.5f);
                         } else if (tag_name == "badge" || tag_name == "tag") {
-                            pad_x = !style.clean_text.empty() ? ImMax(4.5f * scale, 3.5f) : ImMax(3.5f * scale, 3.0f);
+                            pad_x = !style.clean_text.empty() ? ImMax(4.5f * eff_scale, 3.5f) : ImMax(3.5f * eff_scale, 3.0f);
                         } else if (tag_name == "kbd" || tag_name == "key" || tag_name == "kdb" || tag_name == "keycap") {
-                            pad_x = ImMax(4.5f * scale, 4.0f);
+                            pad_x = ImMax(4.5f * eff_scale, 4.0f);
                         } else if (tag_name == "btn") {
-                            pad_x = ImMax(ImGui::GetStyle().FramePadding.x, 8.0f * scale);
+                            pad_x = ImMax(ImGui::GetStyle().FramePadding.x, 8.0f * eff_scale);
                         } else if (tag_name == "mono" || tag_name == "code" || tag_name == "backdrop" || tag_name == "bg" || tag_name == "highlight") {
-                            pad_x = 3.0f * scale;
+                            pad_x = 3.0f * eff_scale;
                         }
-                        total_w += icon_w + gap_x + inner_w + pad_x * 2.0f;
+                        const float item_total = icon_w + gap_x + inner_w + pad_x * 2.0f;
+                        total_w += is_compact_capsule ? std::round(item_total) : item_total;
                         i = close_pos + close_tag.size();
                         continue;
                     } else {
@@ -1304,6 +1482,13 @@ namespace ImGui {
         }
         flush_seg(cur_font);
         return total_w;
+    }
+
+    // Pre-measures the total rendered horizontal advance width of an inline Markdown line,
+    // accounting for font headers (#, ##, ###), dynamic size tags (<tiny>..<huge>), bold/italic/code spans,
+    // and inline or nested capsules (<pill>, <badge>, <kbd>).
+    inline float MeasureMarkdownLineWidth(const char* text, size_t len, const MarkdownConfig* config = nullptr) {
+        return MeasureMarkdownLineWidthImpl(text, len, config, 1.0f, false, false, 0, nullptr);
     }
 
     namespace Detail {

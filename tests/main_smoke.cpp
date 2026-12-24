@@ -13926,6 +13926,142 @@ int main(int argc, char** argv) {
 
                         io.DisplaySize = savedDisp7zzg;
                     }
+
+                    // 7zzh. v1.7.2 Size-Tag Scaling, Nested Capsule Measurement & Table Cell Width Delegation:
+                    //       Verify <big><badge ... mono>...</badge></big> measures accurately across both
+                    //       MeasureMarkdownLineWidth() and TableDetail::CalcCellVisualWidth(), matches actual
+                    //       rendered badge width with zero right-edge clipping in a 2-column GFM table,
+                    //       plain <big>/<huge>/<small>/<tiny> multipliers work on ImGui v1.92+, and bold cells
+                    //       (<b><color=...>...</color></b>) + snake_case / C++ text remain exact.
+                    {
+                        const ImVec2 savedDisp7zzh   = io.DisplaySize;
+                        const ImGuiStyle savedSty7zzh = ImGui::GetStyle();
+                        io.DisplaySize = ImVec2(960.0f, 520.0f);
+
+                        ImGui::ClearFontRoles();
+                        ImGui::SetFontRole(ImGui::ImFontRole::Regular,   atlasFonts.regular16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Bold,      atlasFonts.bold16);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Title,     atlasFonts.wideBold24);
+                        ImGui::SetFontRole(ImGui::ImFontRole::BoldLarge, atlasFonts.wideBold24);
+                        ImGui::SetFontRole(ImGui::ImFontRole::Monospace, atlasFonts.wideBold24); // Clearly distinct wider mono font
+
+                        ImGui::MarkdownConfig mdCfg7zzh;
+                        mdCfg7zzh.regularFont = atlasFonts.regular16;
+                        mdCfg7zzh.boldFont    = atlasFonts.bold16;
+                        mdCfg7zzh.monoFont    = atlasFonts.wideBold24;
+
+                        const char* sBigMonoBadge = "<big><badge bg=#273952 fg=#E6F1FF mono>lua/rudder_control/toggle</badge></big>";
+                        const char* sMonoBadge    = "<badge bg=#273952 fg=#E6F1FF mono>lua/rudder_control/toggle</badge>";
+                        const char* sBigPlainBadge = "<big><badge bg=#273952 fg=#E6F1FF>lua/rudder_control/toggle</badge></big>";
+                        const char* sPlainBadge   = "<badge bg=#273952 fg=#E6F1FF>lua/rudder_control/toggle</badge>";
+                        const char* sPlainText    = "lua/rudder_control/toggle";
+
+                        float wLineBigMono = 0.0f, wCellBigMono = 0.0f, wLineMono = 0.0f;
+                        float wLineBigPlain = 0.0f, wLinePlainBadge = 0.0f, wLinePlain = 0.0f;
+                        float renderedBigMonoBadgeW = 0.0f;
+                        float wHelloReg = 0.0f, wHelloBig = 0.0f, wHelloHuge = 0.0f, wHelloSmall = 0.0f, wHelloTiny = 0.0f;
+                        float wBoldNested = 0.0f, wBoldPlain = 0.0f, wHeaderCell = 0.0f, wBodyCell = 0.0f;
+                        float wCppText = 0.0f, wCppRaw = 0.0f;
+                        float tblCol0Given = 0.0f;
+                        int   tblIdx7zzh = -1;
+
+                        const std::string badgeTableMd =
+                            std::string("| Command | Action |\n") +
+                            "| :--- | :--- |\n" +
+                            "| " + sBigMonoBadge + " | <b><color=#ffd27d>Wind direction toggle</color></b> |\n";
+
+                        for (int f = 0; f < 2; ++f) {
+                            io.DeltaTime = 1.0f / 60.0f;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(900.0f, 440.0f), ImGuiCond_Always);
+                            ImGui::Begin("##V172SizeBadgeTableWin", nullptr, ImGuiWindowFlags_NoSavedSettings);
+
+                            auto measCell = [&](const char* s, bool isHdr, const ImGui::MarkdownConfig& c) -> float {
+                                ImGui::TableCell tc;
+                                tc.start = s;
+                                tc.end   = s + std::strlen(s);
+                                return ImGui::TableDetail::CalcCellVisualWidth(tc, isHdr, c);
+                            };
+
+                            wLineBigMono    = ImGui::MeasureMarkdownLineWidth(sBigMonoBadge, std::strlen(sBigMonoBadge), &mdCfg7zzh);
+                            wCellBigMono    = measCell(sBigMonoBadge, false, mdCfg7zzh);
+                            wLineMono       = ImGui::MeasureMarkdownLineWidth(sMonoBadge, std::strlen(sMonoBadge), &mdCfg7zzh);
+                            wLineBigPlain   = ImGui::MeasureMarkdownLineWidth(sBigPlainBadge, std::strlen(sBigPlainBadge), &mdCfg7zzh);
+                            wLinePlainBadge = ImGui::MeasureMarkdownLineWidth(sPlainBadge, std::strlen(sPlainBadge), &mdCfg7zzh);
+                            wLinePlain      = ImGui::MeasureMarkdownLineWidth(sPlainText, std::strlen(sPlainText), &mdCfg7zzh);
+
+                            // Measure actual rendered width of <big><badge ... mono>...</badge></big>
+                            const float beforeX = ImGui::GetCursorScreenPos().x;
+                            ImGui::MarkdownExt(sBigMonoBadge, std::strlen(sBigMonoBadge), &mdCfg7zzh, false);
+                            renderedBigMonoBadgeW = ImGui::GetItemRectMax().x - beforeX;
+
+                            // Plain size tags
+                            wHelloReg   = ImGui::MeasureMarkdownLineWidth("Hello", 5, &mdCfg7zzh);
+                            wHelloBig   = ImGui::MeasureMarkdownLineWidth("<big>Hello</big>", 16, &mdCfg7zzh);
+                            wHelloHuge  = ImGui::MeasureMarkdownLineWidth("<huge>Hello</huge>", 18, &mdCfg7zzh);
+                            wHelloSmall = ImGui::MeasureMarkdownLineWidth("<small>Hello</small>", 20, &mdCfg7zzh);
+                            wHelloTiny  = ImGui::MeasureMarkdownLineWidth("<tiny>Hello</tiny>", 18, &mdCfg7zzh);
+
+                            // Bold cell parity & header cell bold measurement + literal C++ preservation
+                            ImGui::MarkdownConfig boldCfg7zzh = mdCfg7zzh;
+                            boldCfg7zzh.boldFont = atlasFonts.wideBold24;
+                            wBoldPlain  = measCell("<b>Wind direction toggle</b>", false, boldCfg7zzh);
+                            wBoldNested = measCell("<b><color=#ffd27d>Wind direction toggle</color></b>", false, boldCfg7zzh);
+                            wHeaderCell = measCell("Command", true, boldCfg7zzh);
+                            wBodyCell   = measCell("Command", false, boldCfg7zzh);
+                            const char* sCpp7zzh = "C++ API";
+                            wCppText    = ImGui::MeasureMarkdownLineWidth(sCpp7zzh, 7, &mdCfg7zzh);
+                            wCppRaw     = atlasFonts.regular16->CalcTextSizeA(
+                                ImGui::MarkdownDetail::GetNativeFontPixelSize(atlasFonts.regular16),
+                                FLT_MAX, 0.0f, sCpp7zzh, sCpp7zzh + 7).x;
+
+                            // Render 2-column GFM table containing <big><badge ... mono>...</badge></big> in Col 0
+                            const int tBefore = ImGui::GetCurrentContext()->Tables.GetBufSize();
+                            ImGui::MD::TextWrapped(badgeTableMd, &mdCfg7zzh);
+                            const int tAfter = ImGui::GetCurrentContext()->Tables.GetBufSize();
+                            if (tAfter > tBefore) tblIdx7zzh = tAfter - 1;
+                            if (tblIdx7zzh >= 0) {
+                                ImGuiTable* tbl = ImGui::GetCurrentContext()->Tables.GetByIndex(tblIdx7zzh);
+                                if (tbl && tbl->ColumnsCount == 2) {
+                                    tblCol0Given = tbl->Columns[0].WidthGiven;
+                                }
+                            }
+
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+
+                        // Delegation parity & exact match to rendered badge width (zero right-edge clipping in table Col 0!)
+                        IMGEE_TEST_CHECK(std::fabs(wCellBigMono - wLineBigMono) < 0.05f);
+                        IMGEE_TEST_CHECK(wLineBigMono > wLinePlain * 1.15f);
+                        IMGEE_TEST_CHECK(std::fabs(wLineBigMono - renderedBigMonoBadgeW) <= 3.0f);
+                        IMGEE_TEST_CHECK(tblCol0Given >= renderedBigMonoBadgeW - 0.5f);
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                        // On ImGui v1.92+, dynamic size tags scale mono capsules (1.25x) and plain text (0.72x..1.50x)
+                        IMGEE_TEST_CHECK(wLineBigMono > wLineMono * 1.15f);
+                        IMGEE_TEST_CHECK(wLineBigPlain > wLinePlainBadge * 1.15f);
+                        IMGEE_TEST_CHECK(wHelloHuge > wHelloBig * 1.12f);
+                        IMGEE_TEST_CHECK(wHelloBig > wHelloReg * 1.18f);
+                        IMGEE_TEST_CHECK(wHelloSmall < wHelloReg * 0.92f && wHelloSmall > wHelloTiny * 1.08f);
+                        IMGEE_TEST_CHECK(wHelloTiny < wHelloReg * 0.80f);
+#else
+                        // On pre-1.92 ImGui, <big> switches to baked Title font role (wideBold24 > regular16)
+                        IMGEE_TEST_CHECK(wLineBigPlain > wLinePlainBadge * 1.15f);
+                        IMGEE_TEST_CHECK(wLineBigMono >= wLineMono - 0.5f);
+#endif
+
+                        // Bold nested cell, header cell bold push, and literal C++ / snake_case preservation
+                        IMGEE_TEST_CHECK(std::fabs(wBoldNested - wBoldPlain) < 0.05f);
+                        IMGEE_TEST_CHECK(wHeaderCell > wBodyCell * 1.25f);
+                        IMGEE_TEST_CHECK(std::fabs(wCppText - wCppRaw) < 0.5f);
+
+                        ImGui::ClearFontRoles();
+                        ImGui::GetStyle() = savedSty7zzh;
+                        io.DisplaySize    = savedDisp7zzh;
+                    }
                 }
             }
         }
