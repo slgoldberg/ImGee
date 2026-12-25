@@ -15001,6 +15001,237 @@ int main(int argc, char** argv) {
 
                             ImGui::SetMouseWheelAutoDefeat(savedAutoDefeat);
                         }
+
+                        // 7zzr. Verify v1.8.0 standalone ConfirmDialog modal widget & TrackDirtyPopoverClose
+                        //       (widgets/imgui_confirm_dialog.h) across ImGui v1.84.2 & v1.92.8
+                        {
+#if !defined(IMGUI_CONFIRM_DIALOG_H)
+#error "IMGUI_CONFIRM_DIALOG_H must be defined by widgets/imgui_confirm_dialog.h"
+#endif
+                            auto setEsc7zzr = [&](bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                                io.AddKeyEvent(ImGuiKey_Escape, down);
+#else
+                                io.KeyMap[ImGuiKey_Escape] = 27;
+                                io.KeysDown[27] = down;
+#endif
+                            };
+
+                            // 1. TrackDirtyPopoverClose transitions (dirty close, clean close, committed on open frame, committed on closed frame)
+                            {
+                                ImGui::DirtyPopoverGuardState guard;
+                                ImGui::ConfirmDialogState cst;
+
+                                // 1a. Open -> closed dirty (uncommitted) => fires once and calls cst.Open()
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(false, true, false, guard, cst));
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(true,  true, false, guard, cst));
+                                IMGEE_TEST_CHECK(!cst.open_requested);
+                                IMGEE_TEST_CHECK(ImGui::TrackDirtyPopoverClose(false, true, false, guard, cst));
+                                IMGEE_TEST_CHECK(cst.open_requested);
+                                // Subsequent closed frame must NOT re-trigger
+                                cst.open_requested = false;
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(false, true, false, guard, cst));
+                                IMGEE_TEST_CHECK(!cst.open_requested);
+
+                                // 1b. Open -> closed clean => does NOT open confirm dialog
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(true,  false, false, guard, cst));
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(false, false, false, guard, cst));
+                                IMGEE_TEST_CHECK(!cst.open_requested);
+
+                                // 1c. Committed on the open frame (Apply + CloseCurrentPopup) => next closed frame must NOT open modal
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(true,  true, false, guard, cst));
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(true,  true, true,  guard, cst));
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(false, true, false, guard, cst));
+                                IMGEE_TEST_CHECK(!cst.open_requested);
+
+                                // 1d. Committed on the closed frame itself => must NOT open modal
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(true,  true, false, guard, cst));
+                                IMGEE_TEST_CHECK(!ImGui::TrackDirtyPopoverClose(false, true, true,  guard, cst));
+                                IMGEE_TEST_CHECK(!cst.open_requested);
+                            }
+
+                            // 2. MakeConfirmDialog open/close lifecycle + clicking Button 0 (returns 0, closes modal)
+                            {
+                                const ImGui::ConfirmDialogConfig cfg = ImGui::MakeConfirmDialog(
+                                    "Confirm Delete",
+                                    "Delete profile <badge amber>test.ini</badge>?",
+                                    "Delete",
+                                    "Cancel",
+                                    ImGui::ConfirmDialogTone::Danger,
+                                    ImGui::ConfirmButtonRole::Danger);
+                                IMGEE_TEST_CHECK(cfg.buttons.size() == 2);
+                                IMGEE_TEST_CHECK(cfg.buttons[0].is_default && !cfg.buttons[0].is_cancel);
+                                IMGEE_TEST_CHECK(cfg.buttons[1].is_cancel);
+
+                                ImGui::ConfirmDialogState st7zzr;
+                                st7zzr.Open();
+
+                                ImVec2 modalPos(0.0f, 0.0f);
+                                ImVec2 modalSize(0.0f, 0.0f);
+                                const std::string expectedWinName =
+                                    ImGui::ConfirmDialogDetail::BuildModalTitle("##cd_click_7zzr", cfg.title);
+
+                                // Warmup 2 frames so AlwaysAutoResize settles and modalPos/modalSize are valid
+                                for (int f = 0; f < 2; ++f) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(10.0f, 10.0f);
+                                    io.MouseDown[0] = false;
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(720.0f, 480.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##cd_host_7zzr", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    const int r = ImGui::DrawConfirmDialog("##cd_click_7zzr", cfg, st7zzr);
+                                    IMGEE_TEST_CHECK(r == -1);
+                                    IMGEE_TEST_CHECK(st7zzr.is_open);
+                                    if (ImGuiWindow* mw = ImGui::FindWindowByName(expectedWinName.c_str())) {
+                                        modalPos  = mw->Pos;
+                                        modalSize = mw->Size;
+                                    }
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                IMGEE_TEST_CHECK(modalSize.x >= 200.0f && modalSize.y >= 60.0f);
+
+                                // Click Button 0 (left half of bottom button row)
+                                const ImVec2 btn0Center(
+                                    modalPos.x + modalSize.x * 0.28f,
+                                    modalPos.y + modalSize.y - ImGui::GetStyle().WindowPadding.y - ImGui::GetFrameHeight() * 0.5f);
+                                int clickRes = -1;
+                                for (int step = 0; step < 3; ++step) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = btn0Center;
+                                    io.MouseDown[0] = (step == 1);
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(720.0f, 480.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##cd_host_7zzr", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    const int r = ImGui::DrawConfirmDialog("##cd_click_7zzr", cfg, st7zzr);
+                                    if (step == 0) {
+                                        IMGEE_TEST_CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+                                    }
+                                    if (r != -1) clickRes = r;
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                IMGEE_TEST_CHECK(clickRes == 0);
+                                IMGEE_TEST_CHECK(st7zzr.last_result == 0);
+                                IMGEE_TEST_CHECK(!st7zzr.is_open);
+                            }
+
+                            // 3. Escape key returns is_cancel button index (1) when a cancel button exists
+                            {
+                                const ImGui::ConfirmDialogConfig cfg = ImGui::MakeConfirmDialog(
+                                    "Esc Cancel Index", "Body text.", "OK", "Cancel");
+                                ImGui::ConfirmDialogState stEsc;
+                                stEsc.Open();
+                                int escRes = -1;
+                                for (int f = 0; f < 3; ++f) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(10.0f, 10.0f);
+                                    io.MouseDown[0] = false;
+                                    setEsc7zzr(f == 1);
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(720.0f, 480.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##cd_host_esc1_7zzr", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    const int r = ImGui::DrawConfirmDialog("##cd_esc1_7zzr", cfg, stEsc);
+                                    if (r != -1) escRes = r;
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                setEsc7zzr(false);
+                                IMGEE_TEST_CHECK(escRes == 1);
+                                IMGEE_TEST_CHECK(stEsc.last_result == 1);
+                                IMGEE_TEST_CHECK(!stEsc.is_open);
+                            }
+
+                            // 4. Escape key returns -2 when allow_escape_cancel==true and NO button has is_cancel==true;
+                            //    plus multi-row BLU-fx 5-button layout, dont_ask_again checkbox, and state.Close()
+                            {
+                                ImGui::ConfirmDialogConfig cfgNoCancel;
+                                cfgNoCancel.title                = "Multi-Row Modal";
+                                cfgNoCancel.heading              = "Save Adjustments?";
+                                cfgNoCancel.body                 = "Profile <badge emerald>daylight.ini</badge> has unsaved edits.";
+                                cfgNoCancel.tone                 = ImGui::ConfirmDialogTone::Warning;
+                                cfgNoCancel.use_markdown         = true;
+                                cfgNoCancel.allow_escape_cancel  = true;
+                                cfgNoCancel.dont_ask_again_label = "Don't ask again";
+                                cfgNoCancel.buttons = {
+                                    { "Save & Close", "check", "Save now.",  ImGui::ConfirmButtonRole::Primary,   0, true,  false },
+                                    { "Save As...",   "plus",  "Save copy.", ImGui::ConfirmButtonRole::Secondary, 0, false, false },
+                                    { "Keep",         "info",  "Keep live.", ImGui::ConfirmButtonRole::Secondary, 1, false, false },
+                                    { "Revert",       "cross", "Revert.",    ImGui::ConfirmButtonRole::Danger,    1, false, false },
+                                    { "Later",        "undo",  "Stay open.", ImGui::ConfirmButtonRole::Neutral,   2, false, false }
+                                };
+
+                                ImGui::ConfirmDialogState stEsc2;
+                                stEsc2.dont_ask_again = true;
+                                stEsc2.Open();
+                                int escRes2 = -1;
+                                for (int f = 0; f < 3; ++f) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(10.0f, 10.0f);
+                                    io.MouseDown[0] = false;
+                                    setEsc7zzr(f == 1);
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(720.0f, 480.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##cd_host_esc2_7zzr", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    const int r = ImGui::DrawConfirmDialog("##cd_esc2_7zzr", cfgNoCancel, stEsc2);
+                                    if (r != -1) escRes2 = r;
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                setEsc7zzr(false);
+                                IMGEE_TEST_CHECK(escRes2 == -2);
+                                IMGEE_TEST_CHECK(stEsc2.last_result == -2);
+                                IMGEE_TEST_CHECK(!stEsc2.is_open);
+                                IMGEE_TEST_CHECK(stEsc2.dont_ask_again);
+
+                                // 5. allow_escape_cancel == false ignores Esc, and state.Close() closes cleanly
+                                cfgNoCancel.allow_escape_cancel = false;
+                                stEsc2.Open();
+                                for (int f = 0; f < 3; ++f) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(10.0f, 10.0f);
+                                    io.MouseDown[0] = false;
+                                    setEsc7zzr(f == 1);
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(720.0f, 480.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##cd_host_esc3_7zzr", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    const int r = ImGui::DrawConfirmDialog("##cd_esc3_7zzr", cfgNoCancel, stEsc2);
+                                    IMGEE_TEST_CHECK(r == -1);
+                                    IMGEE_TEST_CHECK(stEsc2.is_open);
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                setEsc7zzr(false);
+
+                                // Programmatic state.Close() closes modal on next DrawConfirmDialog()
+                                stEsc2.Close();
+                                for (int f = 0; f < 2; ++f) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(10.0f, 10.0f);
+                                    io.MouseDown[0] = false;
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(720.0f, 480.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##cd_host_esc3_7zzr", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    const int r = ImGui::DrawConfirmDialog("##cd_esc3_7zzr", cfgNoCancel, stEsc2);
+                                    IMGEE_TEST_CHECK(r == -1);
+                                    IMGEE_TEST_CHECK(!stEsc2.is_open);
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                            }
+                        }
                     }
                 }
             }

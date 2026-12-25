@@ -171,6 +171,7 @@ jobs:
             widgets/imgui_clickable_links.h
             widgets/imgui_copy_button.h
             widgets/imgui_file_dialog.h
+            widgets/imgui_confirm_dialog.h
             themes/includes.h
             themes/imgui_styles.h
           )
@@ -197,6 +198,12 @@ jobs:
           printf '#include "extensions/Overlay/imgui_overlay_canvas.h"\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
             -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGEE_DISABLE_TYPOGRAPHY -DIMGEE_DISABLE_WIDGETS -I. -isystem "$IMGUI_ABS" -x c++ -
           printf '#define IMGEE_DISABLE_OVERLAY\n#include "imgee.h"\n#ifdef IMGUI_OVERLAY_CANVAS_H\n#error "IMGEE_DISABLE_OVERLAY failed"\n#endif\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
+            -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -I. -isystem "$IMGUI_ABS" -x c++ -
+
+          echo "[Standalone Opt-Out Check] $CXX_BIN -> widgets/imgui_confirm_dialog.h (pure imgui.h only + IMGEE_DISABLE_CONFIRM_DIALOG opt-out)"
+          printf '#include "widgets/imgui_confirm_dialog.h"\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
+            -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGEE_DISABLE_MARKDOWN -DIMGEE_DISABLE_TYPOGRAPHY -DIMGEE_DISABLE_TIMED_TOOLTIP -DIMGEE_DISABLE_ICONS -DIMGEE_DISABLE_CLICKABLE_LINKS -I. -isystem "$IMGUI_ABS" -x c++ -
+          printf '#define IMGEE_DISABLE_CONFIRM_DIALOG\n#include "imgee.h"\n#ifdef IMGUI_CONFIRM_DIALOG_H\n#error "IMGEE_DISABLE_CONFIRM_DIALOG failed"\n#endif\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
             -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -I. -isystem "$IMGUI_ABS" -x c++ -
 
           echo "[Standalone Opt-Out Check] $CXX_BIN -> imgee_demo.h (-DIMGEE_DISABLE_WIDGETS -DIMGEE_DISABLE_ICONS -DIMGEE_DISABLE_THEMES)"

@@ -21,6 +21,7 @@
 //   #define IMGEE_DISABLE_COPY_BUTTON           // Exclude CopyButton & CopyLastItemButton
 //   #define IMGEE_DISABLE_KNOBS                 // Exclude Knob, DimmerKnob & RotaryDial
 //   #define IMGEE_DISABLE_FILE_DIALOG           // Exclude FilePickerCombo, OpenFileDialog & SaveFileDialog
+//   #define IMGEE_DISABLE_CONFIRM_DIALOG        // Exclude DrawConfirmDialog, MakeConfirmDialog & TrackDirtyPopoverClose
 //   #define IMGEE_DISABLE_POPUP_MENUS           // Exclude SelectPulldown, OpenPopupAtItem & BeginAnchoredPopup
 //   #define IMGEE_DISABLE_ICONS                 // Exclude procedural vector icon engine & ImGui::Icon
 //   #define IMGEE_DISABLE_ICON_BUTTON           // Exclude IconButton & ButtonIcon
@@ -71,6 +72,7 @@
 #include "imgui_copy_button.h"
 #include "imgui_knobs.h"
 #include "imgui_file_dialog.h"
+#include "imgui_confirm_dialog.h"
 #include "imgui_popup_menus.h"
 
 #endif // !CONTRIB_DISABLE_WIDGETS

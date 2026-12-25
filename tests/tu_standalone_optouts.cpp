@@ -8,6 +8,7 @@
 #define IMGEE_DISABLE_KNOBS
 #define IMGEE_DISABLE_OVERLAY
 #define IMGEE_DISABLE_TOAST
+#define IMGEE_DISABLE_CONFIRM_DIALOG
 #include "widgets/imgui_copy_button.h"
 #include "imgee.h"
 #include "imgee_test_common.h"
@@ -30,6 +31,10 @@
 
 #if defined(IMGUI_TOAST_H)
 #error "IMGEE_DISABLE_TOAST failed to exclude imgui_toast.h"
+#endif
+
+#if defined(IMGUI_CONFIRM_DIALOG_H)
+#error "IMGEE_DISABLE_CONFIRM_DIALOG failed to exclude imgui_confirm_dialog.h"
 #endif
 
 #if !defined(IMGUI_TOOLTIP_EXT_H)

@@ -318,6 +318,11 @@ struct ImGeeDemoState {
     int                 toast_dismissed_cnt = 0;
     int                 toast_dropped_cnt  = 0;
 #endif
+#if defined(IMGUI_CONFIRM_DIALOG_H) && !defined(IMGEE_DISABLE_CONFIRM_DIALOG) && !defined(CONTRIB_DISABLE_CONFIRM_DIALOG) && !defined(IMGEE_DISABLE_WIDGETS)
+    ImGui::ConfirmDialogState confirm_simple_state;
+    ImGui::ConfirmDialogState confirm_multi_state;
+    std::string               confirm_last_result = "None yet";
+#endif
 
     // Tab 5: Icons
     char   icon_filter[64]  = {};
@@ -1858,6 +1863,78 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
     }
 #else
     RenderDisabledBanner("ToastManager", "IMGEE_DISABLE_TOAST");
+#endif
+
+    // --- Confirmation Modals (ImGui::DrawConfirmDialog) ---
+    ImGui::Spacing();
+    static const DemoHeaderTag kConfirmTags[] = {
+        { DemoTag_Pill, "v1.8.0", 1,
+          "**Confirmation Modal (`ImGui::DrawConfirmDialog`, `v1.8.0`)**\nCentered, scale-aware, 100% opaque Glass-safe modals with semantic button roles, multi-row equal-width layouts, Markdown bodies, unified icons, delayed `TimedTooltip`s, optional `Don't ask again`, and `TrackDirtyPopoverClose()`." }
+    };
+    DemoSectionHeader(st, "Confirmation Modals (ConfirmDialog)", kConfirmTags, 1);
+#if defined(IMGUI_CONFIRM_DIALOG_H) && !defined(IMGEE_DISABLE_CONFIRM_DIALOG) && !defined(CONTRIB_DISABLE_CONFIRM_DIALOG) && !defined(IMGEE_DISABLE_WIDGETS)
+    {
+        if (DemoButton("Simple Discard Modal##demo_cd_simple")) {
+            st.confirm_simple_state.Open();
+        }
+        DemoTooltip(st, "**`MakeConfirmDialog(...)`**\nOpens a zero-boilerplate 2-button warning modal (`[Discard]` + `[Cancel]` with `Esc` support).");
+        ImGui::SameLine();
+        if (DemoButton("Unsaved Changes (Multi-Row)##demo_cd_multi")) {
+            st.confirm_multi_state.Open();
+        }
+        DemoTooltip(st, "**Multi-Row Semantic Modal (`ConfirmDialogConfig`)**\n3-row 5-button unsaved-changes modal with `<badge>` Markdown body, unified icons, delayed tooltips, and `Don't ask again`.");
+
+        ImGui::TextDisabled("Last modal action: %s  |  Don't ask again: %s",
+                            st.confirm_last_result.c_str(),
+                            st.confirm_multi_state.dont_ask_again ? "ON" : "OFF");
+
+        // 1. Zero-boilerplate 2-button Discard modal
+        const ImGui::ConfirmDialogConfig simple_cfg = ImGui::MakeConfirmDialog(
+            "Discard Unsaved Edits?",
+            "You have pending changes in <badge amber>cockpit_layout.ini</badge>. Discard them now?",
+            "Discard",
+            "Cancel",
+            ImGui::ConfirmDialogTone::Danger,
+            ImGui::ConfirmButtonRole::Danger);
+        const int simple_res = ImGui::DrawConfirmDialog("##demo_confirm_simple", simple_cfg, st.confirm_simple_state);
+        if (simple_res == 0) {
+            st.confirm_last_result = "Simple Modal -> Discard (0)";
+            st.last_action_note    = "Confirmed Discard in Simple ConfirmDialog.";
+        } else if (simple_res == 1) {
+            st.confirm_last_result = "Simple Modal -> Cancel (1)";
+            st.last_action_note    = "Cancelled Simple ConfirmDialog.";
+        } else if (simple_res == -2) {
+            st.confirm_last_result = "Simple Modal -> Esc (-2)";
+        }
+
+        // 2. Multi-row BLU-fx-style Save / Save As / Keep / Revert / Cancel modal
+        ImGui::ConfirmDialogConfig multi_cfg;
+        multi_cfg.title                = "Unsaved Changes";
+        multi_cfg.heading              = "Save Adjustments?";
+        multi_cfg.body                 = "You have unsaved adjustments to profile <badge emerald>profile_sunset.ini</badge>.\nWhat would you like to do before closing?";
+        multi_cfg.tone                 = ImGui::ConfirmDialogTone::Warning;
+        multi_cfg.use_markdown         = true;
+        multi_cfg.allow_escape_cancel  = true;
+        multi_cfg.dont_ask_again_label = "Don't ask again this session";
+        multi_cfg.buttons = {
+            { "Save & Close",        "check", "Save adjustments into <badge emerald>profile_sunset.ini</badge> and close.", ImGui::ConfirmButtonRole::Primary,   0, true,  false },
+            { "Save As...",          "plus",  "Save adjustments to a new named profile without changing your default.",       ImGui::ConfirmButtonRole::Secondary, 0, false, false },
+            { "Keep Tweaks & Close", "info",  "Keep live adjustments active in memory without writing to disk.",              ImGui::ConfirmButtonRole::Secondary, 1, false, false },
+            { "Revert & Close",      "cross", "Revert adjustments back to the saved disk baseline and close.",                ImGui::ConfirmButtonRole::Danger,    1, false, false },
+            { "Cancel",              "undo",  "Stay in the settings panel without closing.",                                  ImGui::ConfirmButtonRole::Cancel,    2, false, true  }
+        };
+        const int multi_res = ImGui::DrawConfirmDialog("##demo_confirm_multi", multi_cfg, st.confirm_multi_state);
+        if (multi_res >= 0 && static_cast<size_t>(multi_res) < multi_cfg.buttons.size()) {
+            st.confirm_last_result = "Multi-Row -> " + multi_cfg.buttons[static_cast<size_t>(multi_res)].label +
+                                     " (" + std::to_string(multi_res) + ")";
+            st.last_action_note    = "Selected '" + multi_cfg.buttons[static_cast<size_t>(multi_res)].label +
+                                     "' in Multi-Row ConfirmDialog.";
+        } else if (multi_res == -2) {
+            st.confirm_last_result = "Multi-Row -> Esc (-2)";
+        }
+    }
+#else
+    RenderDisabledBanner("ConfirmDialog", "IMGEE_DISABLE_CONFIRM_DIALOG");
 #endif
 }
 
