@@ -141,7 +141,8 @@ namespace Contrib {
     }
 
     inline bool IsCurrentWindowScrollableY() {
-#if defined(CONTRIB_DISABLE_MOUSE_WHEEL_SCROLL_DEFEAT) || \
+#if defined(IMGEE_DISABLE_MOUSE_WHEEL_SCROLL_DEFEAT) || \
+    defined(CONTRIB_DISABLE_MOUSE_WHEEL_SCROLL_DEFEAT) || \
     defined(IMGUI_CONTRIB_DISABLE_MOUSE_WHEEL_SCROLL_DEFEAT) || \
     defined(IMGUI_DISABLE_MOUSE_WHEEL_SCROLL_DEFEAT)
         return false;
@@ -174,6 +175,24 @@ namespace Contrib {
     }
 } // namespace ImGui
 #endif // IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED
+
+#ifndef IMGEE_MOUSE_WHEEL_INHIBITED_DEFINED
+#define IMGEE_MOUSE_WHEEL_INHIBITED_DEFINED
+namespace ImGui {
+    /** Returns true if mouse-wheel adjustment on ImGee controls is currently inhibited
+     *  because the active window (or an enclosing child region) is vertically scrollable
+     *  and mouse-wheel auto-defeat is enabled. */
+    inline bool IsMouseWheelInhibited() {
+        return Contrib::IsCurrentWindowScrollableY();
+    }
+
+    /** Convenience inverse of IsMouseWheelInhibited(): returns true when mouse-wheel
+     *  stepping is currently active on ImGee controls in the current window/child. */
+    inline bool IsMouseWheelControlActive() {
+        return !Contrib::IsCurrentWindowScrollableY();
+    }
+} // namespace ImGui
+#endif // IMGEE_MOUSE_WHEEL_INHIBITED_DEFINED
 
 #ifndef IMGUI_MARKDOWN_DETAIL_DEFINED
 #define IMGUI_MARKDOWN_DETAIL_DEFINED

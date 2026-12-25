@@ -14916,6 +14916,91 @@ int main(int argc, char** argv) {
                             ImGui::Render();
                             CompleteHeadlessRenderTextures();
                         }
+
+                        // 7zzq. Verify public IsMouseWheelInhibited() / IsMouseWheelControlActive()
+                        //       helpers across non-scrollable, scrollable child, AutoDefeat=false,
+                        //       and ImGuiWindowFlags_NoScrollWithMouse containers.
+                        {
+                            const bool savedAutoDefeat = ImGui::GetMouseWheelAutoDefeat();
+                            ImGui::SetMouseWheelAutoDefeat(true);
+
+                            bool nonScrollInh = true, nonScrollAct = false;
+                            bool scrollChildInh = false, scrollChildAct = true;
+                            bool nestedChildInh = false, nestedChildAct = true;
+                            bool autoDefeatOffInh = true, autoDefeatOffAct = false;
+                            bool noScrollMouseInh = true, noScrollMouseAct = false;
+
+                            // Run 2 frames so ScrollMax.y settles on ImGui v1.84.2 and v1.92.8
+                            for (int f = 0; f < 2; ++f) {
+                                io.DeltaTime    = 1.0f / 60.0f;
+                                io.MousePos     = ImVec2(10.0f, 10.0f);
+                                io.MouseDown[0] = false;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(420.0f, 360.0f), ImGuiCond_Always);
+                                ImGui::Begin("##mw_inhibited_7zzq", nullptr, ImGuiWindowFlags_NoDecoration);
+
+                                // (a) Non-scrollable top-level window
+                                nonScrollInh = ImGui::IsMouseWheelInhibited();
+                                nonScrollAct = ImGui::IsMouseWheelControlActive();
+
+                                // (b) Scrollable child (ScrollMax.y > 0) + (c) SetMouseWheelAutoDefeat(false)
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18989)
+                                ImGui::BeginChild("##mw_scroll_child_7zzq", ImVec2(380.0f, 100.0f), ImGuiChildFlags_None, 0);
+#else
+                                ImGui::BeginChild("##mw_scroll_child_7zzq", ImVec2(380.0f, 100.0f), false, 0);
+#endif
+                                ImGui::Dummy(ImVec2(100.0f, 400.0f));
+                                if (f == 1) {
+                                    IMGEE_TEST_CHECK(ImGui::GetScrollMaxY() > 0.0f);
+                                    scrollChildInh = ImGui::IsMouseWheelInhibited();
+                                    scrollChildAct = ImGui::IsMouseWheelControlActive();
+
+                                    // Nested non-scrollable child inside scrollable parent still inherits inhibition
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18989)
+                                    ImGui::BeginChild("##mw_nested_child_7zzq", ImVec2(300.0f, 40.0f), ImGuiChildFlags_None, 0);
+#else
+                                    ImGui::BeginChild("##mw_nested_child_7zzq", ImVec2(300.0f, 40.0f), false, 0);
+#endif
+                                    nestedChildInh = ImGui::IsMouseWheelInhibited();
+                                    nestedChildAct = ImGui::IsMouseWheelControlActive();
+                                    ImGui::EndChild();
+
+                                    // (c) Disable AutoDefeat -> wheel control active again
+                                    ImGui::SetMouseWheelAutoDefeat(false);
+                                    autoDefeatOffInh = ImGui::IsMouseWheelInhibited();
+                                    autoDefeatOffAct = ImGui::IsMouseWheelControlActive();
+                                    ImGui::SetMouseWheelAutoDefeat(true);
+                                }
+                                ImGui::EndChild();
+
+                                // (d) Scrollable child with ImGuiWindowFlags_NoScrollWithMouse -> NOT inhibited
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18989)
+                                ImGui::BeginChild("##mw_noscrollmouse_7zzq", ImVec2(380.0f, 100.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse);
+#else
+                                ImGui::BeginChild("##mw_noscrollmouse_7zzq", ImVec2(380.0f, 100.0f), false, ImGuiWindowFlags_NoScrollWithMouse);
+#endif
+                                ImGui::Dummy(ImVec2(100.0f, 400.0f));
+                                if (f == 1) {
+                                    IMGEE_TEST_CHECK(ImGui::GetScrollMaxY() > 0.0f);
+                                    noScrollMouseInh = ImGui::IsMouseWheelInhibited();
+                                    noScrollMouseAct = ImGui::IsMouseWheelControlActive();
+                                }
+                                ImGui::EndChild();
+
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+
+                            IMGEE_TEST_CHECK(!nonScrollInh && nonScrollAct);
+                            IMGEE_TEST_CHECK(scrollChildInh && !scrollChildAct);
+                            IMGEE_TEST_CHECK(nestedChildInh && !nestedChildAct);
+                            IMGEE_TEST_CHECK(!autoDefeatOffInh && autoDefeatOffAct);
+                            IMGEE_TEST_CHECK(!noScrollMouseInh && noScrollMouseAct);
+
+                            ImGui::SetMouseWheelAutoDefeat(savedAutoDefeat);
+                        }
                     }
                 }
             }

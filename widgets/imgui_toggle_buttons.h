@@ -193,6 +193,24 @@ namespace Contrib {
 } // namespace ImGui
 #endif // IMGUI_CONTRIB_WINDOW_SCROLLABLE_Y_DEFINED
 
+#ifndef IMGEE_MOUSE_WHEEL_INHIBITED_DEFINED
+#define IMGEE_MOUSE_WHEEL_INHIBITED_DEFINED
+namespace ImGui {
+    /** Returns true if mouse-wheel adjustment on ImGee controls is currently inhibited
+     *  because the active window (or an enclosing child region) is vertically scrollable
+     *  and mouse-wheel auto-defeat is enabled. */
+    inline bool IsMouseWheelInhibited() {
+        return Contrib::IsCurrentWindowScrollableY();
+    }
+
+    /** Convenience inverse of IsMouseWheelInhibited(): returns true when mouse-wheel
+     *  stepping is currently active on ImGee controls in the current window/child. */
+    inline bool IsMouseWheelControlActive() {
+        return !Contrib::IsCurrentWindowScrollableY();
+    }
+} // namespace ImGui
+#endif // IMGEE_MOUSE_WHEEL_INHIBITED_DEFINED
+
 #ifndef IMGEE_WHEEL_GESTURE_LOCK_DEFINED
 #define IMGEE_WHEEL_GESTURE_LOCK_DEFINED
 #include <unordered_map>
