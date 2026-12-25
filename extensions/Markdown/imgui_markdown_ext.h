@@ -4177,7 +4177,7 @@ namespace ImGui {
 #if defined(CONTRIB_HAS_ICONS)
             flags |= 2u;
 #endif
-#if defined(IMGUI_NAMED_TEXTURE_RESOLVER_DEFINED)
+#if defined(IMGUI_NAMED_TEXTURE_RESOLVER_EPOCH_DEFINED)
             flags ^= (Detail::GetNamedTextureResolverEpoch() << 4);
 #endif
             return flags;

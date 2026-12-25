@@ -46,6 +46,11 @@ namespace ImGui {
             static NamedTextureResolverFn s_Resolver = nullptr;
             return s_Resolver;
         }
+    }
+#endif
+#ifndef IMGUI_NAMED_TEXTURE_RESOLVER_EPOCH_DEFINED
+#define IMGUI_NAMED_TEXTURE_RESOLVER_EPOCH_DEFINED
+    namespace Detail {
         inline uint32_t& GetNamedTextureResolverEpoch() {
             static uint32_t s_Epoch = 1u;
             return s_Epoch;
