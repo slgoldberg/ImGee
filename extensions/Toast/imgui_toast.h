@@ -298,8 +298,8 @@ namespace ToastDetail {
         explicit ScopedToastFontScale(ImFont* desired_font, float zoom_scale) {
             const float eff_scale = ClampF(zoom_scale, 0.50f, 3.0f);
             ImFont* cur_font = ImGui::GetFont();
-            ImFont* target   = desired_font ? desired_font : cur_font;
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            ImFont* target = desired_font ? desired_font : cur_font;
             if (desired_font || std::fabs(eff_scale - 1.0f) > 0.005f) {
                 const ImGuiStyle& st = ImGui::GetStyle();
                 const float base_sz = (target && target->LegacySize > 0.0f)
