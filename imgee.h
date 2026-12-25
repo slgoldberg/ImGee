@@ -37,8 +37,8 @@
 // ============================================================================
 // ImGee Version Specifications
 // ============================================================================
-#define IMGEE_VERSION     "1.7.2"
-#define IMGEE_VERSION_NUM 10702
+#define IMGEE_VERSION     "1.8.0"
+#define IMGEE_VERSION_NUM 10800
 
 // ============================================================================
 // Granular Legacy Alias Bridge: CONTRIB_DISABLE_* -> IMGEE_DISABLE_*
@@ -70,6 +70,9 @@
 #endif
 #if defined(CONTRIB_DISABLE_OVERLAY) && !defined(IMGEE_DISABLE_OVERLAY)
     #define IMGEE_DISABLE_OVERLAY
+#endif
+#if defined(CONTRIB_DISABLE_TOAST) && !defined(IMGEE_DISABLE_TOAST)
+    #define IMGEE_DISABLE_TOAST
 #endif
 #if defined(CONTRIB_DISABLE_TEXT_MD) && !defined(IMGEE_DISABLE_TEXT_MD)
     #define IMGEE_DISABLE_TEXT_MD
@@ -150,6 +153,7 @@
 // #define IMGEE_DISABLE_DOC_VIEWER             // Exclude standalone Markdown DocumentViewer extension
 // #define IMGEE_DISABLE_WINDOW_CHROME          // Exclude standalone pure-ImGui WindowChrome extension
 // #define IMGEE_DISABLE_OVERLAY                // Exclude standalone passive HUD OverlayCanvas extension
+// #define IMGEE_DISABLE_TOAST                  // Exclude standalone interactive ToastManager ("Growl") extension
 // #define IMGEE_DISABLE_TEXT_MD                // Exclude all root ImGui::TextMD / TextWrappedMD aliases
 // #define IMGEE_DISABLE_TEXT_WRAPPED_MD        // Exclude ONLY root ImGui::TextWrappedMD (retains TextMD)
 // #define IMGEE_DISABLE_BUTTON_MD              // Exclude all root ImGui::ButtonMD / ButtonMarkdown aliases
@@ -215,6 +219,9 @@
     #ifndef IMGEE_DISABLE_OVERLAY
         #define IMGEE_DISABLE_OVERLAY
     #endif
+    #ifndef IMGEE_DISABLE_TOAST
+        #define IMGEE_DISABLE_TOAST
+    #endif
 #endif
 #if defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
     #define CONTRIB_DISABLE_WIDGETS
@@ -239,6 +246,9 @@
 #endif
 #if defined(IMGEE_DISABLE_OVERLAY) && !defined(CONTRIB_DISABLE_OVERLAY)
     #define CONTRIB_DISABLE_OVERLAY
+#endif
+#if defined(IMGEE_DISABLE_TOAST) && !defined(CONTRIB_DISABLE_TOAST)
+    #define CONTRIB_DISABLE_TOAST
 #endif
 #if defined(IMGEE_DISABLE_TEXT_MD) && !defined(CONTRIB_DISABLE_TEXT_MD)
     #define CONTRIB_DISABLE_TEXT_MD

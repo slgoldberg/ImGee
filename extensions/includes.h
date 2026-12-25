@@ -17,6 +17,7 @@
 //   #define IMGEE_DISABLE_DOC_VIEWER         // Exclude composite DocumentViewer
 //   #define IMGEE_DISABLE_WINDOW_CHROME      // Exclude pure-ImGui WindowChrome
 //   #define IMGEE_DISABLE_OVERLAY            // Exclude passive HUD OverlayCanvas
+//   #define IMGEE_DISABLE_TOAST              // Exclude interactive ToastManager ("Growl")
 // ============================================================================
 
 #pragma once
@@ -88,6 +89,12 @@
     !defined(CONTRIB_DISABLE_OVERLAY) && \
     !defined(IMGUI_DISABLE_OVERLAY)
 #include "Overlay/imgui_overlay_canvas.h"
+#endif
+
+#if !defined(IMGEE_DISABLE_TOAST) && \
+    !defined(CONTRIB_DISABLE_TOAST) && \
+    !defined(IMGUI_DISABLE_TOAST)
+#include "Toast/imgui_toast.h"
 #endif
 
 #endif // !CONTRIB_DISABLE_EXTENSIONS

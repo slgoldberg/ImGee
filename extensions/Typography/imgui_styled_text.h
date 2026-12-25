@@ -662,6 +662,36 @@ namespace ImGui {
                 // 3. Normal plain text segment before next tag or escape
                 if (*cur != '<') {
 #if defined(IMGUI_STYLED_TEXT_HAS_ICONS)
+                    // 3a. Unified :shortcode: icon lookup (named texture first -> procedural vector fallback)
+                    if (*cur == ':') {
+                        const bool is_boundary = (cur == text ||
+                            (!std::isalnum(static_cast<unsigned char>(cur[-1])) && cur[-1] != ':' && cur[-1] != '\\'));
+                        if (is_boundary) {
+                            const char* next_colon = nullptr;
+                            for (const char* k = cur + 1; k < text_end && (k - cur) < 48 &&
+                                                          *k != '\n' && *k != '\r' && *k != ' ' && *k != '\t' && *k != '<'; ++k) {
+                                if (*k == ':') { next_colon = k; break; }
+                            }
+                            if (next_colon && next_colon > cur + 1) {
+                                std::string candidate(cur + 1, static_cast<size_t>(next_colon - (cur + 1)));
+                                ImVec2 tex_sz(0.0f, 0.0f);
+                                const bool has_named = (ImGui::ResolveNamedIconTexture(candidate.c_str(), &tex_sz) != (ImTextureID)0);
+                                std::string resolved_name = has_named ? candidate : NormalizeIconName(candidate.c_str());
+                                if (has_named || IsVectorIcon(resolved_name.c_str())) {
+                                    const float icon_sz = ImGui::GetFontSize() * 0.90f;
+                                    const float est_w = (has_named && tex_sz.x > 0.0f && tex_sz.y > 0.0f)
+                                        ? std::round(icon_sz * (tex_sz.x / tex_sz.y))
+                                        : icon_sz;
+                                    placeInlineItem(est_w);
+                                    ImGui::Icon(resolved_name.c_str());
+                                    needSameLine = true;
+                                    softWrapped  = false;
+                                    cur = next_colon + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     if (cur + 2 < text_end &&
                         (unsigned char)cur[0] == 0xE2 &&
                         (unsigned char)cur[1] == 0x86 &&
@@ -690,6 +720,20 @@ namespace ImGui {
                     const char* seg_start = cur;
                     while (cur < text_end && *cur != '<' && *cur != '\n' && *cur != '\\') {
 #if defined(IMGUI_STYLED_TEXT_HAS_ICONS)
+                        if (*cur == ':' && cur > seg_start &&
+                            !std::isalnum(static_cast<unsigned char>(cur[-1])) && cur[-1] != ':' && cur[-1] != '\\') {
+                            const char* next_colon = nullptr;
+                            for (const char* k = cur + 1; k < text_end && (k - cur) < 48 &&
+                                                          *k != '\n' && *k != '\r' && *k != ' ' && *k != '\t' && *k != '<'; ++k) {
+                                if (*k == ':') { next_colon = k; break; }
+                            }
+                            if (next_colon && next_colon > cur + 1) {
+                                std::string candidate(cur + 1, static_cast<size_t>(next_colon - (cur + 1)));
+                                if (ImGui::IsResolvableIcon(candidate.c_str())) {
+                                    break;
+                                }
+                            }
+                        }
                         if ((unsigned char)*cur == 0xE2 && cur + 2 < text_end &&
                             (unsigned char)cur[1] == 0x86 &&
                             ((unsigned char)cur[2] >= 0x90 && (unsigned char)cur[2] <= 0x93)) {
@@ -1076,6 +1120,12 @@ namespace ImGui {
                             iss >> token; // skip "icon"
                             while (iss >> token) {
                                 if (token == "/" || token.rfind("color=", 0) == 0 || token.rfind("col=", 0) == 0 || token.rfind("size=", 0) == 0) continue;
+                                // Unified priority: registered named texture FIRST (preserving exact case),
+                                // then procedural vector icon fallback.
+                                if (ImGui::ResolveNamedIconTexture(token.c_str(), nullptr) != (ImTextureID)0) {
+                                    iconName = token;
+                                    break;
+                                }
                                 std::string norm = NormalizeIconName(token.c_str());
                                 if (IsVectorIcon(norm.c_str())) {
                                     iconName = norm;
@@ -1105,10 +1155,19 @@ namespace ImGui {
                     float customSz = 0.0f;
                     if (Detail::ExtractAttribute(iconTag, "size", szVal)) customSz = (float)std::atof(szVal.c_str());
 
+                    auto calcIconEstWidth = [&](const std::string& nm) -> float {
+                        const float icon_sz = (customSz > 0.0f) ? customSz : (ImGui::GetFontSize() * 0.90f);
+                        ImVec2 tex_sz(0.0f, 0.0f);
+                        if (ImGui::ResolveNamedIconTexture(nm.c_str(), &tex_sz) != (ImTextureID)0 &&
+                            tex_sz.x > 0.0f && tex_sz.y > 0.0f) {
+                            return std::round(icon_sz * (tex_sz.x / tex_sz.y));
+                        }
+                        return icon_sz;
+                    };
+
                     if (isSelfClosing) {
                         if (!iconName.empty()) {
-                            const float est_w = (customSz > 0.0f) ? customSz : (ImGui::GetFontSize() * 0.90f);
-                            placeInlineItem(est_w);
+                            placeInlineItem(calcIconEstWidth(iconName));
                             ImVec4 c;
                             if (iconCol != 0) c = ColorConvertU32ToFloat4(iconCol);
                             ImGui::Icon(iconName.c_str(), customSz, iconCol != 0 ? &c : nullptr);
@@ -1122,10 +1181,16 @@ namespace ImGui {
                         const char* closePos = std::strstr(tag_end, closeTag.c_str());
                         if (closePos && closePos < text_end) {
                             std::string inner(tag_end, static_cast<size_t>(closePos - tag_end));
-                            if (iconName.empty()) iconName = NormalizeIconName(inner.c_str());
+                            if (iconName.empty()) {
+                                size_t i0 = inner.find_first_not_of(" \t\r\n");
+                                size_t i1 = inner.find_last_not_of(" \t\r\n");
+                                std::string trimmed = (i0 != std::string::npos) ? inner.substr(i0, i1 - i0 + 1) : std::string();
+                                iconName = (ImGui::ResolveNamedIconTexture(trimmed.c_str(), nullptr) != (ImTextureID)0)
+                                    ? trimmed
+                                    : NormalizeIconName(trimmed.c_str());
+                            }
                             if (!iconName.empty()) {
-                                const float est_w = (customSz > 0.0f) ? customSz : (ImGui::GetFontSize() * 0.90f);
-                                placeInlineItem(est_w);
+                                placeInlineItem(calcIconEstWidth(iconName));
                                 ImVec4 c;
                                 if (iconCol != 0) c = ColorConvertU32ToFloat4(iconCol);
                                 ImGui::Icon(iconName.c_str(), customSz, iconCol != 0 ? &c : nullptr);

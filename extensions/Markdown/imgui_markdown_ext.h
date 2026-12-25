@@ -804,7 +804,13 @@ namespace ImGui {
                         if (sp != std::string::npos) {
                             std::string w1 = target.substr(0, sp);
                             std::string w2 = target.substr(sp + 1);
-                            if (IsVectorIcon(NormalizeIconName(w1.c_str()).c_str())) {
+                            if (ImGui::ResolveNamedIconTexture(w1.c_str(), nullptr) != (ImTextureID)0) {
+                                target_icon = w1;
+                                target_extra = w2;
+                            } else if (ImGui::ResolveNamedIconTexture(w2.c_str(), nullptr) != (ImTextureID)0) {
+                                target_icon = w2;
+                                target_extra = w1;
+                            } else if (IsVectorIcon(NormalizeIconName(w1.c_str()).c_str())) {
                                 target_icon = NormalizeIconName(w1.c_str());
                                 target_extra = w2;
                             } else if (IsVectorIcon(NormalizeIconName(w2.c_str()).c_str())) {
@@ -812,10 +818,14 @@ namespace ImGui {
                                 target_extra = w1;
                             }
                         } else {
-                            target_icon = NormalizeIconName(target.c_str());
+                            if (ImGui::ResolveNamedIconTexture(target.c_str(), nullptr) != (ImTextureID)0) {
+                                target_icon = target;
+                            } else {
+                                target_icon = NormalizeIconName(target.c_str());
+                            }
                         }
 
-                        if (IsVectorIcon(target_icon.c_str())) {
+                        if (ImGui::IsResolvableIcon(target_icon.c_str())) {
                             out.append("<icon ");
                             out.append(target_icon);
                             if (!target_extra.empty()) {
@@ -842,10 +852,11 @@ namespace ImGui {
                     }
                     if (next_colon != std::string::npos && next_colon > i + 1) {
                         std::string candidate(text + i + 1, next_colon - (i + 1));
-                        std::string norm = NormalizeIconName(candidate.c_str());
-                        if (IsVectorIcon(norm.c_str())) {
+                        const bool has_named_tex = (ImGui::ResolveNamedIconTexture(candidate.c_str(), nullptr) != (ImTextureID)0);
+                        std::string resolved_icon = has_named_tex ? candidate : NormalizeIconName(candidate.c_str());
+                        if (has_named_tex || IsVectorIcon(resolved_icon.c_str())) {
                             out.append("<icon ");
-                            out.append(norm);
+                            out.append(resolved_icon);
                             out.append(" />");
                             any_replaced = true;
                             i = next_colon + 1;
@@ -1388,9 +1399,13 @@ namespace ImGui {
                         float gap_x = 0.0f;
                         if (!style.icon_name.empty()) {
                             ImVec2 isz(0.0f, 0.0f);
+#if defined(CONTRIB_HAS_ICONS)
+                            ImGui::ResolveNamedIconTexture(style.icon_name.c_str(), &isz);
+#else
                             if (Detail::GetNamedTextureResolver()) {
                                 Detail::GetNamedTextureResolver()(style.icon_name.c_str(), &isz);
                             }
+#endif
                             const float base_icon_h = is_compact_capsule ? std::round(measure_font_sz * 0.92f) : tf_size;
                             if (isz.y > 0.0f) {
                                 float aspect = (isz.x > 0.0f) ? (isz.x / isz.y) : 1.0f;
@@ -1422,7 +1437,33 @@ namespace ImGui {
                         if (is_self_closing || tag_name == "img" || tag_name == "icon") {
                             flush_seg(cur_font);
                             if (tag_name == "icon") {
-                                total_w += font_size * 0.90f + 2.0f * scale;
+                                float icon_h = font_size * 0.90f;
+                                float icon_w = icon_h;
+#if defined(CONTRIB_HAS_ICONS)
+                                size_t p_end_ic = is_self_closing ? (tag_close - 1) : tag_close;
+                                std::string ic_params = (name_end < p_end_ic) ? std::string(text + name_end, p_end_ic - name_end) : "";
+                                std::istringstream iss_ic(ic_params);
+                                std::string tok_ic, ic_name;
+                                while (iss_ic >> tok_ic) {
+                                    if (tok_ic.find("size=") == 0) {
+                                        float csz = (float)atof(tok_ic.substr(5).c_str());
+                                        if (csz > 0.0f) icon_h = csz;
+                                    } else if (tok_ic.find("name=") == 0 || tok_ic.find("icon=") == 0) {
+                                        ic_name = tok_ic.substr(tok_ic.find('=') + 1);
+                                    } else if (tok_ic.find("color=") != 0 && tok_ic.find("col=") != 0 && tok_ic != "/") {
+                                        if (ic_name.empty()) ic_name = tok_ic;
+                                    }
+                                }
+                                icon_w = icon_h;
+                                if (!ic_name.empty()) {
+                                    ImVec2 tsz(0.0f, 0.0f);
+                                    if (ImGui::ResolveNamedIconTexture(ic_name.c_str(), &tsz) != (ImTextureID)0 &&
+                                        tsz.x > 0.0f && tsz.y > 0.0f) {
+                                        icon_w = std::round(icon_h * (tsz.x / tsz.y));
+                                    }
+                                }
+#endif
+                                total_w += icon_w + 2.0f * scale;
                                 i = tag_close + 1;
                                 continue;
                             }
@@ -1453,9 +1494,13 @@ namespace ImGui {
                             float item_w = 0.0f;
                             if (!style.icon_name.empty()) {
                                 ImVec2 isz(0.0f, 0.0f);
+#if defined(CONTRIB_HAS_ICONS)
+                                ImGui::ResolveNamedIconTexture(style.icon_name.c_str(), &isz);
+#else
                                 if (Detail::GetNamedTextureResolver()) {
                                     Detail::GetNamedTextureResolver()(style.icon_name.c_str(), &isz);
                                 }
+#endif
                                 if (isz.y > 0.0f) {
                                     float aspect = (isz.x > 0.0f) ? (isz.x / isz.y) : 1.0f;
                                     item_w = font_size * aspect;
@@ -2571,9 +2616,13 @@ namespace ImGui {
                 auto lookupNamedTexture = [](const std::string& name, ImVec2& out_sz) -> ImTextureID {
                     ImTextureID tex = (ImTextureID)0;
                     if (name.empty()) return tex;
+#if defined(CONTRIB_HAS_ICONS)
+                    tex = ImGui::ResolveNamedIconTexture(name.c_str(), &out_sz);
+#else
                     if (Detail::GetNamedTextureResolver()) {
                         tex = Detail::GetNamedTextureResolver()(name.c_str(), &out_sz);
                     }
+#endif
                     if (!tex) {
                         auto imageCb = GetActiveMarkdownConfig() && GetActiveMarkdownConfig()->imageCallback
                                        ? GetActiveMarkdownConfig()->imageCallback
@@ -2589,9 +2638,9 @@ namespace ImGui {
                     return tex;
                 };
 
-                // Resolve explicit icon=/img=/image= attribute (texture or procedural vector icon).
-                // Also support a leading inline <icon custom_tex /> tag when it resolves to a named texture
-                // rather than a procedural vector icon; procedural vector icons stay in-order in clean_text!
+                // Resolve explicit icon=/img=/image= attribute (named texture FIRST -> procedural vector fallback).
+                // Also support a leading inline <icon name /> tag when it resolves to a registered named texture
+                // (including overrides of built-in vector icon names!); unmatched vector icons stay in-order in clean_text.
                 ImTextureID icon_tex = (ImTextureID)0;
                 ImVec2 icon_size(0.0f, 0.0f);
                 std::string leading_vec_icon;
@@ -2613,13 +2662,7 @@ namespace ImGui {
                             std::string inside = style.clean_text.substr(icon_tag + 6, tag_end - (icon_tag + 6));
                             while (!inside.empty() && (inside.back() == '/' || inside.back() == ' ' || inside.back() == '\t')) inside.pop_back();
                             while (!inside.empty() && (inside.front() == ' ' || inside.front() == '\t')) inside.erase(0, 1);
-                            bool is_vec = false;
-#if defined(CONTRIB_HAS_ICONS)
                             if (!inside.empty()) {
-                                is_vec = IsVectorIcon(NormalizeIconName(inside.c_str()).c_str());
-                            }
-#endif
-                            if (!is_vec && !inside.empty()) {
                                 ImTextureID found_tex = lookupNamedTexture(inside, icon_size);
                                 if (found_tex) {
                                     icon_tex = found_tex;
@@ -2784,15 +2827,27 @@ namespace ImGui {
                     }
                 }
 
-#if defined(CONTRIB_HAS_ICONS)
-                bool has_icon = (!style.icon_name.empty() && IsVectorIcon(style.icon_name.c_str()));
-#else
+                ImTextureID code_icon_tex = (ImTextureID)0;
+                ImVec2 code_icon_tex_sz(0.0f, 0.0f);
                 bool has_icon = false;
+                if (!style.icon_name.empty()) {
+#if defined(CONTRIB_HAS_ICONS)
+                    code_icon_tex = ImGui::ResolveNamedIconTexture(style.icon_name.c_str(), &code_icon_tex_sz);
+                    has_icon = (code_icon_tex != (ImTextureID)0) || IsVectorIcon(style.icon_name.c_str());
+#else
+                    if (Detail::GetNamedTextureResolver()) {
+                        code_icon_tex = Detail::GetNamedTextureResolver()(style.icon_name.c_str(), &code_icon_tex_sz);
+                    }
+                    has_icon = (code_icon_tex != (ImTextureID)0);
 #endif
+                }
                 float icon_sz = font_size * 0.90f;
+                float icon_w  = (code_icon_tex != (ImTextureID)0 && code_icon_tex_sz.x > 0.0f && code_icon_tex_sz.y > 0.0f)
+                    ? std::round(icon_sz * (code_icon_tex_sz.x / code_icon_tex_sz.y))
+                    : icon_sz;
                 bool has_text = !style.clean_text.empty();
                 float gap = (has_icon && has_text) ? (4.0f * scale) : 0.0f;
-                float content_w = (has_icon ? icon_sz : 0.0f) + gap + text_size.x;
+                float content_w = (has_icon ? icon_w : 0.0f) + gap + text_size.x;
 
                 EnsureTagFitsOnLine(content_w + pad_x * 2.0f);
 
@@ -2809,13 +2864,20 @@ namespace ImGui {
                 );
 
                 float cur_x = pos.x;
-#if defined(CONTRIB_HAS_ICONS)
                 if (has_icon) {
                     ImVec2 icon_pos(cur_x, pos.y + (font_size - icon_sz) * 0.5f);
-                    ImGui::DrawVectorIcon(draw_list, icon_pos, icon_sz, fg_u32, style.icon_name.c_str());
-                    cur_x += icon_sz + gap;
-                }
+                    if (code_icon_tex != (ImTextureID)0) {
+                        ImU32 tint_u32 = ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                        draw_list->AddImage(code_icon_tex, icon_pos, ImVec2(icon_pos.x + icon_w, icon_pos.y + icon_sz),
+                                            ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint_u32);
+                    }
+#if defined(CONTRIB_HAS_ICONS)
+                    else {
+                        ImGui::DrawVectorIcon(draw_list, icon_pos, icon_sz, fg_u32, style.icon_name.c_str());
+                    }
 #endif
+                    cur_x += icon_w + gap;
+                }
 
                 if (has_text) {
                     ImGui::SetCursorScreenPos(ImVec2(cur_x, pos.y));
@@ -3110,7 +3172,7 @@ namespace ImGui {
                     float icon_y = hdr_pos.y + std::round((hdr_font_sz - icon_sz) * 0.5f);
 
 #if defined(CONTRIB_HAS_ICONS) || defined(CONTRIB_ICONS_AVAILABLE)
-                    if (!ImGui::DrawVectorIcon(dl, ImVec2(hdr_pos.x, icon_y), icon_sz, accent_col, icon_name)) {
+                    if (!ImGui::DrawIconUnified(dl, ImVec2(hdr_pos.x, icon_y), icon_sz, accent_col, icon_name)) {
                         Detail::DrawMinimalCalloutGlyph(dl, ImVec2(hdr_pos.x, icon_y), icon_sz, accent_col, kind);
                     }
 #else
@@ -3252,15 +3314,19 @@ namespace ImGui {
                             size_t eq = token.find('=');
                             custom_size = (float)atof(token.substr(eq + 1).c_str());
                         } else {
-                            std::string norm = NormalizeIconName(token.c_str());
-                            if (IsVectorIcon(norm.c_str()) && icon_name.empty()) {
-                                icon_name = norm;
+                            if (icon_name.empty() && ImGui::ResolveNamedIconTexture(token.c_str(), nullptr) != (ImTextureID)0) {
+                                icon_name = token;
                             } else {
-                                ImVec4 test_c;
-                                if (ParseMarkdownColor(token, test_c) && col_str.empty()) {
-                                    col_str = token;
-                                } else if (icon_name.empty()) {
+                                std::string norm = NormalizeIconName(token.c_str());
+                                if (IsVectorIcon(norm.c_str()) && icon_name.empty()) {
                                     icon_name = norm;
+                                } else {
+                                    ImVec4 test_c;
+                                    if (ParseMarkdownColor(token, test_c) && col_str.empty()) {
+                                        col_str = token;
+                                    } else if (icon_name.empty()) {
+                                        icon_name = token;
+                                    }
                                 }
                             }
                         }
@@ -3271,8 +3337,14 @@ namespace ImGui {
 
                 const float font_size = ImGui::GetFontSize();
                 const float icon_sz = (custom_size > 0.0f) ? custom_size : (font_size * 0.90f);
+                float est_icon_w = icon_sz;
+                ImVec2 tex_sz(0.0f, 0.0f);
+                if (ImGui::ResolveNamedIconTexture(icon_name.c_str(), &tex_sz) != (ImTextureID)0 &&
+                    tex_sz.x > 0.0f && tex_sz.y > 0.0f) {
+                    est_icon_w = std::round(icon_sz * (tex_sz.x / tex_sz.y));
+                }
 
-                EnsureTagFitsOnLine(icon_sz + 2.0f);
+                EnsureTagFitsOnLine(est_icon_w + 2.0f);
 
                 ImVec4 c(1.0f, 1.0f, 1.0f, 1.0f);
                 bool has_col = false;
@@ -4104,6 +4176,9 @@ namespace ImGui {
             }
 #if defined(CONTRIB_HAS_ICONS)
             flags |= 2u;
+#endif
+#if defined(IMGUI_NAMED_TEXTURE_RESOLVER_DEFINED)
+            flags ^= (Detail::GetNamedTextureResolverEpoch() << 4);
 #endif
             return flags;
         }
@@ -4940,21 +5015,28 @@ namespace ImGui {
                                     has_custom_color = ParseMarkdownColor(token.substr(eq + 1), icon_color);
                                 } else if (token.find("name=") == 0 || token.find("icon=") == 0) {
                                     size_t eq = token.find('=');
-                                    icon_name = NormalizeIconName(token.substr(eq + 1).c_str());
+                                    std::string raw_nm = token.substr(eq + 1);
+                                    icon_name = (ImGui::ResolveNamedIconTexture(raw_nm.c_str(), nullptr) != (ImTextureID)0)
+                                        ? raw_nm
+                                        : NormalizeIconName(raw_nm.c_str());
                                 } else if (token.find("size=") == 0) {
                                     size_t eq = token.find('=');
                                     custom_icon_size = (float)atof(token.substr(eq + 1).c_str());
                                 } else {
-                                    std::string norm = NormalizeIconName(token.c_str());
-                                    if (IsVectorIcon(norm.c_str()) && icon_name.empty()) {
-                                        icon_name = norm;
+                                    if (icon_name.empty() && ImGui::ResolveNamedIconTexture(token.c_str(), nullptr) != (ImTextureID)0) {
+                                        icon_name = token;
                                     } else {
-                                        ImVec4 test_c;
-                                        if (ParseMarkdownColor(token, test_c) && !has_custom_color) {
-                                            icon_color = test_c;
-                                            has_custom_color = true;
-                                        } else if (icon_name.empty()) {
+                                        std::string norm = NormalizeIconName(token.c_str());
+                                        if (IsVectorIcon(norm.c_str()) && icon_name.empty()) {
                                             icon_name = norm;
+                                        } else {
+                                            ImVec4 test_c;
+                                            if (ParseMarkdownColor(token, test_c) && !has_custom_color) {
+                                                icon_color = test_c;
+                                                has_custom_color = true;
+                                            } else if (icon_name.empty()) {
+                                                icon_name = token;
+                                            }
                                         }
                                     }
                                 }
@@ -4962,10 +5044,15 @@ namespace ImGui {
                         }
                     }
                 } else {
-                    std::string norm = NormalizeIconName(display_part.c_str());
-                    if (IsVectorIcon(norm.c_str())) {
+                    if (ImGui::ResolveNamedIconTexture(display_part.c_str(), nullptr) != (ImTextureID)0) {
                         has_icon = true;
-                        icon_name = norm;
+                        icon_name = display_part;
+                    } else {
+                        std::string norm = NormalizeIconName(display_part.c_str());
+                        if (IsVectorIcon(norm.c_str())) {
+                            has_icon = true;
+                            icon_name = norm;
+                        }
                     }
                 }
 
@@ -4974,6 +5061,11 @@ namespace ImGui {
                     float frame_h = ImGui::GetFrameHeight();
                     float font_size = ImGui::GetFontSize();
                     float icon_sz = (custom_icon_size > 0.0f) ? custom_icon_size : std::round(font_size * 0.90f);
+                    ImVec2 native_btn_tex_sz(0.0f, 0.0f);
+                    const ImTextureID btn_icon_tex = ImGui::ResolveNamedIconTexture(icon_name.c_str(), &native_btn_tex_sz);
+                    float icon_w = (btn_icon_tex != (ImTextureID)0 && native_btn_tex_sz.x > 0.0f && native_btn_tex_sz.y > 0.0f)
+                        ? std::round(icon_sz * (native_btn_tex_sz.x / native_btn_tex_sz.y))
+                        : icon_sz;
 
                     std::string label_text = prefix_text.empty() ? suffix_text : prefix_text;
                     bool has_text = !label_text.empty();
@@ -4988,11 +5080,11 @@ namespace ImGui {
                                                : (label_has_md ? CalcMarkdownSize(0, 0, label_text)
                                                                : ImGui::CalcTextSize(label_text.c_str()));
                     float spacing = has_text ? style.ItemInnerSpacing.x : 0.0f;
-                    float content_w = has_text ? (icon_sz + spacing + text_sz.x) : icon_sz;
+                    float content_w = has_text ? (icon_w + spacing + text_sz.x) : icon_w;
 
                     ImVec2 btn_sz = size_arg;
                     if (btn_sz.x <= 0.0f) {
-                        btn_sz.x = has_text ? (content_w + style.FramePadding.x * 2.0f) : ((btn_sz.y > 0.0f) ? btn_sz.y : frame_h);
+                        btn_sz.x = has_text ? (content_w + style.FramePadding.x * 2.0f) : ImMax((btn_sz.y > 0.0f) ? btn_sz.y : frame_h, icon_w + style.FramePadding.x * 2.0f);
                     }
                     if (btn_sz.y <= 0.0f) {
                         btn_sz.y = (has_text && text_sz.y > ImGui::GetTextLineHeightWithSpacing() + 1.0f)
@@ -5014,14 +5106,26 @@ namespace ImGui {
                     ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
                     ImU32 icol = has_custom_color ? ImGui::GetColorU32(icon_color) : text_col;
 
+                    auto drawMdBtnIcon = [&](const ImVec2& ipos) {
+                        if (btn_icon_tex != (ImTextureID)0) {
+                            const ImU32 tint_u32 = has_custom_color
+                                ? ImGui::GetColorU32(icon_color)
+                                : ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                            draw_list->AddImage(btn_icon_tex, ipos, ImVec2(ipos.x + icon_w, ipos.y + icon_sz),
+                                                ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint_u32);
+                        } else {
+                            ImGui::DrawVectorIcon(draw_list, ipos, icon_sz, icol, icon_name.c_str());
+                        }
+                    };
+
                     float start_x = std::round((p_min.x + p_max.x - content_w) * 0.5f);
                     if (!has_text) {
                         ImVec2 icon_pos(start_x, std::round((p_min.y + p_max.y - icon_sz) * 0.5f));
-                        ImGui::DrawVectorIcon(draw_list, icon_pos, icon_sz, icol, icon_name.c_str());
+                        drawMdBtnIcon(icon_pos);
                     } else if (prefix_text.empty()) {
                         ImVec2 icon_pos(start_x, std::round((p_min.y + p_max.y - icon_sz) * 0.5f));
-                        ImGui::DrawVectorIcon(draw_list, icon_pos, icon_sz, icol, icon_name.c_str());
-                        ImVec2 text_pos(start_x + icon_sz + spacing, std::round((p_min.y + p_max.y - text_sz.y) * 0.5f));
+                        drawMdBtnIcon(icon_pos);
+                        ImVec2 text_pos(start_x + icon_w + spacing, std::round((p_min.y + p_max.y - text_sz.y) * 0.5f));
                         if (label_has_md) {
                             Detail::RenderMarkdownOverlayPreservingDC(text_pos, label_text);
                         } else {
@@ -5035,7 +5139,7 @@ namespace ImGui {
                             draw_list->AddText(text_pos, text_col, label_text.c_str());
                         }
                         ImVec2 icon_pos(start_x + text_sz.x + spacing, std::round((p_min.y + p_max.y - icon_sz) * 0.5f));
-                        ImGui::DrawVectorIcon(draw_list, icon_pos, icon_sz, icol, icon_name.c_str());
+                        drawMdBtnIcon(icon_pos);
                     }
                     is_handled = true;
                 }

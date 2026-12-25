@@ -445,9 +445,30 @@ namespace WindowChromeDetail {
         return ImGui::GetFont();
     }
 
-    // Pure-public-imgui.h RAII scope pinning chrome text/widgets cleanly to 1.0x without
-    // leaking font or scale changes into body content (works on v1.84.2 .. v1.92+ with
-    // IMGUI_DISABLE_OBSOLETE_FUNCTIONS and zero imgui_internal.h).
+    // Active scale-down override for tight Level-2 [Gear] popovers (strictly <= 1.0f).
+    // Honored by ScopedChrome1xFont so nested sub-widgets never stomp back to 1.0x.
+    inline float& GetChromeFontScaleOverride() {
+        static float s_ScaleOverride = 1.0f;
+        return s_ScaleOverride;
+    }
+
+    struct ScopedChromeFontScaleOverride {
+        float prev = 1.0f;
+
+        explicit ScopedChromeFontScaleOverride(float scale)
+            : prev(GetChromeFontScaleOverride()) {
+            GetChromeFontScaleOverride() = ClampFloat(scale, 0.50f, 1.0f);
+        }
+
+        ~ScopedChromeFontScaleOverride() {
+            GetChromeFontScaleOverride() = prev;
+        }
+    };
+
+    // Pure-public-imgui.h RAII scope pinning chrome text/widgets cleanly to 1.0x (or the active
+    // <= 1.0x configurator popover scale-down override) without leaking font or scale changes
+    // into body content (works on v1.84.2 .. v1.92+ with IMGUI_DISABLE_OBSOLETE_FUNCTIONS and
+    // zero imgui_internal.h).
     struct ScopedChrome1xFont {
         bool  pushed_font     = false;
         bool  changed_scale   = false;
@@ -455,6 +476,7 @@ namespace WindowChromeDetail {
 
         explicit ScopedChrome1xFont(ImFont* desired_font = nullptr) {
             ImFont* target = desired_font ? desired_font : ResolveRegularFont();
+            const float target_scale = ClampFloat(GetChromeFontScaleOverride(), 0.50f, 1.0f);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
             const ImGuiStyle& st = ImGui::GetStyle();
             const float base_sz = (target && target->LegacySize > 0.0f)
@@ -470,9 +492,10 @@ namespace WindowChromeDetail {
                     win_scale_ratio = 1.0f;
                 }
             }
+            const float scaled_base = base_sz * target_scale;
             const float req_unscaled = (std::fabs(win_scale_ratio - 1.0f) > 0.01f)
-                ? (base_sz / win_scale_ratio)
-                : base_sz;
+                ? (scaled_base / win_scale_ratio)
+                : scaled_base;
             ImGui::PushFont(target, req_unscaled);
             pushed_font = true;
 #else
@@ -480,9 +503,9 @@ namespace WindowChromeDetail {
             const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.05f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
             if (cur_font && cur_font->FontSize > 0.0f && ImGui::GetFontSize() > 0.0f) {
                 const float observed = ImGui::GetFontSize() / (cur_font->FontSize * global_scale);
-                if (observed > 0.05f && std::fabs(observed - 1.0f) > 0.005f) {
+                if (observed > 0.05f && std::fabs(observed - target_scale) > 0.005f) {
                     prev_win_scale = observed;
-                    ImGui::SetWindowFontScale(1.0f);
+                    ImGui::SetWindowFontScale(target_scale);
                     changed_scale = true;
                 }
             }
@@ -989,6 +1012,103 @@ namespace WindowChromeDetail {
         return w;
     }
 
+    // Computes exact 1.0x Level-2 [Gear] Configurator popover bounds (compact Tier-1 and full Tier-0)
+    // plus the minimum inner width required to pack [Glass] + [Opacity/Tint] onto a single row.
+    struct ConfiguratorMetrics {
+        ImVec2 compact_size       = ImVec2(240.0f, 120.0f);
+        ImVec2 full_size          = ImVec2(240.0f, 160.0f);
+        float  compact_stacked_h  = 144.0f;
+        float  inline_app_inner_w = 210.0f;
+        float  base_outer_w       = 240.0f;
+    };
+
+    inline ConfiguratorMetrics CalcConfiguratorMetrics(const WindowChromeConfig& cfg) {
+        ScopedChromeFontScaleOverride force_1x(1.0f);
+        ScopedChrome1xFont font_scope;
+
+        const ImGuiStyle& st  = ImGui::GetStyle();
+        const float fh        = ImGui::GetFrameHeight();
+        const float pad_x     = st.WindowPadding.x;
+        const float pad_y     = st.WindowPadding.y;
+        const float sp_x      = st.ItemSpacing.x;
+        const float sp_y      = st.ItemSpacing.y;
+        const float isp       = st.ItemInnerSpacing.x;
+        const float fp_x      = st.FramePadding.x;
+        const float border    = st.PopupBorderSize * 2.0f;
+
+        ConfiguratorMetrics m;
+        m.base_outer_w = (std::max)(240.0f, fh * 11.5f);
+
+        // Compute minimum inner width for packing [Glass] + [Opacity/Tint slider + Reset] on 1 row
+        float glass_w = 0.0f;
+        if (cfg.enable_glass) {
+#if defined(IMGUI_TOGGLE_BUTTONS_H) && !defined(IMGEE_DISABLE_TOGGLE_BUTTONS) && !defined(CONTRIB_DISABLE_TOGGLE_BUTTONS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+            float scale_mult = ImGui::ToggleButtonDetail::GetToggleConfig().scale;
+            if (scale_mult <= 0.0f) scale_mult = 0.78f;
+            const float pill_h = std::floor(ImGui::GetFontSize() * scale_mult + 0.5f);
+            const float pill_w = std::floor(pill_h * 1.90f + 0.5f);
+            glass_w = pill_w + isp + ImGui::CalcTextSize("Glass").x;
+#else
+            glass_w = fh + isp + ImGui::CalcTextSize("Glass").x;
+#endif
+        }
+        float op_w = 0.0f;
+        if (cfg.enable_opacity) {
+            const float op_lbl = (std::max)(ImGui::CalcTextSize("Opacity").x, ImGui::CalcTextSize("Tint").x);
+            const float slider_min_w = (std::max)(fh * 3.0f, ImGui::CalcTextSize("100%").x + fp_x * 4.0f + fh * 0.5f);
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+            const float rst_w = ImGui::WheelSliderDetail::CalcResetButtonWidth(fh, true);
+            op_w = op_lbl + isp + slider_min_w + rst_w;
+#else
+            op_w = op_lbl + isp + slider_min_w + isp + fh;
+#endif
+        }
+        m.inline_app_inner_w = (cfg.enable_glass && cfg.enable_opacity)
+            ? (glass_w + sp_x + op_w)
+            : (glass_w + op_w);
+
+        const bool has_zoom    = cfg.enable_zoom;
+        const bool has_theme   = cfg.enable_theme;
+        const bool has_glass   = cfg.enable_glass;
+        const bool has_opacity = cfg.enable_opacity;
+        const bool has_app     = has_glass || has_opacity;
+
+        const int n_sec = (has_zoom ? 1 : 0) + (has_theme ? 1 : 0) + (has_app ? 1 : 0);
+        const int full_rows = (has_zoom ? 1 : 0) + (has_theme ? 1 : 0) +
+                              (has_glass ? 1 : 0) + (has_opacity ? 1 : 0) + 1;
+        const int compact_rows = (has_zoom ? 1 : 0) + (has_theme ? 1 : 0) +
+                                 (has_app ? 1 : 0) + 1;
+
+        const float sep_h = 1.0f + sp_y;
+        const float chrome_v = pad_y * 2.0f + border + sep_h + 2.0f;
+
+        const float full_h = std::ceil(
+            chrome_v +
+            static_cast<float>(full_rows) * fh +
+            static_cast<float>((std::max)(0, full_rows - 1)) * sp_y +
+            static_cast<float>(n_sec) * sp_y);
+
+        const float compact_h = std::ceil(
+            chrome_v +
+            static_cast<float>(compact_rows) * fh +
+            static_cast<float>((std::max)(0, compact_rows - 1)) * sp_y);
+
+        const float compact_stacked_h = std::ceil(
+            chrome_v +
+            static_cast<float>(full_rows) * fh +
+            static_cast<float>((std::max)(0, full_rows - 1)) * sp_y);
+
+        const float compact_outer_w = std::ceil(
+            (has_glass && has_opacity)
+                ? (std::max)(m.base_outer_w, m.inline_app_inner_w + pad_x * 2.0f + border)
+                : m.base_outer_w);
+
+        m.compact_size      = ImVec2(compact_outer_w, compact_h);
+        m.full_size         = ImVec2(std::ceil(m.base_outer_w), full_h);
+        m.compact_stacked_h = compact_stacked_h;
+        return m;
+    }
+
 } // namespace WindowChromeDetail
 
 // ============================================================================
@@ -1036,6 +1156,18 @@ inline float CalcChromeOuterMinWidth(const WindowChromeConfig& cfg,
                                      const WindowChromeHost* host = nullptr,
                                      float extra_left_w = 0.0f) {
     return std::ceil(CalcChromeMinWidth(cfg, host, extra_left_w) + ImGui::GetStyle().WindowPadding.x * 2.0f);
+}
+
+// Returns the 1.0x Level-2 [Gear] Configurator popover compact minimum bounds (Tier 1, zero
+// scrollbar) and optionally populates *out_full_size with full Tier-0 spacious bounds so hosts
+// never need hardcoded pixel floors.
+inline ImVec2 CalcChromeConfiguratorMinSize(const WindowChromeConfig& cfg,
+                                            ImVec2* out_full_size = nullptr) {
+    const WindowChromeDetail::ConfiguratorMetrics m = WindowChromeDetail::CalcConfiguratorMetrics(cfg);
+    if (out_full_size) {
+        *out_full_size = m.full_size;
+    }
+    return m.compact_size;
 }
 
 // ============================================================================
@@ -1276,7 +1408,8 @@ inline void DrawWindowChromeAppearanceSuite(const WindowChromeConfig& cfg,
                                             const WindowChromeHost& host,
                                             WindowChromeState& state,
                                             WindowChromeActions& actions,
-                                            bool stacked_in_popup = false) {
+                                            bool stacked_in_popup = false,
+                                            bool force_inline_in_popup = false) {
     if (!cfg.enable_glass && !cfg.enable_opacity) return;
     WindowChromeDetail::ScopedChrome1xFont font_scope;
 
@@ -1313,7 +1446,7 @@ inline void DrawWindowChromeAppearanceSuite(const WindowChromeConfig& cfg,
             : "Toggle translucent glass backdrop";
         WindowChromeDetail::ShowChromeTooltip(ImGui::GetID("Glass##wc_glass_toggle"), glass_hovered, glass_tip);
 
-        if (cfg.enable_opacity && !stacked_in_popup) {
+        if (cfg.enable_opacity && (!stacked_in_popup || force_inline_in_popup)) {
             ImGui::SameLine(0.0f, sp);
         }
     }
@@ -1550,7 +1683,8 @@ inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
     }
 }
 
-// Level-2 [Gear] Configurator Popover (100% opaque PopupBg, inner-rect clamped, auto-close hygiene)
+// Level-2 [Gear] Configurator Popover (100% opaque PopupBg, adaptive 3-tier layout eliminating
+// scrollbars & Mouse-Wheel Auto-Defeat on compact windows, inner-rect clamped, auto-close hygiene)
 inline void DrawWindowChromeConfiguratorPopup(const WindowChromeConfig& cfg,
                                               const WindowChromeHost& host,
                                               WindowChromeState& state,
@@ -1574,23 +1708,45 @@ inline void DrawWindowChromeConfiguratorPopup(const WindowChromeConfig& cfg,
         ImGui::OpenPopup(kPopupId);
     }
 
-    // Clamp popover position & max size to remaining host window inner rect (with auto-scroll)
+    // Clamp popover position & max size to remaining host window inner rect
     const ImVec2 host_pos  = ImGui::GetWindowPos();
     const ImVec2 host_size = ImGui::GetWindowSize();
     const ImGuiStyle& st   = ImGui::GetStyle();
-    const float fh         = ImGui::GetFrameHeight();
+    const float fh_1x      = ImGui::GetFrameHeight();
     const float pad_x      = st.WindowPadding.x;
     const float pad_y      = st.WindowPadding.y;
 
+    const WindowChromeDetail::ConfiguratorMetrics metrics = WindowChromeDetail::CalcConfiguratorMetrics(cfg);
+
+    const float anchor_y = (state._gear_btn_max.y > 0.0f) ? (state._gear_btn_max.y + 2.0f) : (host_pos.y + fh_1x + pad_y);
+    const float rem_h    = (std::max)(80.0f, (host_pos.y + host_size.y - pad_y) - anchor_y);
+
+    // Adaptive 3-tier vertical budget:
+    //   Tier 0 (Full @ 1.0x):    rem_h >= full_h -> spacious Spacing() + stacked Glass/Opacity
+    //   Tier 1 (Compact @ 1.0x): rem_h <  full_h -> drop Spacing() + pack Glass & Opacity/Tint on 1 row
+    //   Tier 2 (Scale-down <= 1.0x): rem_h < compact_h -> tighten vertical padding & scale down [0.75..1.0]
+    const bool use_compact = (rem_h < metrics.full_size.y);
+    const float max_host_inner_w = (std::max)(120.0f, host_size.x - pad_x * 2.0f);
+    const bool can_pack_inline = use_compact && cfg.enable_glass && cfg.enable_opacity &&
+                                 (max_host_inner_w >= metrics.compact_size.x);
+
+    const float desired_w = can_pack_inline
+        ? (std::max)(metrics.base_outer_w, metrics.compact_size.x)
+        : metrics.base_outer_w;
+
     const float raw_anchor_x = (state._gear_btn_min.x > 0.0f) ? state._gear_btn_min.x : (host_pos.x + pad_x);
-    const float desired_w    = (std::max)(240.0f, fh * 11.5f);
     const float anchor_x     = (std::max)(host_pos.x + pad_x,
                                           (std::min)(raw_anchor_x, host_pos.x + host_size.x - pad_x - desired_w));
-    const float anchor_y     = (state._gear_btn_max.y > 0.0f) ? (state._gear_btn_max.y + 2.0f) : (host_pos.y + fh + pad_y);
 
     const float rem_w    = (std::max)(120.0f, (host_pos.x + host_size.x - pad_x) - anchor_x);
-    const float rem_h    = (std::max)(80.0f,  (host_pos.y + host_size.y - pad_y) - anchor_y);
     const float target_w = (std::min)(rem_w, desired_w);
+    const bool pack_appearance_inline = can_pack_inline && (rem_w >= metrics.compact_size.x - 1.0f);
+
+    const float eff_compact_h = pack_appearance_inline ? metrics.compact_size.y : metrics.compact_stacked_h;
+    const bool  use_tier2     = use_compact && (rem_h < eff_compact_h);
+    const float tier2_scale   = use_tier2
+        ? WindowChromeDetail::ClampFloat(rem_h / (std::max)(1.0f, eff_compact_h), 0.75f, 1.0f)
+        : 1.0f;
 
     ImGui::SetNextWindowPos(ImVec2(anchor_x, anchor_y), ImGuiCond_Always);
     ImGui::SetNextWindowSizeConstraints(ImVec2((std::min)(target_w, rem_w), 0.0f), ImVec2(rem_w, rem_h));
@@ -1599,6 +1755,17 @@ inline void DrawWindowChromeConfiguratorPopup(const WindowChromeConfig& cfg,
     ImVec4 opaque_popup_bg = st.Colors[ImGuiCol_PopupBg];
     opaque_popup_bg.w = 1.0f;
     ImGui::PushStyleColor(ImGuiCol_PopupBg, opaque_popup_bg);
+
+    int pushed_tier2_vars = 0;
+    if (use_tier2) {
+        const float tight_pad_y   = (std::max)(3.0f, std::floor(st.WindowPadding.y * tier2_scale * 0.75f));
+        const float tight_sp_y    = (std::max)(2.0f, std::floor(st.ItemSpacing.y   * tier2_scale * 0.75f));
+        const float tight_fpad_y  = (std::max)(1.0f, std::floor(st.FramePadding.y  * tier2_scale * 0.75f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(st.WindowPadding.x, tight_pad_y));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,   ImVec2(st.ItemSpacing.x,   tight_sp_y));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,  ImVec2(st.FramePadding.x,  tight_fpad_y));
+        pushed_tier2_vars = 3;
+    }
 
     const ImGuiWindowFlags popup_flags =
         ImGuiWindowFlags_AlwaysAutoResize |
@@ -1613,40 +1780,54 @@ inline void DrawWindowChromeConfiguratorPopup(const WindowChromeConfig& cfg,
         } else {
             state.configurator_open = true;
 
+            // Tier 2 applies scale-down override strictly <= 1.0f so all nested ScopedChrome1xFont
+            // instances inside Zoom/Theme/Appearance/Cursor honor the compact popup scale cleanly.
+            WindowChromeDetail::ScopedChromeFontScaleOverride scale_guard(tier2_scale);
+            WindowChromeDetail::ScopedChrome1xFont popup_font_scope;
+
+            const ImGuiStyle& cur_st = ImGui::GetStyle();
+            const float cur_fh       = ImGui::GetFrameHeight();
+
             if (cfg.enable_zoom) {
                 DrawWindowChromeZoomSuite(cfg, host, state, actions, true);
-                ImGui::Spacing();
+                if (!use_compact) {
+                    ImGui::Spacing();
+                }
             }
 
             if (cfg.enable_theme) {
-                const float theme_w = (std::max)(fh * 4.5f,
-                    ImGui::GetContentRegionAvail().x - (ImGui::CalcTextSize("Theme:").x + st.ItemInnerSpacing.x));
+                const float theme_w = (std::max)(cur_fh * 4.5f,
+                    ImGui::GetContentRegionAvail().x - (ImGui::CalcTextSize("Theme:").x + cur_st.ItemInnerSpacing.x));
                 DrawWindowChromeThemePicker(cfg, state, actions, theme_w);
-                ImGui::Spacing();
+                if (!use_compact) {
+                    ImGui::Spacing();
+                }
             }
 
             if (cfg.enable_glass || cfg.enable_opacity) {
-                DrawWindowChromeAppearanceSuite(cfg, host, state, actions, true);
-                ImGui::Spacing();
+                DrawWindowChromeAppearanceSuite(cfg, host, state, actions, true, pack_appearance_inline);
+                if (!use_compact) {
+                    ImGui::Spacing();
+                }
             }
 
             ImGui::Separator();
 
             if (cfg.enable_cursor_toggle) {
                 DrawWindowChromeCursorToggle(state, actions);
-                ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
+                ImGui::SameLine(0.0f, cur_st.ItemInnerSpacing.x);
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextUnformatted("Dynamic Cursors");
-                ImGui::SameLine(0.0f, st.ItemSpacing.x * 2.0f);
+                ImGui::SameLine(0.0f, cur_st.ItemSpacing.x * 2.0f);
             }
 
             // Right-aligned explicit [Close] button
-            const float close_w = ImGui::CalcTextSize("Close").x + st.FramePadding.x * 2.0f;
+            const float close_w = ImGui::CalcTextSize("Close").x + cur_st.FramePadding.x * 2.0f;
             const float avail_x = ImGui::GetContentRegionAvail().x;
             if (avail_x > close_w) {
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail_x - close_w));
             }
-            if (ImGui::Button("Close##wc_cfg_close", ImVec2(close_w, fh))) {
+            if (ImGui::Button("Close##wc_cfg_close", ImVec2(close_w, cur_fh))) {
                 state.configurator_open = false;
                 ImGui::CloseCurrentPopup();
             }
@@ -1660,6 +1841,10 @@ inline void DrawWindowChromeConfiguratorPopup(const WindowChromeConfig& cfg,
         // Popup closed via outside click, Escape, or ImGui dismissal
         state.configurator_open    = false;
         state._popup_is_open_imgui = false;
+    }
+
+    if (pushed_tier2_vars > 0) {
+        ImGui::PopStyleVar(pushed_tier2_vars);
     }
 
     // Pop PopupBg color cleanly (never mutated by a theme swap inside the popup!)

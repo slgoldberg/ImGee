@@ -306,10 +306,18 @@ struct ImGeeDemoState {
     int   link_click_cnt     = 0;
     char  copy_input_buf[128] = {};
 
-    // Tab 4: Tooltips & Badges
-    bool  timer_running     = true;
-    float timer_elapsed     = 2.5f;
-    float timer_duration    = 10.0f;
+    // Tab 4: Tooltips, Badges & Toasts
+    bool  timer_running       = true;
+    float timer_elapsed       = 2.5f;
+    float timer_duration      = 10.0f;
+#if defined(IMGUI_TOAST_H) && !defined(IMGEE_DISABLE_TOAST) && !defined(CONTRIB_DISABLE_TOAST)
+    ImGui::ToastManager toast_mgr;
+    bool                toast_stack_mode   = false;
+    bool                toast_use_markdown = true;
+    int                 toast_consumed_cnt = 0;
+    int                 toast_dismissed_cnt = 0;
+    int                 toast_dropped_cnt  = 0;
+#endif
 
     // Tab 5: Icons
     char   icon_filter[64]  = {};
@@ -1709,6 +1717,147 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
     DemoTooltip(st, "**Reset Timer**\nResets elapsed countdown time back to `0.0s`.");
 #else
     RenderDisabledBanner("Spinners & Dials", "IMGEE_DISABLE_SPINNERS");
+#endif
+
+    ImGui::Spacing();
+    static const DemoHeaderTag kToastTags[] = {
+        { DemoTag_Pill, "Priority-Gated Growl Alerts", 1,
+          "**Interactive `ImGui::ToastManager` (`v1.8.0`)**\nWall-clock TTL with hover-to-pause, priority preemption, explicit left-side `[X]` **Dismiss** (never runs `on_click`) vs. body **Consume** (fires `on_click` safely after popping all ImGui scopes), and opaque Glass readability." }
+    };
+    DemoSectionHeader(st, "Interactive Toast Alerts (ToastManager)", kToastTags, 1);
+#if defined(IMGUI_TOAST_H) && !defined(IMGEE_DISABLE_TOAST) && !defined(CONTRIB_DISABLE_TOAST)
+    {
+        auto postDemoToast = [&](const char* title, const char* body, ImGui::ToastSeverity sev,
+                                 int prio, float dur, const char* hint, const char* dedupe) {
+            ImGui::ToastRequest req;
+            req.title          = title;
+            req.body           = body;
+            req.severity       = sev;
+            req.priority       = prio;
+            req.duration_sec   = dur;
+            req.pause_on_hover = true;
+            req.use_markdown   = st.toast_use_markdown;
+            req.action_hint    = hint ? hint : "";
+            req.dedupe_key     = dedupe ? dedupe : "";
+            std::string title_copy(title);
+            req.on_click       = [&st, title_copy]() {
+                ++st.toast_consumed_cnt;
+                st.last_action_note = "Consumed toast (on_click fired): " + title_copy;
+            };
+            const uint64_t tid = st.toast_mgr.Post(std::move(req));
+            if (tid == 0) {
+                ++st.toast_dropped_cnt;
+                st.last_action_note = "Priority-gated: dropped lower-priority toast while higher-priority alert is active.";
+            } else {
+                st.last_action_note = "Posted toast: " + title_copy;
+            }
+        };
+
+        if (DemoButton("Info (P0)##toast_info")) {
+            postDemoToast("Navdata Synced",
+                          st.toast_use_markdown
+                              ? "Updated **248** waypoints for <badge=info>AIRAC</badge> cycle."
+                              : "Updated 248 waypoints for AIRAC cycle.",
+                          ImGui::ToastSeverity::Info, 0, 5.0f,
+                          "Click card body to Consume, or [X] to Dismiss", "demo_info");
+        }
+        DemoTooltip(st, "**Post Info Toast (`priority = 0`)**\nDropped automatically if a higher-priority Warning or Error alert is active.");
+        ImGui::SameLine();
+        if (DemoButton("Success (P0)##toast_ok")) {
+            postDemoToast("Flight Plan Saved",
+                          st.toast_use_markdown
+                              ? "Exported `KLAX-KSFO.fms` cleanly (<badge=success>OK</badge>)."
+                              : "Exported KLAX-KSFO.fms cleanly.",
+                          ImGui::ToastSeverity::Success, 0, 5.0f,
+                          "Click body to open summary (Consume)", "demo_success");
+        }
+        DemoTooltip(st, "**Post Success Toast (`priority = 0`)**\nShows green accent stripe and pauses countdown while hovered.");
+        ImGui::SameLine();
+        if (DemoButton("Warning (P10)##toast_warn")) {
+            postDemoToast("Crosswind Advisory",
+                          st.toast_use_markdown
+                              ? "Runway **25L** reporting `24G31KT` -- verify landing limits."
+                              : "Runway 25L reporting 24G31KT -- verify landing limits.",
+                          ImGui::ToastSeverity::Warning, 10, 6.0f,
+                          "Click body to acknowledge (Consume) or [X] to Dismiss", "demo_warn");
+        }
+        DemoTooltip(st, "**Post Warning Toast (`priority = 10`)**\nPreempts lower-priority Info/Success toasts and blocks P0 alerts until cleared.");
+        ImGui::SameLine();
+        if (DemoButton("Error (P20)##toast_err")) {
+            postDemoToast("Runway Approaching",
+                          st.toast_use_markdown
+                              ? "**APPROACHING RWY 24R** -- *1,200 ft remaining*."
+                              : "APPROACHING RWY 24R -- 1,200 ft remaining.",
+                          ImGui::ToastSeverity::Error, 20, 7.0f,
+                          "Click body to inspect checklist (Consume)", "demo_err");
+        }
+        DemoTooltip(st, "**Post Error Toast (`priority = 20`)**\nHighest-priority Growl alert; blocks lower-priority posts until dismissed or expired.");
+        ImGui::SameLine();
+        if (DemoButton("Sticky (P5)##toast_sticky")) {
+            postDemoToast("Sticky Alert (No TTL)",
+                          "Remains visible indefinitely (`duration_sec = 0.0f`) until you click **[X]** (Dismiss) or the body (Consume).",
+                          ImGui::ToastSeverity::Info, 5, 0.0f,
+                          "Sticky -- [X] Dismiss vs. Body Consume", "demo_sticky");
+        }
+        DemoTooltip(st, "**Post Sticky Toast (`duration_sec = 0.0f`)**\nNever expires on a timer; test explicit `[X]` Dismiss vs. Body Consume.");
+
+        if (DemoButton("Test Priority Gate (P0)##toast_gate")) {
+            postDemoToast("Routine Status Ping",
+                          "Priority 0 ping -- dropped whenever a P5/P10/P20 alert is active!",
+                          ImGui::ToastSeverity::Info, 0, 4.0f,
+                          "Click to Consume", "");
+        }
+        DemoTooltip(st, "**Test Priority Preemption**\nPosts a `priority = 0` toast; if a Warning (P10), Error (P20), or Sticky (P5) toast is active, `Post()` returns `0` and increments the Dropped counter.");
+        ImGui::SameLine();
+        if (DemoButton("Dismiss Active##toast_dis1")) {
+            if (st.toast_mgr.DismissActive()) {
+                ++st.toast_dismissed_cnt;
+                st.last_action_note = "Dismissed front toast via DismissActive() (on_click NOT invoked).";
+            }
+        }
+        DemoTooltip(st, "**`DismissActive()`**\nClears the front active toast without firing `on_click`.");
+        ImGui::SameLine();
+        if (DemoButton("Dismiss All##toast_disall")) {
+            const int prev = st.toast_mgr.ActiveCount();
+            st.toast_mgr.DismissAll();
+            if (prev > 0) {
+                st.toast_dismissed_cnt += prev;
+                st.last_action_note = "Cleared all active toasts via DismissAll().";
+            }
+        }
+        DemoTooltip(st, "**`DismissAll()`**\nClears all active and queued toasts immediately.");
+
+        DemoToggle("Stack Mode (max 3)##toast_stack", &st.toast_stack_mode);
+        DemoTooltip(st, "**Stack Mode (`max_visible = 3`)**\nSwitch between classic single-slot Growl (`1`) and multi-alert stack (`3`).");
+        ImGui::SameLine(0.0f, 14.0f);
+        DemoToggle("Markdown Body##toast_md", &st.toast_use_markdown);
+        DemoTooltip(st, "**Rich Markdown Bodies (`use_markdown`)**\nRenders toast body via `MarkdownExt` / `StyledText` when enabled.");
+
+        ImGui::TextDisabled("Active: %d  |  Consumed (on_click): %d  |  Dismissed: %d  |  Priority-Dropped: %d",
+                            st.toast_mgr.ActiveCount(), st.toast_consumed_cnt, st.toast_dismissed_cnt, st.toast_dropped_cnt);
+
+        if (st.toast_mgr.HasActive()) {
+            ImGui::Spacing();
+            ImGui::ToastConfig tcfg;
+            tcfg.max_visible           = st.toast_stack_mode ? 3 : 1;
+            tcfg.min_width             = 280.0f;
+            tcfg.max_width             = 460.0f;
+            tcfg.force_opaque_backdrop = true;
+            tcfg.show_progress_bar     = true;
+            tcfg.show_dismiss_button   = true;
+            tcfg.allow_body_consume    = true;
+            tcfg.zoom_scale            = 1.0f;
+            const int before_cnt       = st.toast_mgr.ActiveCount();
+            const int before_consumed  = st.toast_consumed_cnt;
+            st.toast_mgr.Render(tcfg);
+            const int after_cnt        = st.toast_mgr.ActiveCount();
+            if (after_cnt < before_cnt && st.toast_consumed_cnt == before_consumed) {
+                st.toast_dismissed_cnt += (before_cnt - after_cnt);
+            }
+        }
+    }
+#else
+    RenderDisabledBanner("ToastManager", "IMGEE_DISABLE_TOAST");
 #endif
 }
 

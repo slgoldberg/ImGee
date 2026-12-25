@@ -32,6 +32,7 @@
 
 #include "imgui.h"
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 #include <algorithm>
 
@@ -45,12 +46,17 @@ namespace ImGui {
             static NamedTextureResolverFn s_Resolver = nullptr;
             return s_Resolver;
         }
+        inline uint32_t& GetNamedTextureResolverEpoch() {
+            static uint32_t s_Epoch = 1u;
+            return s_Epoch;
+        }
     }
 #endif
 #ifndef IMGUI_SET_NAMED_TEXTURE_RESOLVER_DEFINED
 #define IMGUI_SET_NAMED_TEXTURE_RESOLVER_DEFINED
     inline void SetNamedTextureResolver(Detail::NamedTextureResolverFn fn) {
         Detail::GetNamedTextureResolver() = fn;
+        ++Detail::GetNamedTextureResolverEpoch();
     }
 #endif
 
@@ -123,6 +129,7 @@ namespace ImGee {
     /** Installs or updates the active host backend callbacks. */
     inline void SetHostBackend(const HostBackend& backend) {
         Detail::GetHostBackendStorage() = backend;
+        ++ImGui::Detail::GetNamedTextureResolverEpoch();
         if (backend.AddShutdownHandler) {
             auto& last = Detail::GetLastHostShutdownRegistration();
             if (last.addFn != backend.AddShutdownHandler || last.userData != backend.UserData) {
@@ -144,6 +151,33 @@ namespace ImGee {
     }
 
 } // namespace ImGee
+
+// Reverse-order bridge: if widgets/imgui_icons.h was included before imgee_host_backend.h,
+// auto-wire ImGee::HostBackend::ResolveNamedTexture into Icon's fallback resolver hook.
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_HOST_BACKEND_ICONS_BRIDGED)
+#define IMGEE_HOST_BACKEND_ICONS_BRIDGED
+namespace ImGee {
+namespace Detail {
+    inline ImTextureID HostBackendIconFallbackResolver(const char* name, ImVec2* outSize) {
+        if (!name || !*name) return (ImTextureID)0;
+        const HostBackend& backend = GetHostBackendStorage();
+        if (backend.ResolveNamedTexture) {
+            return backend.ResolveNamedTexture(name, outSize, backend.UserData);
+        }
+        return (ImTextureID)0;
+    }
+
+    struct AutoHostBackendIconsBridge {
+        AutoHostBackendIconsBridge() {
+            if (!ImGui::Detail::GetIconTextureFallbackResolver()) {
+                ImGui::Detail::GetIconTextureFallbackResolver() = &HostBackendIconFallbackResolver;
+            }
+        }
+    };
+    static AutoHostBackendIconsBridge s_AutoHostBackendIconsBridge;
+} // namespace Detail
+} // namespace ImGee
+#endif
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma pop_macro("max")

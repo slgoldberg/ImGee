@@ -1,0 +1,1010 @@
+// ============================================================================
+// ImGee Extension: Interactive Toast / "Growl" Alert Manager (imgui_toast.h)
+// ----------------------------------------------------------------------------
+// Author: Steven L. Goldberg (@slgoldberg)
+// License: BSD 3-Clause (see LICENSE)
+//
+// Standalone, domain-neutral Layer-2 interactive notification ("Growl") engine
+// supporting priority gating, wall-clock TTL, hover-to-pause timers, explicit
+// [X] Dismiss vs. Body Consume action dispatch, opaque-backdrop readability,
+// optional MarkdownExt / StyledText rich bodies, and shrink-wrap / hit-rect
+// reporting for Layer-3 hosts (such as ImgWindow's contrib/ImgToastWindow.h)
+// or embedded ImGui panels and WebAssembly demos.
+//
+// Core Design Guarantees:
+//   - Per-instance ImGui::ToastManager (zero global singletons; multiple
+//     plugins or subsystems stay 100% isolated).
+//   - Wall-clock time only (caller-supplied now_sec >= 0, or ImGui::GetTime()
+//     when now_sec < 0), ensuring consistent timing across any frame rate.
+//   - Priority gating: incoming lower-priority requests are dropped (returns 0)
+//     while a higher-priority non-fading alert is active; matching dedupe_key
+//     refreshes an existing alert in place.
+//   - Explicit Dismiss vs. Consume: left-side [X] invokes Dismiss() (never
+//     fires on_click); clicking the body invokes Consume() (defers on_click
+//     until AFTER popping all ImGui style/font/ID scopes, then clears cleanly).
+//   - Zero XPLM / ImgWindow / imgui_internal.h dependencies -- compiles
+//     standalone against pure upstream Dear ImGui (v1.84.2 through v1.92+).
+//
+// Opt-Out Configuration:
+//   #define IMGEE_DISABLE_TOAST
+// ============================================================================
+
+#pragma once
+
+#if !defined(IMGEE_DISABLE_EXTENSIONS) && \
+    !defined(CONTRIB_DISABLE_EXTENSIONS) && \
+    !defined(IMGUI_CONTRIB_DISABLE_EXTENSIONS) && \
+    !defined(IMGUI_DISABLE_CONTRIB_EXTENSIONS) && \
+    !defined(IMGUI_DISABLE_EXTENSIONS) && \
+    !defined(IMGWINDOW_DISABLE_CONTRIB_EXTENSIONS) && \
+    !defined(IMGEE_DISABLE_TOAST) && \
+    !defined(CONTRIB_DISABLE_TOAST) && \
+    !defined(IMGUI_DISABLE_TOAST)
+
+#ifndef IMGUI_TOAST_H
+#define IMGUI_TOAST_H
+
+#if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#endif
+
+#if defined(__has_include)
+    #if __has_include("imgui.h")
+        #include "imgui.h"
+    #else
+        #include <imgui.h>
+    #endif
+#else
+    #include "imgui.h"
+#endif
+
+// Pull in ImGee font roles when available (respecting IMGEE_DISABLE_TYPOGRAPHY)
+#if !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY) && \
+    !defined(IMGUI_CONTRIB_DISABLE_TYPOGRAPHY) && !defined(IMGUI_DISABLE_TYPOGRAPHY)
+#if defined(__has_include)
+    #if __has_include("../Typography/imgui_font_roles.h")
+        #include "../Typography/imgui_font_roles.h"
+    #endif
+#else
+    #include "../Typography/imgui_font_roles.h"
+#endif
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#ifndef IMGEE_DYNAMIC_CURSORS_DEFINED
+#define IMGEE_DYNAMIC_CURSORS_DEFINED
+namespace ImGui {
+    namespace Detail {
+        inline bool& GetDynamicCursorsEnabledStorage() {
+            static bool s_Enabled = true;
+            return s_Enabled;
+        }
+        inline void SetActiveMouseCursor(ImGuiMouseCursor cursor) {
+            if (GetDynamicCursorsEnabledStorage()) {
+                ImGui::SetMouseCursor(cursor);
+            }
+        }
+    } // namespace Detail
+
+    inline void SetDynamicCursorsEnabled(bool enabled = true) {
+        Detail::GetDynamicCursorsEnabledStorage() = enabled;
+    }
+
+    inline bool GetDynamicCursorsEnabled() {
+        return Detail::GetDynamicCursorsEnabledStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_DYNAMIC_CURSORS_DEFINED
+
+namespace ImGui {
+
+// ============================================================================
+// 1. Public Enums, Request & Configuration Structs
+// ============================================================================
+
+enum class ToastSeverity : int {
+    Info = 0,
+    Success,
+    Warning,
+    Error
+};
+
+struct ToastRequest {
+    std::string           title;                       // Optional bold header (body-only allowed)
+    std::string           body;                        // Plain wrapped text or MarkdownExt/StyledText
+    ToastSeverity         severity       = ToastSeverity::Info;
+    int                   priority       = 0;          // Higher wins; lower dropped while higher active
+    float                 duration_sec   = 5.0f;       // Wall-clock TTL (<= 0.0f = sticky until dismissed/consumed)
+    bool                  pause_on_hover = true;       // Freeze TTL countdown while pointer hovers toast
+    bool                  use_markdown   = false;      // true = MarkdownExt/StyledText when available
+    std::string           action_hint;                 // Optional subtle footer hint (e.g. "Click to open Settings")
+    std::string           dedupe_key;                  // Optional: replaces/refreshes matching active toast in place
+    std::function<void()> on_click;                    // Invoked ONLY by Consume(), never by Dismiss()
+};
+
+struct ToastConfig {
+    int   max_visible           = 1;      // Default 1 (single-slot priority Growl); >1 enables stacked alerts
+    float min_width             = 260.0f;
+    float max_width             = 440.0f;
+    float fade_in_sec           = 0.15f;
+    float fade_out_sec          = 0.25f;
+    bool  force_opaque_backdrop = true;   // Stay legible over translucent Glass windows
+    bool  show_progress_bar     = true;   // Thin remaining-TTL progress bar along bottom edge
+    bool  show_dismiss_button   = true;   // Left-side [X] Dismiss button (never invokes on_click)
+    bool  allow_body_consume    = true;   // Clicking body calls Consume() (invokes on_click + clears)
+    bool  grow_upward           = false;  // true for bottom-anchored stacks, false for top-anchored
+    float zoom_scale            = 1.0f;
+};
+
+// ============================================================================
+// 2. Internal Helpers (Theme Polarity, Severity Accents, Vector Fallbacks)
+// ============================================================================
+
+namespace ToastDetail {
+
+    inline float ClampF(float v, float lo, float hi) {
+        return (v < lo) ? lo : ((v > hi) ? hi : v);
+    }
+
+    inline double ResolveToastTime(double now_sec) {
+        if (now_sec >= 0.0) {
+            return now_sec;
+        }
+        if (ImGui::GetCurrentContext() != nullptr) {
+            return ImGui::GetTime();
+        }
+        return 0.0;
+    }
+
+    inline bool IsLightThemeActive() {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        // Use Text luminance primarily because hosts like ImgToastWindow zero out WindowBg.w.
+        const ImVec4& txt = st.Colors[ImGuiCol_Text];
+        const float txt_lum = 0.2126f * txt.x + 0.7152f * txt.y + 0.0722f * txt.z;
+        if (txt_lum < 0.45f) {
+            return true;
+        }
+        const ImVec4& pop = st.Colors[ImGuiCol_PopupBg];
+        const float pop_lum = 0.2126f * pop.x + 0.7152f * pop.y + 0.0722f * pop.z;
+        return (pop_lum > 0.60f && pop.w > 0.10f);
+    }
+
+    inline ImVec4 GetSeverityAccent(ToastSeverity sev, bool light_theme) {
+        switch (sev) {
+            case ToastSeverity::Success:
+                return light_theme ? ImVec4(0.09f, 0.58f, 0.27f, 1.00f)
+                                   : ImVec4(0.18f, 0.78f, 0.42f, 1.00f);
+            case ToastSeverity::Warning:
+                return light_theme ? ImVec4(0.82f, 0.48f, 0.03f, 1.00f)
+                                   : ImVec4(0.96f, 0.68f, 0.14f, 1.00f);
+            case ToastSeverity::Error:
+                return light_theme ? ImVec4(0.84f, 0.16f, 0.18f, 1.00f)
+                                   : ImVec4(0.95f, 0.30f, 0.30f, 1.00f);
+            case ToastSeverity::Info:
+            default:
+                return light_theme ? ImVec4(0.15f, 0.43f, 0.88f, 1.00f)
+                                   : ImVec4(0.30f, 0.62f, 0.98f, 1.00f);
+        }
+    }
+
+    inline void AddRectCompat(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max,
+                              ImU32 col, float rounding, float thickness) {
+        if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+        dl->AddRect(p_min, p_max, col, rounding, thickness, ImDrawFlags_None);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+        dl->AddRect(p_min, p_max, col, rounding, ImDrawFlags_None, thickness);
+#else
+        dl->AddRect(p_min, p_max, col, rounding, 0, thickness);
+#endif
+    }
+
+    inline void AddRectFilledLeftRoundedCompat(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max,
+                                               ImU32 col, float rounding) {
+        if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+        dl->AddRectFilled(p_min, p_max, col, rounding, ImDrawFlags_RoundCornersLeft);
+#else
+        dl->AddRectFilled(p_min, p_max, col, rounding, ImDrawCornerFlags_Left);
+#endif
+    }
+
+    inline void AddRectFilledBottomRoundedCompat(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max,
+                                                 ImU32 col, float rounding) {
+        if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+        dl->AddRectFilled(p_min, p_max, col, rounding, ImDrawFlags_RoundCornersBottomLeft);
+#else
+        dl->AddRectFilled(p_min, p_max, col, rounding, ImDrawCornerFlags_BotLeft);
+#endif
+    }
+
+    inline void DrawSeverityGlyph(ImDrawList* dl, const ImVec2& top_left, float sz,
+                                  ImU32 col, ToastSeverity sev) {
+        if (!dl || sz <= 2.0f) return;
+        const ImVec2 c(top_left.x + sz * 0.5f, top_left.y + sz * 0.5f);
+        const float r = sz * 0.44f;
+        const float sw = (std::max)(1.3f, sz * 0.12f);
+
+        switch (sev) {
+            case ToastSeverity::Success: {
+                dl->AddCircle(c, r, col, 20, sw);
+                const ImVec2 p0(c.x - r * 0.46f, c.y + r * 0.02f);
+                const ImVec2 p1(c.x - r * 0.10f, c.y + r * 0.38f);
+                const ImVec2 p2(c.x + r * 0.48f, c.y - r * 0.32f);
+                dl->AddLine(p0, p1, col, sw * 1.15f);
+                dl->AddLine(p1, p2, col, sw * 1.15f);
+                break;
+            }
+            case ToastSeverity::Warning: {
+                const ImVec2 top(c.x, c.y - r * 0.95f);
+                const ImVec2 bl(c.x - r * 0.96f, c.y + r * 0.80f);
+                const ImVec2 br(c.x + r * 0.96f, c.y + r * 0.80f);
+                dl->AddTriangle(top, bl, br, col, sw);
+                dl->AddLine(ImVec2(c.x, c.y - r * 0.32f), ImVec2(c.x, c.y + r * 0.22f), col, sw * 1.1f);
+                dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.50f), (std::max)(1.0f, sw * 0.65f), col, 8);
+                break;
+            }
+            case ToastSeverity::Error: {
+                dl->AddCircle(c, r, col, 20, sw);
+                const float d = r * 0.42f;
+                dl->AddLine(ImVec2(c.x - d, c.y - d), ImVec2(c.x + d, c.y + d), col, sw * 1.15f);
+                dl->AddLine(ImVec2(c.x + d, c.y - d), ImVec2(c.x - d, c.y + d), col, sw * 1.15f);
+                break;
+            }
+            case ToastSeverity::Info:
+            default: {
+                dl->AddCircle(c, r, col, 20, sw);
+                dl->AddCircleFilled(ImVec2(c.x, c.y - r * 0.42f), (std::max)(1.0f, sw * 0.65f), col, 8);
+                dl->AddLine(ImVec2(c.x, c.y - r * 0.12f), ImVec2(c.x, c.y + r * 0.46f), col, sw * 1.15f);
+                break;
+            }
+        }
+    }
+
+    inline void DrawDismissXGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
+        if (!dl || sz <= 2.0f) return;
+        const float d  = sz * 0.30f;
+        const float sw = (std::max)(1.3f, sz * 0.12f);
+        dl->AddLine(ImVec2(center.x - d, center.y - d), ImVec2(center.x + d, center.y + d), col, sw);
+        dl->AddLine(ImVec2(center.x + d, center.y - d), ImVec2(center.x - d, center.y + d), col, sw);
+    }
+
+    inline ImFont* ResolveToastBoldFont() {
+#if (defined(IMGUI_FONT_ROLES_H) || defined(IMGUI_TYPOGRAPHY_H)) && \
+    !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        ImFont* f = ImGui::GetFont(ImGui::ImFontRole::Bold);
+        if (f) return f;
+#endif
+        return nullptr;
+    }
+
+    struct ScopedToastFontScale {
+        bool  pushed_font    = false;
+        bool  changed_scale  = false;
+        float prev_win_scale = 1.0f;
+
+        explicit ScopedToastFontScale(ImFont* desired_font, float zoom_scale) {
+            const float eff_scale = ClampF(zoom_scale, 0.50f, 3.0f);
+            ImFont* cur_font = ImGui::GetFont();
+            ImFont* target   = desired_font ? desired_font : cur_font;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            if (desired_font || std::fabs(eff_scale - 1.0f) > 0.005f) {
+                const ImGuiStyle& st = ImGui::GetStyle();
+                const float base_sz = (target && target->LegacySize > 0.0f)
+                    ? target->LegacySize
+                    : ((st.FontSizeBase > 0.0f) ? st.FontSizeBase : 14.0f);
+                ImGui::PushFont(target, base_sz * eff_scale);
+                pushed_font = true;
+            }
+#else
+            const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.05f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
+            if (cur_font && cur_font->FontSize > 0.0f && ImGui::GetFontSize() > 0.0f) {
+                const float observed = ImGui::GetFontSize() / (cur_font->FontSize * global_scale);
+                if (observed > 0.05f && std::fabs(observed - eff_scale) > 0.005f) {
+                    prev_win_scale = observed;
+                    ImGui::SetWindowFontScale(eff_scale);
+                    changed_scale = true;
+                }
+            }
+            if (desired_font && desired_font != cur_font) {
+                ImGui::PushFont(desired_font);
+                pushed_font = true;
+            }
+#endif
+        }
+
+        ~ScopedToastFontScale() {
+            if (pushed_font) {
+                ImGui::PopFont();
+            }
+#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 19200)
+            if (changed_scale) {
+                ImGui::SetWindowFontScale(prev_win_scale);
+            }
+#endif
+        }
+    };
+
+    inline float MeasureMaxLineWidth(const std::string& text) {
+        if (text.empty()) return 0.0f;
+        float max_w = 0.0f;
+        const char* p   = text.c_str();
+        const char* end = p + text.size();
+        while (p < end) {
+            const char* nl = p;
+            while (nl < end && *nl != '\n') ++nl;
+            if (nl > p) {
+                const float w = ImGui::CalcTextSize(p, nl, false).x;
+                if (w > max_w) max_w = w;
+            }
+            p = (nl < end) ? (nl + 1) : end;
+        }
+        return max_w;
+    }
+
+    // Nesting-safe draw-list underlay scope (zero ImDrawListSplitter so Markdown
+    // callouts, tables, and fenced code blocks inside rich toast bodies never assert).
+    struct ToastUnderlayScope {
+        ImDrawList* dl           = nullptr;
+        int         fg_cmd_start = 0;
+        int         fg_idx_start = 0;
+        int         bg_cmd_start = 0;
+        int         bg_idx_start = 0;
+
+        explicit ToastUnderlayScope(ImDrawList* draw_list) : dl(draw_list) {
+            if (!dl) return;
+            if (dl->CmdBuffer.Size == 0 || dl->CmdBuffer.back().ElemCount > 0 || dl->CmdBuffer.back().UserCallback != nullptr) {
+                dl->AddDrawCmd();
+            }
+            fg_cmd_start = dl->CmdBuffer.Size - 1;
+            fg_idx_start = dl->IdxBuffer.Size;
+        }
+
+        void BeginBackground() {
+            if (!dl) return;
+            while (dl->CmdBuffer.Size > fg_cmd_start &&
+                   dl->CmdBuffer.back().ElemCount == 0 &&
+                   dl->CmdBuffer.back().UserCallback == nullptr) {
+                dl->CmdBuffer.pop_back();
+            }
+            dl->AddDrawCmd();
+            bg_cmd_start = dl->CmdBuffer.Size - 1;
+            bg_idx_start = dl->IdxBuffer.Size;
+        }
+
+        void EndUnderlay() {
+            if (!dl) return;
+            while (dl->CmdBuffer.Size > bg_cmd_start &&
+                   dl->CmdBuffer.back().ElemCount == 0 &&
+                   dl->CmdBuffer.back().UserCallback == nullptr) {
+                dl->CmdBuffer.pop_back();
+            }
+            const int total_cmds = dl->CmdBuffer.Size;
+            const int total_idxs = dl->IdxBuffer.Size;
+            if (bg_cmd_start > fg_cmd_start && total_cmds > bg_cmd_start &&
+                bg_idx_start > fg_idx_start && total_idxs > bg_idx_start) {
+                unsigned int running_idx_offset = dl->CmdBuffer.Data[fg_cmd_start].IdxOffset;
+                std::rotate(dl->IdxBuffer.Data + fg_idx_start,
+                            dl->IdxBuffer.Data + bg_idx_start,
+                            dl->IdxBuffer.Data + total_idxs);
+                std::rotate(dl->CmdBuffer.Data + fg_cmd_start,
+                            dl->CmdBuffer.Data + bg_cmd_start,
+                            dl->CmdBuffer.Data + total_cmds);
+                for (int c = fg_cmd_start; c < total_cmds; ++c) {
+                    dl->CmdBuffer.Data[c].IdxOffset = running_idx_offset;
+                    running_idx_offset += dl->CmdBuffer.Data[c].ElemCount;
+                }
+                dl->_IdxWritePtr = dl->IdxBuffer.Data + dl->IdxBuffer.Size;
+            }
+            if (dl->CmdBuffer.Size == 0 || dl->CmdBuffer.back().ElemCount > 0 || dl->CmdBuffer.back().UserCallback != nullptr) {
+                dl->AddDrawCmd();
+            }
+        }
+    };
+
+} // namespace ToastDetail
+
+// ============================================================================
+// 3. ToastManager (Per-Plugin Instance -- Priority, TTL, Dismiss vs. Consume)
+// ============================================================================
+
+class ToastManager {
+public:
+    ToastManager() = default;
+    ~ToastManager() = default;
+
+    /** Posts a toast alert.
+     *  - Drops incoming requests (returning 0) when any active non-fading toast
+     *    has strictly higher priority (existing.priority > req.priority).
+     *  - When req.dedupe_key is non-empty and matches an active toast (whose
+     *    priority is <= req.priority), refreshes/replaces that toast in place
+     *    and returns its existing ID.
+     *  - Accepts now_sec < 0 to default to ImGui::GetTime() (or pass an explicit
+     *    monotonic clock such as XPLMGetElapsedTime() across off-frame calls). */
+    uint64_t Post(ToastRequest req, double now_sec = -1.0) {
+        const double now = ToastDetail::ResolveToastTime(now_sec);
+        PruneExpired(now);
+
+        // Priority gating: never let lower priority clobber a higher-priority non-fading toast.
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            const ToastEntry& e = m_entries[i];
+            if (!IsFadingOutAt(e, now) && e.req.priority > req.priority) {
+                return 0;
+            }
+        }
+
+        // Dedupe in place when dedupe_key matches an existing active entry.
+        if (!req.dedupe_key.empty()) {
+            for (size_t i = 0; i < m_entries.size(); ++i) {
+                if (m_entries[i].req.dedupe_key == req.dedupe_key) {
+                    ToastEntry& e = m_entries[i];
+                    e.req                = std::move(req);
+                    e.created_at         = now;
+                    e.last_tick_at       = now;
+                    e.elapsed_active     = 0.0;
+                    e.hovered_last_frame = false;
+                    e.body_press_active  = false;
+                    e.seq                = ++m_next_seq;
+                    const uint64_t kept_id = e.id;
+                    SortEntries();
+                    return kept_id;
+                }
+            }
+        }
+
+        ToastEntry entry;
+        entry.id                 = ++m_next_id;
+        entry.seq                = ++m_next_seq;
+        entry.req                = std::move(req);
+        entry.created_at         = now;
+        entry.last_tick_at       = now;
+        entry.elapsed_active     = 0.0;
+        entry.hovered_last_frame = false;
+        entry.body_press_active  = false;
+
+        m_entries.push_back(std::move(entry));
+        SortEntries();
+
+        // Bound queue size defensively against runaway off-frame posting loops.
+        static constexpr size_t kMaxQueuedEntries = 32;
+        if (m_entries.size() > kMaxQueuedEntries) {
+            m_entries.resize(kMaxQueuedEntries);
+        }
+
+        return m_next_id;
+    }
+
+    bool HasActive(double now_sec = -1.0) const {
+        return ActiveCount(now_sec) > 0;
+    }
+
+    int ActiveCount(double now_sec = -1.0) const {
+        const double now = ToastDetail::ResolveToastTime(now_sec);
+        int count = 0;
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            if (!IsExpiredAt(m_entries[i], now)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    int HighestActivePriority(double now_sec = -1.0) const {
+        const double now = ToastDetail::ResolveToastTime(now_sec);
+        bool found = false;
+        int best = 0;
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            if (IsExpiredAt(m_entries[i], now)) continue;
+            if (!found || m_entries[i].req.priority > best) {
+                best  = m_entries[i].req.priority;
+                found = true;
+            }
+        }
+        return best;
+    }
+
+    /** Explicitly clears a toast WITHOUT invoking its on_click callback. */
+    bool Dismiss(uint64_t id) {
+        if (id == 0) return false;
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            if (m_entries[i].id == id) {
+                m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(i));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Invokes the toast's on_click callback (if set) after removing the toast
+     *  so the callback may safely post follow-up alerts or inspect HasActive(). */
+    bool Consume(uint64_t id) {
+        if (id == 0) return false;
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            if (m_entries[i].id == id) {
+                std::function<void()> cb = std::move(m_entries[i].req.on_click);
+                m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(i));
+                if (cb) {
+                    cb();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Dismisses the front (highest-priority / newest) active toast without invoking on_click. */
+    bool DismissActive() {
+        if (m_entries.empty()) return false;
+        m_entries.erase(m_entries.begin());
+        return true;
+    }
+
+    /** Consumes the front (highest-priority / newest) active toast, invoking on_click if set. */
+    bool ConsumeActive() {
+        if (m_entries.empty()) return false;
+        std::function<void()> cb = std::move(m_entries.front().req.on_click);
+        m_entries.erase(m_entries.begin());
+        if (cb) {
+            cb();
+        }
+        return true;
+    }
+
+    /** Clears all active and queued toasts without invoking any on_click callbacks. */
+    void DismissAll() {
+        m_entries.clear();
+    }
+
+    /** Removes all toasts whose wall-clock TTL has elapsed at now_sec. */
+    void PruneExpired(double now_sec = -1.0) {
+        const double now = ToastDetail::ResolveToastTime(now_sec);
+        size_t write_idx = 0;
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            if (!IsExpiredAt(m_entries[i], now)) {
+                if (write_idx != i) {
+                    m_entries[write_idx] = std::move(m_entries[i]);
+                }
+                ++write_idx;
+            }
+        }
+        m_entries.resize(write_idx);
+    }
+
+    /** Renders visible active toasts into the current ImGui window.
+     *  - Returns the total rendered bounding box (width, height) for shrink-wrap hosts.
+     *  - When out_hit_rects is non-null, appends each rendered card's local window rect
+     *    as ImVec4(min_x, min_y, max_x, max_y) for selective overlay click-through. */
+    ImVec2 Render(const ToastConfig& cfg,
+                  double now_sec = -1.0,
+                  std::vector<ImVec4>* out_hit_rects = nullptr) {
+        if (out_hit_rects) {
+            out_hit_rects->clear();
+        }
+        const double now = ToastDetail::ResolveToastTime(now_sec);
+        m_last_fade_out_sec = (cfg.fade_out_sec > 0.0f) ? cfg.fade_out_sec : 0.0f;
+
+        // 1. Advance active TTL timers (freezing hovered entries when pause_on_hover is true)
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            ToastEntry& e = m_entries[i];
+            if (e.req.duration_sec > 0.0f) {
+                const double dt = (now > e.last_tick_at) ? (now - e.last_tick_at) : 0.0;
+                if (!(e.req.pause_on_hover && e.hovered_last_frame)) {
+                    e.elapsed_active += dt;
+                }
+            }
+            e.last_tick_at = now;
+        }
+        PruneExpired(now);
+
+        if (m_entries.empty()) {
+            return ImVec2(0.0f, 0.0f);
+        }
+
+        // In single-slot Growl mode (max_visible <= 1), preempted lower/older entries
+        // are replaced cleanly so dismissing the visible card hides the host immediately.
+        const int max_vis = (cfg.max_visible >= 1) ? cfg.max_visible : 1;
+        if (max_vis == 1 && m_entries.size() > 1) {
+            m_entries.resize(1);
+        }
+
+        const size_t vis_count = (std::min)(static_cast<size_t>(max_vis), m_entries.size());
+        const float  scale     = ToastDetail::ClampF(cfg.zoom_scale, 0.50f, 3.0f);
+        const float  min_w     = (std::max)(140.0f, cfg.min_width * scale);
+        const float  max_w     = (std::max)(min_w,  cfg.max_width * scale);
+        const float  card_gap  = std::round(8.0f * scale);
+
+        const ImVec2 win_pos   = ImGui::GetWindowPos();
+        const ImVec2 start_pos = ImGui::GetCursorScreenPos();
+        ImDrawList*  dl        = ImGui::GetWindowDrawList();
+        const ImGuiStyle& st   = ImGui::GetStyle();
+        const bool light_theme = ToastDetail::IsLightThemeActive();
+
+        std::vector<uint64_t> to_dismiss;
+        std::vector<uint64_t> to_consume;
+
+        float cur_y   = start_pos.y;
+        float max_rw  = 0.0f;
+
+        for (size_t di = 0; di < vis_count; ++di) {
+            const size_t idx = cfg.grow_upward ? (vis_count - 1 - di) : di;
+            ToastEntry& entry = m_entries[idx];
+
+            // Compute fade-in / fade-out alpha
+            const double age_sec = (now > entry.created_at) ? (now - entry.created_at) : 0.0;
+            const float a_in = (cfg.fade_in_sec > 0.001f)
+                ? ToastDetail::ClampF(static_cast<float>(age_sec / static_cast<double>(cfg.fade_in_sec)), 0.0f, 1.0f)
+                : 1.0f;
+            float a_out = 1.0f;
+            const bool is_hover_paused = entry.req.pause_on_hover && entry.hovered_last_frame;
+            if (entry.req.duration_sec > 0.0f && !is_hover_paused && cfg.fade_out_sec > 0.001f) {
+                const double rem = static_cast<double>(entry.req.duration_sec) - entry.elapsed_active;
+                if (rem < static_cast<double>(cfg.fade_out_sec)) {
+                    a_out = ToastDetail::ClampF(static_cast<float>(rem / static_cast<double>(cfg.fade_out_sec)), 0.0f, 1.0f);
+                }
+            }
+            const float card_alpha = ToastDetail::ClampF(a_in * a_out, 0.0f, 1.0f);
+
+            ImGui::PushID(reinterpret_cast<const void*>(static_cast<uintptr_t>(entry.id)));
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, st.Alpha * card_alpha);
+
+            {
+                ToastDetail::ScopedToastFontScale base_font_scope(nullptr, scale);
+
+                const float font_sz     = (std::max)(8.0f, ImGui::GetFontSize());
+                const float stripe_w    = std::round(4.0f * scale);
+                const float pad_x       = std::round(10.0f * scale);
+                const float pad_y       = std::round(8.0f * scale);
+                const float rounding    = std::round(6.0f * scale);
+                const float btn_sz      = std::round((std::max)(18.0f * scale, font_sz * 1.15f));
+                const float btn_gap     = std::round(8.0f * scale);
+                const float icon_sz     = std::round(font_sz * 1.02f);
+                const float icon_gap    = std::round(6.0f * scale);
+                const float progress_h  = (cfg.show_progress_bar && entry.req.duration_sec > 0.0f)
+                    ? (std::max)(2.0f, std::round(3.0f * scale))
+                    : 0.0f;
+
+                const float left_chrome_w = stripe_w + pad_x + (cfg.show_dismiss_button ? (btn_sz + btn_gap) : 0.0f);
+                const float right_pad_w   = pad_x;
+
+                // Measure natural single-line width so card shrink-wraps cleanly within [min_w, max_w]
+                float natural_text_w = 0.0f;
+                if (!entry.req.title.empty()) {
+                    float title_w = 0.0f;
+                    {
+                        ToastDetail::ScopedToastFontScale bold_measure(ToastDetail::ResolveToastBoldFont(), scale);
+                        title_w = ToastDetail::MeasureMaxLineWidth(entry.req.title);
+                    }
+                    natural_text_w = (std::max)(natural_text_w, icon_sz + icon_gap + title_w);
+                }
+                if (!entry.req.body.empty()) {
+                    natural_text_w = (std::max)(natural_text_w, ToastDetail::MeasureMaxLineWidth(entry.req.body));
+                }
+                if (!entry.req.action_hint.empty()) {
+                    natural_text_w = (std::max)(natural_text_w, ToastDetail::MeasureMaxLineWidth(entry.req.action_hint));
+                }
+                const float card_w = ToastDetail::ClampF(
+                    std::ceil(left_chrome_w + natural_text_w + right_pad_w + 4.0f * scale),
+                    min_w, max_w);
+
+                const ImVec2 card_min(std::floor(start_pos.x), std::floor(cur_y));
+                const float  content_x      = card_min.x + left_chrome_w;
+                const float  content_max_x  = card_min.x + card_w - right_pad_w;
+                const float  content_wrap_w = (std::max)(40.0f, content_max_x - content_x);
+                (void)content_wrap_w;
+
+                const ImVec4 accent_f = ToastDetail::GetSeverityAccent(entry.req.severity, light_theme);
+
+                // Nesting-safe underlay: draw content first to measure exact wrapped height,
+                // then paint the opaque backdrop & accent stripe cleanly behind it.
+                ToastDetail::ToastUnderlayScope underlay(dl);
+
+                // A. Left-side [X] Dismiss button (never invokes on_click)
+                bool dismiss_hovered = false;
+                bool dismiss_clicked = false;
+                float dismiss_bot_y  = card_min.y + pad_y;
+                if (cfg.show_dismiss_button) {
+                    const ImVec2 btn_pos(card_min.x + stripe_w + pad_x, card_min.y + pad_y);
+                    ImGui::SetCursorScreenPos(btn_pos);
+                    dismiss_clicked = ImGui::InvisibleButton("##toast_dismiss", ImVec2(btn_sz, btn_sz));
+                    dismiss_hovered = ImGui::IsItemHovered();
+                    const bool dismiss_held = ImGui::IsItemActive();
+                    if (dismiss_hovered) {
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                    }
+                    if (dl) {
+                        const ImVec2 b_min = ImGui::GetItemRectMin();
+                        const ImVec2 b_max = ImGui::GetItemRectMax();
+                        if (dismiss_hovered || dismiss_held) {
+                            ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, dismiss_held ? 0.18f : 0.10f)
+                                                      : ImVec4(1.0f, 1.0f, 1.0f, dismiss_held ? 0.22f : 0.13f);
+                            dl->AddRectFilled(b_min, b_max, ImGui::GetColorU32(hcol), std::round(4.0f * scale));
+                        }
+                        ImVec4 xcol = st.Colors[ImGuiCol_Text];
+                        xcol.w *= dismiss_hovered ? 0.98f : 0.72f;
+                        ToastDetail::DrawDismissXGlyph(
+                            dl,
+                            ImVec2((b_min.x + b_max.x) * 0.5f, (b_min.y + b_max.y) * 0.5f),
+                            btn_sz * 0.85f,
+                            ImGui::GetColorU32(xcol));
+                    }
+                    dismiss_bot_y = btn_pos.y + btn_sz;
+                }
+
+                // B. Right content column (severity glyph + title, body, optional action_hint)
+                ImGui::SetCursorScreenPos(ImVec2(content_x, card_min.y + pad_y));
+                ImGui::BeginGroup();
+                ImGui::PushTextWrapPos(content_max_x - win_pos.x);
+
+                if (!entry.req.title.empty()) {
+                    const ImVec2 title_start = ImGui::GetCursorScreenPos();
+                    if (dl) {
+                        const float glyph_y = title_start.y + std::round((font_sz - icon_sz) * 0.5f);
+                        ToastDetail::DrawSeverityGlyph(
+                            dl, ImVec2(title_start.x, glyph_y), icon_sz,
+                            ImGui::GetColorU32(accent_f), entry.req.severity);
+                    }
+                    ImGui::Dummy(ImVec2(icon_sz, font_sz));
+                    ImGui::SameLine(0.0f, icon_gap);
+                    {
+                        ToastDetail::ScopedToastFontScale title_font_scope(ToastDetail::ResolveToastBoldFont(), scale);
+                        ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_Text]);
+                        ImGui::TextWrapped("%s", entry.req.title.c_str());
+                        ImGui::PopStyleColor();
+                    }
+                    if (!entry.req.body.empty()) {
+                        ImGui::Dummy(ImVec2(0.0f, std::round(2.0f * scale)));
+                    }
+                }
+
+                if (!entry.req.body.empty()) {
+                    if (entry.req.use_markdown) {
+#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                        ImGui::MarkdownConfig md_cfg;
+                        if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
+                            md_cfg = *def_md;
+                        }
+                        md_cfg.wrapWidth = content_wrap_w;
+                        md_cfg.showCodeCopyButton = false;
+                        ImGui::MarkdownExt(entry.req.body.c_str(), entry.req.body.size(), &md_cfg);
+#elif defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+                        ImGui::StyledTextWrapped("%s", entry.req.body.c_str());
+#else
+                        ImGui::TextWrapped("%s", entry.req.body.c_str());
+#endif
+                    } else {
+                        ImGui::TextWrapped("%s", entry.req.body.c_str());
+                    }
+                }
+
+                if (!entry.req.action_hint.empty()) {
+                    ImGui::Dummy(ImVec2(0.0f, std::round(3.0f * scale)));
+                    ImVec4 hint_col = st.Colors[ImGuiCol_TextDisabled];
+                    if (hint_col.w < 0.45f) {
+                        hint_col = st.Colors[ImGuiCol_Text];
+                        hint_col.w *= 0.68f;
+                    }
+                    ImGui::PushStyleColor(ImGuiCol_Text, hint_col);
+                    ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
+                    ImGui::PopStyleColor();
+                }
+
+                ImGui::PopTextWrapPos();
+                ImGui::EndGroup();
+
+                const ImVec2 content_rect_max = ImGui::GetItemRectMax();
+                const float  min_card_h       = std::round(38.0f * scale);
+                const float  content_bot_y    = (std::max)(content_rect_max.y, dismiss_bot_y);
+                const float  card_h           = std::ceil((std::max)(min_card_h, (content_bot_y - card_min.y) + pad_y + progress_h));
+                const ImVec2 card_max(card_min.x + card_w, card_min.y + card_h);
+
+                // Claim exact card bounding box in parent ImGui layout (zero IsSetPos warning!)
+                ImGui::SetCursorScreenPos(card_min);
+                ImGui::Dummy(ImVec2(card_w, card_h));
+
+                // C. Hover-to-pause tracking, hit-rect reporting & Body Consume press-release
+                const bool card_hovered = ImGui::IsMouseHoveringRect(card_min, card_max, true);
+                entry.hovered_last_frame = card_hovered;
+
+                const bool body_hovered = card_hovered && !dismiss_hovered && !ImGui::IsAnyItemHovered();
+                bool consume_clicked = false;
+                if (cfg.allow_body_consume && !dismiss_clicked) {
+                    if (body_hovered) {
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                    }
+                    if (body_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                        entry.body_press_active = true;
+                    }
+                    if (entry.body_press_active && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                        entry.body_press_active = false;
+                        if (body_hovered) {
+                            consume_clicked = true;
+                        }
+                    } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                        entry.body_press_active = false;
+                    }
+                } else {
+                    entry.body_press_active = false;
+                }
+
+                if (out_hit_rects) {
+                    out_hit_rects->push_back(ImVec4(
+                        card_min.x - win_pos.x,
+                        card_min.y - win_pos.y,
+                        card_max.x - win_pos.x,
+                        card_max.y - win_pos.y));
+                }
+
+                // D. Underlay background: opaque card backdrop, left severity accent stripe, border & TTL bar
+                if (dl) {
+                    underlay.BeginBackground();
+
+                    ImVec4 bg_f = st.Colors[ImGuiCol_PopupBg];
+                    const float bg_rgb_sum = bg_f.x + bg_f.y + bg_f.z;
+                    if (bg_rgb_sum < 0.05f && !light_theme) {
+                        bg_f = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
+                    } else if (light_theme && bg_rgb_sum < 1.50f) {
+                        bg_f = ImVec4(0.97f, 0.97f, 0.98f, 1.00f);
+                    }
+                    bg_f.w = cfg.force_opaque_backdrop ? 1.00f : ToastDetail::ClampF(bg_f.w, 0.35f, 1.00f);
+
+                    // Subtle hover lift on interactive body
+                    if (body_hovered && cfg.allow_body_consume) {
+                        if (light_theme) {
+                            bg_f.x = (std::max)(0.0f, bg_f.x - 0.025f);
+                            bg_f.y = (std::max)(0.0f, bg_f.y - 0.025f);
+                            bg_f.z = (std::max)(0.0f, bg_f.z - 0.020f);
+                        } else {
+                            bg_f.x = (std::min)(1.0f, bg_f.x + 0.035f);
+                            bg_f.y = (std::min)(1.0f, bg_f.y + 0.035f);
+                            bg_f.z = (std::min)(1.0f, bg_f.z + 0.045f);
+                        }
+                    }
+
+                    // Backdrop fill
+                    dl->AddRectFilled(card_min, card_max, ImGui::GetColorU32(bg_f), rounding);
+
+                    // Left severity stripe
+                    ToastDetail::AddRectFilledLeftRoundedCompat(
+                        dl,
+                        card_min,
+                        ImVec2(card_min.x + stripe_w, card_max.y),
+                        ImGui::GetColorU32(accent_f),
+                        rounding);
+
+                    // Bottom remaining-TTL progress bar
+                    if (progress_h > 0.0f && entry.req.duration_sec > 0.0f) {
+                        const float rem_frac = ToastDetail::ClampF(
+                            1.0f - static_cast<float>(entry.elapsed_active / static_cast<double>(entry.req.duration_sec)),
+                            0.0f, 1.0f);
+                        const float bar_x0 = card_min.x + stripe_w;
+                        const float bar_w  = (card_max.x - bar_x0) * rem_frac;
+                        if (bar_w > 0.5f) {
+                            ImVec4 bar_col = accent_f;
+                            bar_col.w *= (is_hover_paused ? 0.45f : 0.78f);
+                            ToastDetail::AddRectFilledBottomRoundedCompat(
+                                dl,
+                                ImVec2(bar_x0, card_max.y - progress_h),
+                                ImVec2(bar_x0 + bar_w, card_max.y),
+                                ImGui::GetColorU32(bar_col),
+                                0.0f);
+                        }
+                    }
+
+                    // Crisp subtle card border
+                    ImVec4 border_f = st.Colors[ImGuiCol_Border];
+                    border_f.x = border_f.x * 0.55f + accent_f.x * 0.45f;
+                    border_f.y = border_f.y * 0.55f + accent_f.y * 0.45f;
+                    border_f.z = border_f.z * 0.55f + accent_f.z * 0.45f;
+                    border_f.w = (std::max)(border_f.w, 0.70f);
+                    ToastDetail::AddRectCompat(dl, card_min, card_max, ImGui::GetColorU32(border_f), rounding, 1.0f);
+
+                    underlay.EndUnderlay();
+                }
+
+                if (dismiss_clicked) {
+                    to_dismiss.push_back(entry.id);
+                } else if (consume_clicked) {
+                    to_consume.push_back(entry.id);
+                }
+
+                if (card_w > max_rw) max_rw = card_w;
+                cur_y = card_max.y + ((di + 1 < vis_count) ? card_gap : 0.0f);
+            }
+
+            ImGui::PopStyleVar(); // ImGuiStyleVar_Alpha
+            ImGui::PopID();
+
+            if (di + 1 < vis_count) {
+                ImGui::SetCursorScreenPos(ImVec2(start_pos.x, cur_y));
+            }
+        }
+
+        // 2. Execute deferred Dismiss / Consume actions AFTER popping ALL ImGui scopes!
+        for (size_t i = 0; i < to_dismiss.size(); ++i) {
+            Dismiss(to_dismiss[i]);
+        }
+        for (size_t i = 0; i < to_consume.size(); ++i) {
+            Consume(to_consume[i]);
+        }
+
+        const float total_h = (std::max)(0.0f, cur_y - start_pos.y);
+        return ImVec2(max_rw, total_h);
+    }
+
+private:
+    struct ToastEntry {
+        uint64_t     id                 = 0;
+        uint64_t     seq                = 0;
+        ToastRequest req;
+        double       created_at         = 0.0;
+        double       last_tick_at       = 0.0;
+        double       elapsed_active     = 0.0;
+        bool         hovered_last_frame = false;
+        bool         body_press_active  = false;
+    };
+
+    double EffectiveElapsedAt(const ToastEntry& e, double now) const {
+        if (e.req.duration_sec <= 0.0f) {
+            return 0.0;
+        }
+        const double dt = (now > e.last_tick_at && !(e.req.pause_on_hover && e.hovered_last_frame))
+            ? (now - e.last_tick_at)
+            : 0.0;
+        return e.elapsed_active + dt;
+    }
+
+    bool IsExpiredAt(const ToastEntry& e, double now) const {
+        if (e.req.duration_sec <= 0.0f) {
+            return false; // Sticky
+        }
+        return EffectiveElapsedAt(e, now) >= static_cast<double>(e.req.duration_sec);
+    }
+
+    bool IsFadingOutAt(const ToastEntry& e, double now) const {
+        if (e.req.duration_sec <= 0.0f) {
+            return false;
+        }
+        if (e.req.pause_on_hover && e.hovered_last_frame) {
+            return false;
+        }
+        const double rem = static_cast<double>(e.req.duration_sec) - EffectiveElapsedAt(e, now);
+        return rem <= static_cast<double>(m_last_fade_out_sec);
+    }
+
+    void SortEntries() {
+        std::stable_sort(m_entries.begin(), m_entries.end(),
+                         [](const ToastEntry& a, const ToastEntry& b) {
+                             if (a.req.priority != b.req.priority) {
+                                 return a.req.priority > b.req.priority;
+                             }
+                             return a.seq > b.seq;
+                         });
+    }
+
+    std::vector<ToastEntry> m_entries;
+    uint64_t                m_next_id           = 0;
+    uint64_t                m_next_seq          = 0;
+    float                   m_last_fade_out_sec = 0.25f;
+};
+
+} // namespace ImGui
+
+#if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
+#pragma pop_macro("max")
+#pragma pop_macro("min")
+#endif
+
+#endif // IMGUI_TOAST_H
+#endif // !IMGEE_DISABLE_TOAST

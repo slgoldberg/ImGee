@@ -159,6 +159,7 @@ jobs:
             extensions/DocViewer/imgui_doc_viewer.h
             extensions/WindowChrome/imgui_window_chrome.h
             extensions/Overlay/imgui_overlay_canvas.h
+            extensions/Toast/imgui_toast.h
             widgets/includes.h
             widgets/imgui_icons.h
             widgets/imgui_knobs.h

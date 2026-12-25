@@ -49,6 +49,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 
 #ifndef IMGEE_GET_ITEM_ID_COMPAT_DEFINED
 #define IMGEE_GET_ITEM_ID_COMPAT_DEFINED
@@ -258,7 +259,34 @@ namespace ImGui {
             static NamedTextureResolverFn s_Resolver = nullptr;
             return s_Resolver;
         }
+        inline uint32_t& GetNamedTextureResolverEpoch() {
+            static uint32_t s_Epoch = 1u;
+            return s_Epoch;
+        }
 #endif
+
+        inline ImTextureID ResolveBadgeNamedTexture(const char* name, ImVec2* out_size = nullptr) {
+            if (!name || !*name) return (ImTextureID)0;
+#if defined(CONTRIB_BADGES_HAS_ICONS)
+            return ImGui::ResolveNamedIconTexture(name, out_size);
+#else
+            ImVec2 sz(0.0f, 0.0f);
+            ImTextureID tex = (ImTextureID)0;
+#if defined(IMGEE_HOST_BACKEND_H)
+            const ImGee::HostBackend& backend = ImGee::GetHostBackend();
+            if (backend.ResolveNamedTexture) {
+                tex = backend.ResolveNamedTexture(name, &sz, backend.UserData);
+            }
+#endif
+            if (tex == (ImTextureID)0 && GetNamedTextureResolver()) {
+                tex = GetNamedTextureResolver()(name, &sz);
+            }
+            if (tex != (ImTextureID)0 && out_size) {
+                *out_size = sz;
+            }
+            return tex;
+#endif
+        }
 
         inline void GetBadgeColors(ImGuiBadgeVariant variant, ImVec4& out_bg, ImVec4& out_fg) {
             switch (variant) {
@@ -353,8 +381,9 @@ namespace ImGui {
                         size_t sp = inside.find_first_of(" \t");
                         if (sp != std::string::npos) inside.erase(sp);
                         if (!inside.empty()) {
-                            std::string norm = NormalizeIconName(inside.c_str());
-                            if (IsVectorIcon(norm.c_str())) {
+                            const bool has_named_tex = (ResolveBadgeNamedTexture(inside.c_str(), nullptr) != (ImTextureID)0);
+                            std::string norm = has_named_tex ? inside : NormalizeIconName(inside.c_str());
+                            if (has_named_tex || IsVectorIcon(norm.c_str())) {
                                 flushRun(i);
                                 CapsuleSegment seg;
                                 seg.is_icon = true;
@@ -384,8 +413,9 @@ namespace ImGui {
                         }
                         if (next_colon != std::string::npos && next_colon > i + 1) {
                             std::string candidate = full_str.substr(i + 1, next_colon - (i + 1));
-                            std::string norm = NormalizeIconName(candidate.c_str());
-                            if (IsVectorIcon(norm.c_str())) {
+                            const bool has_named_tex = (ResolveBadgeNamedTexture(candidate.c_str(), nullptr) != (ImTextureID)0);
+                            std::string norm = has_named_tex ? candidate : NormalizeIconName(candidate.c_str());
+                            if (has_named_tex || IsVectorIcon(norm.c_str())) {
                                 flushRun(i);
                                 CapsuleSegment seg;
                                 seg.is_icon = true;
@@ -475,12 +505,20 @@ namespace ImGui {
             return plain;
         }
 
-        // Geometry-driven horizontal advance for vector icons inside capsules:
+        // Geometry-driven horizontal advance for inline icons inside capsules:
+        //   - Named texture icons: scale width proportionally by native aspect ratio.
         //   - Standalone icon-only capsules (!is_mixed): uniform full icon_sz width
         //     so arrow keycaps ([↑]/[→]/[↓]/[←]) match identically.
-        //   - Mixed capsules (is_mixed): query the icon's true inked span [min_f, max_f]
+        //   - Mixed vector capsules (is_mixed): query the icon's true inked span [min_f, max_f]
         //     and add a uniform 0.07*icon_sz optical sidebearing on both sides.
         inline float CalcInlineIconAdvance(const std::string& canonical_icon, float icon_sz, bool is_mixed) {
+            ImVec2 tex_sz(0.0f, 0.0f);
+            if (ResolveBadgeNamedTexture(canonical_icon.c_str(), &tex_sz) != (ImTextureID)0) {
+                if (tex_sz.x > 0.0f && tex_sz.y > 0.0f) {
+                    return std::round(icon_sz * (tex_sz.x / tex_sz.y));
+                }
+                return icon_sz;
+            }
             if (!is_mixed) return icon_sz;
 #if defined(CONTRIB_BADGES_HAS_ICONS)
             float min_f = 0.10f, max_f = 0.90f;
@@ -527,15 +565,23 @@ namespace ImGui {
 #if defined(CONTRIB_BADGES_HAS_ICONS)
                 if (seg.is_icon) {
                     const float adv = CalcInlineIconAdvance(seg.text, icon_sz, is_mixed);
-                    float icon_x = cur_x;
-                    if (is_mixed) {
-                        float min_f = 0.10f, max_f = 0.90f;
-                        GetVectorIconHorizontalBounds(seg.text.c_str(), min_f, max_f);
-                        const float ink_mid = (min_f + max_f) * 0.5f * icon_sz;
-                        icon_x = cur_x + adv * 0.5f - ink_mid;
-                    }
+                    ImVec2 tex_sz(0.0f, 0.0f);
+                    const ImTextureID tex = ResolveBadgeNamedTexture(seg.text.c_str(), &tex_sz);
                     const float icon_y = face_min_y + (face_h - icon_sz) * 0.5f;
-                    DrawVectorIcon(dl, ImVec2(icon_x, icon_y), icon_sz, fg_u32, seg.text.c_str());
+                    if (tex != (ImTextureID)0) {
+                        const ImU32 tint_u32 = GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                        dl->AddImage(tex, ImVec2(cur_x, icon_y), ImVec2(cur_x + adv, icon_y + icon_sz),
+                                     ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint_u32);
+                    } else {
+                        float icon_x = cur_x;
+                        if (is_mixed) {
+                            float min_f = 0.10f, max_f = 0.90f;
+                            GetVectorIconHorizontalBounds(seg.text.c_str(), min_f, max_f);
+                            const float ink_mid = (min_f + max_f) * 0.5f * icon_sz;
+                            icon_x = cur_x + adv * 0.5f - ink_mid;
+                        }
+                        DrawVectorIcon(dl, ImVec2(icon_x, icon_y), icon_sz, fg_u32, seg.text.c_str());
+                    }
                     cur_x += adv;
                     continue;
                 }
@@ -564,10 +610,12 @@ namespace ImGui {
                                       const char* icon_name = nullptr) {
             ImTextureID resolved_tex = icon;
             ImVec2 resolved_icon_size = icon_size;
-            if (resolved_tex == (ImTextureID)0 && icon_name && *icon_name && GetNamedTextureResolver()) {
+            if (resolved_tex == (ImTextureID)0 && icon_name && *icon_name) {
                 ImVec2 native_sz(0.0f, 0.0f);
-                resolved_tex = GetNamedTextureResolver()(icon_name, &native_sz);
-                if (resolved_icon_size.x <= 0.0f && resolved_icon_size.y <= 0.0f) resolved_icon_size = native_sz;
+                resolved_tex = ResolveBadgeNamedTexture(icon_name, &native_sz);
+                if (resolved_tex != (ImTextureID)0 && resolved_icon_size.x <= 0.0f && resolved_icon_size.y <= 0.0f) {
+                    resolved_icon_size = native_sz;
+                }
             }
             const bool has_tex_icon = (resolved_tex != (ImTextureID)0);
             bool has_vec_icon = false;
@@ -646,6 +694,7 @@ namespace ImGui {
 #define IMGUI_SET_NAMED_TEXTURE_RESOLVER_DEFINED
     inline IMGUI_API void SetNamedTextureResolver(Detail::NamedTextureResolverFn fn) {
         Detail::GetNamedTextureResolver() = fn;
+        ++Detail::GetNamedTextureResolverEpoch();
     }
 #endif
 
@@ -657,6 +706,16 @@ namespace ImGui {
                                 ImTextureID icon = (ImTextureID)0,
                                 ImVec2 icon_size = ImVec2(0.0f, 0.0f),
                                 const char* icon_name = nullptr) {
+        if (icon == (ImTextureID)0 && icon_name && *icon_name) {
+            ImVec2 native_sz(0.0f, 0.0f);
+            ImTextureID resolved_tex = Detail::ResolveBadgeNamedTexture(icon_name, &native_sz);
+            if (resolved_tex != (ImTextureID)0) {
+                icon = resolved_tex;
+                if (icon_size.x <= 0.0f && icon_size.y <= 0.0f) {
+                    icon_size = native_sz;
+                }
+            }
+        }
         const bool has_tex_icon = (icon != (ImTextureID)0);
         bool has_vec_icon = false;
         std::string vec_icon_name;
@@ -838,10 +897,10 @@ namespace ImGui {
     inline IMGUI_API void BadgeNamed(const char* imageName, const char* text = nullptr, const ImVec4& bg_col = ImVec4(0.25f, 0.25f, 0.30f, 1.0f), const ImVec4* fg_col = nullptr, float custom_rounding = -1.0f, ImVec2 icon_size = ImVec2(0.0f, 0.0f)) {
         ImTextureID tex = (ImTextureID)0;
         ImVec2 native_sz(0.0f, 0.0f);
-        if (imageName && Detail::GetNamedTextureResolver()) {
-            tex = Detail::GetNamedTextureResolver()(imageName, &native_sz);
+        if (imageName && *imageName) {
+            tex = Detail::ResolveBadgeNamedTexture(imageName, &native_sz);
         }
-        if (icon_size.x <= 0.0f && icon_size.y <= 0.0f) icon_size = native_sz;
+        if (tex != (ImTextureID)0 && icon_size.x <= 0.0f && icon_size.y <= 0.0f) icon_size = native_sz;
         Badge(text, bg_col, fg_col, custom_rounding, tex, icon_size, imageName);
     }
 

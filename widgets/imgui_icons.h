@@ -67,6 +67,7 @@
 
 #include <string>
 #include <cmath>
+#include <cstdint>
 #include <algorithm>
 
 #ifndef IMGUI_API
@@ -888,10 +889,157 @@ namespace ImGui {
     }
 
     // -------------------------------------------------------------------------
+    // 2b. Unified Named-Texture -> Procedural Vector Icon Resolution
+    // -------------------------------------------------------------------------
+
+#ifndef IMGUI_NAMED_TEXTURE_RESOLVER_DEFINED
+#define IMGUI_NAMED_TEXTURE_RESOLVER_DEFINED
+    namespace Detail {
+        typedef ImTextureID (*NamedTextureResolverFn)(const char* name, ImVec2* outSize);
+        inline NamedTextureResolverFn& GetNamedTextureResolver() {
+            static NamedTextureResolverFn s_Resolver = nullptr;
+            return s_Resolver;
+        }
+        inline uint32_t& GetNamedTextureResolverEpoch() {
+            static uint32_t s_Epoch = 1u;
+            return s_Epoch;
+        }
+    }
+#endif
+#ifndef IMGUI_SET_NAMED_TEXTURE_RESOLVER_DEFINED
+#define IMGUI_SET_NAMED_TEXTURE_RESOLVER_DEFINED
+    inline void SetNamedTextureResolver(Detail::NamedTextureResolverFn fn) {
+        Detail::GetNamedTextureResolver() = fn;
+        ++Detail::GetNamedTextureResolverEpoch();
+    }
+#endif
+
+    namespace Detail {
+        typedef ImTextureID (*IconTextureFallbackResolverFn)(const char* name, ImVec2* outSize);
+        inline IconTextureFallbackResolverFn& GetIconTextureFallbackResolver() {
+            static IconTextureFallbackResolverFn s_Fn = nullptr;
+            return s_Fn;
+        }
+
+        inline ImTextureID QueryRegisteredNamedTexture(const char* name, ImVec2* out_size) {
+            if (!name || !*name) return (ImTextureID)0;
+            ImVec2 native_sz(0.0f, 0.0f);
+            ImTextureID tex = (ImTextureID)0;
+#if defined(IMGEE_HOST_BACKEND_H)
+            const ImGee::HostBackend& backend = ImGee::GetHostBackend();
+            if (backend.ResolveNamedTexture) {
+                tex = backend.ResolveNamedTexture(name, &native_sz, backend.UserData);
+            }
+#endif
+            if (tex == (ImTextureID)0 && GetNamedTextureResolver()) {
+                tex = GetNamedTextureResolver()(name, &native_sz);
+            }
+            if (tex == (ImTextureID)0 && GetIconTextureFallbackResolver()) {
+                tex = GetIconTextureFallbackResolver()(name, &native_sz);
+            }
+            if (tex != (ImTextureID)0 && out_size) {
+                *out_size = native_sz;
+            }
+            return tex;
+        }
+    } // namespace Detail
+
+    /// Resolves a registered named memory texture by icon name (exact name first,
+    /// then canonical NormalizeIconName() alias if different). Returns (ImTextureID)0
+    /// if no named texture is registered for `name`.
+    inline ImTextureID ResolveNamedIconTexture(const char* name, ImVec2* out_size = nullptr) {
+        if (!name || !*name) return (ImTextureID)0;
+        ImVec2 sz(0.0f, 0.0f);
+        ImTextureID tex = Detail::QueryRegisteredNamedTexture(name, &sz);
+        if (tex == (ImTextureID)0) {
+            const std::string norm = NormalizeIconName(name);
+            if (!norm.empty() && norm != name) {
+                tex = Detail::QueryRegisteredNamedTexture(norm.c_str(), &sz);
+            }
+        }
+        if (tex != (ImTextureID)0 && out_size) {
+            *out_size = sz;
+        }
+        return tex;
+    }
+
+    /// Returns true if `name` resolves to either a registered named memory texture
+    /// OR a built-in procedural vector icon.
+    inline bool IsResolvableIcon(const char* name) {
+        if (!name || !*name) return false;
+        if (ResolveNamedIconTexture(name, nullptr) != (ImTextureID)0) return true;
+        const std::string norm = NormalizeIconName(name);
+        return IsVectorIcon(norm.c_str());
+    }
+
+    /// Draws an icon into `draw_list` checking registered named memory textures FIRST
+    /// (allowing custom icons or per-name overrides of built-in vector icons), and
+    /// falling back cleanly to DrawVectorIcon().
+    /// - Named textures render untinted (white * style.Alpha) when `explicit_tint == nullptr`
+    ///   so full-color PNG icons stay vivid across both dark and light themes; explicit
+    ///   tint colors multiply the texture cleanly.
+    /// - When `fit_in_square` is true, non-square textures scale proportionally to fit
+    ///   centered inside `[pos, pos + (size, size)]`. When false, height is `size` and
+    ///   width scales proportionally (`size * aspect`).
+    inline IMGUI_API bool DrawIconUnified(ImDrawList* draw_list,
+                                          ImVec2 pos,
+                                          float size,
+                                          ImU32 vector_col,
+                                          const char* name,
+                                          const ImVec4* explicit_tint = nullptr,
+                                          bool fit_in_square = true,
+                                          ImVec2* out_rendered_size = nullptr) {
+        if (!draw_list || !name || !*name || size <= 0.0f) return false;
+
+        ImVec2 native_sz(0.0f, 0.0f);
+        const ImTextureID tex = ResolveNamedIconTexture(name, &native_sz);
+        if (tex != (ImTextureID)0) {
+            float draw_w = size;
+            float draw_h = size;
+            if (native_sz.x > 0.0f && native_sz.y > 0.0f) {
+                const float aspect = native_sz.x / native_sz.y;
+                if (fit_in_square) {
+                    if (aspect >= 1.0f) {
+                        draw_w = size;
+                        draw_h = size / aspect;
+                    } else {
+                        draw_h = size;
+                        draw_w = size * aspect;
+                    }
+                } else {
+                    draw_h = size;
+                    draw_w = std::round(size * aspect);
+                }
+            }
+            const float ox = fit_in_square ? ((size - draw_w) * 0.5f) : 0.0f;
+            const float oy = fit_in_square ? ((size - draw_h) * 0.5f) : 0.0f;
+            const ImVec2 p_min(pos.x + ox, pos.y + oy);
+            const ImVec2 p_max(p_min.x + draw_w, p_min.y + draw_h);
+            const ImU32 tint_u32 = explicit_tint
+                ? GetColorU32(*explicit_tint)
+                : GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            draw_list->AddImage(tex, p_min, p_max, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint_u32);
+            if (out_rendered_size) {
+                *out_rendered_size = ImVec2(draw_w, draw_h);
+            }
+            return true;
+        }
+
+        if (DrawVectorIcon(draw_list, pos, size, vector_col, name)) {
+            if (out_rendered_size) {
+                *out_rendered_size = ImVec2(size, size);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // -------------------------------------------------------------------------
     // 3. Immediate-Mode Inline Icon Widget
     // -------------------------------------------------------------------------
 
-    /// Submits an inline procedural vector icon into the current ImGui layout.
+    /// Submits an inline icon into the current ImGui layout (checks registered named
+    /// memory textures first, falling back cleanly to built-in procedural vector icons).
     /// Scales automatically to the active font size (GetFontSize()) if size <= 0.0f.
     /// Centers vertically with the text baseline.
     inline IMGUI_API void Icon(const char* name, float size = 0.0f, const ImVec4* color = nullptr) {
@@ -902,13 +1050,28 @@ namespace ImGui {
         ImU32 col = color ? GetColorU32(*color) : GetColorU32(ImGuiCol_Text);
         ImDrawList* draw_list = GetWindowDrawList();
 
+        ImVec2 native_sz(0.0f, 0.0f);
+        const ImTextureID tex = ResolveNamedIconTexture(name, &native_sz);
+        float draw_w = sz;
+        if (tex != (ImTextureID)0 && native_sz.x > 0.0f && native_sz.y > 0.0f) {
+            draw_w = std::round(sz * (native_sz.x / native_sz.y));
+        }
+
         // Center vertically within the font line height:
         float offset_y = std::round((font_size - sz) * 0.5f);
         ImVec2 icon_pos(p.x, p.y + offset_y);
 
-        Dummy(ImVec2(sz, font_size));
+        Dummy(ImVec2(draw_w, font_size));
         Detail::RegisterItemTooltipToggle(true);
-        DrawVectorIcon(draw_list, icon_pos, sz, col, name);
+        if (tex != (ImTextureID)0) {
+            const ImU32 tint_u32 = color
+                ? GetColorU32(*color)
+                : GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            draw_list->AddImage(tex, icon_pos, ImVec2(icon_pos.x + draw_w, icon_pos.y + sz),
+                                ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint_u32);
+        } else {
+            DrawVectorIcon(draw_list, icon_pos, sz, col, name);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -987,7 +1150,7 @@ namespace ImGui {
 
         ImU32 col = icon_color ? GetColorU32(*icon_color) : GetColorU32(ImGuiCol_Text);
         ImDrawList* draw_list = GetWindowDrawList();
-        DrawVectorIcon(draw_list, icon_pos, icon_sz, col, icon_name);
+        DrawIconUnified(draw_list, icon_pos, icon_sz, col, icon_name, icon_color, true);
 
         return clicked;
     }
@@ -1036,12 +1199,18 @@ namespace ImGui {
         }
 
         float icon_sz = std::round(font_size * 0.90f);
+        ImVec2 native_tex_sz(0.0f, 0.0f);
+        const ImTextureID named_tex = ResolveNamedIconTexture(icon_name, &native_tex_sz);
+        float icon_w = icon_sz;
+        if (named_tex != (ImTextureID)0 && native_tex_sz.x > 0.0f && native_tex_sz.y > 0.0f) {
+            icon_w = std::round(icon_sz * (native_tex_sz.x / native_tex_sz.y));
+        }
         ImVec2 text_sz = visible_text.empty() ? ImVec2(0.0f, 0.0f) : CalcTextSize(visible_text.c_str());
         float spacing = visible_text.empty() ? 0.0f : style.ItemInnerSpacing.x;
-        float content_w = visible_text.empty() ? icon_sz : (icon_sz + spacing + text_sz.x);
+        float content_w = visible_text.empty() ? icon_w : (icon_w + spacing + text_sz.x);
 
         ImVec2 btn_sz = size;
-        if (btn_sz.x <= 0.0f) btn_sz.x = visible_text.empty() ? frame_h : (content_w + style.FramePadding.x * 2.0f);
+        if (btn_sz.x <= 0.0f) btn_sz.x = visible_text.empty() ? Detail::IconMax(frame_h, icon_w + style.FramePadding.x * 2.0f) : (content_w + style.FramePadding.x * 2.0f);
         if (btn_sz.y <= 0.0f) btn_sz.y = frame_h;
 
         std::string invisible_label = "###" + id_part;
@@ -1058,19 +1227,30 @@ namespace ImGui {
         ImU32 col = icon_color ? GetColorU32(*icon_color) : text_col;
 
         float start_x = std::round((p_min.x + p_max.x - content_w) * 0.5f);
+        auto drawButtonIcon = [&](const ImVec2& ipos) {
+            if (named_tex != (ImTextureID)0) {
+                const ImU32 tint_u32 = icon_color
+                    ? GetColorU32(*icon_color)
+                    : GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                draw_list->AddImage(named_tex, ipos, ImVec2(ipos.x + icon_w, ipos.y + icon_sz),
+                                    ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint_u32);
+            } else {
+                DrawVectorIcon(draw_list, ipos, icon_sz, col, icon_name);
+            }
+        };
         if (visible_text.empty()) {
             ImVec2 icon_pos(start_x, std::round((p_min.y + p_max.y - icon_sz) * 0.5f));
-            DrawVectorIcon(draw_list, icon_pos, icon_sz, col, icon_name);
+            drawButtonIcon(icon_pos);
         } else if (!icon_on_right) {
             ImVec2 icon_pos(start_x, std::round((p_min.y + p_max.y - icon_sz) * 0.5f));
-            DrawVectorIcon(draw_list, icon_pos, icon_sz, col, icon_name);
-            ImVec2 text_pos(start_x + icon_sz + spacing, std::round((p_min.y + p_max.y - text_sz.y) * 0.5f));
+            drawButtonIcon(icon_pos);
+            ImVec2 text_pos(start_x + icon_w + spacing, std::round((p_min.y + p_max.y - text_sz.y) * 0.5f));
             draw_list->AddText(text_pos, text_col, visible_text.c_str());
         } else {
             ImVec2 text_pos(start_x, std::round((p_min.y + p_max.y - text_sz.y) * 0.5f));
             draw_list->AddText(text_pos, text_col, visible_text.c_str());
             ImVec2 icon_pos(start_x + text_sz.x + spacing, std::round((p_min.y + p_max.y - icon_sz) * 0.5f));
-            DrawVectorIcon(draw_list, icon_pos, icon_sz, col, icon_name);
+            drawButtonIcon(icon_pos);
         }
 
         return clicked;
