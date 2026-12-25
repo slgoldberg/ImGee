@@ -536,6 +536,7 @@ namespace ImGui
         bool                    separator   = true;                 // if true, an underlined separator is drawn after the header
         float                   scale       = 0.0f;                 // 0.0f = legacy fixed font size; > 0.0f = bodyFontSize * scale (ImGui v1.92+)
         float                   spaceBefore = -1.0f;                // < 0.0f = legacy default spacing; >= 0.0f = vertical top breathing room in 1.0x px (scaled by zoom)
+        float                   spaceAfter  = 3.0f;                 // >= 0.0f = vertical bottom breathing room after heading / separator in 1.0x px (scaled by zoom)
     };
 
     struct MarkdownTagData
@@ -3931,6 +3932,8 @@ namespace ImGui
             bool                enableHeaderTooltips = true;
             bool                enableSortTooltips = true;
             bool                enableResizeTooltips = true;
+            bool                borderless = false;
+            bool                noHeader = false;
             std::string         gripTooltip;
             std::vector<std::string> colHeaderTooltips;
 
@@ -4162,6 +4165,34 @@ namespace ImGui
                 {
                     meta.enableResizeTooltips = false;
                 }
+                else if( key == "borderless" || key == "noborders" || key == "no-borders" || key == "no_borders" )
+                {
+                    if( val.empty() || IsEnabledTooltipValue( val ) )
+                        meta.borderless = true;
+                    else if( IsSuppressedTooltipValue( val ) )
+                        meta.borderless = false;
+                }
+                else if( key == "borders" )
+                {
+                    if( IsSuppressedTooltipValue( val ) )
+                        meta.borderless = true;
+                    else if( val.empty() || IsEnabledTooltipValue( val ) )
+                        meta.borderless = false;
+                }
+                else if( key == "noheader" || key == "no-header" || key == "no_header" || key == "headerless" )
+                {
+                    if( val.empty() || IsEnabledTooltipValue( val ) )
+                        meta.noHeader = true;
+                    else if( IsSuppressedTooltipValue( val ) )
+                        meta.noHeader = false;
+                }
+                else if( key == "header" || key == "headers" )
+                {
+                    if( IsSuppressedTooltipValue( val ) )
+                        meta.noHeader = true;
+                    else if( val.empty() || IsEnabledTooltipValue( val ) )
+                        meta.noHeader = false;
+                }
                 else if( key == "grip-tooltip" || key == "grip_tooltip" || key == "grip-tip" || key == "grip_tip" )
                 {
                     meta.gripTooltip = val;
@@ -4230,7 +4261,117 @@ namespace ImGui
             }
         }
 
-        // Checks if current line is the start of a GFM Markdown Table.
+        // Parses a single line containing a <!-- table: ... -->, <!-- table-preset: ... -->,
+        // or <!-- table-state: ... --> directive. Returns true if matched and populates the
+        // directive body slice and comment line end offset.
+        struct ParsedTableDirectiveSpan
+        {
+            bool        is_preset    = false;
+            const char* body_start   = nullptr;
+            size_t      body_len     = 0;
+            int         commentStart = -1;
+            int         commentEnd   = -1;
+        };
+
+        inline bool TryParseTableDirectiveLine(
+            const char* md, int md_len, int line_start,
+            ParsedTableDirectiveSpan& out_span )
+        {
+            out_span = ParsedTableDirectiveSpan();
+            if( !md || line_start < 0 || line_start >= md_len ) return false;
+
+            int check_line_end = FindLineEnd( md, line_start, md_len );
+            int p = line_start;
+            while( p < check_line_end && ( md[p] == ' ' || md[p] == '\t' ) ) ++p;
+
+            if( p + 4 > check_line_end || strncmp( md + p, "<!--", 4 ) != 0 )
+            {
+                return false;
+            }
+
+            int content_p = p + 4;
+            while( content_p < check_line_end && ( md[content_p] == ' ' || md[content_p] == '\t' ) ) ++content_p;
+
+            bool is_table_directive = false;
+            bool is_preset = false;
+
+            if( content_p + 13 <= check_line_end && StrCaseEqualN( md + content_p, "table-preset:", 13 ) )
+            {
+                is_table_directive = true;
+                is_preset = true;
+                content_p += 13;
+            }
+            else if( content_p + 12 <= check_line_end && StrCaseEqualN( md + content_p, "table-state:", 12 ) )
+            {
+                is_table_directive = true;
+                is_preset = false;
+                content_p += 12;
+            }
+            else if( content_p + 6 <= check_line_end && StrCaseEqualN( md + content_p, "table:", 6 ) )
+            {
+                is_table_directive = true;
+                content_p += 6;
+                while( content_p < check_line_end && ( md[content_p] == ' ' || md[content_p] == '\t' ) ) ++content_p;
+                if( content_p + 7 <= check_line_end && StrCaseEqualN( md + content_p, "default", 7 ) )
+                {
+                    is_preset = true;
+                    content_p += 7;
+                }
+                else if( content_p + 6 <= check_line_end && StrCaseEqualN( md + content_p, "preset", 6 ) )
+                {
+                    is_preset = true;
+                    content_p += 6;
+                }
+                else if( content_p + 4 <= check_line_end && StrCaseEqualN( md + content_p, "user", 4 ) )
+                {
+                    is_preset = false;
+                    content_p += 4;
+                }
+                else if( content_p + 5 <= check_line_end && StrCaseEqualN( md + content_p, "state", 5 ) )
+                {
+                    is_preset = false;
+                    content_p += 5;
+                }
+                else
+                {
+                    is_preset = false;
+                }
+            }
+
+            if( !is_table_directive ) return false;
+
+            int close_pos = -1;
+            for( int k = content_p; k + 3 <= md_len; ++k )
+            {
+                if( md[k] == '-' && md[k + 1] == '-' && md[k + 2] == '>' )
+                {
+                    close_pos = k;
+                    break;
+                }
+            }
+            if( close_pos == -1 ) return false;
+
+            int comment_end = close_pos + 3;
+            int comment_line_end = FindLineEnd( md, comment_end, md_len );
+            // Reject trailing non-whitespace text after '-->' on the same line
+            for( int k = comment_end; k < comment_line_end; ++k )
+            {
+                if( md[k] != ' ' && md[k] != '\t' && md[k] != '\r' )
+                {
+                    return false;
+                }
+            }
+
+            out_span.is_preset    = is_preset;
+            out_span.body_start   = md + content_p;
+            out_span.body_len     = static_cast<size_t>( close_pos - content_p );
+            out_span.commentStart = line_start;
+            out_span.commentEnd   = comment_line_end;
+            return true;
+        }
+
+        // Checks if current line is the start of a GFM Markdown Table (optionally preceded by
+        // one or more pre-table <!-- table: ... --> / <!-- table-preset: ... --> directives).
         // Returns the end byte offset of the table (including attached metadata directives) if valid, or -1 if not a table.
         inline int TryParseTable(
             const char* md, int md_len, int line_start,
@@ -4245,9 +4386,26 @@ namespace ImGui
             out_meta = MarkdownTableMetadata();
             out_meta.tableStart = line_start;
 
-            // 1. Current line (Header row candidate)
-            int line1_end = FindLineEnd( md, line_start, md_len );
-            if( !CheckLineHasPipe( md + line_start, md + line1_end ) )
+            // 0. Optional pre-table directive lines immediately preceding the table header row
+            std::vector<ParsedTableDirectiveSpan> pre_directives;
+            int scan_start = line_start;
+            while( scan_start < md_len )
+            {
+                ParsedTableDirectiveSpan pre_span;
+                if( TryParseTableDirectiveLine( md, md_len, scan_start, pre_span ) )
+                {
+                    pre_directives.push_back( pre_span );
+                    scan_start = SkipNewline( md, pre_span.commentEnd, md_len );
+                    continue;
+                }
+                break;
+            }
+            if( scan_start >= md_len ) return -1;
+            const int rows_start = scan_start;
+
+            // 1. Header row candidate
+            int line1_end = FindLineEnd( md, rows_start, md_len );
+            if( !CheckLineHasPipe( md + rows_start, md + line1_end ) )
             {
                 return -1;
             }
@@ -4270,7 +4428,7 @@ namespace ImGui
                 return -1;
             }
 
-            if( !SplitRow( md + line_start, md + line1_end, out_headers ) || out_headers.empty() )
+            if( !SplitRow( md + rows_start, md + line1_end, out_headers ) || out_headers.empty() )
             {
                 return -1;
             }
@@ -4357,99 +4515,44 @@ namespace ImGui
             out_meta.rowsEnd = table_end;
             out_meta.fullTableEnd = table_end;
 
-            // 4. Scan for attached table metadata comment directives (<!-- table-preset: ... --> and/or <!-- table-state: ... -->)
+            // 3b. Apply any pre-table directives now that out_headers is populated
+            for( size_t pd = 0; pd < pre_directives.size(); ++pd )
+            {
+                const ParsedTableDirectiveSpan& sp = pre_directives[pd];
+                ParseTableDirective( sp.body_start, sp.body_len, sp.is_preset, out_meta, out_headers );
+                if( sp.is_preset )
+                {
+                    out_meta.presetCommentStart = sp.commentStart;
+                    out_meta.presetCommentEnd   = sp.commentEnd;
+                }
+                else
+                {
+                    out_meta.stateCommentStart = sp.commentStart;
+                    out_meta.stateCommentEnd   = sp.commentEnd;
+                }
+            }
+
+            // 4. Scan for attached post-table metadata comment directives (<!-- table-preset: ... --> and/or <!-- table-state: ... -->)
             while( cur_line_start < md_len )
             {
-                int check_line_end = FindLineEnd( md, cur_line_start, md_len );
-                int p = cur_line_start;
-                while( p < check_line_end && ( md[p] == ' ' || md[p] == '\t' ) ) ++p;
-
-                if( p + 4 <= check_line_end && strncmp( md + p, "<!--", 4 ) == 0 )
+                ParsedTableDirectiveSpan post_span;
+                if( TryParseTableDirectiveLine( md, md_len, cur_line_start, post_span ) )
                 {
-                    int content_p = p + 4;
-                    while( content_p < check_line_end && ( md[content_p] == ' ' || md[content_p] == '\t' ) ) ++content_p;
-
-                    bool is_table_directive = false;
-                    bool is_preset = false;
-
-                    if( StrCaseEqualN( md + content_p, "table-preset:", 13 ) )
+                    ParseTableDirective( post_span.body_start, post_span.body_len, post_span.is_preset, out_meta, out_headers );
+                    if( post_span.is_preset )
                     {
-                        is_table_directive = true;
-                        is_preset = true;
-                        content_p += 13;
+                        out_meta.presetCommentStart = post_span.commentStart;
+                        out_meta.presetCommentEnd   = post_span.commentEnd;
                     }
-                    else if( StrCaseEqualN( md + content_p, "table-state:", 12 ) )
+                    else
                     {
-                        is_table_directive = true;
-                        is_preset = false;
-                        content_p += 12;
+                        out_meta.stateCommentStart = post_span.commentStart;
+                        out_meta.stateCommentEnd   = post_span.commentEnd;
                     }
-                    else if( StrCaseEqualN( md + content_p, "table:", 6 ) )
-                    {
-                        is_table_directive = true;
-                        content_p += 6;
-                        while( content_p < check_line_end && ( md[content_p] == ' ' || md[content_p] == '\t' ) ) ++content_p;
-                        if( StrCaseEqualN( md + content_p, "default", 7 ) )
-                        {
-                            is_preset = true;
-                            content_p += 7;
-                        }
-                        else if( StrCaseEqualN( md + content_p, "preset", 6 ) )
-                        {
-                            is_preset = true;
-                            content_p += 6;
-                        }
-                        else if( StrCaseEqualN( md + content_p, "user", 4 ) )
-                        {
-                            is_preset = false;
-                            content_p += 4;
-                        }
-                        else if( StrCaseEqualN( md + content_p, "state", 5 ) )
-                        {
-                            is_preset = false;
-                            content_p += 5;
-                        }
-                        else
-                        {
-                            is_preset = false;
-                        }
-                    }
-
-                    if( is_table_directive )
-                    {
-                        int close_pos = -1;
-                        for( int k = content_p; k + 3 <= md_len; ++k )
-                        {
-                            if( md[k] == '-' && md[k+1] == '-' && md[k+2] == '>' )
-                            {
-                                close_pos = k;
-                                break;
-                            }
-                        }
-                        if( close_pos != -1 )
-                        {
-                            int comment_end = close_pos + 3;
-                            int comment_line_end = FindLineEnd( md, comment_end, md_len );
-
-                            ParseTableDirective( md + content_p, (size_t)( close_pos - content_p ), is_preset, out_meta, out_headers );
-
-                            if( is_preset )
-                            {
-                                out_meta.presetCommentStart = cur_line_start;
-                                out_meta.presetCommentEnd = comment_line_end;
-                            }
-                            else
-                            {
-                                out_meta.stateCommentStart = cur_line_start;
-                                out_meta.stateCommentEnd = comment_line_end;
-                            }
-
-                            table_end = comment_line_end;
-                            out_meta.fullTableEnd = comment_line_end;
-                            cur_line_start = SkipNewline( md, comment_line_end, md_len );
-                            continue;
-                        }
-                    }
+                    table_end = post_span.commentEnd;
+                    out_meta.fullTableEnd = post_span.commentEnd;
+                    cur_line_start = SkipNewline( md, post_span.commentEnd, md_len );
+                    continue;
                 }
                 break;
             }
@@ -4626,6 +4729,11 @@ namespace ImGui
 
         // Detect if metadata was loaded or edited in raw markdown
         ImGuiID current_meta_hash = 1;
+        {
+            const unsigned char layout_bits = static_cast<unsigned char>(
+                ( metadata.borderless ? 1u : 0u ) | ( metadata.noHeader ? 2u : 0u ) );
+            current_meta_hash = ImHashData( &layout_bits, sizeof(layout_bits), current_meta_hash );
+        }
         if( metadata.hasPreset )
         {
             current_meta_hash = ImHashData( &metadata.presetWidth, sizeof(float), current_meta_hash );
@@ -4735,6 +4843,14 @@ namespace ImGui
             // Non-interactive tooltip tables do not need sortable/resizable header gutters
             flags &= ~( ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate | ImGuiTableFlags_Resizable );
         }
+        if( metadata.borderless )
+        {
+            flags &= ~( ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable );
+        }
+        if( metadata.noHeader )
+        {
+            flags &= ~( ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate );
+        }
 
         float scale = ImGui::GetVisualScale();
         float user_table_w = ( user_norm_w > 0.0f ) ? ( user_norm_w * scale ) : 0.0f;
@@ -4753,11 +4869,15 @@ namespace ImGui
             }
             else
             {
-                TableCell h_cell = ( col < headers.size() ) ? headers[col] : TableCell();
-                float max_w = TableDetail::CalcCellVisualWidth( h_cell, true, mdConfig_ );
-                if( flags & ImGuiTableFlags_Sortable )
+                float max_w = 0.0f;
+                if( !metadata.noHeader )
                 {
-                    max_w += 14.0f * scale; // Extra margin for header sort indicator arrow
+                    TableCell h_cell = ( col < headers.size() ) ? headers[col] : TableCell();
+                    max_w = TableDetail::CalcCellVisualWidth( h_cell, true, mdConfig_ );
+                    if( flags & ImGuiTableFlags_Sortable )
+                    {
+                        max_w += 14.0f * scale; // Extra margin for header sort indicator arrow
+                    }
                 }
                 for( size_t r = 0; r < rows.size(); ++r )
                 {
@@ -4767,7 +4887,7 @@ namespace ImGui
                         if( cw > max_w ) max_w = cw;
                     }
                 }
-                const float extra_pad = is_tooltip_table ? 8.0f : 16.0f;
+                const float extra_pad = ( is_tooltip_table || metadata.borderless ) ? 8.0f : 16.0f;
                 col_inner_widths[col] = std::ceil( ImMax( max_w + extra_pad * scale, 24.0f * scale ) );
             }
             sum_col_inner_w += col_inner_widths[col];
@@ -4851,7 +4971,8 @@ namespace ImGui
 
         if( ImGui::BeginTable( table_id, (int)num_cols, flags, ImVec2( table_w, 0.0f ) ) )
         {
-            const bool compact_two_col_tooltip = ( is_tooltip_table && num_cols == 2 &&
+            const bool compact_two_col_tooltip = ( ( is_tooltip_table || metadata.noHeader || metadata.borderless ) &&
+                                                   num_cols == 2 &&
                                                    ImGui::GetStateStorage()->GetFloat( header_hash + 100, 0.0f ) <= 0.0f );
             // 1. Setup column headers: compact 2-column tooltip tables size col 0 tightly to its measured
             //    width and give col 1 (Action/Description) the remaining stretch width.
@@ -4893,11 +5014,13 @@ namespace ImGui
             }
 
             const bool allow_table_tooltips  = mdConfig_.enableTableTooltips && metadata.enableTooltips;
-            const bool allow_header_tooltips = allow_table_tooltips && metadata.enableHeaderTooltips;
-            const bool allow_sort_tooltips   = allow_header_tooltips && metadata.enableSortTooltips;
+            const bool allow_header_tooltips = !metadata.noHeader && allow_table_tooltips && metadata.enableHeaderTooltips;
+            const bool allow_sort_tooltips   = !metadata.noHeader && allow_header_tooltips && metadata.enableSortTooltips;
             const bool allow_resize_tooltips = allow_table_tooltips && metadata.enableResizeTooltips;
 
-            // 2. Submit Header Row (with interactive sort click, hand cursor, delayed tooltips, and visual sort indicators)
+            // 2. Submit Header Row (skipped entirely when <!-- table: noheader --> is active)
+            if( !metadata.noHeader )
+            {
             float header_h = ImMax( ImGui::GetFrameHeight(), ImGui::GetFontSize() + ImGui::GetStyle().CellPadding.y * 2.0f );
             ImGui::TableNextRow( ImGuiTableRowFlags_Headers, header_h );
 
@@ -5054,6 +5177,7 @@ namespace ImGui
             {
                 fire_state_callback( true );
             }
+            } // !metadata.noHeader
 
             // 3. Prepare Row Indices & Handle Sorting
             std::vector<size_t> row_indices( rows.size() );
@@ -6499,6 +6623,7 @@ namespace ImGui
                     {
                         cfg.headingFormats[hi].scale       = baselineCfg.headingFormats[hi].scale;
                         cfg.headingFormats[hi].spaceBefore = baselineCfg.headingFormats[hi].spaceBefore;
+                        cfg.headingFormats[hi].spaceAfter  = baselineCfg.headingFormats[hi].spaceAfter;
                     }
                 }
                 else if( pv == "manual" )
@@ -6540,6 +6665,11 @@ namespace ImGui
                 {
                     cfg.headingFormats[h_idx].spaceBefore = ClampDocFloat( parsed, 0.0f, 120.0f );
                 }
+                else if( k.compare( 3, std::string::npos, "space-after" ) == 0 ||
+                         k.compare( 3, std::string::npos, "space_after" ) == 0 )
+                {
+                    cfg.headingFormats[h_idx].spaceAfter = ClampDocFloat( parsed, 0.0f, 120.0f );
+                }
                 else if( k.compare( 3, std::string::npos, "scale" ) == 0 )
                 {
                     cfg.headingFormats[h_idx].scale = ClampDocFloat( parsed, 0.5f, 4.0f );
@@ -6548,12 +6678,13 @@ namespace ImGui
         }
 
         // Resolves heading font for a given 1-based heading level with proportional-scale fallback.
-        inline ImFont* ResolveHeadingFont( const MarkdownConfig* cfg, int level, bool& out_has_scale, float& out_scale, float& out_space_before, bool& out_separator )
+        inline ImFont* ResolveHeadingFont( const MarkdownConfig* cfg, int level, bool& out_has_scale, float& out_scale, float& out_space_before, bool& out_separator, float* out_space_after = nullptr )
         {
             out_has_scale    = false;
             out_scale        = 0.0f;
             out_space_before = -1.0f;
             out_separator    = true;
+            if( out_space_after ) *out_space_after = 3.0f;
             if( !cfg ) return nullptr;
 
             const int h_idx = ( level <= 1 ) ? 0 : ( ( level > MarkdownConfig::NUMHEADINGS ) ? ( MarkdownConfig::NUMHEADINGS - 1 ) : ( level - 1 ) );
@@ -6562,6 +6693,7 @@ namespace ImGui
             out_has_scale    = ( fmt.scale > 0.0f );
             out_space_before = fmt.spaceBefore;
             out_separator    = fmt.separator;
+            if( out_space_after ) *out_space_after = fmt.spaceAfter;
 
             ImFont* f = fmt.font;
             if( !out_has_scale || !f )
@@ -6667,7 +6799,10 @@ namespace ImGui
                             ( c == '#' && ( line_len == 1 || line_ptr[1] == ' ' || line_ptr[1] == '\t' || line_ptr[1] == '#' ) ) ||
                             ( c == '`' && line_len >= 3 && line_ptr[1] == '`' && line_ptr[2] == '`' ) ||
                             ( c == '~' && line_len >= 3 && line_ptr[1] == '~' && line_ptr[2] == '~' );
-                        if( !is_heading_or_fence && line_len > 0 && memchr( line_ptr, '|', line_len ) != nullptr )
+                        const bool is_pre_table_directive =
+                            ( c == '<' && line_len >= 10 && strncmp( line_ptr, "<!--", 4 ) == 0 );
+                        if( !is_heading_or_fence && line_len > 0 &&
+                            ( is_pre_table_directive || memchr( line_ptr, '|', line_len ) != nullptr ) )
                         {
                             std::vector<TableCell> headers;
                             std::vector<TableColumnAlign> alignments;
@@ -8470,6 +8605,7 @@ namespace ImGui
             bool  has_scale    = false;
             float scale_ratio  = 0.0f;
             float space_before = -1.0f;
+            float space_after  = 3.0f;
             bool  has_sep      = true;
             ImFont* h_font = MarkdownDetail::ResolveHeadingFont(
                 markdownFormatInfo_.config,
@@ -8477,7 +8613,8 @@ namespace ImGui
                 has_scale,
                 scale_ratio,
                 space_before,
-                has_sep );
+                has_sep,
+                &space_after );
             const bool push_font = ( h_font != nullptr ) || has_scale;
 
             if( start_ )
@@ -8549,12 +8686,6 @@ namespace ImGui
                         ImGui::Separator();
                     }
                 }
-                else
-                {
-                    float font_sz = ImGui::GetFontSize();
-                    float bottom_margin = std::floor( font_sz * 0.20f + 0.5f );
-                    ImGui::Dummy( ImVec2( 0.0f, bottom_margin ) );
-                }
                 if( push_font )
                 {
                     ImGui::PopFont();
@@ -8570,6 +8701,20 @@ namespace ImGui
                         {
                             MarkdownDetail::GetActiveFontScaleMultiplier() = 1.0f;
                         }
+                    }
+                }
+                // Emit bottom breathing room after heading / separator (critical when ItemSpacing.y == 0
+                // as in TimedTooltip so following <pill>/<badge> capsules never crowd the underline).
+                if( space_after > 0.0f )
+                {
+                    const ImFont* body_ref = markdownFormatInfo_.config ? markdownFormatInfo_.config->regularFont : nullptr;
+                    const float zoom_scale = MarkdownDetail::GetActiveBodyZoomScale( body_ref );
+                    const float pad_px = std::floor( space_after * zoom_scale + 0.5f );
+                    if( pad_px > 0.0f )
+                    {
+                        ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, ImVec2( 0.0f, 0.0f ) );
+                        ImGui::Dummy( ImVec2( 0.0f, pad_px ) );
+                        ImGui::PopStyleVar();
                     }
                 }
             }

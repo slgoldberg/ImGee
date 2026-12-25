@@ -14584,6 +14584,332 @@ int main(int argc, char** argv) {
                             ImGui::Render();
                             CompleteHeadlessRenderTextures();
                         }
+
+                        // 7zzn. Verify v1.8.0 ToastManager top-center left-drag grip handle, rich action_hint,
+                        //       and markup-aware width measurement (extensions/Toast/imgui_toast.h)
+                        {
+#if !defined(IMGEE_TOAST_DRAG_HANDLE_DEFINED)
+#error "IMGEE_TOAST_DRAG_HANDLE_DEFINED must be defined by extensions/Toast/imgui_toast.h"
+#endif
+                            ImGui::ToastManager gripMgr;
+                            int gripConsumed = 0;
+
+                            ImGui::ToastRequest gripReq;
+                            gripReq.dedupe_key   = "xraas_grip_test";
+                            gripReq.title        = "Runway Advisory";
+                            gripReq.body         = "Approaching **RWY 28R** with <pill>CAT III</pill> active.";
+                            gripReq.action_hint  = "Click to acknowledge -- <icon close /> to dismiss";
+                            gripReq.use_markdown = true;
+                            gripReq.severity     = ImGui::ToastSeverity::Warning;
+                            gripReq.duration_sec = 0.0f;
+                            gripReq.on_click     = [&]() { ++gripConsumed; };
+                            gripMgr.Post(gripReq, 200.0);
+
+                            ImGui::ToastConfig gripCfg;
+                            gripCfg.show_drag_handle = false;
+                            gripCfg.fade_in_sec      = 0.0f;
+
+                            // 1. Default show_drag_handle=false -> GetLastDragHandleRect() is zero
+                            {
+                                io.DeltaTime   = 1.0f / 60.0f;
+                                io.MousePos    = ImVec2(10.0f, 10.0f);
+                                io.MouseDown[0] = false;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                                ImGui::Begin("##toast_grip_off_7zzn", nullptr, ImGuiWindowFlags_NoDecoration);
+                                gripMgr.Render(gripCfg, 200.0, nullptr);
+                                const ImVec4 zeroGrip = gripMgr.GetLastDragHandleRect();
+                                IMGEE_TEST_CHECK(zeroGrip.x == 0.0f && zeroGrip.y == 0.0f && zeroGrip.z == 0.0f && zeroGrip.w == 0.0f);
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+
+                            // 2. Enable show_drag_handle=true -> valid centered grip rect clear of [X],
+                            //    ResizeAll cursor on hover, and clicking grip NEVER triggers Consume()
+                            gripCfg.show_drag_handle = true;
+                            ImVec4 localGrip(0.0f, 0.0f, 0.0f, 0.0f);
+                            ImVec4 localCard(0.0f, 0.0f, 0.0f, 0.0f);
+                            {
+                                io.DeltaTime   = 1.0f / 60.0f;
+                                io.MousePos    = ImVec2(10.0f, 10.0f);
+                                io.MouseDown[0] = false;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                                ImGui::Begin("##toast_grip_on_7zzn", nullptr, ImGuiWindowFlags_NoDecoration);
+                                std::vector<ImVec4> rects;
+                                gripMgr.Render(gripCfg, 200.1, &rects);
+                                localGrip = gripMgr.GetLastDragHandleRect();
+                                IMGEE_TEST_CHECK(rects.size() == 1);
+                                if (!rects.empty()) localCard = rects[0];
+                                IMGEE_TEST_CHECK(localGrip.z > localGrip.x + 12.0f);
+                                IMGEE_TEST_CHECK(localGrip.w > localGrip.y + 7.0f);
+                                IMGEE_TEST_CHECK(localGrip.x > localCard.x + 24.0f); // Clear of left [X] button
+                                IMGEE_TEST_CHECK(localGrip.z <= localCard.z);
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+
+                            const ImVec2 gripCenterScreen(
+                                100.0f + (localGrip.x + localGrip.z) * 0.5f,
+                                100.0f + (localGrip.y + localGrip.w) * 0.5f);
+                            // Frame A: hover grip -> ResizeAll cursor
+                            {
+                                io.DeltaTime   = 1.0f / 60.0f;
+                                io.MousePos    = gripCenterScreen;
+                                io.MouseDown[0] = false;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                                ImGui::Begin("##toast_grip_on_7zzn", nullptr, ImGuiWindowFlags_NoDecoration);
+                                gripMgr.Render(gripCfg, 200.2, nullptr);
+                                IMGEE_TEST_CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeAll);
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+                            // Frame B & C: click + release inside grip -> must NOT consume!
+                            for (int step = 0; step < 2; ++step) {
+                                io.DeltaTime    = 1.0f / 60.0f;
+                                io.MousePos     = gripCenterScreen;
+                                io.MouseDown[0] = (step == 0);
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                                ImGui::Begin("##toast_grip_on_7zzn", nullptr, ImGuiWindowFlags_NoDecoration);
+                                gripMgr.Render(gripCfg, 200.3 + step * 0.05, nullptr);
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+                            IMGEE_TEST_CHECK(gripConsumed == 0);
+                            IMGEE_TEST_CHECK(gripMgr.HasActive());
+
+                            // Frame D & E: click + release on body (below grip, right of [X]) -> DOES consume!
+                            const ImVec2 bodyCenterScreen(
+                                100.0f + (localCard.x + localCard.z) * 0.55f,
+                                100.0f + localGrip.w + (localCard.w - localGrip.w) * 0.5f);
+                            for (int step = 0; step < 3; ++step) {
+                                io.DeltaTime    = 1.0f / 60.0f;
+                                io.MousePos     = bodyCenterScreen;
+                                io.MouseDown[0] = (step == 1);
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                                ImGui::Begin("##toast_grip_on_7zzn", nullptr, ImGuiWindowFlags_NoDecoration);
+                                gripMgr.Render(gripCfg, 200.5 + step * 0.05, nullptr);
+                                if (step == 0) {
+                                    IMGEE_TEST_CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+                                }
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+                            IMGEE_TEST_CHECK(gripConsumed == 1);
+                            IMGEE_TEST_CHECK(!gripMgr.HasActive());
+
+                            // Idle render resets GetLastDragHandleRect() back to zero
+                            {
+                                io.DeltaTime    = 1.0f / 60.0f;
+                                io.MousePos     = ImVec2(10.0f, 10.0f);
+                                io.MouseDown[0] = false;
+                                ImGui::NewFrame();
+                                ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f), ImGuiCond_Always);
+                                ImGui::SetNextWindowSize(ImVec2(480.0f, 220.0f), ImGuiCond_Always);
+                                ImGui::Begin("##toast_grip_on_7zzn", nullptr, ImGuiWindowFlags_NoDecoration);
+                                gripMgr.Render(gripCfg, 200.8, nullptr);
+                                const ImVec4 idleGrip = gripMgr.GetLastDragHandleRect();
+                                IMGEE_TEST_CHECK(idleGrip.x == 0.0f && idleGrip.y == 0.0f && idleGrip.z == 0.0f && idleGrip.w == 0.0f);
+
+                                // 3. Markup-aware width measurement avoids inflating width with tag syntax
+                                const std::string richHint =
+                                    "<pill bg=#1B3B5A fg=#E6F1FF>Click</pill> -- <icon close color=#FFAA00 /> to dismiss";
+                                const float rawHintW = ImGui::ToastDetail::MeasureMaxLineWidth(richHint);
+                                const float visHintW = ImGui::ToastDetail::MeasureVisualMaxLineWidth(richHint, true);
+                                IMGEE_TEST_CHECK(ImGui::ToastDetail::HasStyledHintMarkup(richHint));
+                                IMGEE_TEST_CHECK(ImGui::ToastDetail::HasStyledHintMarkup("Press :gear: for options"));
+                                IMGEE_TEST_CHECK(!ImGui::ToastDetail::HasStyledHintMarkup("Updated at 12:34:56 UTC"));
+                                IMGEE_TEST_CHECK(visHintW > 30.0f);
+                                IMGEE_TEST_CHECK(visHintW < rawHintW - 60.0f);
+
+                                // Render rich StyledTextWrapped action_hint even when use_markdown=false
+                                ImGui::ToastRequest styledHintReq;
+                                styledHintReq.title        = "Styled Hint";
+                                styledHintReq.body         = "Plain body text.";
+                                styledHintReq.action_hint  = richHint;
+                                styledHintReq.use_markdown = false;
+                                styledHintReq.duration_sec = 0.0f;
+                                gripMgr.Post(styledHintReq, 201.0);
+                                ImGui::ToastConfig wideCfg = gripCfg;
+                                wideCfg.max_width = 560.0f;
+                                const ImVec2 styledSz = gripMgr.Render(wideCfg, 201.0, nullptr);
+                                IMGEE_TEST_CHECK(styledSz.x > 140.0f && styledSz.x < 460.0f);
+                                IMGEE_TEST_CHECK(styledSz.y > 40.0f);
+                                gripMgr.DismissAll();
+                                const ImVec4 clearedGrip = gripMgr.GetLastDragHandleRect();
+                                IMGEE_TEST_CHECK(clearedGrip.x == 0.0f && clearedGrip.z == 0.0f);
+
+                                ImGui::End();
+                                ImGui::Render();
+                                CompleteHeadlessRenderTextures();
+                            }
+                        }
+
+                        // 7zzo. Verify v1.8.0 GFM table borderless & noheader directives (before OR after table)
+                        //       plus exact CalcMarkdownSize() width/height parity (extensions/Markdown/imgui_markdown.h)
+                        {
+                            io.DeltaTime    = 1.0f / 60.0f;
+                            io.MousePos     = ImVec2(10.0f, 10.0f);
+                            io.MouseDown[0] = false;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+                            ImGui::Begin("##md_table_directives_7zzo", nullptr, ImGuiWindowFlags_NoDecoration);
+
+                            const std::string baseTable =
+                                "| VeryLongPlaceholderHeaderColumnZero | VeryLongPlaceholderHeaderColumnOne |\n"
+                                "| --- | --- |\n"
+                                "| <pill>ON</pill> | Active |\n"
+                                "| <pill>OFF</pill> | Idle |\n";
+                            const std::string preBorderlessNoHeader =
+                                "<!-- table: borderless noheader -->\n" + baseTable;
+                            const std::string postBorderlessNoHeader =
+                                baseTable + "<!-- table: borderless noheader -->\n";
+                            const std::string prePresetAliases =
+                                "<!-- table-preset: no-borders headerless -->\n" + baseTable;
+                            const std::string preBorderlessOnly =
+                                "<!-- table: borderless -->\n" + baseTable;
+                            const std::string strayDirective =
+                                "<!-- table: borderless noheader -->\nJust a regular paragraph line.\n";
+
+                            ImGui::MarkdownConfig tblCfg;
+                            tblCfg.wrapWidth = -1.0f;
+
+                            const ImVec2 szStandard = ImGui::MD::CalcMarkdownSize(
+                                ImGui::GetID("##tbl_std_7zzo"), 1, baseTable, 0.0f, 1.0f, &tblCfg);
+                            const ImVec2 szPreBoth = ImGui::MD::CalcMarkdownSize(
+                                ImGui::GetID("##tbl_pre_7zzo"), 1, preBorderlessNoHeader, 0.0f, 1.0f, &tblCfg);
+                            const ImVec2 szPostBoth = ImGui::MD::CalcMarkdownSize(
+                                ImGui::GetID("##tbl_post_7zzo"), 1, postBorderlessNoHeader, 0.0f, 1.0f, &tblCfg);
+                            const ImVec2 szAlias = ImGui::MD::CalcMarkdownSize(
+                                ImGui::GetID("##tbl_alias_7zzo"), 1, prePresetAliases, 0.0f, 1.0f, &tblCfg);
+                            const ImVec2 szBorderlessOnly = ImGui::MD::CalcMarkdownSize(
+                                ImGui::GetID("##tbl_bl_7zzo"), 1, preBorderlessOnly, 0.0f, 1.0f, &tblCfg);
+                            const ImVec2 szStray = ImGui::MD::CalcMarkdownSize(
+                                ImGui::GetID("##tbl_stray_7zzo"), 1, strayDirective, 0.0f, 1.0f, &tblCfg);
+                            const ImVec2 szPlainPara = ImGui::MD::CalcMarkdownSize(
+                                ImGui::GetID("##tbl_para_7zzo"), 1, std::string("Just a regular paragraph line.\n"), 0.0f, 1.0f, &tblCfg);
+
+                            // noheader removes header row height AND excludes long placeholder header widths
+                            IMGEE_TEST_CHECK(szPreBoth.y > 20.0f);
+                            IMGEE_TEST_CHECK(szPreBoth.y <= szStandard.y - 14.0f);
+                            IMGEE_TEST_CHECK(szPreBoth.x < szStandard.x - 80.0f);
+
+                            // Pre-table, post-table, and alias forms produce identical measured bounds
+                            IMGEE_TEST_CHECK(std::fabs(szPreBoth.x - szPostBoth.x) < 1.5f);
+                            IMGEE_TEST_CHECK(std::fabs(szPreBoth.y - szPostBoth.y) < 1.5f);
+                            IMGEE_TEST_CHECK(std::fabs(szPreBoth.x - szAlias.x) < 1.5f);
+                            IMGEE_TEST_CHECK(std::fabs(szPreBoth.y - szAlias.y) < 1.5f);
+
+                            // borderless-only still drops border/outer-padding width overhead vs bordered
+                            IMGEE_TEST_CHECK(szBorderlessOnly.x < szStandard.x - 4.0f);
+
+                            // Stray <!-- table: ... --> without a following table stays completely silent
+                            IMGEE_TEST_CHECK(std::fabs(szStray.x - szPlainPara.x) < 1.5f);
+                            IMGEE_TEST_CHECK(std::fabs(szStray.y - szPlainPara.y) < 1.5f);
+
+                            // Live render pass for pre-table, post-table, and legacy post-table preset width
+                            const std::string legacyPostPreset =
+                                "| Col A | Col B |\n| --- | --- |\n| 1 | 2 |\n<!-- table-preset: width=260 -->\n";
+                            ImGui::MarkdownExt(preBorderlessNoHeader.c_str(), preBorderlessNoHeader.size(), &tblCfg);
+                            ImGui::MarkdownExt(postBorderlessNoHeader.c_str(), postBorderlessNoHeader.size(), &tblCfg);
+                            ImGui::MarkdownExt(legacyPostPreset.c_str(), legacyPostPreset.size(), &tblCfg);
+
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
+
+                        // 7zzp. Verify v1.8.0 MarkdownHeadingFormat::spaceAfter bottom breathing room
+                        //       + IMGUI_NAMED_TEXTURE_RESOLVER_EPOCH_DEFINED standalone guard
+                        {
+#if !defined(IMGUI_NAMED_TEXTURE_RESOLVER_EPOCH_DEFINED)
+#error "IMGUI_NAMED_TEXTURE_RESOLVER_EPOCH_DEFINED must be defined independently"
+#endif
+                            const uint32_t epochBefore = ImGui::Detail::GetNamedTextureResolverEpoch();
+                            ImGui::Detail::NamedTextureResolverFn prevRes7zzp = ImGui::Detail::GetNamedTextureResolver();
+                            ImGui::SetNamedTextureResolver(prevRes7zzp);
+                            IMGEE_TEST_CHECK(ImGui::Detail::GetNamedTextureResolverEpoch() == epochBefore + 1u);
+
+                            // Aggregate-init backward compatibility: { font, separator } leaves spaceAfter == 3.0f
+                            ImGui::MarkdownHeadingFormat legacyAggInit = { nullptr, true };
+                            IMGEE_TEST_CHECK(std::fabs(legacyAggInit.spaceAfter - 3.0f) < 0.001f);
+
+                            io.DeltaTime    = 1.0f / 60.0f;
+                            io.MousePos     = ImVec2(10.0f, 10.0f);
+                            io.MouseDown[0] = false;
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                            ImGui::SetNextWindowSize(ImVec2(520.0f, 420.0f), ImGuiCond_Always);
+                            ImGui::Begin("##md_heading_space_after_7zzp", nullptr, ImGuiWindowFlags_NoDecoration);
+
+                            const std::string mdH3Pill = "### Advisory Status\n<pill>READY</pill>";
+                            const std::string mdH2Pill = "## Advisory Status\n<pill>READY</pill>";
+                            const std::string mdH3Directive9 = "<!-- doc-style: h3-space-after=9 -->\n" + mdH3Pill;
+                            const std::string mdH3Directive0 = "<!-- doc-style: h3-space-after=0 -->\n" + mdH3Pill;
+
+                            ImGui::MarkdownConfig hCfg0;
+                            hCfg0.headingFormats[1].separator  = true;
+                            hCfg0.headingFormats[1].spaceAfter = 0.0f;
+                            hCfg0.headingFormats[2].separator  = false;
+                            hCfg0.headingFormats[2].spaceAfter = 0.0f;
+
+                            ImGui::MarkdownConfig hCfgDefault;
+                            hCfgDefault.headingFormats[1].separator = true;
+                            hCfgDefault.headingFormats[2].separator = false;
+                            // Default spaceAfter == 3.0f
+
+                            ImGui::MarkdownConfig hCfg9 = hCfgDefault;
+                            hCfg9.headingFormats[1].spaceAfter = 9.0f;
+                            hCfg9.headingFormats[2].spaceAfter = 9.0f;
+
+                            // Both separator=true (H2) and separator=false (H3) respect spaceAfter in CalcMarkdownSize
+                            // (which runs with ItemSpacing.y == 0.0f, matching TimedTooltip!)
+                            const ImVec2 h3Sz0   = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h3_0_7zzp"), 1, mdH3Pill, 0.0f, 1.0f, &hCfg0);
+                            const ImVec2 h3SzDef = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h3_3_7zzp"), 1, mdH3Pill, 0.0f, 1.0f, &hCfgDefault);
+                            const ImVec2 h3Sz9   = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h3_9_7zzp"), 1, mdH3Pill, 0.0f, 1.0f, &hCfg9);
+                            const ImVec2 h3Dir9  = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h3_d9_7zzp"), 1, mdH3Directive9, 0.0f, 1.0f, &hCfgDefault);
+                            const ImVec2 h3Dir0  = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h3_d0_7zzp"), 1, mdH3Directive0, 0.0f, 1.0f, &hCfgDefault);
+
+                            IMGEE_TEST_CHECK(h3SzDef.y >= h3Sz0.y + 2.5f);
+                            IMGEE_TEST_CHECK(h3Sz9.y >= h3SzDef.y + 5.5f);
+                            IMGEE_TEST_CHECK(std::fabs(h3Dir9.y - h3Sz9.y) < 1.0f);
+                            IMGEE_TEST_CHECK(std::fabs(h3Dir0.y - h3Sz0.y) < 1.0f);
+
+                            const ImVec2 h2Sz0   = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h2_0_7zzp"), 1, mdH2Pill, 0.0f, 1.0f, &hCfg0);
+                            const ImVec2 h2SzDef = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h2_3_7zzp"), 1, mdH2Pill, 0.0f, 1.0f, &hCfgDefault);
+                            const ImVec2 h2Sz9   = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h2_9_7zzp"), 1, mdH2Pill, 0.0f, 1.0f, &hCfg9);
+
+                            IMGEE_TEST_CHECK(h2SzDef.y >= h2Sz0.y + 2.5f);
+                            IMGEE_TEST_CHECK(h2Sz9.y >= h2SzDef.y + 5.5f);
+
+                            // Live render with ItemSpacing.y == 0 (TimedTooltip environment)
+                            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.0f));
+                            const float yStart7zzp = ImGui::GetCursorScreenPos().y;
+                            ImGui::MarkdownExt(mdH2Pill.c_str(), mdH2Pill.size(), &hCfg0);
+                            const float yAfter0 = ImGui::GetCursorScreenPos().y;
+                            ImGui::MarkdownExt(mdH2Pill.c_str(), mdH2Pill.size(), &hCfgDefault);
+                            const float yAfterDef = ImGui::GetCursorScreenPos().y;
+                            ImGui::PopStyleVar();
+                            IMGEE_TEST_CHECK((yAfterDef - yAfter0) >= (yAfter0 - yStart7zzp) + 2.5f);
+
+                            ImGui::End();
+                            ImGui::Render();
+                            CompleteHeadlessRenderTextures();
+                        }
                     }
                 }
             }

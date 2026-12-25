@@ -43,6 +43,7 @@
 
 #ifndef IMGUI_TOAST_H
 #define IMGUI_TOAST_H
+#define IMGEE_TOAST_DRAG_HANDLE_DEFINED 1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -74,9 +75,11 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <utility>
@@ -144,6 +147,7 @@ struct ToastConfig {
     bool  show_dismiss_button   = true;   // Left-side [X] Dismiss button (never invokes on_click)
     bool  allow_body_consume    = true;   // Clicking body calls Consume() (invokes on_click + clears)
     bool  grow_upward           = false;  // true for bottom-anchored stacks, false for top-anchored
+    bool  show_drag_handle      = false;  // Top-center left-drag grip pill (excluded from Consume() click)
     float zoom_scale            = 1.0f;
 };
 
@@ -337,6 +341,24 @@ namespace ToastDetail {
         }
     };
 
+    inline bool HasStyledHintMarkup(const std::string& s) {
+        if (s.empty()) return false;
+        if (s.find('<') != std::string::npos) return true;
+        // Detect :shortcode: patterns on non-alnum boundaries (e.g. :close:, :gear:)
+        const size_t n = s.size();
+        for (size_t i = 0; i < n; ++i) {
+            if (s[i] != ':') continue;
+            const bool boundary = (i == 0 || (!std::isalnum(static_cast<unsigned char>(s[i - 1])) && s[i - 1] != ':' && s[i - 1] != '\\'));
+            if (!boundary) continue;
+            for (size_t k = i + 1; k < n && (k - i) < 40 && s[k] != ' ' && s[k] != '\t' && s[k] != '\n' && s[k] != '\r'; ++k) {
+                if (s[k] == ':' && k > i + 1) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     inline float MeasureMaxLineWidth(const std::string& text) {
         if (text.empty()) return 0.0f;
         float max_w = 0.0f;
@@ -351,6 +373,71 @@ namespace ToastDetail {
             }
             p = (nl < end) ? (nl + 1) : end;
         }
+        return max_w;
+    }
+
+    // Visual single-line width measurement that avoids inflating card width with raw markup
+    // syntax characters (**, <pill>, <icon .../>, :shortcode:) when rich markup is enabled.
+    inline float MeasureVisualMaxLineWidth(const std::string& text, bool treat_as_markup) {
+        if (text.empty()) return 0.0f;
+        if (!treat_as_markup) {
+            return MeasureMaxLineWidth(text);
+        }
+        float max_w = 0.0f;
+        const float font_sz = (std::max)(8.0f, ImGui::GetFontSize());
+        const char* p   = text.c_str();
+        const char* end = p + text.size();
+#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+        const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig();
+#endif
+        while (p < end) {
+            const char* nl = p;
+            while (nl < end && *nl != '\n') ++nl;
+            if (nl > p) {
+                float w = 0.0f;
+#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                const size_t seg_len = static_cast<size_t>(nl - p);
+                std::string preprocessed_line;
+                const bool had_pp = (std::memchr(p, ':', seg_len) != nullptr)
+                    ? ImGui::PreprocessMarkdownIconsAndShortcodes(p, seg_len, preprocessed_line)
+                    : false;
+                if (had_pp) {
+                    w = ImGui::MeasureMarkdownLineWidth(preprocessed_line.c_str(), preprocessed_line.size(), def_md);
+                } else {
+                    w = ImGui::MeasureMarkdownLineWidth(p, seg_len, def_md);
+                }
+#else
+                // Lightweight standalone tag-stripper fallback when MarkdownExt is not included
+                std::string plain;
+                plain.reserve(static_cast<size_t>(nl - p));
+                float extra_icon_w = 0.0f;
+                for (const char* q = p; q < nl; ) {
+                    if (*q == '<') {
+                        const char* gt = q + 1;
+                        while (gt < nl && *gt != '>') ++gt;
+                        if (gt < nl) {
+                            // Count <icon ...> / <img ...> as roughly 1 font_sz wide
+                            const size_t tlen = static_cast<size_t>(gt - (q + 1));
+                            if (tlen >= 4 &&
+                                (q[1] == 'i' || q[1] == 'I') &&
+                                (q[2] == 'c' || q[2] == 'C') &&
+                                (q[3] == 'o' || q[3] == 'O') &&
+                                (q[4] == 'n' || q[4] == 'N')) {
+                                extra_icon_w += font_sz;
+                            }
+                            q = gt + 1;
+                            continue;
+                        }
+                    }
+                    plain.push_back(*q++);
+                }
+                w = (plain.empty() ? 0.0f : ImGui::CalcTextSize(plain.c_str(), plain.c_str() + plain.size(), false).x) + extra_icon_w;
+#endif
+                if (w > max_w) max_w = w;
+            }
+            p = (nl < end) ? (nl + 1) : end;
+        }
+        (void)font_sz;
         return max_w;
     }
 
@@ -565,6 +652,14 @@ public:
     /** Clears all active and queued toasts without invoking any on_click callbacks. */
     void DismissAll() {
         m_entries.clear();
+        m_last_drag_handle_rect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+
+    /** Returns the local window coordinates (x0, y0, x1, y1) of the top-center drag handle
+     *  hit zone rendered during the most recent Render() call, or (0, 0, 0, 0) when disabled
+     *  or no active toast was rendered. */
+    ImVec4 GetLastDragHandleRect() const {
+        return m_last_drag_handle_rect;
     }
 
     /** Removes all toasts whose wall-clock TTL has elapsed at now_sec. */
@@ -592,6 +687,7 @@ public:
         if (out_hit_rects) {
             out_hit_rects->clear();
         }
+        m_last_drag_handle_rect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
         const double now = ToastDetail::ResolveToastTime(now_sec);
         m_last_fade_out_sec = (cfg.fade_out_sec > 0.0f) ? cfg.fade_out_sec : 0.0f;
 
@@ -678,6 +774,9 @@ public:
                 const float left_chrome_w = stripe_w + pad_x + (cfg.show_dismiss_button ? (btn_sz + btn_gap) : 0.0f);
                 const float right_pad_w   = pad_x;
 
+                const bool hint_is_rich = !entry.req.action_hint.empty() &&
+                                          (entry.req.use_markdown || ToastDetail::HasStyledHintMarkup(entry.req.action_hint));
+
                 // Measure natural single-line width so card shrink-wraps cleanly within [min_w, max_w]
                 float natural_text_w = 0.0f;
                 if (!entry.req.title.empty()) {
@@ -689,20 +788,60 @@ public:
                     natural_text_w = (std::max)(natural_text_w, icon_sz + icon_gap + title_w);
                 }
                 if (!entry.req.body.empty()) {
-                    natural_text_w = (std::max)(natural_text_w, ToastDetail::MeasureMaxLineWidth(entry.req.body));
+                    natural_text_w = (std::max)(natural_text_w,
+                        ToastDetail::MeasureVisualMaxLineWidth(entry.req.body, entry.req.use_markdown));
                 }
                 if (!entry.req.action_hint.empty()) {
-                    natural_text_w = (std::max)(natural_text_w, ToastDetail::MeasureMaxLineWidth(entry.req.action_hint));
+                    natural_text_w = (std::max)(natural_text_w,
+                        ToastDetail::MeasureVisualMaxLineWidth(entry.req.action_hint, hint_is_rich));
                 }
                 const float card_w = ToastDetail::ClampF(
                     std::ceil(left_chrome_w + natural_text_w + right_pad_w + 4.0f * scale),
                     min_w, max_w);
 
                 const ImVec2 card_min(std::floor(start_pos.x), std::floor(cur_y));
-                const float  content_x      = card_min.x + left_chrome_w;
-                const float  content_max_x  = card_min.x + card_w - right_pad_w;
-                const float  content_wrap_w = (std::max)(40.0f, content_max_x - content_x);
+                const bool   has_drag_handle = (cfg.show_drag_handle && di == 0);
+                const float  grip_top_extra  = has_drag_handle ? std::round(6.0f * scale) : 0.0f;
+                const float  content_top_y   = card_min.y + pad_y + grip_top_extra;
+                const float  content_x       = card_min.x + left_chrome_w;
+                const float  content_max_x   = card_min.x + card_w - right_pad_w;
+                const float  content_wrap_w  = (std::max)(40.0f, content_max_x - content_x);
                 (void)content_wrap_w;
+
+                // Compute top-center drag handle hit zone (kept well clear of left [X] Dismiss button)
+                ImVec2 grip_min(0.0f, 0.0f);
+                ImVec2 grip_max(0.0f, 0.0f);
+                bool   grip_valid   = false;
+                bool   grip_hovered = false;
+                if (has_drag_handle) {
+                    const float grip_hit_h = std::round(11.0f * scale);
+                    const float pill_w     = std::round(36.0f * scale);
+                    const float desired_hit_w = (std::max)(pill_w + 24.0f * scale, (std::min)(card_w * 0.50f, 96.0f * scale));
+                    const float min_grip_x = cfg.show_dismiss_button
+                        ? (card_min.x + stripe_w + pad_x + btn_sz + 6.0f * scale)
+                        : (card_min.x + stripe_w + pad_x);
+                    const float max_grip_x = card_min.x + card_w - right_pad_w;
+                    if (max_grip_x > min_grip_x + 12.0f * scale) {
+                        const float avail_grip_w = max_grip_x - min_grip_x;
+                        const float eff_hit_w    = (std::min)(desired_hit_w, avail_grip_w);
+                        const float ideal_cx     = card_min.x + card_w * 0.5f;
+                        float gx0 = ideal_cx - eff_hit_w * 0.5f;
+                        if (gx0 < min_grip_x) gx0 = min_grip_x;
+                        if (gx0 + eff_hit_w > max_grip_x) gx0 = max_grip_x - eff_hit_w;
+                        grip_min   = ImVec2(std::floor(gx0), card_min.y);
+                        grip_max   = ImVec2(std::ceil(gx0 + eff_hit_w), card_min.y + grip_hit_h);
+                        grip_valid = true;
+                        m_last_drag_handle_rect = ImVec4(
+                            grip_min.x - win_pos.x,
+                            grip_min.y - win_pos.y,
+                            grip_max.x - win_pos.x,
+                            grip_max.y - win_pos.y);
+                        grip_hovered = ImGui::IsMouseHoveringRect(grip_min, grip_max, true);
+                        if (grip_hovered) {
+                            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeAll);
+                        }
+                    }
+                }
 
                 const ImVec4 accent_f = ToastDetail::GetSeverityAccent(entry.req.severity, light_theme);
 
@@ -710,12 +849,30 @@ public:
                 // then paint the opaque backdrop & accent stripe cleanly behind it.
                 ToastDetail::ToastUnderlayScope underlay(dl);
 
+                // Draw subtle centered top grab pill when show_drag_handle is active
+                if (dl && grip_valid) {
+                    const float pill_w = (std::min)(std::round(36.0f * scale), (grip_max.x - grip_min.x) - 4.0f * scale);
+                    const float pill_h = (std::max)(2.5f, std::round(3.0f * scale));
+                    if (pill_w >= 8.0f) {
+                        const float px0 = std::floor((grip_min.x + grip_max.x - pill_w) * 0.5f);
+                        const float py0 = std::floor(card_min.y + std::round(4.0f * scale));
+                        ImVec4 pill_col = light_theme
+                            ? ImVec4(0.18f, 0.20f, 0.24f, grip_hovered ? 0.58f : 0.26f)
+                            : ImVec4(0.92f, 0.94f, 0.98f, grip_hovered ? 0.62f : 0.26f);
+                        dl->AddRectFilled(
+                            ImVec2(px0, py0),
+                            ImVec2(px0 + pill_w, py0 + pill_h),
+                            ImGui::GetColorU32(pill_col),
+                            pill_h * 0.5f);
+                    }
+                }
+
                 // A. Left-side [X] Dismiss button (never invokes on_click)
                 bool dismiss_hovered = false;
                 bool dismiss_clicked = false;
-                float dismiss_bot_y  = card_min.y + pad_y;
+                float dismiss_bot_y  = content_top_y;
                 if (cfg.show_dismiss_button) {
-                    const ImVec2 btn_pos(card_min.x + stripe_w + pad_x, card_min.y + pad_y);
+                    const ImVec2 btn_pos(card_min.x + stripe_w + pad_x, content_top_y);
                     ImGui::SetCursorScreenPos(btn_pos);
                     dismiss_clicked = ImGui::InvisibleButton("##toast_dismiss", ImVec2(btn_sz, btn_sz));
                     dismiss_hovered = ImGui::IsItemHovered();
@@ -743,7 +900,7 @@ public:
                 }
 
                 // B. Right content column (severity glyph + title, body, optional action_hint)
-                ImGui::SetCursorScreenPos(ImVec2(content_x, card_min.y + pad_y));
+                ImGui::SetCursorScreenPos(ImVec2(content_x, content_top_y));
                 ImGui::BeginGroup();
                 ImGui::PushTextWrapPos(content_max_x - win_pos.x);
 
@@ -796,7 +953,37 @@ public:
                         hint_col.w *= 0.68f;
                     }
                     ImGui::PushStyleColor(ImGuiCol_Text, hint_col);
-                    ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
+                    if (entry.req.use_markdown) {
+#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                        ImGui::MarkdownConfig hint_md_cfg;
+                        if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
+                            hint_md_cfg = *def_md;
+                        }
+                        hint_md_cfg.wrapWidth = content_wrap_w;
+                        hint_md_cfg.showCodeCopyButton = false;
+                        ImGui::MarkdownExt(entry.req.action_hint.c_str(), entry.req.action_hint.size(), &hint_md_cfg);
+#elif defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+                        ImGui::StyledTextWrapped("%s", entry.req.action_hint.c_str());
+#else
+                        ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
+#endif
+                    } else if (hint_is_rich) {
+#if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+                        ImGui::StyledTextWrapped("%s", entry.req.action_hint.c_str());
+#elif defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                        ImGui::MarkdownConfig hint_md_cfg;
+                        if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
+                            hint_md_cfg = *def_md;
+                        }
+                        hint_md_cfg.wrapWidth = content_wrap_w;
+                        hint_md_cfg.showCodeCopyButton = false;
+                        ImGui::MarkdownExt(entry.req.action_hint.c_str(), entry.req.action_hint.size(), &hint_md_cfg);
+#else
+                        ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
+#endif
+                    } else {
+                        ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
+                    }
                     ImGui::PopStyleColor();
                 }
 
@@ -817,9 +1004,11 @@ public:
                 const bool card_hovered = ImGui::IsMouseHoveringRect(card_min, card_max, true);
                 entry.hovered_last_frame = card_hovered;
 
-                const bool body_hovered = card_hovered && !dismiss_hovered && !ImGui::IsAnyItemHovered();
+                // Exclude both [X] Dismiss and the top-center drag handle so dragging/clicking
+                // the grip never triggers Consume() / on_click.
+                const bool body_hovered = card_hovered && !dismiss_hovered && !grip_hovered && !ImGui::IsAnyItemHovered();
                 bool consume_clicked = false;
-                if (cfg.allow_body_consume && !dismiss_clicked) {
+                if (cfg.allow_body_consume && !dismiss_clicked && !grip_hovered) {
                     if (body_hovered) {
                         ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                     }
@@ -994,9 +1183,10 @@ private:
     }
 
     std::vector<ToastEntry> m_entries;
-    uint64_t                m_next_id           = 0;
-    uint64_t                m_next_seq          = 0;
-    float                   m_last_fade_out_sec = 0.25f;
+    uint64_t                m_next_id               = 0;
+    uint64_t                m_next_seq              = 0;
+    float                   m_last_fade_out_sec     = 0.25f;
+    ImVec4                  m_last_drag_handle_rect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
 };
 
 } // namespace ImGui
