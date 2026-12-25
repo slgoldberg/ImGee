@@ -14814,6 +14814,12 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(std::fabs(szPreBoth.x - szAlias.x) < 1.5f);
                             IMGEE_TEST_CHECK(std::fabs(szPreBoth.y - szAlias.y) < 1.5f);
 
+                            // Repeated measurement of the exact same table (Pass-2 tooltip parity on ImGui v1.84.2+)
+                            const ImVec2 szPreBothPass2 = ImGui::MD::CalcMarkdownSize(
+                                ImGui::GetID("##tbl_pre_7zzo"), 2, preBorderlessNoHeader, 0.0f, 1.0f, &tblCfg);
+                            IMGEE_TEST_CHECK(std::fabs(szPreBothPass2.x - szPreBoth.x) < 1.5f);
+                            IMGEE_TEST_CHECK(std::fabs(szPreBothPass2.y - szPreBoth.y) < 1.5f);
+
                             // borderless-only still drops border/outer-padding width overhead vs bordered
                             IMGEE_TEST_CHECK(szBorderlessOnly.x < szStandard.x - 4.0f);
 

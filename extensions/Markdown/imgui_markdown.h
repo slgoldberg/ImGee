@@ -4688,8 +4688,10 @@ namespace ImGui
         }
         header_hash = ImHashData( &table_idx, sizeof(table_idx), header_hash );
 
+        const unsigned char layout_bits = static_cast<unsigned char>(
+            ( metadata.borderless ? 1u : 0u ) | ( metadata.noHeader ? 2u : 0u ) );
         char table_id[64];
-        snprintf( table_id, sizeof(table_id), "##md_table_%08x_%d", (unsigned int)header_hash, (int)table_idx );
+        snprintf( table_id, sizeof(table_id), "##md_table_%08x_%d_%u", (unsigned int)header_hash, (int)table_idx, (unsigned int)layout_bits );
 
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM < 18000
         // Pre-1.80 fallback: Dear ImGui did not introduce official BeginTable() until v1.80
@@ -4729,11 +4731,7 @@ namespace ImGui
 
         // Detect if metadata was loaded or edited in raw markdown
         ImGuiID current_meta_hash = 1;
-        {
-            const unsigned char layout_bits = static_cast<unsigned char>(
-                ( metadata.borderless ? 1u : 0u ) | ( metadata.noHeader ? 2u : 0u ) );
-            current_meta_hash = ImHashData( &layout_bits, sizeof(layout_bits), current_meta_hash );
-        }
+        current_meta_hash = ImHashData( &layout_bits, sizeof(layout_bits), current_meta_hash );
         if( metadata.hasPreset )
         {
             current_meta_hash = ImHashData( &metadata.presetWidth, sizeof(float), current_meta_hash );
@@ -5018,6 +5016,8 @@ namespace ImGui
             const bool allow_sort_tooltips   = !metadata.noHeader && allow_header_tooltips && metadata.enableSortTooltips;
             const bool allow_resize_tooltips = allow_table_tooltips && metadata.enableResizeTooltips;
 
+            const bool is_measuring_hidden = ( cur_tbl_win && cur_tbl_win->HiddenFramesCannotSkipItems > 0 );
+
             // 2. Submit Header Row (skipped entirely when <!-- table: noheader --> is active)
             if( !metadata.noHeader )
             {
@@ -5026,7 +5026,7 @@ namespace ImGui
 
             for( size_t col = 0; col < num_cols; ++col )
             {
-                if( !ImGui::TableSetColumnIndex( (int)col ) ) continue;
+                if( !ImGui::TableSetColumnIndex( (int)col ) && !is_measuring_hidden ) continue;
 
                 TableCell h_cell = ( col < headers.size() ) ? headers[col] : TableCell();
                 ImGuiTableColumn* column = ( table && (int)col < table->ColumnsCount ) ? &table->Columns[(int)col] : nullptr;
@@ -5207,7 +5207,7 @@ namespace ImGui
                 const std::vector<TableCell>& row = rows[row_indices[r]];
                 for( size_t col = 0; col < num_cols; ++col )
                 {
-                    if( !ImGui::TableSetColumnIndex( (int)col ) ) continue;
+                    if( !ImGui::TableSetColumnIndex( (int)col ) && !is_measuring_hidden ) continue;
                     TableCell c_cell = ( col < row.size() ) ? row[col] : TableCell();
                     RenderTableCell( c_cell, alignments[col], false, mdConfig_ );
                 }

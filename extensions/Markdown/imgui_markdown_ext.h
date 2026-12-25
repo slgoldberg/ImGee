@@ -4782,11 +4782,25 @@ namespace ImGui {
 #endif
             ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
             ImGui::ImGeeCompat::SetWindowFontScale(effective_scale);
-            
+
+            // Prevent pre-1.89 ImGui (e.g. v1.84.2 / v1.87WIP) from intersecting the offscreen
+            // (-10000, -10000) measurement child's ClipRect with the visible viewport, which
+            // otherwise marks table columns IsVisibleX=false and skips cell measurement on Pass 2+.
+            const ImVec2 mc_pos = ImGui::GetWindowPos();
+            ImGui::PushClipRect(mc_pos, ImVec2(mc_pos.x + child_width, mc_pos.y + 10000.0f), false);
+
             ImGui::BeginGroup();
+            if (hash_id != 0) {
+                ImGui::PushID(static_cast<int>(hash_id));
+            }
             MarkdownExt(markdown_text, &measure_cfg);
+            if (hash_id != 0) {
+                ImGui::PopID();
+            }
             ImGui::EndGroup();
-        
+
+            ImGui::PopClipRect();
+
             calculated_size = ImGui::GetItemRectSize();
         
             ImGui::EndChild();
