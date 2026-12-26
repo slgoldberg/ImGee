@@ -14412,6 +14412,64 @@ int main(int argc, char** argv) {
                             "<big><b><badge bg=#273952>foo_bar</badge> text</b></big>");
                     }
 
+                    // 7zzw. Underline / strikethrough cover the whole text when it wraps: text in tags is emitted
+                    //       word by word and emphasis line by line, and a line drawn from the last item's rect only
+                    //       covered the last word (<u>, <s>, <style underline>) or the last line (++ ++, ~~ ~~).
+                    {
+                        const char* words = "several words here that are long enough to wrap";
+                        float wordsWidth = 0.0f;
+                        // Total length of the 1px horizontal lines drawn for `md` in a window `width` wide:
+                        auto decoratedLength = [&](const std::string& md, float width) -> float {
+                            float total = 0.0f;
+                            const ImU32 magenta = IM_COL32(255, 0, 255, 255);
+                            ImGui::NewFrame();
+                            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+                            ImGui::SetNextWindowSize(ImVec2(width, 400.0f));
+                            ImGui::Begin("##smoke_decorations", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+                            ImDrawList* dl = ImGui::GetWindowDrawList();
+                            const ImDrawListFlags savedFlags = dl->Flags;
+                            dl->Flags &= ~(ImDrawListFlags_AntiAliasedLines | ImDrawListFlags_AntiAliasedLinesUseTex); // 1 quad per line
+                            ImGui::PushStyleColor(ImGuiCol_Text, magenta);
+                            wordsWidth = ImGui::CalcTextSize(words).x;
+                            const int before = dl->VtxBuffer.Size;
+                            ImGui::Markdown::TextWrapped(md);
+                            for (int vi = before; vi + 3 < dl->VtxBuffer.Size; ++vi) {
+                                const ImDrawVert* v = &dl->VtxBuffer[vi];
+                                const bool sameUv = v[0].uv.x == v[1].uv.x && v[1].uv.x == v[2].uv.x && v[2].uv.x == v[3].uv.x &&
+                                                    v[0].uv.y == v[1].uv.y && v[1].uv.y == v[2].uv.y && v[2].uv.y == v[3].uv.y;
+                                if (sameUv && v[0].col == magenta && v[3].col == magenta &&
+                                    std::fabs(std::fabs(v[0].pos.y - v[3].pos.y) - 1.0f) < 0.05f) {
+                                    total += std::fabs(v[1].pos.x - v[0].pos.x);
+                                    vi += 3;
+                                }
+                            }
+                            ImGui::PopStyleColor();
+                            dl->Flags = savedFlags;
+                            ImGui::End();
+                            ImGui::Render();
+                            return total;
+                        };
+                        const char* forms[] = { "<u>%s</u>", "<s>%s</s>", "<style underline>%s</style>", "<style strike>%s</style>",
+                                                "<small underline>%s</small>", "++%s++", "~~%s~~" };
+                        for (const char* form : forms) {
+                            char md[256];
+                            std::snprintf(md, sizeof(md), form, words);
+                            const float oneLine = decoratedLength(md, 900.0f);
+                            const float wrapped = decoratedLength(md, 160.0f);
+                            IMGEE_TEST_CHECK(oneLine > wordsWidth * 0.5f);              // (<small> is narrower; the last word: < 0.1)
+                            IMGEE_TEST_CHECK(wrapped > oneLine * 0.85f);                // (spaces at the breaks are not drawn)
+                            IMGEE_TEST_CHECK(wrapped < oneLine * 1.05f);
+                        }
+                        // Both at once: two lines; and nothing leaks into the text after the tag, or the next text
+                        const float one  = decoratedLength("<u>three words here</u>", 900.0f);
+                        const float both = decoratedLength("<style underline strike>three words here</style>", 900.0f);
+                        IMGEE_TEST_CHECK(std::fabs(both - 2.0f * one) < 1.0f);
+                        const float tail = decoratedLength("<u>three words here</u> and plain words after it", 900.0f);
+                        IMGEE_TEST_CHECK(std::fabs(tail - one) < 1.0f);
+                        IMGEE_TEST_CHECK(decoratedLength("plain words", 900.0f) == 0.0f);
+                        IMGEE_TEST_CHECK(ImGui::MarkdownDetail::GetTextDecorationStack().empty());
+                    }
+
                     // 7zzk. v1.8.0 ImGui::ToastManager (priority gating, dedupe, wall-clock TTL,
                     //       hover-to-pause, explicit [X] Dismiss vs. Body Consume, hit-rects & Markdown body)
                     {
