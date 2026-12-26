@@ -171,6 +171,174 @@ static void CompleteHeadlessRenderTextures() {
 #endif
 }
 
+// Section 7zzv (v1.8.0 Visual & Icon Polish Pass):
+// Extracted as a standalone helper function to guarantee zero local-variable
+// shadowing under MSVC /W4 /WX (C4456).
+static void RunSection7zzvVisualAndIconPolishTests(ImGuiIO& io) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+
+    // 1. Seamless right-corner seam on *WithReset controls across rounding / border / alpha modes
+    //    (plus nested ImDrawListSplitter safety inside BeginTable cells).
+    float fVal  = 4.5f;
+    int   iVal  = 42;
+    float pVal  = 0.65f;
+    float dVal  = 18.0f;
+    int   diVal = 7;
+    int   cVal  = 1;
+    const char* comboItems[3] = { "Alpha", "Bravo", "Charlie" };
+
+    struct SeamStyleCase {
+        float frameRounding;
+        float frameBorder;
+        float frameBgAlpha;
+    };
+    const SeamStyleCase styleCases[4] = {
+        { 8.0f,  0.0f, 1.00f }, // Opaque pill rounding (solid bridge path)
+        { 8.0f,  1.0f, 0.54f }, // Semi-transparent pill rounding + border (spandrel fan + border lines)
+        { 12.0f, 1.0f, 1.00f }, // Large pill rounding clamped to half-width
+        { 0.0f,  0.0f, 1.00f }, // Zero rounding fast path (no bridge)
+    };
+
+    int sliderVtxRoundedOpaque = 0;
+    int sliderVtxRoundedAlpha  = 0;
+    int sliderVtxSquare        = 0;
+
+    for (int ci = 0; ci < 4; ++ci) {
+        ImGuiStyle& st = ImGui::GetStyle();
+        st = savedStyle;
+        st.FrameRounding            = styleCases[ci].frameRounding;
+        st.FrameBorderSize          = styleCases[ci].frameBorder;
+        st.Colors[ImGuiCol_FrameBg] = ImVec4(0.18f, 0.22f, 0.28f, styleCases[ci].frameBgAlpha);
+
+        io.DeltaTime = 1.0f / 60.0f;
+        io.MousePos  = ImVec2(10.0f, 10.0f);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+
+        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(420.0f, 360.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzv_with_reset_win", nullptr, ImGuiWindowFlags_NoDecoration)) {
+            const StackSnapshot snap = StackSnapshot::Capture();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+
+            const int vtxBeforeSlider = dl->VtxBuffer.Size;
+            (void)ImGui::SliderWithReset("Float Slider##7zzv", &fVal, 0.0f, 10.0f, 5.0f);
+            const int sliderDelta = dl->VtxBuffer.Size - vtxBeforeSlider;
+            IMGEE_TEST_CHECK(sliderDelta > 0);
+            if (ci == 0) sliderVtxRoundedOpaque = sliderDelta;
+            if (ci == 1) sliderVtxRoundedAlpha  = sliderDelta;
+            if (ci == 3) sliderVtxSquare        = sliderDelta;
+
+            const int vtxBeforeOthers = dl->VtxBuffer.Size;
+            (void)ImGui::SliderWithReset("Int Slider##7zzv", &iVal, 0, 100, 50);
+            (void)ImGui::PercentSliderWithReset("Percent##7zzv", &pVal, 0.0f, 1.0f, 0.5f);
+            (void)ImGui::DragWithReset("Float Drag##7zzv", &dVal, 0.25f, 0.0f, 100.0f, 25.0f);
+            (void)ImGui::DragWithReset("Int Drag##7zzv", &diVal, 1.0f, 0, 100, 10);
+            (void)ImGui::ComboWithReset("Mode##7zzv", &cVal, 1, comboItems, 3);
+            IMGEE_TEST_CHECK(dl->VtxBuffer.Size > vtxBeforeOthers);
+
+            // Verify nested ImDrawListSplitter safety inside BeginTable cells
+            if (ImGui::BeginTable("##7zzv_table", 2)) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                (void)ImGui::SliderWithReset("TblSlider##7zzv", &fVal, 0.0f, 10.0f, 5.0f);
+                ImGui::TableSetColumnIndex(1);
+                (void)ImGui::ComboWithReset("TblCombo##7zzv", &cVal, 1, comboItems, 3);
+                ImGui::EndTable();
+            }
+
+            snap.VerifyBalanced("7zzv_with_reset");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // Bridge geometry must add extra vertices on rounded frames compared to FrameRounding = 0
+    IMGEE_TEST_CHECK(sliderVtxRoundedOpaque > sliderVtxSquare);
+    IMGEE_TEST_CHECK(sliderVtxRoundedAlpha > sliderVtxRoundedOpaque);
+
+    // 2. Polished procedural "info" vector icon (14px & 24px) + PUA ICON_FA_* passthrough
+    ImGui::GetStyle() = savedStyle;
+    io.DeltaTime = 1.0f / 60.0f;
+    io.MousePos  = ImVec2(10.0f, 10.0f);
+    ImGui::NewFrame();
+
+    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(360.0f, 240.0f), ImGuiCond_Always);
+    if (ImGui::Begin("##7zzv_icons_win", nullptr, ImGuiWindowFlags_NoDecoration)) {
+        const StackSnapshot snap = StackSnapshot::Capture();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImU32 whiteCol = IM_COL32(255, 255, 255, 255);
+
+        // 2a. Procedural "info" icon at 14px and 24px
+        const int vtxInfo14Before = dl->VtxBuffer.Size;
+        IMGEE_TEST_CHECK(ImGui::DrawVectorIcon(dl, ImVec2(60.0f, 60.0f), 14.0f, whiteCol, "info"));
+        IMGEE_TEST_CHECK(dl->VtxBuffer.Size > vtxInfo14Before);
+
+        const int vtxInfo24Before = dl->VtxBuffer.Size;
+        ImVec2 infoRenderedSz(0.0f, 0.0f);
+        IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(90.0f, 60.0f), 24.0f, whiteCol, "info", nullptr, true, &infoRenderedSz));
+        IMGEE_TEST_CHECK(dl->VtxBuffer.Size > vtxInfo24Before);
+        IMGEE_TEST_CHECK(std::fabs(infoRenderedSz.x - 24.0f) < 0.01f && std::fabs(infoRenderedSz.y - 24.0f) < 0.01f);
+
+        // 2b. Unmerged PUA ICON_FA_* codepoints must cleanly return false with 0 vertices (zero tofu boxes)
+        const char* kFaInfoCircle = "\xEF\x81\x9A"; // U+F05A (ICON_FA_INFO_CIRCLE)
+        const char* kFaBookOpen   = "\xEF\x94\x98"; // U+F518 (ICON_FA_BOOK_OPEN)
+        const char* kNonPua3Byte  = "\xE2\x98\x83"; // U+2603 (non-PUA, not a vector alias)
+        const char* kMultiPua     = "\xEF\x81\x9A\xEF\x81\x9A";
+
+        IMGEE_TEST_CHECK(!ImGui::IsResolvableIcon(kFaInfoCircle));
+        IMGEE_TEST_CHECK(!ImGui::IsResolvableIcon(kFaBookOpen));
+        IMGEE_TEST_CHECK(!ImGui::IsResolvableIcon(kNonPua3Byte));
+        IMGEE_TEST_CHECK(!ImGui::IsResolvableIcon(kMultiPua));
+
+        const int vtxPuaMissBefore = dl->VtxBuffer.Size;
+        IMGEE_TEST_CHECK(!ImGui::DrawIconUnified(dl, ImVec2(130.0f, 60.0f), 16.0f, whiteCol, kFaInfoCircle));
+        IMGEE_TEST_CHECK(!ImGui::DrawIconUnified(dl, ImVec2(150.0f, 60.0f), 16.0f, whiteCol, kFaBookOpen));
+        IMGEE_TEST_CHECK(!ImGui::DrawIconUnified(dl, ImVec2(160.0f, 60.0f), 16.0f, whiteCol, kNonPua3Byte));
+        IMGEE_TEST_CHECK(!ImGui::DrawIconUnified(dl, ImVec2(170.0f, 60.0f), 16.0f, whiteCol, kMultiPua));
+        IMGEE_TEST_CHECK(dl->VtxBuffer.Size == vtxPuaMissBefore);
+
+        // Graceful fallback in ButtonIcon / IconButton when FontAwesome is not merged
+        (void)ImGui::ButtonIcon("Fallback##7zzv_unmerged_bi", kFaInfoCircle);
+        (void)ImGui::IconButton("##7zzv_unmerged_ib", kFaBookOpen);
+
+        // 2c. Positive merged-PUA glyph passthrough test on ImGui v1.92+ via live AddRemapChar()
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+        const char* kMergedPua = "\xEF\xA3\xBE"; // U+F8FE (unused PUA slot in U+E000..U+F8FF)
+        IMGEE_TEST_CHECK(!ImGui::IsResolvableIcon(kMergedPua));
+        const int vtxBeforeRemap = dl->VtxBuffer.Size;
+        IMGEE_TEST_CHECK(!ImGui::DrawIconUnified(dl, ImVec2(190.0f, 60.0f), 16.0f, whiteCol, kMergedPua));
+        IMGEE_TEST_CHECK(dl->VtxBuffer.Size == vtxBeforeRemap);
+
+        ImGui::GetFont()->AddRemapChar(static_cast<ImWchar>(0xF8FEu), static_cast<ImWchar>('i'));
+        IMGEE_TEST_CHECK(ImGui::IsResolvableIcon(kMergedPua));
+        ImVec2 puaRenderedSz(0.0f, 0.0f);
+        const int vtxAfterRemapBefore = dl->VtxBuffer.Size;
+        IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(190.0f, 60.0f), 16.0f, whiteCol, kMergedPua, nullptr, true, &puaRenderedSz));
+        IMGEE_TEST_CHECK(dl->VtxBuffer.Size > vtxAfterRemapBefore);
+        IMGEE_TEST_CHECK(puaRenderedSz.x > 0.0f && puaRenderedSz.y > 0.0f);
+
+        // Verify InfoCard bridge & immediate icon widgets also resolve the PUA glyph cleanly
+        IMGEE_TEST_CHECK(ImGui::InfoCardDetail::GetIconMeasureWidthFn() != nullptr);
+        IMGEE_TEST_CHECK(ImGui::InfoCardDetail::GetIconMeasureWidthFn()(kMergedPua, 16.0f) >= 15.5f);
+        const int vtxWidgetsBefore = dl->VtxBuffer.Size;
+        ImGui::Icon(kMergedPua, 16.0f);
+        (void)ImGui::IconButton("##7zzv_merged_ib", kMergedPua);
+        (void)ImGui::ButtonIcon("Info##7zzv_merged_bi", kMergedPua);
+        IMGEE_TEST_CHECK(dl->VtxBuffer.Size > vtxWidgetsBefore);
+#endif
+
+        snap.VerifyBalanced("7zzv_icons");
+    }
+    ImGui::End();
+    ImGui::Render();
+    CompleteHeadlessRenderTextures();
+
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -16337,6 +16505,9 @@ int main(int argc, char** argv) {
             }
         }
     }
+
+    // Section 7zzv: Visual & Icon Polish Pass (*WithReset seam, crisp "info", PUA ICON_FA_* passthrough)
+    RunSection7zzvVisualAndIconPolishTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

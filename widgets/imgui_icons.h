@@ -633,11 +633,15 @@ namespace ImGui {
         }
 
         if (id == "info") {
-            float r = size * 0.38f;
-            float thickness = Detail::IconMax(1.2f, size * 0.09f);
-            draw_list->AddCircle(center, r, col, 16, thickness);
-            draw_list->AddCircleFilled(ImVec2(center.x, center.y - r * 0.42f), thickness * 0.95f, col, 8);
-            Detail::StrokeIconLine(draw_list, ImVec2(center.x, center.y - r * 0.12f), ImVec2(center.x, center.y + r * 0.50f), col, thickness * 1.3f);
+            const float r = size * 0.42f;
+            const float thickness = Detail::IconMin(2.5f, Detail::IconMax(1.2f, size * 0.095f));
+            draw_list->AddCircle(center, r, col, 24, thickness);
+            draw_list->AddCircleFilled(ImVec2(center.x, center.y - r * 0.42f), thickness * 0.75f, col, 12);
+            Detail::StrokeIconLine(draw_list,
+                                   ImVec2(center.x, center.y - r * 0.08f),
+                                   ImVec2(center.x, center.y + r * 0.50f),
+                                   col,
+                                   thickness * 1.15f);
             return true;
         }
 
@@ -874,7 +878,7 @@ namespace ImGui {
         else if (id == "plus")          { out_min_frac = 0.180f; out_max_frac = 0.820f; }
         else if (id == "minus")         { out_min_frac = 0.180f; out_max_frac = 0.820f; }
         else if (id == "gear")          { out_min_frac = 0.074f; out_max_frac = 0.926f; }
-        else if (id == "info")          { out_min_frac = 0.097f; out_max_frac = 0.903f; }
+        else if (id == "info")          { out_min_frac = 0.053f; out_max_frac = 0.947f; }
         else if (id == "lightbulb")     { out_min_frac = 0.167f; out_max_frac = 0.833f; }
         else if (id == "important")     { out_min_frac = 0.097f; out_max_frac = 0.903f; }
         else if (id == "warning")       { out_min_frac = 0.041f; out_max_frac = 0.959f; }
@@ -947,6 +951,71 @@ namespace ImGui {
             }
             return tex;
         }
+
+        // Decodes a single 3-byte UTF-8 Private Use Area codepoint (U+E000..U+F8FF,
+        // covering all FontAwesome 5/6 ICON_FA_* macros). Returns false for any
+        // non-PUA or multi-codepoint string.
+        inline bool DecodeSinglePuaUtf8(const char* name, unsigned int& out_cp) {
+            if (!name) return false;
+            const unsigned char b0 = static_cast<unsigned char>(name[0]);
+            if (b0 != 0xEEu && b0 != 0xEFu) return false;
+            const unsigned char b1 = static_cast<unsigned char>(name[1]);
+            if ((b1 & 0xC0u) != 0x80u) return false;
+            const unsigned char b2 = static_cast<unsigned char>(name[2]);
+            if ((b2 & 0xC0u) != 0x80u) return false;
+            if (name[3] != '\0') return false;
+            const unsigned int cp = ((static_cast<unsigned int>(b0 & 0x0Fu) << 12) |
+                                     (static_cast<unsigned int>(b1 & 0x3Fu) << 6) |
+                                     static_cast<unsigned int>(b2 & 0x3Fu));
+            if (cp < 0xE000u || cp > 0xF8FFu) return false;
+            out_cp = cp;
+            return true;
+        }
+
+        // Returns true strictly when the active ImGui font contains a non-fallback glyph
+        // for `cp` (e.g. merged FontAwesome), returning false cleanly when unmerged so
+        // callers never render garbled tofu boxes.
+        inline bool ActiveFontHasPuaGlyph(unsigned int cp) {
+            if (ImGui::GetCurrentContext() == nullptr) return false;
+            ImFont* font = ImGui::GetFont();
+            if (!font) return false;
+            const ImWchar wc = static_cast<ImWchar>(cp);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            if (ImFontBaked* baked = ImGui::GetFontBaked()) {
+                return baked->FindGlyphNoFallback(wc) != nullptr;
+            }
+            return font->IsGlyphInFont(wc);
+#else
+            return font->FindGlyphNoFallback(wc) != nullptr;
+#endif
+        }
+
+        inline bool DrawPuaIconGlyph(ImDrawList* draw_list,
+                                     ImVec2 pos,
+                                     float size,
+                                     ImU32 col,
+                                     const char* name,
+                                     ImVec2* out_rendered_size = nullptr) {
+            unsigned int cp = 0;
+            if (!draw_list || size <= 0.0f || !DecodeSinglePuaUtf8(name, cp)) return false;
+            if (!ActiveFontHasPuaGlyph(cp)) return false;
+            ImFont* font = ImGui::GetFont();
+            if (!font) return false;
+            const char* name_end = name + 3;
+            float glyph_px = size;
+            ImVec2 gsz = font->CalcTextSizeA(glyph_px, FLT_MAX, -1.0f, name, name_end);
+            if (gsz.x > size * 1.05f) {
+                glyph_px = size * (size / gsz.x);
+                gsz = font->CalcTextSizeA(glyph_px, FLT_MAX, -1.0f, name, name_end);
+            }
+            const ImVec2 draw_pos(std::floor(pos.x + (size - gsz.x) * 0.5f + 0.5f),
+                                  std::floor(pos.y + (size - gsz.y) * 0.5f + 0.5f));
+            draw_list->AddText(font, glyph_px, draw_pos, col, name, name_end);
+            if (out_rendered_size) {
+                *out_rendered_size = ImVec2(gsz.x > 0.0f ? gsz.x : size, gsz.y > 0.0f ? gsz.y : size);
+            }
+            return true;
+        }
     } // namespace Detail
 
     /// Resolves a registered named memory texture by icon name (exact name first,
@@ -968,18 +1037,23 @@ namespace ImGui {
         return tex;
     }
 
-    /// Returns true if `name` resolves to either a registered named memory texture
+    /// Returns true if `name` resolves to a registered named memory texture,
+    /// a merged PUA glyph (e.g. FontAwesome ICON_FA_* in active font),
     /// OR a built-in procedural vector icon.
     inline bool IsResolvableIcon(const char* name) {
         if (!name || !*name) return false;
         if (ResolveNamedIconTexture(name, nullptr) != (ImTextureID)0) return true;
+        unsigned int pua_cp = 0;
+        if (Detail::DecodeSinglePuaUtf8(name, pua_cp)) {
+            return Detail::ActiveFontHasPuaGlyph(pua_cp);
+        }
         const std::string norm = NormalizeIconName(name);
         return IsVectorIcon(norm.c_str());
     }
 
-    /// Draws an icon into `draw_list` checking registered named memory textures FIRST
-    /// (allowing custom icons or per-name overrides of built-in vector icons), and
-    /// falling back cleanly to DrawVectorIcon().
+    /// Draws an icon into `draw_list` checking registered named memory textures FIRST,
+    /// then merged FontAwesome / PUA UTF-8 glyphs (`U+E000..U+F8FF`) in the active font,
+    /// and falling back cleanly to DrawVectorIcon().
     /// - Named textures render untinted (white * style.Alpha) when `explicit_tint == nullptr`
     ///   so full-color PNG icons stay vivid across both dark and light themes; explicit
     ///   tint colors multiply the texture cleanly.
@@ -1030,6 +1104,11 @@ namespace ImGui {
             return true;
         }
 
+        const ImU32 glyph_col = explicit_tint ? GetColorU32(*explicit_tint) : vector_col;
+        if (Detail::DrawPuaIconGlyph(draw_list, pos, size, glyph_col, name, out_rendered_size)) {
+            return true;
+        }
+
         if (DrawVectorIcon(draw_list, pos, size, vector_col, name)) {
             if (out_rendered_size) {
                 *out_rendered_size = ImVec2(size, size);
@@ -1068,15 +1147,7 @@ namespace ImGui {
 
         Dummy(ImVec2(draw_w, font_size));
         Detail::RegisterItemTooltipToggle(true);
-        if (tex != (ImTextureID)0) {
-            const ImU32 tint_u32 = color
-                ? GetColorU32(*color)
-                : GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-            draw_list->AddImage(tex, icon_pos, ImVec2(icon_pos.x + draw_w, icon_pos.y + sz),
-                                ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint_u32);
-        } else {
-            DrawVectorIcon(draw_list, icon_pos, sz, col, name);
-        }
+        DrawIconUnified(draw_list, icon_pos, sz, col, name, color, false, nullptr);
     }
 
     // -------------------------------------------------------------------------
@@ -1174,7 +1245,7 @@ namespace ImGui {
                                      const char* tooltip = nullptr,
                                      const ImVec4* icon_color = nullptr) {
         if (!label) return false;
-        if (!icon_name || !*icon_name) {
+        if (!icon_name || !*icon_name || !IsResolvableIcon(icon_name)) {
             bool clicked = Button(label, size);
             if (IsItemHovered()) {
                 ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
@@ -1233,15 +1304,7 @@ namespace ImGui {
 
         float start_x = std::round((p_min.x + p_max.x - content_w) * 0.5f);
         auto drawButtonIcon = [&](const ImVec2& ipos) {
-            if (named_tex != (ImTextureID)0) {
-                const ImU32 tint_u32 = icon_color
-                    ? GetColorU32(*icon_color)
-                    : GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-                draw_list->AddImage(named_tex, ipos, ImVec2(ipos.x + icon_w, ipos.y + icon_sz),
-                                    ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint_u32);
-            } else {
-                DrawVectorIcon(draw_list, ipos, icon_sz, col, icon_name);
-            }
+            DrawIconUnified(draw_list, ipos, icon_sz, col, icon_name, icon_color, false, nullptr);
         };
         if (visible_text.empty()) {
             ImVec2 icon_pos(start_x, std::round((p_min.y + p_max.y - icon_sz) * 0.5f));

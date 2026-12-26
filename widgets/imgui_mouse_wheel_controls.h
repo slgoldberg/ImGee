@@ -1178,6 +1178,96 @@ namespace ImGui {
                                          col);
         }
 
+        // Bridges the right-side rounded corners of a stock ImGui Slider/Drag behind
+        // Channel 1 so abutting `*WithReset` controls fuse cleanly into `ResetButton`
+        // with a flat vertical seam at any `FrameRounding` (3px, 8px, 12px, etc.).
+        struct AbuttingRightCornerGuard {
+            ImDrawList*        dl     = nullptr;
+            ImDrawListSplitter splitter;
+            bool               active = false;
+
+            explicit AbuttingRightCornerGuard(const ImGuiStyle& style) {
+                if (style.FrameRounding > 0.5f) {
+                    dl = GetWindowDrawList();
+                    if (dl) {
+                        splitter.Split(dl, 2);
+                        splitter.SetCurrentChannel(dl, 1);
+                        active = true;
+                    }
+                }
+            }
+
+            void Finish(bool is_active, bool is_hovered) {
+                if (!active || !dl) return;
+                const ImVec2 r_min = GetItemRectMin();
+                const ImVec2 r_max = GetItemRectMax();
+                const float  w     = r_max.x - r_min.x;
+                const float  h     = r_max.y - r_min.y;
+                const ImGuiStyle& style = GetStyle();
+                if (w > 2.0f && h > 2.0f && style.FrameRounding > 0.5f) {
+                    const float bridge_w = (std::min)(style.FrameRounding, w * 0.5f);
+                    const float radius   = (std::min)(style.FrameRounding, (std::min)(w, h) * 0.5f);
+                    const ImU32 bg_col   = GetColorU32(
+                        is_active ? ImGuiCol_FrameBgActive
+                                  : (is_hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg));
+                    const unsigned int alpha_u8 = (bg_col >> IM_COL32_A_SHIFT) & 0xFFu;
+
+                    splitter.SetCurrentChannel(dl, 0);
+                    const ImVec2 b_min(r_max.x - bridge_w, r_min.y);
+                    if (alpha_u8 >= 0xF8u) {
+                        // Opaque FrameBg: solid rectangle bridge behind Channel 1 has zero double-blend
+                        dl->AddRectFilled(b_min, r_max, bg_col, 0.0f);
+                    } else if (radius > 0.5f) {
+                        // Semi-transparent FrameBg: fill only the two missing right-side corner spandrels
+                        // behind Channel 1 so the overlapped track never shows an alpha-doubled band.
+                        static constexpr int   kSegs   = 6;
+                        static constexpr float kHalfPi = 1.57079632f;
+                        const float arc_r = (std::max)(0.5f, radius - 0.5f);
+
+                        const ImVec2 p_tr(r_max.x, r_min.y);
+                        const ImVec2 c_tr(r_max.x - radius, r_min.y + radius);
+                        ImVec2 prev_tr(c_tr.x, r_min.y);
+                        for (int s = 1; s <= kSegs; ++s) {
+                            const float ang = -kHalfPi + (kHalfPi * static_cast<float>(s) / static_cast<float>(kSegs));
+                            const ImVec2 cur_tr = (s == kSegs)
+                                ? ImVec2(r_max.x, c_tr.y)
+                                : ImVec2(c_tr.x + arc_r * std::cos(ang), c_tr.y + arc_r * std::sin(ang));
+                            dl->AddTriangleFilled(p_tr, prev_tr, cur_tr, bg_col);
+                            prev_tr = cur_tr;
+                        }
+
+                        const ImVec2 p_br(r_max.x, r_max.y);
+                        const ImVec2 c_br(r_max.x - radius, r_max.y - radius);
+                        ImVec2 prev_br(r_max.x, c_br.y);
+                        for (int s = 1; s <= kSegs; ++s) {
+                            const float ang = kHalfPi * static_cast<float>(s) / static_cast<float>(kSegs);
+                            const ImVec2 cur_br = (s == kSegs)
+                                ? ImVec2(c_br.x, r_max.y)
+                                : ImVec2(c_br.x + arc_r * std::cos(ang), c_br.y + arc_r * std::sin(ang));
+                            dl->AddTriangleFilled(p_br, prev_br, cur_br, bg_col);
+                            prev_br = cur_br;
+                        }
+                    }
+
+                    if (style.FrameBorderSize > 0.0f) {
+                        const ImU32 bd_col = GetColorU32(ImGuiCol_Border);
+                        const float bsz    = style.FrameBorderSize;
+                        const float half   = bsz * 0.5f;
+                        dl->AddLine(ImVec2(b_min.x, r_min.y + half), ImVec2(r_max.x, r_min.y + half), bd_col, bsz);
+                        dl->AddLine(ImVec2(b_min.x, r_max.y - half), ImVec2(r_max.x, r_max.y - half), bd_col, bsz);
+                    }
+                }
+                splitter.Merge(dl);
+                active = false;
+            }
+
+            ~AbuttingRightCornerGuard() {
+                if (active && dl) {
+                    splitter.Merge(dl);
+                }
+            }
+        };
+
         inline bool ComboWithWheelEx(const char* label,
                                      int* current_item,
                                      const char* const items[],
@@ -1189,7 +1279,8 @@ namespace ImGui {
                                      ImGuiMouseCursor hover_cursor = ImGuiMouseCursor_ResizeNS,
                                      ImGuiMouseCursor popup_cursor = ImGuiMouseCursor_ResizeNS,
                                      bool* out_popup_open = nullptr,
-                                     bool* out_is_scrolling = nullptr)
+                                     bool* out_is_scrolling = nullptr,
+                                     bool abutting_right = false)
         {
             if (out_popup_open) *out_popup_open = false;
             if (out_is_scrolling) *out_is_scrolling = false;
@@ -1267,13 +1358,24 @@ namespace ImGui {
             //  2) The arrow reflects the configured ImGuiComboArrowStyle (e.g. rotating on open/close).
             if (parent_draw_list && box_w > 0.0f) {
                 ImU32 bg_col = GetColorU32((popup_open || arrow_hovered) ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
-                ImDrawFlags round_flags = (box_w <= arrow_size) ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersRight;
+#if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM < 18200
+                ImDrawCornerFlags round_flags = abutting_right
+                    ? ((box_w <= arrow_size) ? ImDrawCornerFlags_Left : 0)
+                    : ((box_w <= arrow_size) ? ImDrawCornerFlags_All : ImDrawCornerFlags_Right);
+                ImDrawCornerFlags border_flags = abutting_right ? ImDrawCornerFlags_Left : ImDrawCornerFlags_All;
+#else
+                ImDrawFlags round_flags = abutting_right
+                    ? ((box_w <= arrow_size) ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersNone)
+                    : ((box_w <= arrow_size) ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersRight);
+                ImDrawFlags border_flags = abutting_right ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersAll;
+#endif
+                const float btn_rounding = (abutting_right && box_w > arrow_size) ? 0.0f : style.FrameRounding;
                 if (((bg_col >> IM_COL32_A_SHIFT) & 0xFF) < 0xFF) {
                     parent_draw_list->AddRectFilled(ImVec2(value_x2, box_min.y), box_max,
-                                                    GetColorU32(ImGuiCol_WindowBg, 1.0f), style.FrameRounding, round_flags);
+                                                    GetColorU32(ImGuiCol_WindowBg, 1.0f), btn_rounding, round_flags);
                 }
                 parent_draw_list->AddRectFilled(ImVec2(value_x2, box_min.y), box_max,
-                                                bg_col, style.FrameRounding, round_flags);
+                                                bg_col, btn_rounding, round_flags);
                 if (value_x2 + arrow_size - style.FramePadding.x <= box_max.x) {
                     DrawComboArrow(parent_draw_list,
                                    ImVec2(value_x2 + style.FramePadding.y, box_min.y + style.FramePadding.y),
@@ -1282,10 +1384,10 @@ namespace ImGui {
                 if (style.FrameBorderSize > 0.0f) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
                     parent_draw_list->AddRect(box_min, box_max, GetColorU32(ImGuiCol_Border),
-                                              style.FrameRounding, style.FrameBorderSize, 0);
+                                              style.FrameRounding, style.FrameBorderSize, border_flags);
 #else
                     parent_draw_list->AddRect(box_min, box_max, GetColorU32(ImGuiCol_Border),
-                                              style.FrameRounding, 0, style.FrameBorderSize);
+                                              style.FrameRounding, border_flags, style.FrameBorderSize);
 #endif
                 }
             }
@@ -2225,10 +2327,12 @@ namespace ImGui {
         float slider_w = (std::max)(50.0f, total_item_w - btn_w);
 
         // 1. Slider Track:
+        WheelSliderDetail::AbuttingRightCornerGuard seam_guard(style);
         PushItemWidth(slider_w);
         bool changed = WheelSliderDetail::CallSliderFloat("##slider", v, v_min, v_max, format, flags);
         PopItemWidth();
         bool slider_active = IsItemActive();
+        seam_guard.Finish(slider_active, IsItemHovered());
 
         ImGuiIO& io = GetIO();
         float wheel_clicks = (io.MouseWheel != 0.0f) ? io.MouseWheel : io.MouseWheelH;
@@ -2341,10 +2445,12 @@ namespace ImGui {
         float slider_w = (std::max)(50.0f, total_item_w - btn_w);
 
         // 1. Slider Track:
+        WheelSliderDetail::AbuttingRightCornerGuard seam_guard(style);
         PushItemWidth(slider_w);
         bool changed = WheelSliderDetail::CallSliderInt("##slider", v, v_min, v_max, format, flags);
         PopItemWidth();
         bool slider_active = IsItemActive();
+        seam_guard.Finish(slider_active, IsItemHovered());
 
         ImGuiIO& io = GetIO();
         float wheel_clicks = (io.MouseWheel != 0.0f) ? io.MouseWheel : io.MouseWheelH;
@@ -2457,11 +2563,13 @@ namespace ImGui {
 
         // 1. Slider Track (Percent):
         float pct = *v * 100.0f;
+        WheelSliderDetail::AbuttingRightCornerGuard seam_guard(style);
         PushItemWidth(slider_w);
         bool changed = WheelSliderDetail::CallSliderFloat("##slider", &pct, v_min * 100.0f, v_max * 100.0f, format, flags);
         PopItemWidth();
         *v = pct / 100.0f;
         bool slider_active = IsItemActive();
+        seam_guard.Finish(slider_active, IsItemHovered());
 
         ImGuiIO& io = GetIO();
         float wheel_clicks = (io.MouseWheel != 0.0f) ? io.MouseWheel : io.MouseWheelH;
@@ -2576,10 +2684,12 @@ namespace ImGui {
         float drag_w = (std::max)(50.0f, total_item_w - btn_w);
 
         // 1. Drag Box:
+        WheelSliderDetail::AbuttingRightCornerGuard seam_guard(style);
         PushItemWidth(drag_w);
         bool changed = WheelSliderDetail::CallDragFloat("##drag", v, v_speed, v_min, v_max, format, flags);
         PopItemWidth();
         bool drag_active = IsItemActive();
+        seam_guard.Finish(drag_active, IsItemHovered());
 
         ImGuiIO& io = GetIO();
         float wheel_clicks = (io.MouseWheel != 0.0f) ? io.MouseWheel : io.MouseWheelH;
@@ -2694,10 +2804,12 @@ namespace ImGui {
         float drag_w = (std::max)(50.0f, total_item_w - btn_w);
 
         // 1. Drag Box:
+        WheelSliderDetail::AbuttingRightCornerGuard seam_guard(style);
         PushItemWidth(drag_w);
         bool changed = WheelSliderDetail::CallDragInt("##drag", v, v_speed, v_min, v_max, format, flags);
         PopItemWidth();
         bool drag_active = IsItemActive();
+        seam_guard.Finish(drag_active, IsItemHovered());
 
         ImGuiIO& io = GetIO();
         float wheel_clicks = (io.MouseWheel != 0.0f) ? io.MouseWheel : io.MouseWheelH;
@@ -2964,7 +3076,7 @@ namespace ImGui {
         bool changed = WheelSliderDetail::ComboWithWheelEx("##combo", current_item, items, items_count,
                                                            popup_max_height_in_items, wrap, true,
                                                            item_tooltips, hover_cursor, popup_cursor,
-                                                           &popup_open, &is_scrolling);
+                                                           &popup_open, &is_scrolling, true);
         PopItemWidth();
         bool combo_header_active = IsItemActive();
 
