@@ -15232,6 +15232,252 @@ int main(int argc, char** argv) {
                                 }
                             }
                         }
+
+                        // 7zzs. Verify v1.8.0 InfoCard foundation, 3-preset palettes, filleted folder-tab header,
+                        //       and explicit-lifecycle interactive InfoBox (extensions/TimedTooltip/imgui_tooltip_ext.h)
+                        {
+#if !defined(IMGEE_INFOCARD_DEFINED) || !defined(IMGEE_INFOBOX_DEFINED)
+#error "IMGEE_INFOCARD_DEFINED and IMGEE_INFOBOX_DEFINED must be defined by imgui_tooltip_ext.h"
+#endif
+                            auto setEsc7zzs = [&](bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                                io.AddKeyEvent(ImGuiKey_Escape, down);
+#else
+                                io.KeyMap[ImGuiKey_Escape] = 27;
+                                io.KeysDown[27] = down;
+#endif
+                            };
+
+                            // 1. All 3 InfoCardPreset palettes + Custom preservation + ApplyInfoCardPreset / FromPreset
+                            {
+                                const ImGui::TimedTooltip::TooltipConfig sticky =
+                                    ImGui::TimedTooltip::TooltipConfig::FromPreset(ImGui::InfoCardPreset::StickyNote);
+                                const ImGui::TimedTooltip::TooltipConfig infoNote =
+                                    ImGui::TimedTooltip::TooltipConfig::FromPreset(ImGui::InfoCardPreset::InfoNote);
+                                const ImGui::TimedTooltip::TooltipConfig ideDark =
+                                    ImGui::TimedTooltip::TooltipConfig::FromPreset(ImGui::InfoCardPreset::IdeInspector);
+
+                                IMGEE_TEST_CHECK(sticky.bg_color.x > 0.95f && sticky.bg_color.y > 0.90f && sticky.bg_color.z < 0.70f);
+                                IMGEE_TEST_CHECK(infoNote.bg_color.z > infoNote.bg_color.x && infoNote.bg_color.x > 0.85f);
+                                IMGEE_TEST_CHECK(infoNote.text_color.x < 0.20f); // Dark ink on light InfoNote
+                                IMGEE_TEST_CHECK(ideDark.bg_color.x < 0.20f && ideDark.bg_color.z < 0.30f);
+                                IMGEE_TEST_CHECK(ideDark.text_color.x > 0.85f);  // Light ink on dark IdeInspector
+
+                                ImGui::TimedTooltip::TooltipConfig customCfg;
+                                customCfg.bg_color = ImVec4(0.42f, 0.17f, 0.63f, 1.0f);
+                                ImGui::ApplyInfoCardPreset(customCfg, ImGui::InfoCardPreset::Custom);
+                                IMGEE_TEST_CHECK(std::fabs(customCfg.bg_color.x - 0.42f) < 0.001f);
+                                ImGui::ApplyInfoCardPreset(customCfg, ImGui::InfoCardPreset::InfoNote);
+                                IMGEE_TEST_CHECK(std::fabs(customCfg.bg_color.x - infoNote.bg_color.x) < 0.001f);
+                            }
+
+                            // 2. Filleted Folder-Tab Header height/width reservation + zero-jump Frame-1 offscreen measurement
+                            {
+                                ImGui::InfoCardStyle plainStyle = ImGui::InfoCardStyle::FromPreset(ImGui::InfoCardPreset::InfoNote);
+                                ImGui::InfoCardStyle tabStyle   = plainStyle;
+                                tabStyle.header.badge_text           = "S";
+                                tabStyle.header.icon_name            = "gear";
+                                tabStyle.header.title                = "very_long_cockpit_script_name.lua";
+                                tabStyle.header.right_status_badge   = "WINDOW HIDDEN";
+                                tabStyle.header.right_status_subtext = "Hidden by script";
+                                IMGEE_TEST_CHECK(!plainStyle.header.HasContent());
+                                IMGEE_TEST_CHECK(tabStyle.header.HasContent());
+
+                                ImGui::InfoCardState plainSt;
+                                ImGui::InfoCardState tabSt;
+                                const ImVec2 bottomRightAnchor(io.DisplaySize.x - 30.0f, io.DisplaySize.y - 24.0f);
+
+                                for (int f = 0; f < 3; ++f) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(10.0f, 10.0f);
+                                    io.MouseDown[0] = false;
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(320.0f, 200.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##ic_hdr_host_7zzs", nullptr, ImGuiWindowFlags_NoDecoration);
+
+                                    if (ImGui::BeginInfoCard("##ic_plain_7zzs", bottomRightAnchor, bottomRightAnchor, plainStyle, plainSt)) {
+                                        ImGui::TextUnformatted("Short body line.");
+                                        ImGui::EndInfoCard(plainSt);
+                                    }
+                                    if (ImGui::BeginInfoCard("##ic_tab_7zzs", bottomRightAnchor, bottomRightAnchor, tabStyle, tabSt)) {
+                                        ImGui::TextUnformatted("Short body line.");
+                                        ImGui::EndInfoCard(tabSt);
+                                    }
+                                    if (f == 0) {
+                                        // Frame 1 offscreen zero-jump measure ran at (-10000, -10000) and captured real size
+                                        IMGEE_TEST_CHECK(tabSt.did_offscreen_measure);
+                                        IMGEE_TEST_CHECK(tabSt.last_size.x > 160.0f && tabSt.last_size.y > 40.0f);
+                                    }
+                                    if (f == 1) {
+                                        // Frame 2 opens directly in the final edge-flipped position (zero 1-frame jump!)
+                                        IMGEE_TEST_CHECK(!tabSt.did_offscreen_measure);
+                                        IMGEE_TEST_CHECK(tabSt.last_window_pos.x >= 8.0f && tabSt.last_window_pos.y >= 8.0f);
+                                        IMGEE_TEST_CHECK(tabSt.last_window_pos.y + tabSt.last_size.y <= io.DisplaySize.y - 4.0f);
+                                        IMGEE_TEST_CHECK(tabSt.last_window_pos.x + tabSt.last_size.x <= io.DisplaySize.x - 4.0f);
+                                    }
+
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+
+                                // Folder-tab header expands both card height and minimum width cleanly
+                                IMGEE_TEST_CHECK(tabSt.last_size.y >= plainSt.last_size.y + 16.0f);
+                                IMGEE_TEST_CHECK(tabSt.last_size.x >= plainSt.last_size.x + 120.0f);
+                            }
+
+                            // 3. Theme-aware default InfoBox preset + full explicit lifecycle:
+                            //    open on click (no same-frame self-dismiss), click inside stays open,
+                            //    [X] close button click closes, Esc closes, outside-click closes, ShowInfoBoxMD works!
+                            {
+                                const ImGuiStyle savedStyle7zzs = ImGui::GetStyle();
+                                ImGui::StyleColorsPaperLight();
+                                const ImGui::InfoCardStyle lightAuto =
+                                    ImGui::InfoBoxDetail::BuildCardStyleFromInfoBox(ImGui::InfoBoxConfig(), 1.0f);
+                                IMGEE_TEST_CHECK(ImGui::InfoCardDetail::IsColorLight(lightAuto.bg_color));
+
+                                ImGui::StyleColorsCharcoal();
+                                const ImGui::InfoCardStyle darkAuto =
+                                    ImGui::InfoBoxDetail::BuildCardStyleFromInfoBox(ImGui::InfoBoxConfig(), 1.0f);
+                                IMGEE_TEST_CHECK(!ImGui::InfoCardDetail::IsColorLight(darkAuto.bg_color));
+
+                                // 3a. ShowInfoBoxMD auto-anchored to previous item: same-frame click does NOT dismiss,
+                                //     inside-card click keeps open, and [X] close button click dismisses!
+                                bool boxOpen = true;
+                                ImGui::InfoBoxConfig ibCfg = ImGui::InfoBoxConfig::FromPreset(ImGui::InfoCardPreset::InfoNote);
+                                ibCfg.header.title              = "Inspector Card";
+                                ibCfg.header.badge_text         = "DOC";
+                                ibCfg.header.right_status_badge = "PINNED";
+                                ibCfg.show_close_button         = true;
+                                ibCfg.dismiss_on_outside_click  = true;
+                                ibCfg.dismiss_on_escape         = true;
+                                ibCfg.interactive               = true;
+
+                                const char* mdBody =
+                                    "Rich **Markdown** inside `InfoBox` with <badge emerald>OK</badge>.\n\n"
+                                    "```lua\nlogMsg(\"hello infobox\")\n```";
+
+                                ImVec2 ibPos(0.0f, 0.0f);
+                                ImVec2 ibSize(0.0f, 0.0f);
+                                char ibWinName[36] = {};
+
+                                // Frame 0 (opening frame WITH MouseDown[0]=true outside card) -> must stay open!
+                                {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(10.0f, 10.0f);
+                                    io.MouseDown[0] = true;
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(640.0f, 440.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##ib_host_7zzs", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    const ImGuiID ibWinHash = ImGui::GetID("##ib_md_7zzs");
+                                    snprintf(ibWinName, sizeof(ibWinName), "##IB_%08X", static_cast<unsigned int>(ibWinHash));
+                                    ImGui::Dummy(ImVec2(120.0f, 22.0f));
+                                    const bool shown = ImGui::ShowInfoBoxMD("##ib_md_7zzs", &boxOpen, mdBody, ibCfg);
+                                    IMGEE_TEST_CHECK(shown);
+                                    IMGEE_TEST_CHECK(boxOpen);
+                                    if (ImGuiWindow* w = ImGui::FindWindowByName(ibWinName)) {
+                                        ibPos  = w->Pos;
+                                        ibSize = w->Size;
+                                    }
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                IMGEE_TEST_CHECK(ibPos.x > 0.0f && ibPos.y > 0.0f); // Frame-1 premeasured: never offscreen!
+
+                                // Frame 1 (release mouse) + Frame 2 & 3 (click INSIDE card body -> stays open!)
+                                for (int step = 0; step < 3; ++step) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = (step == 0) ? ImVec2(10.0f, 10.0f)
+                                                                  : ImVec2(ibPos.x + ibSize.x * 0.5f, ibPos.y + ibSize.y * 0.7f);
+                                    io.MouseDown[0] = (step == 1);
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(640.0f, 440.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##ib_host_7zzs", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    ImGui::Dummy(ImVec2(120.0f, 22.0f));
+                                    ImGui::ShowInfoBoxMD("##ib_md_7zzs", &boxOpen, mdBody, ibCfg);
+                                    if (ImGuiWindow* w = ImGui::FindWindowByName(ibWinName)) {
+                                        ibPos  = w->Pos;
+                                        ibSize = w->Size;
+                                    }
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                IMGEE_TEST_CHECK(boxOpen);
+                                IMGEE_TEST_CHECK(ibSize.x >= 180.0f && ibSize.y >= 60.0f);
+
+                                // Click top-right [X] close button -> Hand cursor on hover & closes boxOpen!
+                                const ImVec2 closeBtnCenter(
+                                    ibPos.x + ibSize.x - ibCfg.padding.x - 9.0f,
+                                    ibPos.y + ibCfg.padding.y + 9.0f);
+                                for (int step = 0; step < 3; ++step) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = closeBtnCenter;
+                                    io.MouseDown[0] = (step == 1);
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(640.0f, 440.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##ib_host_7zzs", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    ImGui::Dummy(ImVec2(120.0f, 22.0f));
+                                    ImGui::ShowInfoBoxMD("##ib_md_7zzs", &boxOpen, mdBody, ibCfg);
+                                    if (step == 0) {
+                                        IMGEE_TEST_CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+                                    }
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                IMGEE_TEST_CHECK(!boxOpen);
+
+                                // 3b. Escape dismisses an open BeginInfoBox
+                                boxOpen = true;
+                                for (int f = 0; f < 3; ++f) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(10.0f, 10.0f);
+                                    io.MouseDown[0] = false;
+                                    setEsc7zzs(f == 1);
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(640.0f, 440.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##ib_host_esc_7zzs", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    if (ImGui::BeginInfoBox("##ib_esc_7zzs", &boxOpen, ImVec2(80.0f, 80.0f), ImVec2(200.0f, 100.0f), ibCfg)) {
+                                        ImGui::TextUnformatted("Press Esc to dismiss.");
+                                        ImGui::EndInfoBox();
+                                    }
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                setEsc7zzs(false);
+                                IMGEE_TEST_CHECK(!boxOpen);
+
+                                // 3c. Outside click dismisses an open BeginInfoBox (after Frame-1 offscreen settle)
+                                boxOpen = true;
+                                for (int f = 0; f < 4; ++f) {
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(5.0f, 5.0f);
+                                    io.MouseDown[0] = (f == 2);
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(640.0f, 440.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##ib_host_out_7zzs", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    if (ImGui::BeginInfoBox("##ib_out_7zzs", &boxOpen, ImVec2(120.0f, 120.0f), ImVec2(240.0f, 140.0f), ibCfg)) {
+                                        ImGui::TextUnformatted("Click outside to dismiss.");
+                                        ImGui::EndInfoBox();
+                                    }
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                }
+                                IMGEE_TEST_CHECK(!boxOpen);
+
+                                ImGui::GetStyle() = savedStyle7zzs;
+                            }
+                        }
                     }
                 }
             }

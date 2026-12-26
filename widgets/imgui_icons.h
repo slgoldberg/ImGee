@@ -1281,6 +1281,32 @@ namespace MarkdownDetail {
 } // namespace ImGui
 #endif
 
+#if defined(IMGUI_TOOLTIP_EXT_READY) && defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGUI_INFOCARD_ICONS_BRIDGE_DEFINED)
+#define IMGUI_INFOCARD_ICONS_BRIDGE_DEFINED
+namespace ImGui {
+namespace InfoCardDetail {
+    inline bool DrawInfoCardUnifiedIconBridge(ImDrawList* dl, ImVec2 pos, float size, ImU32 col, const char* name, const ImVec4* explicit_tint) {
+        return ImGui::DrawIconUnified(dl, pos, size, col, name, explicit_tint, false, nullptr);
+    }
+    inline float MeasureInfoCardUnifiedIconBridge(const char* name, float size) {
+        if (!name || !name[0] || size <= 0.0f) return 0.0f;
+        ImVec2 native_sz(0.0f, 0.0f);
+        if (ImGui::ResolveNamedIconTexture(name, &native_sz) != (ImTextureID)0) {
+            return (native_sz.x > 0.0f && native_sz.y > 0.0f) ? std::round(size * (native_sz.x / native_sz.y)) : size;
+        }
+        return ImGui::IsResolvableIcon(name) ? size : 0.0f;
+    }
+    struct InfoCardIconsBridgeRunner {
+        InfoCardIconsBridgeRunner() {
+            GetIconDrawFn()         = &DrawInfoCardUnifiedIconBridge;
+            GetIconMeasureWidthFn() = &MeasureInfoCardUnifiedIconBridge;
+        }
+    };
+    static InfoCardIconsBridgeRunner s_InfoCardIconsBridgeRunner;
+} // namespace InfoCardDetail
+} // namespace ImGui
+#endif
+
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma pop_macro("max")
 #pragma pop_macro("min")

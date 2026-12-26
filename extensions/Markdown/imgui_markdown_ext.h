@@ -6216,6 +6216,81 @@ namespace MarkdownDetail {
             if (!markdownText || markdownText[0] == '\0') return;
             TimedTooltip::TextMDProxy( id, hovered, nullptr, is_clicked, false, "%s", markdownText );
         };
+        ImGui::InfoCardDetail::GetInfoBoxMarkdownMeasurer() = []( ImGuiID id, const char* md_text, float default_wrap_w, float min_wrap_w, float max_wrap_w, float scale, float* out_resolved_wrap_w ) -> ImVec2 {
+            if (!md_text || !md_text[0]) return ImVec2(0.0f, 0.0f);
+            const bool no_wrap = (default_wrap_w < 0.0f);
+            MarkdownConfig local_md;
+            if (const MarkdownConfig* base_md = GetDefaultMarkdownConfig()) {
+                local_md = *base_md;
+            }
+            local_md.showCodeCopyButton = true;
+            ImFont* isolated_font = TimedTooltip::Detail::ResolveBaseTooltipFont(nullptr);
+            if (isolated_font) {
+                ImGui::ImGeeCompat::PushFont(isolated_font);
+            }
+
+            float wrap_limit = default_wrap_w;
+            if (!no_wrap) {
+                const bool has_md_table = (std::strstr(md_text, "\n|") != nullptr) &&
+                                          (std::strstr(md_text, "---") != nullptr ||
+                                           std::strstr(md_text, ":--") != nullptr ||
+                                           std::strstr(md_text, "--:") != nullptr);
+                if (has_md_table && wrap_limit < 440.0f * scale) {
+                    wrap_limit = (std::min)(440.0f * scale, max_wrap_w);
+                }
+                if (wrap_limit < min_wrap_w) wrap_limit = min_wrap_w;
+                if (wrap_limit > max_wrap_w) wrap_limit = max_wrap_w;
+
+                MarkdownConfig resolved_md = local_md;
+                ResolveMarkdownConfigFonts(resolved_md);
+                const float max_tok_w = TimedTooltip::Detail::MeasureMaxUnbreakableMarkdownTokenWidth(
+                    md_text, isolated_font ? isolated_font : ImGui::GetFont(), resolved_md, scale);
+                if (max_tok_w > wrap_limit) {
+                    wrap_limit = (std::min)(std::ceil(max_tok_w) + 6.0f * scale, max_wrap_w);
+                }
+            }
+
+            MarkdownConfig measure_md = local_md;
+            measure_md.wrapWidth = -1.0f;
+            ImVec2 raw_size = MD::CalcMarkdownSize(id, 1, std::string(md_text), 0.0f, scale, &measure_md);
+            ImVec2 final_sz(0.0f, 0.0f);
+            const float orphan_limit = no_wrap ? FLT_MAX : (std::min)(wrap_limit * 1.12f, max_wrap_w);
+            if (no_wrap || raw_size.x <= orphan_limit) {
+                final_sz.x = std::ceil(raw_size.x) + 4.0f * scale;
+                final_sz.y = std::ceil(raw_size.y) + 2.0f * scale;
+                if (out_resolved_wrap_w) {
+                    *out_resolved_wrap_w = no_wrap ? -1.0f : (std::min)((std::max)(wrap_limit, final_sz.x), max_wrap_w);
+                }
+            } else {
+                local_md.wrapWidth = wrap_limit;
+                ImVec2 wrapped_size = MD::CalcMarkdownSize(id, 2, std::string(md_text), wrap_limit, scale, &local_md);
+                final_sz.x = (std::max)(wrap_limit, std::ceil(wrapped_size.x)) + 4.0f * scale;
+                final_sz.y = std::ceil(wrapped_size.y) + 2.0f * scale;
+                if (out_resolved_wrap_w) {
+                    *out_resolved_wrap_w = wrap_limit;
+                }
+            }
+
+            if (isolated_font) {
+                ImGui::PopFont();
+            }
+            return final_sz;
+        };
+        ImGui::InfoCardDetail::GetInfoBoxMarkdownRenderer() = []( const char* md_text, float wrap_w, float scale, bool allow_copy_button ) {
+            if (!md_text || !md_text[0]) return;
+            MarkdownConfig local_md;
+            if (const MarkdownConfig* base_md = GetDefaultMarkdownConfig()) {
+                local_md = *base_md;
+            }
+            local_md.showCodeCopyButton = allow_copy_button;
+            local_md.wrapWidth          = wrap_w;
+            ImGui::ImGeeCompat::SetWindowFontScale(scale);
+            if (wrap_w < 0.0f) {
+                MD::Text(std::string(md_text), &local_md);
+            } else {
+                MD::TextWrapped(std::string(md_text), &local_md);
+            }
+        };
     }
     struct CodeBlockTooltipBridgeRunner {
         CodeBlockTooltipBridgeRunner() {

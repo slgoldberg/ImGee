@@ -132,7 +132,807 @@ namespace ImGeeCompat {
 } // namespace ImGui
 #endif
 
+#define IMGEE_INFOCARD_DEFINED 1
+#define IMGEE_INFOBOX_DEFINED  1
+
 namespace ImGui {
+
+// ============================================================================
+// Shared 3-Preset Card Palettes & Optional Filleted Folder-Tab Header
+// (Used across ImGui::InfoCard, ImGui::TimedTooltip, and ImGui::InfoBox)
+// ============================================================================
+
+enum class InfoCardPreset : int {
+    StickyNote   = 0, // Classic warm yellow (#FFF299, warm border, crisp black ink)
+    InfoNote     = 1, // Cool ice-slate light card (#E8F2FD, steel-blue border #6B9BD2, deep ink #0F172A)
+    IdeInspector = 2, // Deep navy-slate dark card (#1B2432, slate-blue border #4A6A94, off-white ink #E8EEF6)
+    Custom       = 3  // Leaves caller-supplied colors untouched
+};
+
+struct InfoCardHeader {
+    std::string title;                                  // Top-left protruding filleted folder-tab title
+    std::string icon_name;                              // Optional leading icon (unified texture-or-vector)
+    std::string badge_text;                             // Optional leading square/pill tag inside tab (e.g. "S", "A")
+    ImVec4      badge_bg          = ImVec4(0, 0, 0, 0); // w <= 0 auto-derives crisp accent blue
+    ImVec4      badge_fg          = ImVec4(0, 0, 0, 0); // w <= 0 defaults to pure white
+    std::string right_status_badge;                     // Optional top-right card status pill (e.g. "WINDOW HIDDEN")
+    ImVec4      right_status_bg   = ImVec4(0, 0, 0, 0); // w <= 0 auto-derives slate/emerald pill color
+    ImVec4      right_status_fg   = ImVec4(0, 0, 0, 0); // w <= 0 defaults to crisp off-white
+    std::string right_status_subtext;                   // Optional compact italic caption tucked beneath status pill
+    ImVec4      tab_bg_color      = ImVec4(0, 0, 0, 0); // w <= 0 auto-derives from active card bg & border
+    ImVec4      tab_border_color  = ImVec4(0, 0, 0, 0); // w <= 0 inherits card border
+
+    bool HasContent() const {
+        return !title.empty() || !icon_name.empty() || !badge_text.empty() || !right_status_badge.empty();
+    }
+};
+
+struct InfoCardStyle {
+    ImVec4         bg_color       = ImVec4(1.0f, 0.95f, 0.6f, 1.0f);
+    ImVec4         border_color   = ImVec4(0.8f, 0.75f, 0.4f, 1.0f);
+    ImVec4         text_color     = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
+    ImVec2         padding        = ImVec2(8.0f, 6.0f);
+    ImVec2         item_spacing   = ImVec2(4.0f, 0.0f);
+    ImVec2         frame_padding  = ImVec2(2.0f, 1.0f);
+    float          indent_spacing = 20.0f;
+    ImFont*        font           = nullptr;
+    float          font_scale     = 1.0f;
+    InfoCardHeader header;
+
+    inline void ApplyPreset(InfoCardPreset preset);
+    static inline InfoCardStyle FromPreset(InfoCardPreset preset);
+};
+
+struct InfoCardState {
+    ImVec2  last_size             = ImVec2(0.0f, 0.0f);
+    ImVec2  perfect_size          = ImVec2(0.0f, 0.0f);
+    float   cached_wrap_width     = 0.0f;
+    float   last_scale            = 1.0f;
+    ImGuiID last_content_hash     = 0;
+    bool    did_offscreen_measure = false;
+    bool    font_pushed           = false;
+    int     pushed_colors_inner   = 0;
+    ImVec2  last_window_pos       = ImVec2(0.0f, 0.0f);
+    ImVec2  last_window_size      = ImVec2(0.0f, 0.0f);
+    bool    close_button_clicked  = false;
+};
+
+namespace InfoCardDetail {
+
+    typedef ImFont* (*RoleFontResolverFn)();
+    typedef bool    (*IconDrawFn)(ImDrawList* dl, ImVec2 pos, float size, ImU32 col, const char* name, const ImVec4* explicit_tint);
+    typedef float   (*IconMeasureWidthFn)(const char* name, float size);
+    typedef void    (*InfoBoxMarkdownRenderFn)(const char* md_text, float wrap_w, float scale, bool allow_copy_button);
+    typedef ImVec2  (*InfoBoxMarkdownMeasureFn)(ImGuiID id, const char* md_text, float default_wrap_w, float min_wrap_w, float max_wrap_w, float scale, float* out_resolved_wrap_w);
+
+    inline RoleFontResolverFn& GetBaseFontResolver() {
+        static RoleFontResolverFn s_fn = nullptr;
+        return s_fn;
+    }
+    inline RoleFontResolverFn& GetBoldFontResolver() {
+        static RoleFontResolverFn s_fn = nullptr;
+        return s_fn;
+    }
+    inline RoleFontResolverFn& GetItalicFontResolver() {
+        static RoleFontResolverFn s_fn = nullptr;
+        return s_fn;
+    }
+    inline IconDrawFn& GetIconDrawFn() {
+        static IconDrawFn s_fn = nullptr;
+        return s_fn;
+    }
+    inline IconMeasureWidthFn& GetIconMeasureWidthFn() {
+        static IconMeasureWidthFn s_fn = nullptr;
+        return s_fn;
+    }
+    inline InfoBoxMarkdownRenderFn& GetInfoBoxMarkdownRenderer() {
+        static InfoBoxMarkdownRenderFn s_fn = nullptr;
+        return s_fn;
+    }
+    inline InfoBoxMarkdownMeasureFn& GetInfoBoxMarkdownMeasurer() {
+        static InfoBoxMarkdownMeasureFn s_fn = nullptr;
+        return s_fn;
+    }
+
+    inline ImFont* ResolveBaseCardFont(ImFont* explicit_font = nullptr) {
+        if (explicit_font) return explicit_font;
+        if (RoleFontResolverFn resolver = GetBaseFontResolver()) {
+            if (ImFont* role_font = resolver()) {
+                return role_font;
+            }
+        }
+        if (ImGui::GetCurrentContext()) {
+            ImGuiIO& io = ImGui::GetIO();
+            if (io.FontDefault) return io.FontDefault;
+            if (io.Fonts && io.Fonts->Fonts.Size > 0) return io.Fonts->Fonts[0];
+        }
+        return nullptr;
+    }
+
+    inline float Clamp01(float v) {
+        return (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v);
+    }
+
+    inline ImVec4 LerpColor(const ImVec4& a, const ImVec4& b, float t, float alpha = 1.0f) {
+        return ImVec4(
+            Clamp01(a.x + (b.x - a.x) * t),
+            Clamp01(a.y + (b.y - a.y) * t),
+            Clamp01(a.z + (b.z - a.z) * t),
+            alpha);
+    }
+
+    inline bool IsColorLight(const ImVec4& c) {
+        return (0.299f * c.x + 0.587f * c.y + 0.114f * c.z) > 0.55f;
+    }
+
+    inline bool IsHostThemeLight() {
+        const ImVec4& bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+        return IsColorLight(bg);
+    }
+
+    inline void ResolvePresetColors(InfoCardPreset preset,
+                                    ImVec4& bg_color,
+                                    ImVec4& border_color,
+                                    ImVec4& text_color) {
+        switch (preset) {
+            case InfoCardPreset::StickyNote:
+                bg_color     = ImVec4(1.000f, 0.950f, 0.600f, 1.0f); // Classic warm yellow (#FFF299)
+                border_color = ImVec4(0.800f, 0.750f, 0.400f, 1.0f); // Warm amber border
+                text_color   = ImVec4(0.000f, 0.000f, 0.000f, 1.0f); // Crisp black ink
+                break;
+            case InfoCardPreset::InfoNote:
+                bg_color     = ImVec4(0.910f, 0.949f, 0.992f, 1.0f); // Cool ice-slate paper (#E8F2FD)
+                border_color = ImVec4(0.420f, 0.608f, 0.824f, 1.0f); // Steel-blue border (#6B9BD2)
+                text_color   = ImVec4(0.059f, 0.090f, 0.165f, 1.0f); // Deep slate ink (#0F172A)
+                break;
+            case InfoCardPreset::IdeInspector:
+                bg_color     = ImVec4(0.106f, 0.141f, 0.196f, 1.0f); // Deep navy-slate (#1B2432)
+                border_color = ImVec4(0.290f, 0.416f, 0.580f, 1.0f); // Steel-blue border (#4A6A94)
+                text_color   = ImVec4(0.910f, 0.933f, 0.965f, 1.0f); // Crisp off-white (#E8EEF6)
+                break;
+            case InfoCardPreset::Custom:
+            default:
+                break;
+        }
+    }
+
+    inline bool IsEscapePressedCompat() {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+        return ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+#else
+        const int idx = ImGui::GetIO().KeyMap[ImGuiKey_Escape];
+        return (idx >= 0) ? ImGui::IsKeyPressed(idx, false) : false;
+#endif
+    }
+
+    inline void AddRectFilledTabCornersCompat(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max,
+                                              ImU32 col, float rounding) {
+        if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+        dl->AddRectFilled(p_min, p_max, col, rounding,
+                          ImDrawFlags_RoundCornersTopLeft | ImDrawFlags_RoundCornersBottomRight);
+#else
+        dl->AddRectFilled(p_min, p_max, col, rounding,
+                          ImDrawCornerFlags_TopLeft | ImDrawCornerFlags_BotRight);
+#endif
+    }
+
+    inline void PathStrokeCompat(ImDrawList* dl, ImU32 col, float thickness) {
+        if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+        dl->PathStroke(col, thickness, 0);
+#else
+        dl->PathStroke(col, 0, thickness);
+#endif
+    }
+
+    inline void DrawCloseXGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
+        if (!dl || sz <= 2.0f) return;
+        const float r = sz * 0.28f;
+        const float t = (std::max)(1.4f, sz * 0.11f);
+        dl->AddLine(ImVec2(center.x - r, center.y - r), ImVec2(center.x + r, center.y + r), col, t);
+        dl->AddLine(ImVec2(center.x + r, center.y - r), ImVec2(center.x - r, center.y + r), col, t);
+    }
+
+    inline float GetGlobalFontScaleCompat() {
+        float global_scale = 1.0f;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+        if (GImGui) {
+            global_scale = GImGui->Style.FontScaleMain * GImGui->Style.FontScaleDpi;
+        }
+#else
+        if (ImGui::GetIO().FontGlobalScale > 0.0f) {
+            global_scale = ImGui::GetIO().FontGlobalScale;
+        }
+#endif
+        return (global_scale > 0.0f) ? global_scale : 1.0f;
+    }
+
+    inline float GetFontNativeSizeCompat(const ImFont* font) {
+        if (!font) return 0.0f;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19190)
+        if (font->LegacySize > 0.0f) return font->LegacySize;
+#else
+        if (font->FontSize > 0.0f) return font->FontSize;
+#endif
+        return 0.0f;
+    }
+
+    inline ImVec2 MeasureTextAtScale(ImFont* font, float eff_px, const std::string& text) {
+        if (text.empty()) return ImVec2(0.0f, 0.0f);
+        if (!font) font = ImGui::GetFont();
+        if (!font || eff_px <= 0.0f) return ImVec2(0.0f, 0.0f);
+        return font->CalcTextSizeA(eff_px, FLT_MAX, -1.0f, text.c_str(), text.c_str() + text.size());
+    }
+
+    struct HeaderMetrics {
+        bool   has_tab            = false;
+        bool   has_status         = false;
+        bool   has_close          = false;
+        float  badge_w            = 0.0f;
+        float  badge_h            = 0.0f;
+        float  icon_w             = 0.0f;
+        float  icon_sz            = 0.0f;
+        ImVec2 title_sz           = ImVec2(0.0f, 0.0f);
+        float  tab_inner_w        = 0.0f; // From contentOrigin.x to tabRightX
+        float  tab_h              = 0.0f; // From contentOrigin.y to tabBotY
+        float  status_pill_w      = 0.0f;
+        float  status_pill_h      = 0.0f;
+        ImVec2 subtext_sz         = ImVec2(0.0f, 0.0f);
+        float  status_block_w     = 0.0f;
+        float  status_block_h     = 0.0f;
+        float  close_btn_sz       = 0.0f;
+        float  header_min_inner_w = 0.0f;
+        float  advance_y          = 0.0f; // Vertical offset from contentOrigin.y to body top
+    };
+
+    inline HeaderMetrics MeasureInfoCardHeader(const InfoCardHeader& hdr,
+                                               ImFont* base_font,
+                                               float scale,
+                                               bool show_close_button) {
+        HeaderMetrics m;
+        const bool has_hdr = hdr.HasContent();
+        m.has_close = show_close_button;
+        if (!has_hdr && !show_close_button) {
+            return m;
+        }
+
+        const float safe_scale = (scale > 0.0f) ? scale : 1.0f;
+        if (!base_font) base_font = ImGui::GetFont();
+        ImFont* bold_font = (GetBoldFontResolver() != nullptr) ? GetBoldFontResolver()() : nullptr;
+        if (!bold_font) bold_font = base_font;
+        ImFont* italic_font = (GetItalicFontResolver() != nullptr) ? GetItalicFontResolver()() : nullptr;
+        if (!italic_font) italic_font = base_font;
+
+        const float global_scale = GetGlobalFontScaleCompat();
+        float base_px = GetFontNativeSizeCompat(base_font);
+        if (base_px <= 0.0f) base_px = 14.0f;
+        const float eff_px = base_px * global_scale * safe_scale;
+        float bold_px = GetFontNativeSizeCompat(bold_font);
+        if (bold_px <= 0.0f) bold_px = base_px;
+        const float eff_bold_px = bold_px * global_scale * safe_scale;
+        const float eff_sub_px  = (std::max)(9.5f, eff_px * 0.78f);
+
+        if (show_close_button) {
+            m.close_btn_sz = std::round((std::max)(16.0f * safe_scale, eff_px * 1.10f));
+        }
+
+        if (!has_hdr) {
+            m.header_min_inner_w = m.close_btn_sz + 8.0f * safe_scale;
+            return m;
+        }
+
+        m.has_tab    = !hdr.title.empty() || !hdr.icon_name.empty() || !hdr.badge_text.empty();
+        m.has_status = !hdr.right_status_badge.empty();
+
+        const float pad_h_badge = std::round(5.0f * safe_scale);
+        const float pad_v_badge = std::round(1.5f * safe_scale);
+        const float gap_inline  = std::round(6.0f * safe_scale);
+
+        if (m.has_tab) {
+            float cur_x = 0.0f;
+            float max_h = eff_bold_px;
+
+            if (!hdr.badge_text.empty()) {
+                const ImVec2 bsz = MeasureTextAtScale(bold_font, eff_bold_px * 0.90f, hdr.badge_text);
+                m.badge_w = std::ceil(bsz.x + pad_h_badge * 2.0f);
+                m.badge_h = std::ceil(bsz.y + pad_v_badge * 2.0f);
+                if (m.badge_w < m.badge_h) m.badge_w = m.badge_h;
+                cur_x += m.badge_w;
+                if (m.badge_h > max_h) max_h = m.badge_h;
+            }
+
+            if (!hdr.icon_name.empty()) {
+                m.icon_sz = std::round(eff_bold_px * 0.92f);
+                if (IconMeasureWidthFn mfn = GetIconMeasureWidthFn()) {
+                    m.icon_w = mfn(hdr.icon_name.c_str(), m.icon_sz);
+                }
+                if (m.icon_w > 0.0f) {
+                    if (cur_x > 0.0f) cur_x += gap_inline;
+                    cur_x += m.icon_w;
+                    if (m.icon_sz > max_h) max_h = m.icon_sz;
+                }
+            }
+
+            if (!hdr.title.empty()) {
+                m.title_sz = MeasureTextAtScale(bold_font, eff_bold_px, hdr.title);
+                if (cur_x > 0.0f) cur_x += gap_inline;
+                cur_x += std::ceil(m.title_sz.x);
+                if (m.title_sz.y > max_h) max_h = m.title_sz.y;
+            }
+
+            const float tab_pad_r = std::round(12.0f * safe_scale);
+            const float tab_pad_b = std::round(5.0f * safe_scale);
+            m.tab_inner_w = cur_x + tab_pad_r;
+            m.tab_h       = std::ceil(max_h + tab_pad_b);
+        }
+
+        if (m.has_status) {
+            const float pill_px = std::round(7.0f * safe_scale);
+            const float pill_py = std::round(2.0f * safe_scale);
+            const ImVec2 psz = MeasureTextAtScale(bold_font, eff_bold_px * 0.85f, hdr.right_status_badge);
+            m.status_pill_w = std::ceil(psz.x + pill_px * 2.0f);
+            m.status_pill_h = std::ceil(psz.y + pill_py * 2.0f);
+            m.status_block_w = m.status_pill_w;
+            m.status_block_h = m.status_pill_h;
+            if (!hdr.right_status_subtext.empty()) {
+                m.subtext_sz = MeasureTextAtScale(italic_font, eff_sub_px, hdr.right_status_subtext);
+                if (std::ceil(m.subtext_sz.x) > m.status_block_w) {
+                    m.status_block_w = std::ceil(m.subtext_sz.x);
+                }
+                m.status_block_h += std::ceil(1.5f * safe_scale + m.subtext_sz.y);
+            }
+        }
+
+        const float header_gap = std::round(14.0f * safe_scale);
+        float right_total_w = 0.0f;
+        if (m.has_status) right_total_w += m.status_block_w;
+        if (m.has_close) {
+            if (right_total_w > 0.0f) right_total_w += std::round(8.0f * safe_scale);
+            right_total_w += m.close_btn_sz;
+        }
+
+        if (m.has_tab && right_total_w > 0.0f) {
+            m.header_min_inner_w = m.tab_inner_w + header_gap + right_total_w;
+        } else if (m.has_tab) {
+            m.header_min_inner_w = m.tab_inner_w;
+        } else {
+            m.header_min_inner_w = right_total_w;
+        }
+
+        const float tab_adv    = m.has_tab    ? (m.tab_h + std::round(8.5f * safe_scale))          : 0.0f;
+        const float status_adv = m.has_status ? (m.status_block_h + std::round(6.0f * safe_scale)) : 0.0f;
+        const float close_adv  = m.has_close  ? (m.close_btn_sz + std::round(6.0f * safe_scale))   : 0.0f;
+        m.advance_y = (std::max)(tab_adv, (std::max)(status_adv, close_adv));
+        return m;
+    }
+
+    inline bool DrawInfoCardHeader(const InfoCardStyle& style,
+                                   const HeaderMetrics& m,
+                                   float card_inner_w,
+                                   float scale) {
+        bool close_clicked = false;
+        if (!m.has_tab && !m.has_status && !m.has_close) {
+            return false;
+        }
+
+        const float safe_scale = (scale > 0.0f) ? scale : 1.0f;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 win_min = ImGui::GetWindowPos();
+        const ImVec2 content_origin = ImGui::GetCursorScreenPos();
+        const float eff_inner_w = (std::max)(card_inner_w, m.header_min_inner_w);
+        const float right_edge_x = content_origin.x + eff_inner_w;
+        const bool is_light_card = IsColorLight(style.bg_color);
+
+        // Close-only interactive card (no folder-tab header): tuck [X] cleanly in top-right corner
+        if (!m.has_tab && !m.has_status && m.has_close) {
+            const ImVec2 btn_pos(std::floor(right_edge_x - m.close_btn_sz), std::floor(content_origin.y));
+            ImGui::SetCursorScreenPos(btn_pos);
+            close_clicked = ImGui::InvisibleButton("##imgee_ic_close", ImVec2(m.close_btn_sz, m.close_btn_sz));
+            const bool hov  = ImGui::IsItemHovered();
+            const bool held = ImGui::IsItemActive();
+            if (hov) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+            }
+            if (dl) {
+                const ImVec2 b_min = ImGui::GetItemRectMin();
+                const ImVec2 b_max = ImGui::GetItemRectMax();
+                if (hov || held) {
+                    const ImVec4 hcol = is_light_card
+                        ? ImVec4(0.0f, 0.0f, 0.0f, held ? 0.18f : 0.10f)
+                        : ImVec4(1.0f, 1.0f, 1.0f, held ? 0.22f : 0.12f);
+                    dl->AddRectFilled(b_min, b_max, ImGui::GetColorU32(hcol), std::round(3.0f * safe_scale));
+                }
+                ImVec4 xcol = style.text_color;
+                xcol.w *= hov ? 0.98f : 0.70f;
+                DrawCloseXGlyph(dl, ImVec2((b_min.x + b_max.x) * 0.5f, (b_min.y + b_max.y) * 0.5f),
+                                m.close_btn_sz, ImGui::GetColorU32(xcol));
+            }
+            ImGui::SetCursorScreenPos(content_origin);
+            return close_clicked;
+        }
+
+        const InfoCardHeader& hdr = style.header;
+        ImFont* base_font   = ImGui::GetFont();
+        ImFont* bold_font   = (GetBoldFontResolver() != nullptr) ? GetBoldFontResolver()() : nullptr;
+        if (!bold_font) bold_font = base_font;
+        ImFont* italic_font = (GetItalicFontResolver() != nullptr) ? GetItalicFontResolver()() : nullptr;
+        if (!italic_font) italic_font = base_font;
+
+        const float eff_px      = ImGui::GetFontSize();
+        const float eff_bold_px = eff_px;
+        const float eff_sub_px  = (std::max)(9.5f, eff_px * 0.78f);
+
+        // 1. Filleted folder-tab background + continuous curved shoulder border
+        if (m.has_tab && dl) {
+            const float tab_right_x = content_origin.x + m.tab_inner_w;
+            const float tab_bot_y   = content_origin.y + m.tab_h;
+            const float win_r       = ImGui::GetStyle().WindowRounding;
+            float fillet_r          = (win_r > 1.0f) ? win_r : (6.0f * safe_scale);
+            fillet_r = (std::min)(fillet_r, (std::min)((tab_right_x - win_min.x) * 0.45f,
+                                                       (tab_bot_y - win_min.y) * 0.45f));
+
+            const ImVec4 tab_bd = (hdr.tab_border_color.w > 0.0f) ? hdr.tab_border_color : style.border_color;
+            const ImVec4 tab_bg = (hdr.tab_bg_color.w > 0.0f)
+                ? hdr.tab_bg_color
+                : LerpColor(style.bg_color, tab_bd, is_light_card ? 0.17f : 0.24f, 1.0f);
+
+            AddRectFilledTabCornersCompat(
+                dl,
+                ImVec2(win_min.x + 0.5f, win_min.y + 0.5f),
+                ImVec2(tab_right_x, tab_bot_y),
+                ImGui::GetColorU32(tab_bg),
+                fillet_r);
+
+            dl->PathClear();
+            dl->PathLineTo(ImVec2(win_min.x + 0.5f, tab_bot_y));
+            dl->PathArcTo(ImVec2(tab_right_x - fillet_r, tab_bot_y - fillet_r),
+                          fillet_r, 3.14159265f * 0.5f, 0.0f, 12);
+            dl->PathLineTo(ImVec2(tab_right_x, win_min.y + 0.5f));
+            PathStrokeCompat(dl, ImGui::GetColorU32(tab_bd), (std::max)(1.0f, 1.5f * safe_scale));
+
+            // Render tab contents: [badge_text] [icon_name] [title]
+            const float gap_inline = std::round(6.0f * safe_scale);
+            const float row_mid_y  = content_origin.y + (m.tab_h - std::round(5.0f * safe_scale)) * 0.5f;
+            float cx = content_origin.x;
+
+            if (!hdr.badge_text.empty() && m.badge_w > 0.0f) {
+                const ImVec4 b_bg = (hdr.badge_bg.w > 0.0f) ? hdr.badge_bg : ImVec4(0.145f, 0.388f, 0.922f, 1.0f);
+                const ImVec4 b_fg = (hdr.badge_fg.w > 0.0f) ? hdr.badge_fg : ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+                const float by0 = std::floor(row_mid_y - m.badge_h * 0.5f);
+                dl->AddRectFilled(ImVec2(cx, by0), ImVec2(cx + m.badge_w, by0 + m.badge_h),
+                                  ImGui::GetColorU32(b_bg), std::round(3.0f * safe_scale));
+                const float b_font_px = eff_bold_px * 0.90f;
+                const ImVec2 tsz = bold_font->CalcTextSizeA(b_font_px, FLT_MAX, -1.0f,
+                                                            hdr.badge_text.c_str(),
+                                                            hdr.badge_text.c_str() + hdr.badge_text.size());
+                dl->AddText(bold_font, b_font_px,
+                            ImVec2(std::floor(cx + (m.badge_w - tsz.x) * 0.5f),
+                                   std::floor(by0 + (m.badge_h - tsz.y) * 0.5f)),
+                            ImGui::GetColorU32(b_fg),
+                            hdr.badge_text.c_str(), hdr.badge_text.c_str() + hdr.badge_text.size());
+                cx += m.badge_w;
+            }
+
+            if (!hdr.icon_name.empty() && m.icon_w > 0.0f) {
+                if (cx > content_origin.x) cx += gap_inline;
+                if (IconDrawFn dfn = GetIconDrawFn()) {
+                    const float iy0 = std::floor(row_mid_y - m.icon_sz * 0.5f);
+                    dfn(dl, ImVec2(cx, iy0), m.icon_sz, ImGui::GetColorU32(style.text_color),
+                        hdr.icon_name.c_str(), nullptr);
+                }
+                cx += m.icon_w;
+            }
+
+            if (!hdr.title.empty()) {
+                if (cx > content_origin.x) cx += gap_inline;
+                const float ty0 = std::floor(row_mid_y - m.title_sz.y * 0.5f);
+                dl->AddText(bold_font, eff_bold_px, ImVec2(cx, ty0),
+                            ImGui::GetColorU32(style.text_color),
+                            hdr.title.c_str(), hdr.title.c_str() + hdr.title.size());
+            }
+        }
+
+        // 2. Top-right close button (if InfoBox) + status pill & subtext
+        float right_cursor_x = right_edge_x;
+        if (m.has_close) {
+            const ImVec2 btn_pos(std::floor(right_cursor_x - m.close_btn_sz), std::floor(content_origin.y));
+            ImGui::SetCursorScreenPos(btn_pos);
+            close_clicked = ImGui::InvisibleButton("##imgee_ic_close", ImVec2(m.close_btn_sz, m.close_btn_sz));
+            const bool hov  = ImGui::IsItemHovered();
+            const bool held = ImGui::IsItemActive();
+            if (hov) {
+                ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+            }
+            if (dl) {
+                const ImVec2 b_min = ImGui::GetItemRectMin();
+                const ImVec2 b_max = ImGui::GetItemRectMax();
+                if (hov || held) {
+                    const ImVec4 hcol = is_light_card
+                        ? ImVec4(0.0f, 0.0f, 0.0f, held ? 0.18f : 0.10f)
+                        : ImVec4(1.0f, 1.0f, 1.0f, held ? 0.22f : 0.12f);
+                    dl->AddRectFilled(b_min, b_max, ImGui::GetColorU32(hcol), std::round(3.0f * safe_scale));
+                }
+                ImVec4 xcol = style.text_color;
+                xcol.w *= hov ? 0.98f : 0.70f;
+                DrawCloseXGlyph(dl, ImVec2((b_min.x + b_max.x) * 0.5f, (b_min.y + b_max.y) * 0.5f),
+                                m.close_btn_sz, ImGui::GetColorU32(xcol));
+            }
+            right_cursor_x -= (m.close_btn_sz + std::round(8.0f * safe_scale));
+        }
+
+        if (m.has_status && dl) {
+            const ImVec4 s_bg = (hdr.right_status_bg.w > 0.0f)
+                ? hdr.right_status_bg
+                : (is_light_card ? ImVec4(0.28f, 0.36f, 0.46f, 1.0f) : ImVec4(0.24f, 0.34f, 0.46f, 1.0f));
+            const ImVec4 s_fg = (hdr.right_status_fg.w > 0.0f)
+                ? hdr.right_status_fg
+                : ImVec4(0.96f, 0.98f, 1.00f, 1.0f);
+            const float px0 = std::floor(right_cursor_x - m.status_pill_w);
+            const float py0 = std::floor(content_origin.y - 1.0f * safe_scale);
+            dl->AddRectFilled(ImVec2(px0, py0), ImVec2(px0 + m.status_pill_w, py0 + m.status_pill_h),
+                              ImGui::GetColorU32(s_bg), m.status_pill_h * 0.5f);
+            const float p_font_px = eff_bold_px * 0.85f;
+            const ImVec2 psz = bold_font->CalcTextSizeA(p_font_px, FLT_MAX, -1.0f,
+                                                        hdr.right_status_badge.c_str(),
+                                                        hdr.right_status_badge.c_str() + hdr.right_status_badge.size());
+            dl->AddText(bold_font, p_font_px,
+                        ImVec2(std::floor(px0 + (m.status_pill_w - psz.x) * 0.5f),
+                               std::floor(py0 + (m.status_pill_h - psz.y) * 0.5f)),
+                        ImGui::GetColorU32(s_fg),
+                        hdr.right_status_badge.c_str(),
+                        hdr.right_status_badge.c_str() + hdr.right_status_badge.size());
+
+            if (!hdr.right_status_subtext.empty()) {
+                ImVec4 sub_col = style.text_color;
+                sub_col.w *= 0.65f;
+                const float sx0 = std::floor(right_cursor_x - m.subtext_sz.x);
+                const float sy0 = std::floor(py0 + m.status_pill_h + 1.5f * safe_scale);
+                dl->AddText(italic_font, eff_sub_px, ImVec2(sx0, sy0),
+                            ImGui::GetColorU32(sub_col),
+                            hdr.right_status_subtext.c_str(),
+                            hdr.right_status_subtext.c_str() + hdr.right_status_subtext.size());
+            }
+        }
+
+        // 3. Reserve exact width & vertical breathing room below header for body content
+        const float next_y = content_origin.y + m.advance_y;
+        ImGui::SetCursorScreenPos(ImVec2(content_origin.x, next_y));
+        ImGui::Dummy(ImVec2(eff_inner_w, 0.0f));
+        ImGui::SetCursorScreenPos(ImVec2(content_origin.x, next_y));
+        return close_clicked;
+    }
+
+    inline void ComputeSmartCardPlacement(const ImVec2& anchor_min,
+                                          const ImVec2& anchor_max,
+                                          float expected_w,
+                                          float expected_h,
+                                          float scale,
+                                          bool prefer_cursor_offset,
+                                          InfoCardState& state,
+                                          ImVec2& out_pos,
+                                          ImVec2& out_pivot) {
+        const ImVec2 display_size = ImGui::GetIO().DisplaySize;
+        if (expected_w > display_size.x - 25.0f) expected_w = (std::max)(35.0f, display_size.x - 25.0f);
+        if (expected_h > display_size.y - 25.0f) expected_h = (std::max)(20.0f, display_size.y - 25.0f);
+
+        out_pivot = ImVec2(0.0f, 0.0f);
+
+        if (prefer_cursor_offset) {
+            out_pos = ImVec2(anchor_min.x + 15.0f * scale, anchor_min.y + 15.0f * scale);
+            if (expected_h > 0.0f && out_pos.y + expected_h + 10.0f > display_size.y) {
+                out_pos.y = anchor_min.y - 6.0f * scale;
+                out_pivot.y = 1.0f;
+                if (out_pos.y - expected_h < 10.0f) {
+                    out_pos.y = 10.0f;
+                    out_pivot.y = 0.0f;
+                }
+            }
+            if (expected_w > 0.0f && out_pos.x + expected_w + 10.0f > display_size.x) {
+                out_pos.x = anchor_min.x - 6.0f * scale;
+                out_pivot.x = 1.0f;
+                if (out_pos.x - expected_w < 10.0f) {
+                    out_pos.x = 10.0f;
+                    out_pivot.x = 0.0f;
+                }
+            }
+        } else {
+            out_pos = ImVec2(anchor_min.x, anchor_max.y + 4.0f * scale);
+            if (expected_h > 0.0f && out_pos.y + expected_h + 10.0f > display_size.y) {
+                out_pos.y = anchor_min.y - 4.0f * scale;
+                out_pivot.y = 1.0f;
+                if (out_pos.y - expected_h < 10.0f) {
+                    out_pos.y = 10.0f;
+                    out_pivot.y = 0.0f;
+                }
+            }
+            if (expected_w > 0.0f && out_pos.x + expected_w + 10.0f > display_size.x) {
+                out_pos.x = (std::max)(10.0f, display_size.x - expected_w - 10.0f);
+            }
+            if (out_pos.x < 10.0f) {
+                out_pos.x = 10.0f;
+            }
+        }
+
+        // One-shot offscreen measurement frame for unmeasured custom cards (zero 1-frame jump!)
+        if ((expected_w <= 0.0f || expected_h <= 0.0f) && !state.did_offscreen_measure) {
+            out_pos   = ImVec2(-10000.0f, -10000.0f);
+            out_pivot = ImVec2(0.0f, 0.0f);
+            state.did_offscreen_measure = true;
+        } else if (expected_w >= 35.0f && expected_h >= 20.0f) {
+            state.did_offscreen_measure = false;
+        }
+    }
+
+} // namespace InfoCardDetail
+
+inline void InfoCardStyle::ApplyPreset(InfoCardPreset preset) {
+    InfoCardDetail::ResolvePresetColors(preset, bg_color, border_color, text_color);
+}
+
+inline InfoCardStyle InfoCardStyle::FromPreset(InfoCardPreset preset) {
+    InfoCardStyle s;
+    s.ApplyPreset(preset);
+    return s;
+}
+
+// ============================================================================
+// Layer A: ImGui::InfoCard (Hermetic Auto-Positioned Card Engine)
+// Zero knowledge of hover timers, wiggle latches, or dismissal cooldowns.
+// ============================================================================
+
+inline bool BeginInfoCard(const char* window_name,
+                          const ImVec2& anchor_min,
+                          const ImVec2& anchor_max,
+                          const InfoCardStyle& style,
+                          InfoCardState& state,
+                          ImGuiWindowFlags extra_flags = 0,
+                          bool interactive = false,
+                          bool prefer_cursor_offset = false,
+                          bool show_close_button = false) {
+    if (!window_name || !window_name[0]) return false;
+
+    const float scale = (style.font_scale > 0.0f) ? style.font_scale : 1.0f;
+    const ImVec2 scaled_padding(style.padding.x * scale, style.padding.y * scale);
+    ImFont* target_font = InfoCardDetail::ResolveBaseCardFont(style.font);
+
+    const InfoCardDetail::HeaderMetrics hdr_metrics =
+        InfoCardDetail::MeasureInfoCardHeader(style.header, target_font, scale, show_close_button);
+
+    float expected_w = 0.0f;
+    float expected_h = 0.0f;
+    if (state.perfect_size.x > 0.0f && state.perfect_size.y > 0.0f) {
+        float inner_w = state.perfect_size.x;
+        if (!style.header.HasContent() && show_close_button) {
+            inner_w += hdr_metrics.header_min_inner_w;
+        } else {
+            inner_w = (std::max)(inner_w, hdr_metrics.header_min_inner_w);
+        }
+        expected_w = inner_w + scaled_padding.x * 2.0f;
+        expected_h = state.perfect_size.y + hdr_metrics.advance_y + scaled_padding.y * 2.0f;
+    } else {
+        expected_w = (state.last_size.x >= 35.0f) ? state.last_size.x : 0.0f;
+        expected_h = (state.last_size.y >= 20.0f) ? state.last_size.y : 0.0f;
+    }
+
+    ImVec2 render_pos(0.0f, 0.0f);
+    ImVec2 pivot(0.0f, 0.0f);
+    InfoCardDetail::ComputeSmartCardPlacement(
+        anchor_min, anchor_max, expected_w, expected_h, scale,
+        prefer_cursor_offset, state, render_pos, pivot);
+
+    ImGui::SetNextWindowPos(render_pos, ImGuiCond_Always, pivot);
+#if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
+    if (ImGuiWindow* cached_win = ImGui::FindWindowByName(window_name)) {
+        cached_win->FontWindowScale = scale;
+    }
+#endif
+    if (expected_w >= 35.0f && expected_h >= 20.0f) {
+        ImGui::SetNextWindowSize(ImVec2(expected_w, expected_h), ImGuiCond_Appearing);
+    }
+
+    // 100% opaque backdrop even over translucent Glass windows
+    ImVec4 card_bg = style.bg_color;
+    card_bg.w = 1.0f;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, card_bg);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg,  card_bg);
+    ImGui::PushStyleColor(ImGuiCol_Border,   style.border_color);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, scaled_padding);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,   ImVec2(style.item_spacing.x * scale, style.item_spacing.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,  ImVec2(style.frame_padding.x * scale, style.frame_padding.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, style.indent_spacing * scale);
+
+    ImGuiWindowFlags win_flags =
+        ImGuiWindowFlags_Tooltip |
+        ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoFocusOnAppearing |
+        ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse |
+        extra_flags;
+    if (!interactive) {
+        win_flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav;
+    } else {
+        win_flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse;
+    }
+
+    const bool opened = ImGui::Begin(window_name, nullptr, win_flags);
+    (void)opened;
+    ImGui::ImGeeCompat::SetWindowFontScale(scale);
+
+    const ImVec4& fg = style.text_color;
+    int inner_cols = 0;
+    ImGui::PushStyleColor(ImGuiCol_Text,         fg);                                                  ++inner_cols;
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(fg.x, fg.y, fg.z, fg.w * 0.62f));              ++inner_cols;
+    ImGui::PushStyleColor(ImGuiCol_Separator,    fg);                                                  ++inner_cols;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18000)
+    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg,     InfoCardDetail::LerpColor(card_bg, fg, 0.14f));  ++inner_cols;
+    ImGui::PushStyleColor(ImGuiCol_TableRowBg,        ImVec4(0.0f, 0.0f, 0.0f, 0.0f));                 ++inner_cols;
+    ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt,     ImVec4(fg.x, fg.y, fg.z, 0.05f));                ++inner_cols;
+    ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(fg.x, fg.y, fg.z, 0.38f));                ++inner_cols;
+    ImGui::PushStyleColor(ImGuiCol_TableBorderLight,  ImVec4(fg.x, fg.y, fg.z, 0.20f));                ++inner_cols;
+#endif
+    if (interactive) {
+        ImGui::PushStyleColor(ImGuiCol_Button,         InfoCardDetail::LerpColor(card_bg, fg, 0.12f)); ++inner_cols;
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,  InfoCardDetail::LerpColor(card_bg, fg, 0.22f)); ++inner_cols;
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,   InfoCardDetail::LerpColor(card_bg, fg, 0.30f)); ++inner_cols;
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,        InfoCardDetail::LerpColor(card_bg, fg, 0.10f)); ++inner_cols;
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, InfoCardDetail::LerpColor(card_bg, fg, 0.18f)); ++inner_cols;
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive,  InfoCardDetail::LerpColor(card_bg, fg, 0.26f)); ++inner_cols;
+    }
+    state.pushed_colors_inner = inner_cols;
+
+    if (target_font) {
+        ImGui::ImGeeCompat::PushFont(target_font);
+        state.font_pushed = true;
+    } else {
+        state.font_pushed = false;
+    }
+
+    const float card_inner_w = (expected_w > scaled_padding.x * 2.0f)
+        ? (expected_w - scaled_padding.x * 2.0f)
+        : hdr_metrics.header_min_inner_w;
+    state.close_button_clicked =
+        InfoCardDetail::DrawInfoCardHeader(style, hdr_metrics, card_inner_w, scale);
+    return true;
+}
+
+inline void EndInfoCard(InfoCardState& state) {
+    state.last_window_pos  = ImGui::GetWindowPos();
+    state.last_window_size = ImGui::GetWindowSize();
+
+    // Capture true auto-fit size on Frame 1 via translation-invariant DC.CursorMaxPos
+    // so Frame 2 flips cleanly with zero 1-frame jump.
+    ImVec2 cur_size = state.last_window_size;
+#if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
+    if (cur_size.x < 35.0f || cur_size.y < 20.0f || state.last_size.x <= 0.0f || state.last_size.y <= 0.0f) {
+        if (ImGuiWindow* cur_win = ImGui::GetCurrentWindowRead()) {
+            const ImVec2 measured(
+                std::ceil((cur_win->DC.CursorMaxPos.x - cur_win->Pos.x) + cur_win->WindowPadding.x),
+                std::ceil((cur_win->DC.CursorMaxPos.y - cur_win->Pos.y) + cur_win->WindowPadding.y));
+            if (measured.x >= 35.0f && measured.y >= 20.0f) {
+                cur_size = measured;
+            }
+        }
+    }
+#endif
+    if (cur_size.x >= 35.0f && cur_size.y >= 20.0f) {
+        state.last_size = cur_size;
+    }
+    if (state.font_pushed) {
+        ImGui::PopFont();
+        state.font_pushed = false;
+    }
+    if (state.pushed_colors_inner > 0) {
+        ImGui::PopStyleColor(state.pushed_colors_inner);
+        state.pushed_colors_inner = 0;
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(4);   // WindowPadding, ItemSpacing, FramePadding, IndentSpacing
+    ImGui::PopStyleColor(3); // WindowBg, PopupBg, Border
+}
+
 namespace TimedTooltip {
 
     enum TooltipFontScalePolicy {
@@ -219,10 +1019,20 @@ namespace TimedTooltip {
         ImVec4 bg_color = ImVec4(1.0f, 0.95f, 0.6f, 1.0f);      // Yellow Sticky Note (100% opaque)
         ImVec4 border_color = ImVec4(0.8f, 0.75f, 0.4f, 1.0f);   // Slightly darker border
         ImVec4 text_color = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);      // Black text
+        InfoCardHeader header;                                   // Optional filleted folder-tab card header
 
         void SetBgColor(ImU32 col) { bg_color = ColorConvertU32ToFloat4(col); }
         void SetBorderColor(ImU32 col) { border_color = ColorConvertU32ToFloat4(col); }
         void SetTextColor(ImU32 col) { text_color = ColorConvertU32ToFloat4(col); }
+
+        void ApplyPreset(InfoCardPreset preset) {
+            InfoCardDetail::ResolvePresetColors(preset, bg_color, border_color, text_color);
+        }
+        static TooltipConfig FromPreset(InfoCardPreset preset) {
+            TooltipConfig cfg;
+            cfg.ApplyPreset(preset);
+            return cfg;
+        }
 
         TooltipFontScaleConfig GetFontScaleConfig() const {
             TooltipFontScaleConfig cfg;
@@ -286,8 +1096,7 @@ namespace TimedTooltip {
         }
 
         inline BaseFontResolverFn& GetBaseFontResolver() {
-            static BaseFontResolverFn s_Resolver = nullptr;
-            return s_Resolver;
+            return InfoCardDetail::GetBaseFontResolver();
         }
 
         // Resolves the isolated base font for tooltips so transient caller PushFont(...) scopes
@@ -412,6 +1221,7 @@ namespace TimedTooltip {
         int last_interacted_frame = -1;       // Frame count of most recent MarkItemInteracted / click / interaction latch
         ImGuiID suppressed_text_hash = 0;     // Text hash latched at interaction/dismiss; changing text bypasses dismiss_cooldown_sec
         bool font_pushed = false;
+        int card_pushed_colors_inner = 0;
         bool did_offscreen_measure = false; // One-shot guard for Frame-1 offscreen sizing of custom BeginStationaryTooltip cards
         int last_frame_updated = 0;
         ImGuiContext* last_context_updated = nullptr;
@@ -1080,99 +1890,37 @@ namespace TimedTooltip {
                     return false;
                 }
 
-                // 3. Render Stationary Window with automatic screen-edge clamping (flips above/left of cursor if clipping!)
-                ImVec2 render_pos = state.locked_pos;
-                ImVec2 display_size = ImGui::GetIO().DisplaySize;
-                float expected_h = (state.perfect_size.y > 0.0f) ? (state.perfect_size.y + scaled_padding.y * 2.0f) : ((state.last_size.y >= 20.0f) ? state.last_size.y : 0.0f);
-                float expected_w = (state.perfect_size.x > 0.0f) ? (state.perfect_size.x + scaled_padding.x * 2.0f) : ((state.last_size.x >= 35.0f) ? state.last_size.x : 0.0f);
-
-                // Ensure expected dimensions don't exceed the active display boundaries
-                if (expected_w > display_size.x - 25.0f) expected_w = display_size.x - 25.0f;
-                if (expected_h > display_size.y - 25.0f) expected_h = display_size.y - 25.0f;
-
-                ImVec2 pivot(0.0f, 0.0f);
-
-                // Flip UPWARDS above cursor if tooltip would clip off the bottom of the screen!
-                if (expected_h > 0.0f && render_pos.y + expected_h + 10.0f > display_size.y) {
-                    render_pos.y = state.locked_mouse_pos.y - 6.0f * scale;
-                    pivot.y = 1.0f;
-                    if (render_pos.y - expected_h < 10.0f) {
-                        render_pos.y = 10.0f;
-                        pivot.y = 0.0f;
-                    }
-                }
-
-                // Shift LEFTWARDS (or flip left of cursor) if tooltip would clip off the right edge of the screen!
-                if (expected_w > 0.0f && render_pos.x + expected_w + 10.0f > display_size.x) {
-                    render_pos.x = state.locked_mouse_pos.x - 6.0f * scale;
-                    pivot.x = 1.0f;
-                    if (render_pos.x - expected_w < 10.0f) {
-                        render_pos.x = 10.0f;
-                        pivot.x = 0.0f;
-                    }
-                }
-
-                // One-shot offscreen measurement frame for unmeasured custom BeginStationaryTooltip cards
-                // (where perfect_size == (0,0) and last_size == (0,0)): avoids a 1-frame flash in the
-                // unflipped position before EndStationaryTooltip captures exact Frame-1 layout bounds.
-                if ((expected_w <= 0.0f || expected_h <= 0.0f) && !state.did_offscreen_measure) {
-                    render_pos = ImVec2(-10000.0f, -10000.0f);
-                    pivot = ImVec2(0.0f, 0.0f);
-                    state.did_offscreen_measure = true;
-                } else if (expected_w >= 35.0f && expected_h >= 20.0f) {
-                    state.did_offscreen_measure = false;
-                }
-
-                ImGui::SetNextWindowPos(render_pos, ImGuiCond_Always, pivot);
+                // 3. Render Stationary Window via Layer-A InfoCard engine (automatic screen-edge clamping/flipping,
+                //    hermetic opaque style isolation, optional filleted folder-tab header, and Frame-1 zero-jump measure!)
                 char window_name[32];
                 snprintf(window_name, sizeof(window_name), "##TT_%08X", hash_id);
-                if (ImGuiWindow* cached_win = ImGui::FindWindowByName(window_name)) {
-                    cached_win->FontWindowScale = scale;
-                }
-                if (expected_w >= 35.0f && expected_h >= 20.0f) {
-                    ImGui::SetNextWindowSize(ImVec2(expected_w, expected_h), ImGuiCond_Appearing);
-                }
-                ImGui::PushStyleColor(ImGuiCol_WindowBg, config->bg_color);
-                ImGui::PushStyleColor(ImGuiCol_PopupBg, config->bg_color);
-                ImGui::PushStyleColor(ImGuiCol_Border, config->border_color);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, scaled_padding);
-                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(config->item_spacing.x * scale, config->item_spacing.y * scale));
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(config->frame_padding.x * scale, config->frame_padding.y * scale));
-                ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, config->indent_spacing * scale);
-                bool open = ImGui::Begin(window_name, nullptr, ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-                (void)open;
-                state.last_rendered_frame = cur_frame;
-                ImGui::ImGeeCompat::SetWindowFontScale(scale);
-                auto lerpCol = [](const ImVec4& bg, const ImVec4& fg, float t) -> ImVec4 {
-                    auto clamp01 = [](float v) { return (v < 0.0f) ? 0.0f : (v > 1.0f ? 1.0f : v); };
-                    return ImVec4(
-                        clamp01(bg.x + (fg.x - bg.x) * t),
-                        clamp01(bg.y + (fg.y - bg.y) * t),
-                        clamp01(bg.z + (fg.z - bg.z) * t),
-                        1.0f);
-                };
-                const ImVec4& tt_bg = config->bg_color;
-                const ImVec4& tt_fg = config->text_color;
-                ImGui::PushStyleColor(ImGuiCol_Text, tt_fg); // Pushed AFTER Begin to affect window contents!
-                ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(tt_fg.x, tt_fg.y, tt_fg.z, tt_fg.w * 0.62f));
-                ImGui::PushStyleColor(ImGuiCol_Separator, tt_fg); // Ensures markdown horizontal lines match the text color!
-#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18000)
-                ImGui::PushStyleColor(ImGuiCol_TableHeaderBg,     lerpCol(tt_bg, tt_fg, 0.14f));
-                ImGui::PushStyleColor(ImGuiCol_TableRowBg,        ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-                ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt,     ImVec4(tt_fg.x, tt_fg.y, tt_fg.z, 0.05f));
-                ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(tt_fg.x, tt_fg.y, tt_fg.z, 0.38f));
-                ImGui::PushStyleColor(ImGuiCol_TableBorderLight,  ImVec4(tt_fg.x, tt_fg.y, tt_fg.z, 0.20f));
-#else
-                (void)lerpCol;
-                (void)tt_bg;
-#endif
-                ImFont* target_font = Detail::ResolveBaseTooltipFont(config);
-                if (target_font) {
-                    ImGui::ImGeeCompat::PushFont(target_font);
-                    state.font_pushed = true;
-                } else {
-                    state.font_pushed = false;
-                }
+
+                InfoCardStyle card_style;
+                card_style.bg_color       = config->bg_color;
+                card_style.border_color   = config->border_color;
+                card_style.text_color     = config->text_color;
+                card_style.padding        = config->padding;
+                card_style.item_spacing   = config->item_spacing;
+                card_style.frame_padding  = config->frame_padding;
+                card_style.indent_spacing = config->indent_spacing;
+                card_style.font           = config->font;
+                card_style.font_scale     = scale;
+                card_style.header         = config->header;
+
+                InfoCardState card_state;
+                card_state.last_size             = state.last_size;
+                card_state.perfect_size          = state.perfect_size;
+                card_state.did_offscreen_measure = state.did_offscreen_measure;
+                card_state.font_pushed           = false;
+                card_state.pushed_colors_inner   = 0;
+
+                BeginInfoCard(window_name, state.locked_mouse_pos, state.locked_mouse_pos,
+                              card_style, card_state, 0, false, true, false);
+                state.last_rendered_frame      = cur_frame;
+                state.did_offscreen_measure    = card_state.did_offscreen_measure;
+                state.font_pushed              = card_state.font_pushed;
+                state.card_pushed_colors_inner = card_state.pushed_colors_inner;
+
                 // Once Begin() is called, always return true so caller invokes EndStationaryTooltip()
                 // to properly close the window and pop styles, avoiding 1-frame titlebar blips on appearance.
                 Detail::GetActiveTooltipIdStackMap()[ImGui::GetCurrentContext()].push_back(hash_id);
@@ -1205,39 +1953,19 @@ namespace TimedTooltip {
             active_stack.pop_back();
         }
         TooltipState& state = GetTooltipStateMap()[hash_id];
-        
-        // Capture size mathematically so the next frame can calculate the skew ratio and edge-flip!
-        // On Frame 1 of a brand-new AlwaysAutoResize window (or after last_size is cleared on content
-        // change), GetWindowSize() still reflects ImGui's (32, 32) default or stale prior bounds;
-        // measure directly from DC.CursorMaxPos (translation-invariant) so Frame 2 flips with zero jump.
-        ImVec2 cur_size = ImGui::GetWindowSize();
-#if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
-        if (cur_size.x < 35.0f || cur_size.y < 20.0f || state.last_size.x <= 0.0f || state.last_size.y <= 0.0f) {
-            if (ImGuiWindow* cur_win = ImGui::GetCurrentWindowRead()) {
-                ImVec2 measured(
-                    std::ceil((cur_win->DC.CursorMaxPos.x - cur_win->Pos.x) + cur_win->WindowPadding.x),
-                    std::ceil((cur_win->DC.CursorMaxPos.y - cur_win->Pos.y) + cur_win->WindowPadding.y));
-                if (measured.x >= 35.0f && measured.y >= 20.0f) {
-                    cur_size = measured;
-                }
-            }
-        }
-#endif
-        if (cur_size.x >= 35.0f && cur_size.y >= 20.0f) {
-            state.last_size = cur_size;
-        }
-        if (state.font_pushed) {
-            ImGui::PopFont();
-            state.font_pushed = false;
-        }
-#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18000)
-        ImGui::PopStyleColor(8); // Pop Text, TextDisabled, Separator + 5 Table colors
-#else
-        ImGui::PopStyleColor(3); // Pop Text, TextDisabled, Separator
-#endif
-        ImGui::End();
-        ImGui::PopStyleVar(4);    // Pop WindowPadding, ItemSpacing, FramePadding, IndentSpacing
-        ImGui::PopStyleColor(3); // Pop Window, Popup, Border
+
+        InfoCardState card_state;
+        card_state.last_size             = state.last_size;
+        card_state.perfect_size          = state.perfect_size;
+        card_state.did_offscreen_measure = state.did_offscreen_measure;
+        card_state.font_pushed           = state.font_pushed;
+        card_state.pushed_colors_inner   = state.card_pushed_colors_inner;
+
+        EndInfoCard(card_state);
+
+        state.last_size                = card_state.last_size;
+        state.font_pushed              = false;
+        state.card_pushed_colors_inner = 0;
     }
 
     inline void EndStationaryTooltip(const char* str_id) {
@@ -1828,6 +2556,344 @@ namespace TimedTooltip {
 
 } // namespace TimedTooltip
 
+// Free helper for applying a shared InfoCardPreset palette to a TimedTooltip::TooltipConfig
+inline void ApplyInfoCardPreset(TimedTooltip::TooltipConfig& cfg, InfoCardPreset preset) {
+    cfg.ApplyPreset(preset);
+}
+
+// ============================================================================
+// Layer B: ImGui::InfoBox (Explicit-Lifecycle Interactive Card Widget)
+// Built directly on Layer-A InfoCard (zero hover timers or wiggle latches).
+// ============================================================================
+
+struct InfoBoxConfig {
+    InfoCardPreset                       preset                   = InfoCardPreset::Custom; // Custom w/ zero bg auto-picks InfoNote (light) or IdeInspector (dark)
+    ImVec4                               bg_color                 = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    ImVec4                               border_color             = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    ImVec4                               text_color               = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    InfoCardHeader                       header;
+
+    float                                default_wrap_width       = 380.0f;
+    float                                min_wrap_width           = 240.0f;
+    float                                max_wrap_width           = 600.0f;
+    ImVec2                               padding                  = ImVec2(10.0f, 8.0f);
+    ImVec2                               item_spacing             = ImVec2(4.0f, 2.0f);
+    ImVec2                               frame_padding            = ImVec2(4.0f, 2.0f);
+    float                                indent_spacing           = 20.0f;
+
+    TimedTooltip::TooltipFontScalePolicy font_scale_policy        = TimedTooltip::TooltipFontScale_Damped;
+    float                                font_scale_multiplier    = 1.0f;
+    float                                font_scale               = 0.0f;
+    ImFont*                              font                     = nullptr;
+
+    bool                                 show_close_button        = true;
+    bool                                 dismiss_on_outside_click = true;
+    bool                                 dismiss_on_escape        = true;
+    bool                                 interactive              = true;
+
+    void ApplyPreset(InfoCardPreset p) {
+        preset = p;
+        if (p != InfoCardPreset::Custom) {
+            InfoCardDetail::ResolvePresetColors(p, bg_color, border_color, text_color);
+        }
+    }
+
+    static InfoBoxConfig FromPreset(InfoCardPreset p) {
+        InfoBoxConfig c;
+        c.ApplyPreset(p);
+        return c;
+    }
+};
+
+namespace InfoBoxDetail {
+
+    struct InfoBoxRuntimeState {
+        InfoCardState card;
+        bool          was_open     = false;
+        int           opened_frame = -1;
+    };
+
+    struct ActiveInfoBoxFrame {
+        ImGuiID id                       = 0;
+        bool*   p_open                   = nullptr;
+        bool    dismiss_on_outside_click = true;
+        bool    dismiss_on_escape        = true;
+    };
+
+    inline std::unordered_map<ImGuiID, InfoBoxRuntimeState>& GetInfoBoxStateMap() {
+        static std::unordered_map<ImGuiContext*, std::unordered_map<ImGuiID, InfoBoxRuntimeState>> s_Map;
+        return s_Map[ImGui::GetCurrentContext()];
+    }
+
+    inline std::vector<ActiveInfoBoxFrame>& GetActiveInfoBoxStack() {
+        static std::map<ImGuiContext*, std::vector<ActiveInfoBoxFrame>> s_Stack;
+        return s_Stack[ImGui::GetCurrentContext()];
+    }
+
+    inline float ResolveInfoBoxScale(const InfoBoxConfig& cfg) {
+        TimedTooltip::TooltipConfig tmp;
+        tmp.font_scale_policy     = cfg.font_scale_policy;
+        tmp.font_scale_multiplier = cfg.font_scale_multiplier;
+        tmp.font_scale            = cfg.font_scale;
+        tmp.font                  = cfg.font;
+        const float s = TimedTooltip::GetActiveFontScale(&tmp);
+        return (s > 0.0f) ? s : 1.0f;
+    }
+
+    inline InfoCardStyle BuildCardStyleFromInfoBox(const InfoBoxConfig& cfg, float scale) {
+        InfoCardStyle s;
+        if (cfg.preset != InfoCardPreset::Custom) {
+            InfoCardDetail::ResolvePresetColors(cfg.preset, s.bg_color, s.border_color, s.text_color);
+        } else if (cfg.bg_color.w > 0.0f) {
+            s.bg_color     = cfg.bg_color;
+            s.border_color = (cfg.border_color.w > 0.0f) ? cfg.border_color : InfoCardDetail::LerpColor(cfg.bg_color, ImVec4(0.5f, 0.5f, 0.5f, 1.0f), 0.35f);
+            s.text_color   = (cfg.text_color.w > 0.0f)
+                ? cfg.text_color
+                : (InfoCardDetail::IsColorLight(cfg.bg_color) ? ImVec4(0.06f, 0.09f, 0.16f, 1.0f) : ImVec4(0.92f, 0.94f, 0.97f, 1.0f));
+        } else {
+            // Theme-aware default: InfoNote on light host themes, IdeInspector on dark host themes
+            const InfoCardPreset auto_preset = InfoCardDetail::IsHostThemeLight()
+                ? InfoCardPreset::InfoNote
+                : InfoCardPreset::IdeInspector;
+            InfoCardDetail::ResolvePresetColors(auto_preset, s.bg_color, s.border_color, s.text_color);
+        }
+        s.padding        = cfg.padding;
+        s.item_spacing   = cfg.item_spacing;
+        s.frame_padding  = cfg.frame_padding;
+        s.indent_spacing = cfg.indent_spacing;
+        s.font           = cfg.font;
+        s.font_scale     = scale;
+        s.header         = cfg.header;
+        return s;
+    }
+
+    inline bool BeginInfoBoxImpl(const char* id,
+                                 bool* p_open,
+                                 const ImVec2& anchor_min,
+                                 const ImVec2& anchor_max,
+                                 const InfoBoxConfig& cfg,
+                                 const ImVec2* premeasured_body_size) {
+        if (!id || !id[0]) return false;
+        const ImGuiID box_id = ImGui::GetID(id);
+        InfoBoxRuntimeState& rt = GetInfoBoxStateMap()[box_id];
+
+        if (!p_open || !(*p_open)) {
+            rt.was_open                   = false;
+            rt.card.did_offscreen_measure = false;
+            rt.card.last_size             = ImVec2(0.0f, 0.0f);
+            rt.card.perfect_size          = ImVec2(0.0f, 0.0f);
+            rt.card.close_button_clicked  = false;
+            return false;
+        }
+
+        const int cur_frame = ImGui::GetFrameCount();
+        const bool just_opened = !rt.was_open;
+        if (just_opened) {
+            rt.was_open                   = true;
+            rt.opened_frame               = cur_frame;
+            rt.card.did_offscreen_measure = false;
+            rt.card.last_size             = ImVec2(0.0f, 0.0f);
+            rt.card.close_button_clicked  = false;
+        }
+
+        if (premeasured_body_size && premeasured_body_size->x > 0.0f && premeasured_body_size->y > 0.0f) {
+            rt.card.perfect_size = *premeasured_body_size;
+        } else if (just_opened) {
+            rt.card.perfect_size = ImVec2(0.0f, 0.0f);
+        }
+
+        // Escape dismissal (skip only if Escape happened on the exact opening frame)
+        if (cfg.dismiss_on_escape && cur_frame > rt.opened_frame && InfoCardDetail::IsEscapePressedCompat()) {
+            *p_open                       = false;
+            rt.was_open                   = false;
+            rt.card.did_offscreen_measure = false;
+            return false;
+        }
+
+        const float scale = ResolveInfoBoxScale(cfg);
+        if (std::abs(scale - rt.card.last_scale) > 0.001f) {
+            rt.card.last_scale = scale;
+            if (!premeasured_body_size) {
+                rt.card.last_size             = ImVec2(0.0f, 0.0f);
+                rt.card.did_offscreen_measure = false;
+            }
+        }
+
+        const InfoCardStyle card_style = BuildCardStyleFromInfoBox(cfg, scale);
+        char win_name[36];
+        snprintf(win_name, sizeof(win_name), "##IB_%08X", static_cast<unsigned int>(box_id));
+
+        BeginInfoCard(win_name, anchor_min, anchor_max, card_style, rt.card,
+                      0, cfg.interactive, false, cfg.show_close_button);
+
+        ActiveInfoBoxFrame frame;
+        frame.id                       = box_id;
+        frame.p_open                   = p_open;
+        frame.dismiss_on_outside_click = cfg.dismiss_on_outside_click;
+        frame.dismiss_on_escape        = cfg.dismiss_on_escape;
+        GetActiveInfoBoxStack().push_back(frame);
+        return true;
+    }
+
+} // namespace InfoBoxDetail
+
+inline bool BeginInfoBox(const char* id,
+                         bool* p_open,
+                         const ImVec2& anchor_min,
+                         const ImVec2& anchor_max,
+                         const InfoBoxConfig& cfg = InfoBoxConfig()) {
+    return InfoBoxDetail::BeginInfoBoxImpl(id, p_open, anchor_min, anchor_max, cfg, nullptr);
+}
+
+inline void EndInfoBox() {
+    auto& stack = InfoBoxDetail::GetActiveInfoBoxStack();
+    if (stack.empty()) return;
+    const InfoBoxDetail::ActiveInfoBoxFrame frame = stack.back();
+    stack.pop_back();
+
+    InfoBoxDetail::InfoBoxRuntimeState& rt = InfoBoxDetail::GetInfoBoxStateMap()[frame.id];
+    const bool was_offscreen_measure = rt.card.did_offscreen_measure;
+
+    EndInfoCard(rt.card);
+
+    if (!frame.p_open || !(*frame.p_open)) {
+        rt.was_open = false;
+        return;
+    }
+
+    const int cur_frame = ImGui::GetFrameCount();
+    bool should_close = rt.card.close_button_clicked;
+
+    if (!should_close && frame.dismiss_on_outside_click && !was_offscreen_measure && cur_frame > rt.opened_frame) {
+        const bool any_click = ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2);
+        if (any_click) {
+            const ImVec2 mp   = ImGui::GetMousePos();
+            const ImVec2 wpos = rt.card.last_window_pos;
+            const ImVec2 wsz  = rt.card.last_window_size;
+            const bool inside_card = (wsz.x > 0.0f && wsz.y > 0.0f &&
+                                      mp.x >= wpos.x && mp.x <= wpos.x + wsz.x &&
+                                      mp.y >= wpos.y && mp.y <= wpos.y + wsz.y);
+            if (!inside_card) {
+                should_close = true;
+            }
+        }
+    }
+
+    if (should_close) {
+        *frame.p_open                 = false;
+        rt.was_open                   = false;
+        rt.card.did_offscreen_measure = false;
+        rt.card.close_button_clicked  = false;
+    }
+}
+
+inline bool ShowInfoBoxMD(const char* id,
+                          bool* p_open,
+                          const ImVec2& anchor_min,
+                          const ImVec2& anchor_max,
+                          const char* markdown_text,
+                          const InfoBoxConfig& cfg = InfoBoxConfig()) {
+    if (!id || !id[0] || !p_open || !(*p_open)) {
+        // Still allow cleanup when closed
+        if (id && id[0]) {
+            InfoBoxDetail::BeginInfoBoxImpl(id, p_open, anchor_min, anchor_max, cfg, nullptr);
+        }
+        return false;
+    }
+
+    const char* safe_md = markdown_text ? markdown_text : "";
+    const ImGuiID box_id = ImGui::GetID(id);
+    InfoBoxDetail::InfoBoxRuntimeState& rt = InfoBoxDetail::GetInfoBoxStateMap()[box_id];
+    const float scale = InfoBoxDetail::ResolveInfoBoxScale(cfg);
+    const ImGuiID content_hash = ImHashStr(safe_md);
+
+    const bool scale_changed = (std::abs(scale - rt.card.last_scale) > 0.001f);
+    if (content_hash != rt.card.last_content_hash || scale_changed || rt.card.perfect_size.x <= 0.0f) {
+        rt.card.last_content_hash = content_hash;
+        rt.card.last_scale        = scale;
+        rt.card.perfect_size      = ImVec2(0.0f, 0.0f);
+        rt.card.cached_wrap_width = 0.0f;
+
+        const float max_screen_w = (std::max)(100.0f, ImGui::GetIO().DisplaySize.x - 40.0f);
+        const bool  no_wrap      = (cfg.default_wrap_width < 0.0f);
+        float min_w = cfg.min_wrap_width * scale;
+        float max_w = cfg.max_wrap_width * scale;
+        if (min_w < 50.0f * scale) min_w = 50.0f * scale;
+        if (max_w < min_w) max_w = min_w;
+        if (max_w > max_screen_w) max_w = max_screen_w;
+        if (min_w > max_w) min_w = max_w;
+        float def_w = (cfg.default_wrap_width > 0.0f) ? (cfg.default_wrap_width * scale) : (380.0f * scale);
+        def_w = (def_w < min_w) ? min_w : ((def_w > max_w) ? max_w : def_w);
+
+        if (InfoCardDetail::InfoBoxMarkdownMeasureFn mfn = InfoCardDetail::GetInfoBoxMarkdownMeasurer()) {
+            float resolved_wrap = no_wrap ? -1.0f : def_w;
+            const ImVec2 msz = mfn(box_id, safe_md, no_wrap ? -1.0f : def_w, min_w, max_w, scale, &resolved_wrap);
+            if (msz.x > 0.0f && msz.y > 0.0f) {
+                rt.card.perfect_size      = msz;
+                rt.card.cached_wrap_width = resolved_wrap;
+            }
+        } else {
+            // Standalone plain-text fallback measurement when Markdown extension is not included
+            ImFont* f = InfoCardDetail::ResolveBaseCardFont(cfg.font);
+            if (!f) f = ImGui::GetFont();
+            float base_px = InfoCardDetail::GetFontNativeSizeCompat(f);
+            if (base_px <= 0.0f) base_px = 14.0f;
+            const float eff_px = base_px * InfoCardDetail::GetGlobalFontScaleCompat() * scale;
+            if (no_wrap) {
+                rt.card.perfect_size      = f->CalcTextSizeA(eff_px, FLT_MAX, -1.0f, safe_md);
+                rt.card.cached_wrap_width = -1.0f;
+            } else {
+                float eff_wrap = def_w;
+                const float max_tok_w = TimedTooltip::Detail::MeasureMaxUnbreakableTokenWidth(safe_md, f, eff_px);
+                if (max_tok_w > eff_wrap) {
+                    eff_wrap = (std::min)(std::ceil(max_tok_w) + 6.0f * scale, max_w);
+                }
+                const ImVec2 raw_sz = f->CalcTextSizeA(eff_px, FLT_MAX, -1.0f, safe_md);
+                const float orphan_lim = (std::min)(eff_wrap * 1.12f, max_w);
+                if (raw_sz.x <= orphan_lim) {
+                    eff_wrap = (std::min)((std::max)(eff_wrap, std::ceil(raw_sz.x) + 4.0f * scale), max_w);
+                    rt.card.perfect_size = raw_sz;
+                } else {
+                    rt.card.perfect_size = f->CalcTextSizeA(eff_px, FLT_MAX, eff_wrap, safe_md);
+                }
+                rt.card.cached_wrap_width = eff_wrap;
+            }
+            rt.card.perfect_size.x = std::ceil(rt.card.perfect_size.x);
+            rt.card.perfect_size.y = std::ceil(rt.card.perfect_size.y);
+        }
+    }
+
+    const ImVec2 pre_sz = rt.card.perfect_size;
+    if (!InfoBoxDetail::BeginInfoBoxImpl(id, p_open, anchor_min, anchor_max, cfg,
+                                         (pre_sz.x > 0.0f && pre_sz.y > 0.0f) ? &pre_sz : nullptr)) {
+        return false;
+    }
+
+    const float render_wrap = (cfg.default_wrap_width < 0.0f)
+        ? -1.0f
+        : ((rt.card.cached_wrap_width > 0.0f) ? rt.card.cached_wrap_width : (cfg.default_wrap_width * scale));
+
+    if (InfoCardDetail::InfoBoxMarkdownRenderFn rfn = InfoCardDetail::GetInfoBoxMarkdownRenderer()) {
+        rfn(safe_md, render_wrap, scale, cfg.interactive);
+    } else if (render_wrap < 0.0f) {
+        ImGui::TextUnformatted(safe_md);
+    } else {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + render_wrap);
+        ImGui::TextUnformatted(safe_md);
+        ImGui::PopTextWrapPos();
+    }
+
+    EndInfoBox();
+    return true;
+}
+
+inline bool ShowInfoBoxMD(const char* id,
+                          bool* p_open,
+                          const char* markdown_text,
+                          const InfoBoxConfig& cfg = InfoBoxConfig()) {
+    return ShowInfoBoxMD(id, p_open, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), markdown_text, cfg);
+}
+
 } // namespace ImGui
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
@@ -1857,14 +2923,48 @@ namespace Detail {
         }
         return nullptr;
     }
+    inline ImFont* ResolveBoldFontViaTypographyRole() {
+        return ImGui::GetFont(ImGui::ImFontRole::Bold);
+    }
+    inline ImFont* ResolveItalicFontViaTypographyRole() {
+        return ImGui::GetFont(ImGui::ImFontRole::Italic);
+    }
     struct TimedTooltipTypographyBridgeRunner {
         TimedTooltipTypographyBridgeRunner() {
             GetBaseFontResolver() = &ResolveBaseFontViaTypographyRole;
+            ImGui::InfoCardDetail::GetBoldFontResolver()   = &ResolveBoldFontViaTypographyRole;
+            ImGui::InfoCardDetail::GetItalicFontResolver() = &ResolveItalicFontViaTypographyRole;
         }
     };
     static TimedTooltipTypographyBridgeRunner s_TimedTooltipTypographyBridgeRunner;
 } // namespace Detail
 } // namespace TimedTooltip
+} // namespace ImGui
+#endif
+
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGUI_INFOCARD_ICONS_BRIDGE_DEFINED)
+#define IMGUI_INFOCARD_ICONS_BRIDGE_DEFINED
+namespace ImGui {
+namespace InfoCardDetail {
+    inline bool DrawInfoCardUnifiedIconBridge(ImDrawList* dl, ImVec2 pos, float size, ImU32 col, const char* name, const ImVec4* explicit_tint) {
+        return ImGui::DrawIconUnified(dl, pos, size, col, name, explicit_tint, false, nullptr);
+    }
+    inline float MeasureInfoCardUnifiedIconBridge(const char* name, float size) {
+        if (!name || !name[0] || size <= 0.0f) return 0.0f;
+        ImVec2 native_sz(0.0f, 0.0f);
+        if (ImGui::ResolveNamedIconTexture(name, &native_sz) != (ImTextureID)0) {
+            return (native_sz.x > 0.0f && native_sz.y > 0.0f) ? std::round(size * (native_sz.x / native_sz.y)) : size;
+        }
+        return ImGui::IsResolvableIcon(name) ? size : 0.0f;
+    }
+    struct InfoCardIconsBridgeRunner {
+        InfoCardIconsBridgeRunner() {
+            GetIconDrawFn()         = &DrawInfoCardUnifiedIconBridge;
+            GetIconMeasureWidthFn() = &MeasureInfoCardUnifiedIconBridge;
+        }
+    };
+    static InfoCardIconsBridgeRunner s_InfoCardIconsBridgeRunner;
+} // namespace InfoCardDetail
 } // namespace ImGui
 #endif
 

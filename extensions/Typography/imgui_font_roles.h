@@ -323,9 +323,17 @@ namespace Detail {
         }
         return nullptr;
     }
+    inline ImFont* ResolveBoldFontViaTypographyRole() {
+        return ImGui::GetFont(ImGui::ImFontRole::Bold);
+    }
+    inline ImFont* ResolveItalicFontViaTypographyRole() {
+        return ImGui::GetFont(ImGui::ImFontRole::Italic);
+    }
     struct TimedTooltipTypographyBridgeRunner {
         TimedTooltipTypographyBridgeRunner() {
             GetBaseFontResolver() = &ResolveBaseFontViaTypographyRole;
+            ImGui::InfoCardDetail::GetBoldFontResolver()   = &ResolveBoldFontViaTypographyRole;
+            ImGui::InfoCardDetail::GetItalicFontResolver() = &ResolveItalicFontViaTypographyRole;
         }
     };
     static TimedTooltipTypographyBridgeRunner s_TimedTooltipTypographyBridgeRunner;

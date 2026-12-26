@@ -323,6 +323,10 @@ struct ImGeeDemoState {
     ImGui::ConfirmDialogState confirm_multi_state;
     std::string               confirm_last_result = "None yet";
 #endif
+#if defined(IMGEE_INFOBOX_DEFINED) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP)
+    int                       infobox_preset_idx  = 1; // 0=StickyNote, 1=InfoNote, 2=IdeInspector
+    bool                      infobox_open        = false;
+#endif
 
     // Tab 5: Icons
     char   icon_filter[64]  = {};
@@ -1613,6 +1617,117 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
         "**Click-to-Toggle (`TextMDLink`)**\n\n"
         "Hovering shows after dwell (`%d` frames); clicking shows immediately or dismisses cleanly.",
         st.tooltip_delay_frames);
+
+    // --- InfoCard 3-Preset Palettes, Filleted Folder-Tab Header & Interactive InfoBox (v1.8.0) ---
+    ImGui::Spacing();
+    static const DemoHeaderTag kInfoCardTags[] = {
+        { DemoTag_Pill, "v1.8.0 InfoCard + InfoBox", 1,
+          "**`InfoCard` + `InfoBox` (`v1.8.0`)**\n3 curated card palettes (`StickyNote`, `InfoNote`, `IdeInspector`), optional filleted folder-tab header (`InfoCardHeader`), and explicit-lifecycle interactive `InfoBox` cards with `[X]` close, `Esc`, and outside-click dismissal." }
+    };
+    DemoSectionHeader(st, "InfoCard Palettes, Folder-Tab Header & Interactive InfoBox", kInfoCardTags, 1);
+    {
+        auto makeDemoPresetTip = [&](ImGui::InfoCardPreset preset) {
+            ImGui::TimedTooltip::TooltipConfig tc = ImGui::TimedTooltip::TooltipConfig::FromPreset(preset);
+            tc.hover_delay_cycles = st.tooltip_delay_frames;
+            tc.max_display_cycles = st.tooltip_max_display_frames;
+            return tc;
+        };
+
+        // 1. Sticky Note preset trigger
+        DemoPassiveButton("Sticky Note Preset##ic_sticky");
+        {
+            ImGui::TimedTooltip::TooltipConfig tc = makeDemoPresetTip(ImGui::InfoCardPreset::StickyNote);
+#if defined(IMGUI_TIMED_TOOLTIP_MD_BRIDGE_DEFINED)
+            ImGui::TimedTooltip::TextMDLink(&tc,
+                "**Sticky Note (`InfoCardPreset::StickyNote`)**\n\n"
+                "Classic warm yellow (`#FFF299`) with crisp black ink -- the default `TimedTooltip` palette.");
+#else
+            ImGui::TimedTooltip::TextLink(&tc, "Sticky Note (InfoCardPreset::StickyNote): Classic warm yellow card.");
+#endif
+        }
+
+        // 2. Info Note preset + live Filleted Folder-Tab Header
+        ImGui::SameLine();
+        DemoPassiveButton("Info Note + Folder Tab##ic_infonote");
+        {
+            ImGui::TimedTooltip::TooltipConfig tc = makeDemoPresetTip(ImGui::InfoCardPreset::InfoNote);
+            tc.header.badge_text         = "S";
+            tc.header.icon_name          = "plane";
+            tc.header.title              = "rudder_trim_helper.lua";
+            tc.header.right_status_badge = "ACTIVE";
+            tc.header.right_status_bg    = ImVec4(0.13f, 0.55f, 0.30f, 1.0f);
+#if defined(IMGUI_TIMED_TOOLTIP_MD_BRIDGE_DEFINED)
+            ImGui::TimedTooltip::TextMDLink(&tc,
+                "**Info Note (`InfoCardPreset::InfoNote`)**\n\n"
+                "Cool ice-slate light card with a filleted folder-tab title, origin badge, icon, and top-right status pill.");
+#else
+            ImGui::TimedTooltip::TextLink(&tc, "Info Note (InfoCardPreset::InfoNote): Cool ice-slate light card with folder-tab header.");
+#endif
+        }
+
+        // 3. IDE Inspector preset + live Filleted Folder-Tab Header + Status Subtext
+        ImGui::SameLine();
+        DemoPassiveButton("IDE Inspector + Folder Tab##ic_inspector");
+        {
+            ImGui::TimedTooltip::TooltipConfig tc = makeDemoPresetTip(ImGui::InfoCardPreset::IdeInspector);
+            tc.header.badge_text           = "A";
+            tc.header.badge_bg             = ImVec4(0.427f, 0.157f, 0.851f, 1.0f);
+            tc.header.icon_name            = "gear";
+            tc.header.title                = "cockpit_hud_overlay.lua";
+            tc.header.right_status_badge   = "WINDOW HIDDEN";
+            tc.header.right_status_subtext = "Hidden by script";
+#if defined(IMGUI_TIMED_TOOLTIP_MD_BRIDGE_DEFINED)
+            ImGui::TimedTooltip::TextMDLink(&tc,
+                "**IDE Inspector (`InfoCardPreset::IdeInspector`)**\n\n"
+                "Deep navy-slate dark card with steel-blue border, crisp off-white ink, and tucked status subtext.");
+#else
+            ImGui::TimedTooltip::TextLink(&tc, "IDE Inspector (InfoCardPreset::IdeInspector): Deep navy-slate dark card.");
+#endif
+        }
+
+        // 4. Interactive InfoBox switcher + trigger button
+        static const char* const kInfoBoxPresetNames[] = { "Sticky Note", "Info Note", "IDE Inspector" };
+        ImGui::SetNextItemWidth(145.0f);
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_COMBO)
+        ImGui::MouseWheelCombo("InfoBox Palette##ib_preset", &st.infobox_preset_idx, kInfoBoxPresetNames, 3, -1, true);
+#else
+        ImGui::Combo("InfoBox Palette##ib_preset", &st.infobox_preset_idx, kInfoBoxPresetNames, 3);
+#endif
+        DemoTooltip(st, "**InfoBox Palette Preset**\nChoose which `InfoCardPreset` the interactive `InfoBox` uses when opened.");
+        ImGui::SameLine(0.0f, 10.0f);
+        if (DemoButton(st.infobox_open ? "Close Interactive InfoBox##ib_btn" : "Open Interactive InfoBox##ib_btn")) {
+            st.infobox_open = !st.infobox_open;
+            st.last_action_note = st.infobox_open ? "Opened interactive InfoBox card." : "Closed interactive InfoBox card.";
+        }
+        DemoTooltip(st, "**Interactive `ImGui::ShowInfoBoxMD()`**\nOpens a persistent, clickable/copyable Markdown card anchored to this button. Dismiss with `[X]`, `Esc`, or clicking outside.");
+
+        if (st.infobox_open) {
+            const ImGui::InfoCardPreset chosen_preset =
+                (st.infobox_preset_idx == 0) ? ImGui::InfoCardPreset::StickyNote
+                : (st.infobox_preset_idx == 1) ? ImGui::InfoCardPreset::InfoNote
+                                               : ImGui::InfoCardPreset::IdeInspector;
+            ImGui::InfoBoxConfig ib_cfg = ImGui::InfoBoxConfig::FromPreset(chosen_preset);
+            ib_cfg.header.badge_text         = "DOC";
+            ib_cfg.header.icon_name          = "info";
+            ib_cfg.header.title              = "Interactive InfoBox";
+            ib_cfg.header.right_status_badge = "PINNED";
+            ib_cfg.header.right_status_bg    = ImVec4(0.15f, 0.50f, 0.34f, 1.0f);
+            ib_cfg.show_close_button         = true;
+            ib_cfg.dismiss_on_outside_click  = true;
+            ib_cfg.dismiss_on_escape         = true;
+            ib_cfg.interactive               = true;
+            ImGui::ShowInfoBoxMD(
+                "##demo_infobox_card",
+                &st.infobox_open,
+                "Unlike hover-driven `TimedTooltip`, an **`InfoBox`** stays open for reading, clicking links, or copying snippets:\n\n"
+                "```cpp\n"
+                "auto cfg = ImGui::InfoBoxConfig::FromPreset(ImGui::InfoCardPreset::InfoNote);\n"
+                "ImGui::ShowInfoBoxMD(\"##tip\", &open, \"**Hello** `InfoBox`!\", cfg);\n"
+                "```\n\n"
+                "Dismiss via top-right **[X]**, <key>Esc</key>, or clicking outside.",
+                ib_cfg);
+        }
+    }
 #else
     ImGui::SameLine();
     RenderDisabledBanner("TimedTooltip", "IMGEE_DISABLE_TIMED_TOOLTIP");
