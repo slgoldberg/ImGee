@@ -192,18 +192,20 @@ static void RunSection7zzvVisualAndIconPolishTests(ImGuiIO& io) {
         float frameBorder;
         float frameBgAlpha;
     };
-    const SeamStyleCase styleCases[4] = {
-        { 8.0f,  0.0f, 1.00f }, // Opaque pill rounding (solid bridge path)
-        { 8.0f,  1.0f, 0.54f }, // Semi-transparent pill rounding + border (spandrel fan + border lines)
-        { 12.0f, 1.0f, 1.00f }, // Large pill rounding clamped to half-width
-        { 0.0f,  0.0f, 1.00f }, // Zero rounding fast path (no bridge)
+    const SeamStyleCase styleCases[5] = {
+        { 8.0f,  0.0f, 1.00f }, // 0: Opaque pill rounding, no border (native RoundCornersLeft)
+        { 8.0f,  0.0f, 0.54f }, // 1: Semi-transparent pill rounding, no border (identical vertex count -- zero spandrel overpaint!)
+        { 8.0f,  1.0f, 0.54f }, // 2: Semi-transparent pill rounding + 1px border (native RoundCornersLeft fill + border)
+        { 12.0f, 1.0f, 1.00f }, // 3: Large pill rounding + border
+        { 0.0f,  0.0f, 1.00f }, // 4: Zero rounding fast path (no splitter)
     };
 
-    int sliderVtxRoundedOpaque = 0;
-    int sliderVtxRoundedAlpha  = 0;
-    int sliderVtxSquare        = 0;
+    int sliderVtxRoundedOpaque   = 0;
+    int sliderVtxRoundedAlphaNoB = 0;
+    int sliderVtxRoundedBordered = 0;
+    int sliderVtxSquare          = 0;
 
-    for (int ci = 0; ci < 4; ++ci) {
+    for (int ci = 0; ci < 5; ++ci) {
         ImGuiStyle& st = ImGui::GetStyle();
         st = savedStyle;
         st.FrameRounding            = styleCases[ci].frameRounding;
@@ -221,21 +223,72 @@ static void RunSection7zzvVisualAndIconPolishTests(ImGuiIO& io) {
             const StackSnapshot snap = StackSnapshot::Capture();
             ImDrawList* dl = ImGui::GetWindowDrawList();
 
+            const ImVec2 sliderCursor = ImGui::GetCursorScreenPos();
+            const float  frameH       = ImGui::GetFrameHeight();
             const int vtxBeforeSlider = dl->VtxBuffer.Size;
             (void)ImGui::SliderWithReset("Float Slider##7zzv", &fVal, 5.0f, 0.0f, 10.0f);
-            const int sliderDelta = dl->VtxBuffer.Size - vtxBeforeSlider;
+            const int vtxAfterSlider = dl->VtxBuffer.Size;
+            const int sliderDelta    = vtxAfterSlider - vtxBeforeSlider;
             IMGEE_TEST_CHECK(sliderDelta > 0);
-            if (ci == 0) sliderVtxRoundedOpaque = sliderDelta;
-            if (ci == 1) sliderVtxRoundedAlpha  = sliderDelta;
-            if (ci == 3) sliderVtxSquare        = sliderDelta;
+            if (ci == 0) sliderVtxRoundedOpaque   = sliderDelta;
+            if (ci == 1) sliderVtxRoundedAlphaNoB = sliderDelta;
+            if (ci == 2) sliderVtxRoundedBordered = sliderDelta;
+            if (ci == 4) sliderVtxSquare          = sliderDelta;
+
+            // Verify native RoundCornersLeft on rounded slider: top-left corner is inset (no sharp
+            // vertex right at (sliderCursor.x, sliderCursor.y) with FrameBg color)
+            if (ci == 1) {
+                const ImU32 expBg = ImGui::GetColorU32(ImGuiCol_FrameBg);
+                bool hasRoundedLeftArc = false;
+                bool hasSharpTopLeft   = false;
+                for (int vi = vtxBeforeSlider; vi < vtxAfterSlider; ++vi) {
+                    const ImDrawVert& v = dl->VtxBuffer[vi];
+                    if (v.col != expBg) continue;
+                    if (std::fabs(v.pos.x - sliderCursor.x) < 0.25f &&
+                        std::fabs(v.pos.y - sliderCursor.y) < 0.25f) {
+                        hasSharpTopLeft = true;
+                    }
+                    if (v.pos.x > sliderCursor.x + 1.0f && v.pos.x < sliderCursor.x + 7.5f &&
+                        v.pos.y > sliderCursor.y + 0.5f && v.pos.y < sliderCursor.y + frameH * 0.45f) {
+                        hasRoundedLeftArc = true;
+                    }
+                }
+                IMGEE_TEST_CHECK(!hasSharpTopLeft);
+                IMGEE_TEST_CHECK(hasRoundedLeftArc);
+            }
 
             const int vtxBeforeOthers = dl->VtxBuffer.Size;
             (void)ImGui::SliderWithReset("Int Slider##7zzv", &iVal, 50, 0, 100);
             (void)ImGui::PercentSliderWithReset("Percent##7zzv", &pVal, 0.5f, 0.0f, 1.0f);
             (void)ImGui::DragWithReset("Float Drag##7zzv", &dVal, 25.0f, 0.25f, 0.0f, 100.0f);
             (void)ImGui::DragWithReset("Int Drag##7zzv", &diVal, 10, 1.0f, 0, 100);
+
+            const ImVec2 comboCursor = ImGui::GetCursorScreenPos();
+            const int vtxBeforeCombo = dl->VtxBuffer.Size;
             (void)ImGui::ComboWithReset("Mode##7zzv", &cVal, 1, comboItems, 3);
-            IMGEE_TEST_CHECK(dl->VtxBuffer.Size > vtxBeforeOthers);
+            const int vtxAfterCombo = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(vtxAfterCombo > vtxBeforeOthers);
+
+            // Verify ComboWithReset keeps rounded LEFT corners under FrameRounding = 8.0f
+            if (ci == 1) {
+                const ImU32 expBg = ImGui::GetColorU32(ImGuiCol_FrameBg);
+                bool comboHasRoundedLeftArc = false;
+                bool comboHasSharpTopLeft   = false;
+                for (int vi = vtxBeforeCombo; vi < vtxAfterCombo; ++vi) {
+                    const ImDrawVert& v = dl->VtxBuffer[vi];
+                    if (v.col != expBg) continue;
+                    if (std::fabs(v.pos.x - comboCursor.x) < 0.25f &&
+                        std::fabs(v.pos.y - comboCursor.y) < 0.25f) {
+                        comboHasSharpTopLeft = true;
+                    }
+                    if (v.pos.x > comboCursor.x + 1.0f && v.pos.x < comboCursor.x + 7.5f &&
+                        v.pos.y > comboCursor.y + 0.5f && v.pos.y < comboCursor.y + frameH * 0.45f) {
+                        comboHasRoundedLeftArc = true;
+                    }
+                }
+                IMGEE_TEST_CHECK(!comboHasSharpTopLeft);
+                IMGEE_TEST_CHECK(comboHasRoundedLeftArc);
+            }
 
             // Verify nested ImDrawListSplitter safety inside BeginTable cells
             if (ImGui::BeginTable("##7zzv_table", 2)) {
@@ -254,9 +307,12 @@ static void RunSection7zzvVisualAndIconPolishTests(ImGuiIO& io) {
         CompleteHeadlessRenderTextures();
     }
 
-    // Bridge geometry must add extra vertices on rounded frames compared to FrameRounding = 0
+    // Native RoundCornersLeft: opaque and semi-transparent unbordered frames emit identical
+    // vertex counts (zero extra spandrel overpaint), bordered adds one clean RoundCornersLeft
+    // AddRect, and rounded emits more arc vertices than square FrameRounding = 0.
     IMGEE_TEST_CHECK(sliderVtxRoundedOpaque > sliderVtxSquare);
-    IMGEE_TEST_CHECK(sliderVtxRoundedAlpha > sliderVtxRoundedOpaque);
+    IMGEE_TEST_CHECK(sliderVtxRoundedAlphaNoB == sliderVtxRoundedOpaque);
+    IMGEE_TEST_CHECK(sliderVtxRoundedBordered > sliderVtxRoundedOpaque);
 
     // 2. Polished procedural "info" vector icon (14px & 24px) + PUA ICON_FA_* passthrough
     ImGui::GetStyle() = savedStyle;

@@ -83,11 +83,13 @@
 #if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 18200)
 #ifndef ImDrawFlags_RoundCornersAll
   #ifdef ImDrawCornerFlags_All
-    #define ImDrawFlags_RoundCornersAll ImDrawCornerFlags_All
+    #define ImDrawFlags_RoundCornersAll   ImDrawCornerFlags_All
+    #define ImDrawFlags_RoundCornersLeft  (ImDrawCornerFlags_TopLeft | ImDrawCornerFlags_BotLeft)
     #define ImDrawFlags_RoundCornersRight (ImDrawCornerFlags_TopRight | ImDrawCornerFlags_BotRight)
     typedef ImDrawCornerFlags ImDrawFlags;
   #else
-    #define ImDrawFlags_RoundCornersAll (0xF)
+    #define ImDrawFlags_RoundCornersAll   (0xF)
+    #define ImDrawFlags_RoundCornersLeft  (1 | 4)
     #define ImDrawFlags_RoundCornersRight (2 | 8)
     typedef int ImDrawFlags;
   #endif
@@ -1178,18 +1180,37 @@ namespace ImGui {
                                          col);
         }
 
-        // Bridges the right-side rounded corners of a stock ImGui Slider/Drag behind
-        // Channel 1 so abutting `*WithReset` controls fuse cleanly into `ResetButton`
-        // with a flat vertical seam at any `FrameRounding` (3px, 8px, 12px, etc.).
+        // Replaces stock Slider/Drag's 4-corner frame and border with a single native
+        // RoundCornersLeft fill + border on Channel 0 behind Channel 1's grabber and text,
+        // matching ResetButton's RoundCornersRight pixel-for-pixel with zero alpha
+        // double-blending on translucent themes and zero curved right-border ghost.
         struct AbuttingRightCornerGuard {
-            ImDrawList*        dl     = nullptr;
+            ImDrawList*        dl                = nullptr;
             ImDrawListSplitter splitter;
-            bool               active = false;
+            bool               active            = false;
+            float              saved_rounding    = 0.0f;
+            float              saved_border_size = 0.0f;
+            ImU32              saved_bg          = 0;
+            ImU32              saved_bg_hov      = 0;
+            ImU32              saved_bg_act      = 0;
+            ImU32              saved_border_col  = 0;
 
             explicit AbuttingRightCornerGuard(const ImGuiStyle& style) {
                 if (style.FrameRounding > 0.5f) {
                     dl = GetWindowDrawList();
                     if (dl) {
+                        saved_rounding    = style.FrameRounding;
+                        saved_border_size = style.FrameBorderSize;
+                        saved_bg          = GetColorU32(ImGuiCol_FrameBg);
+                        saved_bg_hov      = GetColorU32(ImGuiCol_FrameBgHovered);
+                        saved_bg_act      = GetColorU32(ImGuiCol_FrameBgActive);
+                        saved_border_col  = GetColorU32(ImGuiCol_Border);
+
+                        PushStyleColor(ImGuiCol_FrameBg,        ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                        PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                        PushStyleColor(ImGuiCol_FrameBgActive,  ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                        PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+
                         splitter.Split(dl, 2);
                         splitter.SetCurrentChannel(dl, 1);
                         active = true;
@@ -1199,62 +1220,27 @@ namespace ImGui {
 
             void Finish(bool is_active, bool is_hovered) {
                 if (!active || !dl) return;
+                PopStyleVar(1);
+                PopStyleColor(3);
+
                 const ImVec2 r_min = GetItemRectMin();
                 const ImVec2 r_max = GetItemRectMax();
-                const float  w     = r_max.x - r_min.x;
-                const float  h     = r_max.y - r_min.y;
-                const ImGuiStyle& style = GetStyle();
-                if (w > 2.0f && h > 2.0f && style.FrameRounding > 0.5f) {
-                    const float bridge_w = (std::min)(style.FrameRounding, w * 0.5f);
-                    const float radius   = (std::min)(style.FrameRounding, (std::min)(w, h) * 0.5f);
-                    const ImU32 bg_col   = GetColorU32(
-                        is_active ? ImGuiCol_FrameBgActive
-                                  : (is_hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg));
-                    const unsigned int alpha_u8 = (bg_col >> IM_COL32_A_SHIFT) & 0xFFu;
-
+                if ((r_max.x - r_min.x) > 2.0f && (r_max.y - r_min.y) > 2.0f) {
+                    const ImU32 bg_col = is_active ? saved_bg_act
+                                                   : (is_hovered ? saved_bg_hov : saved_bg);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM < 18200)
+                    const ImDrawCornerFlags left_flags = ImDrawCornerFlags_Left;
+#else
+                    const ImDrawFlags left_flags = ImDrawFlags_RoundCornersLeft;
+#endif
                     splitter.SetCurrentChannel(dl, 0);
-                    const ImVec2 b_min(r_max.x - bridge_w, r_min.y);
-                    if (alpha_u8 >= 0xF8u) {
-                        // Opaque FrameBg: solid rectangle bridge behind Channel 1 has zero double-blend
-                        dl->AddRectFilled(b_min, r_max, bg_col, 0.0f);
-                    } else if (radius > 0.5f) {
-                        // Semi-transparent FrameBg: fill only the two missing right-side corner spandrels
-                        // behind Channel 1 so the overlapped track never shows an alpha-doubled band.
-                        static constexpr int   kSegs   = 6;
-                        static constexpr float kHalfPi = 1.57079632f;
-                        const float arc_r = (std::max)(0.5f, radius - 0.5f);
-
-                        const ImVec2 p_tr(r_max.x, r_min.y);
-                        const ImVec2 c_tr(r_max.x - radius, r_min.y + radius);
-                        ImVec2 prev_tr(c_tr.x, r_min.y);
-                        for (int s = 1; s <= kSegs; ++s) {
-                            const float ang = -kHalfPi + (kHalfPi * static_cast<float>(s) / static_cast<float>(kSegs));
-                            const ImVec2 cur_tr = (s == kSegs)
-                                ? ImVec2(r_max.x, c_tr.y)
-                                : ImVec2(c_tr.x + arc_r * std::cos(ang), c_tr.y + arc_r * std::sin(ang));
-                            dl->AddTriangleFilled(p_tr, prev_tr, cur_tr, bg_col);
-                            prev_tr = cur_tr;
-                        }
-
-                        const ImVec2 p_br(r_max.x, r_max.y);
-                        const ImVec2 c_br(r_max.x - radius, r_max.y - radius);
-                        ImVec2 prev_br(r_max.x, c_br.y);
-                        for (int s = 1; s <= kSegs; ++s) {
-                            const float ang = kHalfPi * static_cast<float>(s) / static_cast<float>(kSegs);
-                            const ImVec2 cur_br = (s == kSegs)
-                                ? ImVec2(c_br.x, r_max.y)
-                                : ImVec2(c_br.x + arc_r * std::cos(ang), c_br.y + arc_r * std::sin(ang));
-                            dl->AddTriangleFilled(p_br, prev_br, cur_br, bg_col);
-                            prev_br = cur_br;
-                        }
-                    }
-
-                    if (style.FrameBorderSize > 0.0f) {
-                        const ImU32 bd_col = GetColorU32(ImGuiCol_Border);
-                        const float bsz    = style.FrameBorderSize;
-                        const float half   = bsz * 0.5f;
-                        dl->AddLine(ImVec2(b_min.x, r_min.y + half), ImVec2(r_max.x, r_min.y + half), bd_col, bsz);
-                        dl->AddLine(ImVec2(b_min.x, r_max.y - half), ImVec2(r_max.x, r_max.y - half), bd_col, bsz);
+                    dl->AddRectFilled(r_min, r_max, bg_col, saved_rounding, left_flags);
+                    if (saved_border_size > 0.0f) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+                        dl->AddRect(r_min, r_max, saved_border_col, saved_rounding, saved_border_size, left_flags);
+#else
+                        dl->AddRect(r_min, r_max, saved_border_col, saved_rounding, left_flags, saved_border_size);
+#endif
                     }
                 }
                 splitter.Merge(dl);
@@ -1263,6 +1249,8 @@ namespace ImGui {
 
             ~AbuttingRightCornerGuard() {
                 if (active && dl) {
+                    PopStyleVar(1);
+                    PopStyleColor(3);
                     splitter.Merge(dl);
                 }
             }
@@ -1301,14 +1289,26 @@ namespace ImGui {
             // and split it into the Preview Text zone [box_min.x .. value_x2] and the
             // Chevron Arrow Button zone [value_x2 .. box_max.x]:
             ImDrawList* parent_draw_list = GetWindowDrawList();
+            ImFont* parent_font = GetFont();
             const float parent_font_size = GetFontSize();
             const ImGuiStyle& style = GetStyle();
+            const float  saved_rounding    = style.FrameRounding;
+            const float  saved_border_size = style.FrameBorderSize;
+            const ImVec2 parent_frame_pad  = style.FramePadding;
+            const ImU32  saved_frame_bg    = GetColorU32(ImGuiCol_FrameBg);
+            const ImU32  saved_frame_hov   = GetColorU32(ImGuiCol_FrameBgHovered);
+            const ImU32  saved_btn_col     = GetColorU32(ImGuiCol_Button);
+            const ImU32  saved_btn_hov     = GetColorU32(ImGuiCol_ButtonHovered);
+            const ImU32  saved_border_col  = GetColorU32(ImGuiCol_Border);
+            const ImU32  saved_text_col    = GetColorU32(ImGuiCol_Text);
+
             ImVec2 box_min = GetCursorScreenPos();
             float box_w = CalcItemWidth();
             float box_h = GetFrameHeight();
             ImVec2 box_max(box_min.x + box_w, box_min.y + box_h);
             float arrow_size = box_h;
             float value_x2 = (std::max)(box_min.x, box_max.x - arrow_size);
+            const bool item_visible = IsRectVisible(box_min, box_max);
 
             const char* preview_value = (*current_item >= 0 && *current_item < items_count && items[*current_item])
                                         ? items[*current_item]
@@ -1320,8 +1320,24 @@ namespace ImGui {
                 SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, max_h));
             }
 
+            // Render BeginCombo with transparent frame + NoArrowButton on Channel 1 so stock
+            // ImGui handles item layout, hit-testing, NavCursor, right-side label, and popup
+            // opening, while Channel 0 paints a single native RoundCornersLeft preview box,
+            // clean chevron button (flat right when abutting ResetButton), preview text,
+            // rotating chevron arrow, and single outer border (zero double-blend / ghost arc).
+            ImDrawListSplitter combo_splitter;
+            const bool use_splitter = (parent_draw_list != nullptr && box_w > 0.0f && box_h > 0.0f);
+            if (use_splitter) {
+                combo_splitter.Split(parent_draw_list, 2);
+                combo_splitter.SetCurrentChannel(parent_draw_list, 1);
+            }
+            PushStyleColor(ImGuiCol_FrameBg,        ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
             bool changed = false;
-            bool popup_open = BeginCombo(label, preview_value, ImGuiComboFlags_None);
+            bool popup_open = BeginCombo(label, "", ImGuiComboFlags_NoArrowButton);
+            PopStyleVar(1);
+            PopStyleColor(2);
             if (out_popup_open) *out_popup_open = popup_open;
 
             bool in_box_y = (io.MousePos.y >= box_min.y && io.MousePos.y <= box_max.y);
@@ -1352,44 +1368,62 @@ namespace ImGui {
                 break;
             }
 
-            // Overpaint the chevron button square [value_x2 .. box_max.x] on the parent window draw list so:
-            //  1) Its hover highlight (ImGuiCol_ButtonHovered) lights up strictly when hovering the chevron
-            //     button (or when open), rather than whenever the preview text box is hovered, and
-            //  2) The arrow reflects the configured ImGuiComboArrowStyle (e.g. rotating on open/close).
-            if (parent_draw_list && box_w > 0.0f) {
-                ImU32 bg_col = GetColorU32((popup_open || arrow_hovered) ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+            // Paint the combo box chrome cleanly on Channel 0 of parent_draw_list:
+            //  1) Preview zone [box_min .. (value_x2, box_max.y)] keeps native RoundCornersLeft,
+            //  2) Chevron button [value_x2 .. box_max] lights up strictly on chevron hover or open,
+            //     and squares its right corners when abutting_right is true (matching ResetButton),
+            //  3) Preview text + rotating chevron arrow + single outer border (no ghost arc).
+            if (use_splitter) {
+                if (popup_open || item_visible) {
+                    combo_splitter.SetCurrentChannel(parent_draw_list, 0);
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM < 18200
-                ImDrawCornerFlags round_flags = abutting_right
-                    ? ((box_w <= arrow_size) ? ImDrawCornerFlags_Left : 0)
-                    : ((box_w <= arrow_size) ? ImDrawCornerFlags_All : ImDrawCornerFlags_Right);
-                ImDrawCornerFlags border_flags = abutting_right ? ImDrawCornerFlags_Left : ImDrawCornerFlags_All;
+                    const ImDrawCornerFlags left_flags   = ImDrawCornerFlags_Left;
+                    const ImDrawCornerFlags round_flags  = abutting_right
+                        ? ((box_w <= arrow_size) ? ImDrawCornerFlags_Left : 0)
+                        : ((box_w <= arrow_size) ? ImDrawCornerFlags_All : ImDrawCornerFlags_Right);
+                    const ImDrawCornerFlags border_flags = abutting_right ? ImDrawCornerFlags_Left : ImDrawCornerFlags_All;
 #else
-                ImDrawFlags round_flags = abutting_right
-                    ? ((box_w <= arrow_size) ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersNone)
-                    : ((box_w <= arrow_size) ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersRight);
-                ImDrawFlags border_flags = abutting_right ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersAll;
+                    const ImDrawFlags left_flags   = ImDrawFlags_RoundCornersLeft;
+                    const ImDrawFlags round_flags  = abutting_right
+                        ? ((box_w <= arrow_size) ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersNone)
+                        : ((box_w <= arrow_size) ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersRight);
+                    const ImDrawFlags border_flags = abutting_right ? ImDrawFlags_RoundCornersLeft : ImDrawFlags_RoundCornersAll;
 #endif
-                const float btn_rounding = (abutting_right && box_w > arrow_size) ? 0.0f : style.FrameRounding;
-                if (((bg_col >> IM_COL32_A_SHIFT) & 0xFF) < 0xFF) {
+                    const ImU32 preview_col = combo_item_hovered ? saved_frame_hov : saved_frame_bg;
+                    if (value_x2 > box_min.x) {
+                        parent_draw_list->AddRectFilled(box_min, ImVec2(value_x2, box_max.y),
+                                                        preview_col, saved_rounding, left_flags);
+                    }
+
+                    const ImU32 btn_col = (popup_open || arrow_hovered) ? saved_btn_hov : saved_btn_col;
+                    const float btn_rounding = (abutting_right && box_w > arrow_size) ? 0.0f : saved_rounding;
                     parent_draw_list->AddRectFilled(ImVec2(value_x2, box_min.y), box_max,
-                                                    GetColorU32(ImGuiCol_WindowBg, 1.0f), btn_rounding, round_flags);
-                }
-                parent_draw_list->AddRectFilled(ImVec2(value_x2, box_min.y), box_max,
-                                                bg_col, btn_rounding, round_flags);
-                if (value_x2 + arrow_size - style.FramePadding.x <= box_max.x) {
-                    DrawComboArrow(parent_draw_list,
-                                   ImVec2(value_x2 + style.FramePadding.y, box_min.y + style.FramePadding.y),
-                                   GetColorU32(ImGuiCol_Text), arrow_dir, parent_font_size, 1.0f);
-                }
-                if (style.FrameBorderSize > 0.0f) {
+                                                    btn_col, btn_rounding, round_flags);
+
+                    if (preview_value[0] != '\0' && value_x2 > box_min.x + parent_frame_pad.x) {
+                        const ImVec4 text_clip(box_min.x, box_min.y, value_x2, box_max.y);
+                        parent_draw_list->AddText(parent_font, parent_font_size,
+                                                  ImVec2(box_min.x + parent_frame_pad.x, box_min.y + parent_frame_pad.y),
+                                                  saved_text_col, preview_value, nullptr, 0.0f, &text_clip);
+                    }
+
+                    if (value_x2 + arrow_size - parent_frame_pad.x <= box_max.x) {
+                        DrawComboArrow(parent_draw_list,
+                                       ImVec2(value_x2 + parent_frame_pad.y, box_min.y + parent_frame_pad.y),
+                                       saved_text_col, arrow_dir, parent_font_size, 1.0f);
+                    }
+
+                    if (saved_border_size > 0.0f) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
-                    parent_draw_list->AddRect(box_min, box_max, GetColorU32(ImGuiCol_Border),
-                                              style.FrameRounding, style.FrameBorderSize, border_flags);
+                        parent_draw_list->AddRect(box_min, box_max, saved_border_col,
+                                                  saved_rounding, saved_border_size, border_flags);
 #else
-                    parent_draw_list->AddRect(box_min, box_max, GetColorU32(ImGuiCol_Border),
-                                              style.FrameRounding, border_flags, style.FrameBorderSize);
+                        parent_draw_list->AddRect(box_min, box_max, saved_border_col,
+                                                  saved_rounding, border_flags, saved_border_size);
 #endif
+                    }
                 }
+                combo_splitter.Merge(parent_draw_list);
             }
 
             if (popup_open) {
