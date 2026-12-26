@@ -2378,13 +2378,13 @@ namespace WindowChromeDetail {
                     float* vptr       = eff_g ? &state.glass_opacity : &state.opaque_saturation;
                     const float vmin  = eff_g ? cfg.glass_opacity_min : cfg.opaque_sat_min;
                     const float vmax  = eff_g ? cfg.glass_opacity_max : cfg.opaque_sat_max;
-                    const float vdef  = eff_g ? cfg.glass_opacity_default : cfg.opaque_sat_default;
                     *vptr = ClampFloat(*vptr, vmin, vmax);
 
                     const float sw = (std::max)(fh * 2.5f, ImGui::CalcTextSize("100%").x + pad_x * 4.0f + fh * 0.5f);
                     ImGui::SetNextItemWidth(sw);
                     bool op_ed = false;
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+                    const float vdef  = eff_g ? cfg.glass_opacity_default : cfg.opaque_sat_default;
                     op_ed = ImGui::PercentSliderWithReset(s_id, vptr, vdef, vmin, vmax, "%.0f%%",
                                                           ImGuiSliderFlags_AlwaysClamp, cfg.opacity_wheel_step);
 #else
