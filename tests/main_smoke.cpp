@@ -15713,48 +15713,48 @@ int main(int argc, char** argv) {
 
                                 // 4. ToastConfig::pause_all_on_hover freezes TTL & fade-out alpha across stacked toasts
                                 {
-                                    ImGui::ToastManager tm;
-                                    ImGui::ToastConfig tcfg;
-                                    tcfg.max_visible        = 3;
-                                    tcfg.fade_in_sec        = 0.0f;
-                                    tcfg.fade_out_sec       = 0.50f;
-                                    tcfg.pause_all_on_hover = true;
+                                    ImGui::ToastManager tm7zzt;
+                                    ImGui::ToastConfig tcfg7zzt;
+                                    tcfg7zzt.max_visible        = 3;
+                                    tcfg7zzt.fade_in_sec        = 0.0f;
+                                    tcfg7zzt.fade_out_sec       = 0.50f;
+                                    tcfg7zzt.pause_all_on_hover = true;
 
-                                    for (int i = 0; i < 3; ++i) {
-                                        ImGui::ToastRequest req;
-                                        req.title          = std::string("Stack Alert ") + std::to_string(i);
-                                        req.body           = "Stacked alert body text.";
-                                        req.duration_sec   = 2.0f;
-                                        req.pause_on_hover = true;
-                                        tm.Post(req, 100.0);
+                                    for (int idx7 = 0; idx7 < 3; ++idx7) {
+                                        ImGui::ToastRequest req7;
+                                        req7.title          = std::string("Stack Alert ") + std::to_string(idx7);
+                                        req7.body           = "Stacked alert body text.";
+                                        req7.duration_sec   = 2.0f;
+                                        req7.pause_on_hover = true;
+                                        tm7zzt.Post(req7, 100.0);
                                     }
-                                    IMGEE_TEST_CHECK(tm.ActiveCount(100.0) == 3);
+                                    IMGEE_TEST_CHECK(tm7zzt.ActiveCount(100.0) == 3);
 
-                                    std::vector<ImVec4> hitRects;
-                                    const ImVec2 winOrigin(50.0f, 50.0f);
-                                    auto renderToastFrame = [&](double nowSec, const ImVec2& mousePos, int* outMaxAlphaCard2) {
+                                    std::vector<ImVec4> hitRects7zzt;
+                                    const ImVec2 winOrigin7zzt(50.0f, 50.0f);
+                                    auto renderToastFrame7zzt = [&](double nowSec, const ImVec2& mousePos, int* outMaxAlphaCard2) {
                                         io.DeltaTime    = 1.0f / 60.0f;
                                         io.MousePos     = mousePos;
                                         io.MouseDown[0] = false;
                                         ImGui::NewFrame();
-                                        ImGui::SetNextWindowPos(winOrigin, ImGuiCond_Always);
+                                        ImGui::SetNextWindowPos(winOrigin7zzt, ImGuiCond_Always);
                                         ImGui::SetNextWindowSize(ImVec2(520.0f, 420.0f), ImGuiCond_Always);
                                         ImGui::Begin("##toast_stack_7zzt", nullptr, ImGuiWindowFlags_NoDecoration);
-                                        ImDrawList* dl = ImGui::GetWindowDrawList();
-                                        const int vtxBefore = dl->VtxBuffer.Size;
-                                        tm.Render(tcfg, nowSec, &hitRects);
-                                        if (outMaxAlphaCard2 && hitRects.size() >= 3) {
-                                            const ImVec4& r2 = hitRects[2];
-                                            const float rx0 = winOrigin.x + r2.x;
-                                            const float ry0 = winOrigin.y + r2.y;
-                                            const float rx1 = winOrigin.x + r2.z;
-                                            const float ry1 = winOrigin.y + r2.w;
+                                        ImDrawList* dl7 = ImGui::GetWindowDrawList();
+                                        const int vtxBefore = dl7->VtxBuffer.Size;
+                                        tm7zzt.Render(tcfg7zzt, nowSec, &hitRects7zzt);
+                                        if (outMaxAlphaCard2 && hitRects7zzt.size() >= 3) {
+                                            const ImVec4& r2 = hitRects7zzt[2];
+                                            const float rx0 = winOrigin7zzt.x + r2.x;
+                                            const float ry0 = winOrigin7zzt.y + r2.y;
+                                            const float rx1 = winOrigin7zzt.x + r2.z;
+                                            const float ry1 = winOrigin7zzt.y + r2.w;
                                             int maxA = 0;
-                                            for (int v = vtxBefore; v < dl->VtxBuffer.Size; ++v) {
-                                                const ImDrawVert& dv = dl->VtxBuffer[v];
+                                            for (int vIdx = vtxBefore; vIdx < dl7->VtxBuffer.Size; ++vIdx) {
+                                                const ImDrawVert& dv = dl7->VtxBuffer[vIdx];
                                                 if (dv.pos.x >= rx0 && dv.pos.x <= rx1 && dv.pos.y >= ry0 && dv.pos.y <= ry1) {
-                                                    const int a = static_cast<int>((dv.col >> IM_COL32_A_SHIFT) & 0xFFu);
-                                                    if (a > maxA) maxA = a;
+                                                    const int aVal = static_cast<int>((dv.col >> IM_COL32_A_SHIFT) & 0xFFu);
+                                                    if (aVal > maxA) maxA = aVal;
                                                 }
                                             }
                                             *outMaxAlphaCard2 = maxA;
@@ -15765,46 +15765,46 @@ int main(int argc, char** argv) {
                                     };
 
                                     // Frame 0 (t=100.0): establish hit rects with pointer away
-                                    renderToastFrame(100.0, ImVec2(5.0f, 5.0f), nullptr);
-                                    IMGEE_TEST_CHECK(hitRects.size() == 3);
-                                    const ImVec2 card0Hover(
-                                        winOrigin.x + (hitRects[0].x + hitRects[0].z) * 0.5f,
-                                        winOrigin.y + (hitRects[0].y + hitRects[0].w) * 0.5f);
+                                    renderToastFrame7zzt(100.0, ImVec2(5.0f, 5.0f), nullptr);
+                                    IMGEE_TEST_CHECK(hitRects7zzt.size() == 3);
+                                    const ImVec2 card0Hover7zzt(
+                                        winOrigin7zzt.x + (hitRects7zzt[0].x + hitRects7zzt[0].z) * 0.5f,
+                                        winOrigin7zzt.y + (hitRects7zzt[0].y + hitRects7zzt[0].w) * 0.5f);
 
                                     // Frame 1 (t=101.7): enter fade_out window (rem=0.30s < 0.50s) and hover Toast 0
-                                    renderToastFrame(101.7, card0Hover, nullptr);
-                                    IMGEE_TEST_CHECK(tm.ActiveCount(101.7) == 3);
+                                    renderToastFrame7zzt(101.7, card0Hover7zzt, nullptr);
+                                    IMGEE_TEST_CHECK(tm7zzt.ActiveCount(101.7) == 3);
 
                                     // Advance well past 2.0s TTL while hovering Toast 0: all 3 stay alive & full alpha (255)
                                     int maxAlphaCard2Paused = 0;
-                                    renderToastFrame(102.5, card0Hover, &maxAlphaCard2Paused);
-                                    renderToastFrame(104.0, card0Hover, &maxAlphaCard2Paused);
-                                    renderToastFrame(105.0, card0Hover, &maxAlphaCard2Paused);
-                                    IMGEE_TEST_CHECK(tm.ActiveCount(105.0) == 3);
-                                    IMGEE_TEST_CHECK(tm.ActiveCount(105.5) == 3); // Off-frame query respects stack hover-pause
-                                    IMGEE_TEST_CHECK(hitRects.size() == 3);
+                                    renderToastFrame7zzt(102.5, card0Hover7zzt, &maxAlphaCard2Paused);
+                                    renderToastFrame7zzt(104.0, card0Hover7zzt, &maxAlphaCard2Paused);
+                                    renderToastFrame7zzt(105.0, card0Hover7zzt, &maxAlphaCard2Paused);
+                                    IMGEE_TEST_CHECK(tm7zzt.ActiveCount(105.0) == 3);
+                                    IMGEE_TEST_CHECK(tm7zzt.ActiveCount(105.5) == 3); // Off-frame query respects stack hover-pause
+                                    IMGEE_TEST_CHECK(hitRects7zzt.size() == 3);
                                     IMGEE_TEST_CHECK(maxAlphaCard2Paused == 255);
 
                                     // Disable pause_all_on_hover while still hovering Toast 0:
                                     // Toast 1 & Toast 2 must now expire cleanly while Toast 0 remains paused!
-                                    tcfg.pause_all_on_hover = false;
-                                    renderToastFrame(105.2, card0Hover, nullptr);
-                                    renderToastFrame(105.6, card0Hover, nullptr);
-                                    IMGEE_TEST_CHECK(tm.ActiveCount(105.6) == 1);
+                                    tcfg7zzt.pause_all_on_hover = false;
+                                    renderToastFrame7zzt(105.2, card0Hover7zzt, nullptr);
+                                    renderToastFrame7zzt(105.6, card0Hover7zzt, nullptr);
+                                    IMGEE_TEST_CHECK(tm7zzt.ActiveCount(105.6) == 1);
 
                                     // Re-enable pause_all_on_hover and post a toast with pause_on_hover = false:
                                     // hovering Toast 0 must NOT block expiration of an opt-out toast.
-                                    tcfg.pause_all_on_hover = true;
-                                    ImGui::ToastRequest unpausable;
-                                    unpausable.title          = "Ephemeral";
-                                    unpausable.body           = "Opt-out of hover pause.";
-                                    unpausable.duration_sec   = 1.0f;
-                                    unpausable.pause_on_hover = false;
-                                    tm.Post(unpausable, 105.6);
-                                    IMGEE_TEST_CHECK(tm.ActiveCount(105.6) == 2);
-                                    renderToastFrame(106.0, card0Hover, nullptr);
-                                    renderToastFrame(107.0, card0Hover, nullptr);
-                                    IMGEE_TEST_CHECK(tm.ActiveCount(107.0) == 1);
+                                    tcfg7zzt.pause_all_on_hover = true;
+                                    ImGui::ToastRequest unpausable7zzt;
+                                    unpausable7zzt.title          = "Ephemeral";
+                                    unpausable7zzt.body           = "Opt-out of hover pause.";
+                                    unpausable7zzt.duration_sec   = 1.0f;
+                                    unpausable7zzt.pause_on_hover = false;
+                                    tm7zzt.Post(unpausable7zzt, 105.6);
+                                    IMGEE_TEST_CHECK(tm7zzt.ActiveCount(105.6) == 2);
+                                    renderToastFrame7zzt(106.0, card0Hover7zzt, nullptr);
+                                    renderToastFrame7zzt(107.0, card0Hover7zzt, nullptr);
+                                    IMGEE_TEST_CHECK(tm7zzt.ActiveCount(107.0) == 1);
                                 }
 
                                 ImGui::GetStyle() = savedStyle7zzt;
