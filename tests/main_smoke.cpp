@@ -222,7 +222,7 @@ static void RunSection7zzvVisualAndIconPolishTests(ImGuiIO& io) {
             ImDrawList* dl = ImGui::GetWindowDrawList();
 
             const int vtxBeforeSlider = dl->VtxBuffer.Size;
-            (void)ImGui::SliderWithReset("Float Slider##7zzv", &fVal, 0.0f, 10.0f, 5.0f);
+            (void)ImGui::SliderWithReset("Float Slider##7zzv", &fVal, 5.0f, 0.0f, 10.0f);
             const int sliderDelta = dl->VtxBuffer.Size - vtxBeforeSlider;
             IMGEE_TEST_CHECK(sliderDelta > 0);
             if (ci == 0) sliderVtxRoundedOpaque = sliderDelta;
@@ -230,10 +230,10 @@ static void RunSection7zzvVisualAndIconPolishTests(ImGuiIO& io) {
             if (ci == 3) sliderVtxSquare        = sliderDelta;
 
             const int vtxBeforeOthers = dl->VtxBuffer.Size;
-            (void)ImGui::SliderWithReset("Int Slider##7zzv", &iVal, 0, 100, 50);
-            (void)ImGui::PercentSliderWithReset("Percent##7zzv", &pVal, 0.0f, 1.0f, 0.5f);
-            (void)ImGui::DragWithReset("Float Drag##7zzv", &dVal, 0.25f, 0.0f, 100.0f, 25.0f);
-            (void)ImGui::DragWithReset("Int Drag##7zzv", &diVal, 1.0f, 0, 100, 10);
+            (void)ImGui::SliderWithReset("Int Slider##7zzv", &iVal, 50, 0, 100);
+            (void)ImGui::PercentSliderWithReset("Percent##7zzv", &pVal, 0.5f, 0.0f, 1.0f);
+            (void)ImGui::DragWithReset("Float Drag##7zzv", &dVal, 25.0f, 0.25f, 0.0f, 100.0f);
+            (void)ImGui::DragWithReset("Int Drag##7zzv", &diVal, 10, 1.0f, 0, 100);
             (void)ImGui::ComboWithReset("Mode##7zzv", &cVal, 1, comboItems, 3);
             IMGEE_TEST_CHECK(dl->VtxBuffer.Size > vtxBeforeOthers);
 
@@ -241,7 +241,7 @@ static void RunSection7zzvVisualAndIconPolishTests(ImGuiIO& io) {
             if (ImGui::BeginTable("##7zzv_table", 2)) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
-                (void)ImGui::SliderWithReset("TblSlider##7zzv", &fVal, 0.0f, 10.0f, 5.0f);
+                (void)ImGui::SliderWithReset("TblSlider##7zzv", &fVal, 5.0f, 0.0f, 10.0f);
                 ImGui::TableSetColumnIndex(1);
                 (void)ImGui::ComboWithReset("TblCombo##7zzv", &cVal, 1, comboItems, 3);
                 ImGui::EndTable();
