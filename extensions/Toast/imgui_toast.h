@@ -149,6 +149,7 @@ struct ToastConfig {
     bool  grow_upward           = false;  // true for bottom-anchored stacks, false for top-anchored
     bool  show_drag_handle      = false;  // Top-center left-drag grip pill (excluded from Consume() click)
     float zoom_scale            = 1.0f;
+    bool  pause_all_on_hover    = true;   // Hovering any visible stacked toast pauses TTL & fade on all visible toasts
 };
 
 // ============================================================================
@@ -540,9 +541,10 @@ public:
                     e.req                = std::move(req);
                     e.created_at         = now;
                     e.last_tick_at       = now;
-                    e.elapsed_active     = 0.0;
-                    e.hovered_last_frame = false;
-                    e.body_press_active  = false;
+                    e.elapsed_active          = 0.0;
+                    e.hovered_last_frame      = false;
+                    e.stack_paused_last_frame = false;
+                    e.body_press_active       = false;
                     e.seq                = ++m_next_seq;
                     const uint64_t kept_id = e.id;
                     SortEntries();
@@ -557,9 +559,10 @@ public:
         entry.req                = std::move(req);
         entry.created_at         = now;
         entry.last_tick_at       = now;
-        entry.elapsed_active     = 0.0;
-        entry.hovered_last_frame = false;
-        entry.body_press_active  = false;
+        entry.elapsed_active          = 0.0;
+        entry.hovered_last_frame      = false;
+        entry.stack_paused_last_frame = false;
+        entry.body_press_active       = false;
 
         m_entries.push_back(std::move(entry));
         SortEntries();
@@ -691,12 +694,28 @@ public:
         const double now = ToastDetail::ResolveToastTime(now_sec);
         m_last_fade_out_sec = (cfg.fade_out_sec > 0.0f) ? cfg.fade_out_sec : 0.0f;
 
-        // 1. Advance active TTL timers (freezing hovered entries when pause_on_hover is true)
+        // 1. Advance active TTL timers (freezing hovered entries -- and all visible stacked
+        //    entries when pause_all_on_hover is enabled -- whenever pause_on_hover is true)
+        const int    max_vis       = (cfg.max_visible >= 1) ? cfg.max_visible : 1;
+        const size_t pre_vis_count = (std::min)(static_cast<size_t>(max_vis), m_entries.size());
+        bool any_visible_hovered = false;
+        if (cfg.pause_all_on_hover) {
+            for (size_t i = 0; i < pre_vis_count; ++i) {
+                if (m_entries[i].hovered_last_frame) {
+                    any_visible_hovered = true;
+                    break;
+                }
+            }
+        }
         for (size_t i = 0; i < m_entries.size(); ++i) {
             ToastEntry& e = m_entries[i];
+            const bool is_visible_slot = (i < pre_vis_count);
+            const bool is_stack_paused = cfg.pause_all_on_hover && any_visible_hovered && is_visible_slot;
+            e.stack_paused_last_frame  = is_stack_paused;
             if (e.req.duration_sec > 0.0f) {
                 const double dt = (now > e.last_tick_at) ? (now - e.last_tick_at) : 0.0;
-                if (!(e.req.pause_on_hover && e.hovered_last_frame)) {
+                const bool is_hover_paused = e.req.pause_on_hover && (e.hovered_last_frame || is_stack_paused);
+                if (!is_hover_paused) {
                     e.elapsed_active += dt;
                 }
             }
@@ -710,12 +729,20 @@ public:
 
         // In single-slot Growl mode (max_visible <= 1), preempted lower/older entries
         // are replaced cleanly so dismissing the visible card hides the host immediately.
-        const int max_vis = (cfg.max_visible >= 1) ? cfg.max_visible : 1;
         if (max_vis == 1 && m_entries.size() > 1) {
             m_entries.resize(1);
         }
 
         const size_t vis_count = (std::min)(static_cast<size_t>(max_vis), m_entries.size());
+        bool stack_hover_paused = false;
+        if (cfg.pause_all_on_hover) {
+            for (size_t i = 0; i < vis_count; ++i) {
+                if (m_entries[i].hovered_last_frame) {
+                    stack_hover_paused = true;
+                    break;
+                }
+            }
+        }
         const float  scale     = ToastDetail::ClampF(cfg.zoom_scale, 0.50f, 3.0f);
         const float  min_w     = (std::max)(140.0f, cfg.min_width * scale);
         const float  max_w     = (std::max)(min_w,  cfg.max_width * scale);
@@ -743,7 +770,8 @@ public:
                 ? ToastDetail::ClampF(static_cast<float>(age_sec / static_cast<double>(cfg.fade_in_sec)), 0.0f, 1.0f)
                 : 1.0f;
             float a_out = 1.0f;
-            const bool is_hover_paused = entry.req.pause_on_hover && entry.hovered_last_frame;
+            const bool is_hover_paused = entry.req.pause_on_hover &&
+                (entry.hovered_last_frame || stack_hover_paused);
             if (entry.req.duration_sec > 0.0f && !is_hover_paused && cfg.fade_out_sec > 0.001f) {
                 const double rem = static_cast<double>(entry.req.duration_sec) - entry.elapsed_active;
                 if (rem < static_cast<double>(cfg.fade_out_sec)) {
@@ -1128,6 +1156,22 @@ public:
             Consume(to_consume[i]);
         }
 
+        // Refresh stack_paused_last_frame on surviving entries so off-frame HasActive()/ActiveCount()/Post()
+        // queries honor pause_all_on_hover consistently between Render() frames.
+        const size_t post_vis_count = (std::min)(static_cast<size_t>(max_vis), m_entries.size());
+        bool post_any_hovered = false;
+        if (cfg.pause_all_on_hover) {
+            for (size_t i = 0; i < post_vis_count; ++i) {
+                if (m_entries[i].hovered_last_frame) {
+                    post_any_hovered = true;
+                    break;
+                }
+            }
+        }
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            m_entries[i].stack_paused_last_frame = (cfg.pause_all_on_hover && post_any_hovered && i < post_vis_count);
+        }
+
         const float total_h = (std::max)(0.0f, cur_y - start_pos.y);
         return ImVec2(max_rw, total_h);
     }
@@ -1140,15 +1184,17 @@ private:
         double       created_at         = 0.0;
         double       last_tick_at       = 0.0;
         double       elapsed_active     = 0.0;
-        bool         hovered_last_frame = false;
-        bool         body_press_active  = false;
+        bool         hovered_last_frame      = false;
+        bool         stack_paused_last_frame = false;
+        bool         body_press_active       = false;
     };
 
     double EffectiveElapsedAt(const ToastEntry& e, double now) const {
         if (e.req.duration_sec <= 0.0f) {
             return 0.0;
         }
-        const double dt = (now > e.last_tick_at && !(e.req.pause_on_hover && e.hovered_last_frame))
+        const bool paused = e.req.pause_on_hover && (e.hovered_last_frame || e.stack_paused_last_frame);
+        const double dt = (now > e.last_tick_at && !paused)
             ? (now - e.last_tick_at)
             : 0.0;
         return e.elapsed_active + dt;
@@ -1165,7 +1211,7 @@ private:
         if (e.req.duration_sec <= 0.0f) {
             return false;
         }
-        if (e.req.pause_on_hover && e.hovered_last_frame) {
+        if (e.req.pause_on_hover && (e.hovered_last_frame || e.stack_paused_last_frame)) {
             return false;
         }
         const double rem = static_cast<double>(e.req.duration_sec) - EffectiveElapsedAt(e, now);

@@ -190,6 +190,8 @@ struct InfoCardState {
     float   last_scale            = 1.0f;
     ImGuiID last_content_hash     = 0;
     bool    did_offscreen_measure = false;
+    bool    is_offscreen_frame    = false;
+    bool    offscreen_clip_pushed = false;
     bool    font_pushed           = false;
     int     pushed_colors_inner   = 0;
     ImVec2  last_window_pos       = ImVec2(0.0f, 0.0f);
@@ -759,8 +761,12 @@ namespace InfoCardDetail {
             out_pos   = ImVec2(-10000.0f, -10000.0f);
             out_pivot = ImVec2(0.0f, 0.0f);
             state.did_offscreen_measure = true;
-        } else if (expected_w >= 35.0f && expected_h >= 20.0f) {
-            state.did_offscreen_measure = false;
+            state.is_offscreen_frame    = true;
+        } else {
+            state.is_offscreen_frame = false;
+            if (expected_w >= 35.0f && expected_h >= 20.0f) {
+                state.did_offscreen_measure = false;
+            }
         }
     }
 
@@ -789,7 +795,8 @@ inline bool BeginInfoCard(const char* window_name,
                           ImGuiWindowFlags extra_flags = 0,
                           bool interactive = false,
                           bool prefer_cursor_offset = false,
-                          bool show_close_button = false) {
+                          bool show_close_button = false,
+                          float seed_inner_width = 0.0f) {
     if (!window_name || !window_name[0]) return false;
 
     const float scale = (style.font_scale > 0.0f) ? style.font_scale : 1.0f;
@@ -827,7 +834,15 @@ inline bool BeginInfoCard(const char* window_name,
         cached_win->FontWindowScale = scale;
     }
 #endif
-    if (expected_w >= 35.0f && expected_h >= 20.0f) {
+    float seed_w = 0.0f;
+    if (state.is_offscreen_frame && seed_inner_width > 0.0f) {
+        const float eff_seed_inner_w = (!style.header.HasContent() && show_close_button)
+            ? (seed_inner_width + hdr_metrics.header_min_inner_w)
+            : (std::max)(seed_inner_width, hdr_metrics.header_min_inner_w);
+        const float max_disp_w = (std::max)(35.0f, ImGui::GetIO().DisplaySize.x - 25.0f);
+        seed_w = (std::min)(max_disp_w, eff_seed_inner_w + scaled_padding.x * 2.0f);
+        ImGui::SetNextWindowSize(ImVec2(seed_w, 0.0f), ImGuiCond_Always);
+    } else if (expected_w >= 35.0f && expected_h >= 20.0f) {
         ImGui::SetNextWindowSize(ImVec2(expected_w, expected_h), ImGuiCond_Appearing);
     }
 
@@ -846,19 +861,40 @@ inline bool BeginInfoCard(const char* window_name,
         ImGuiWindowFlags_Tooltip |
         ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoTitleBar |
         ImGuiWindowFlags_NoScrollbar |
         ImGuiWindowFlags_NoScrollWithMouse |
         extra_flags;
     if (!interactive) {
-        win_flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav;
+        win_flags |= ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav;
     } else {
         win_flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse;
+        if (state.is_offscreen_frame) {
+            win_flags |= ImGuiWindowFlags_NoFocusOnAppearing;
+        }
     }
 
     const bool opened = ImGui::Begin(window_name, nullptr, win_flags);
     (void)opened;
+#if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
+    // Interactive cards (InfoBox) must sit at the top of BOTH display order and focus order
+    // so FindHoveredWindowEx() never routes clicks/hover through to overlapping parent BeginChild panels.
+    if (interactive && !state.is_offscreen_frame) {
+        if (ImGuiWindow* cur_win = ImGui::GetCurrentWindowRead()) {
+            if (cur_win == cur_win->RootWindow) {
+                ImGui::BringWindowToDisplayFront(cur_win);
+                ImGui::BringWindowToFocusFront(cur_win);
+            }
+        }
+    }
+#endif
+    state.offscreen_clip_pushed = false;
+    if (state.is_offscreen_frame) {
+        const ImVec2 wpos = ImGui::GetWindowPos();
+        const float clip_w = (std::max)(seed_w, 2000.0f);
+        ImGui::PushClipRect(wpos, ImVec2(wpos.x + clip_w, wpos.y + 8000.0f), false);
+        state.offscreen_clip_pushed = true;
+    }
     ImGui::ImGeeCompat::SetWindowFontScale(scale);
 
     const ImVec4& fg = style.text_color;
@@ -902,11 +938,11 @@ inline void EndInfoCard(InfoCardState& state) {
     state.last_window_pos  = ImGui::GetWindowPos();
     state.last_window_size = ImGui::GetWindowSize();
 
-    // Capture true auto-fit size on Frame 1 via translation-invariant DC.CursorMaxPos
-    // so Frame 2 flips cleanly with zero 1-frame jump.
+    // Capture true auto-fit size on Frame 0/1 via translation-invariant DC.CursorMaxPos
+    // so Frame 1 opens onscreen directly at 100% final width/height with zero jump or flash.
     ImVec2 cur_size = state.last_window_size;
 #if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
-    if (cur_size.x < 35.0f || cur_size.y < 20.0f || state.last_size.x <= 0.0f || state.last_size.y <= 0.0f) {
+    if (state.is_offscreen_frame || cur_size.x < 35.0f || cur_size.y < 20.0f || state.last_size.x <= 0.0f || state.last_size.y <= 0.0f) {
         if (ImGuiWindow* cur_win = ImGui::GetCurrentWindowRead()) {
             const ImVec2 measured(
                 std::ceil((cur_win->DC.CursorMaxPos.x - cur_win->Pos.x) + cur_win->WindowPadding.x),
@@ -928,6 +964,11 @@ inline void EndInfoCard(InfoCardState& state) {
         ImGui::PopStyleColor(state.pushed_colors_inner);
         state.pushed_colors_inner = 0;
     }
+    if (state.offscreen_clip_pushed) {
+        ImGui::PopClipRect();
+        state.offscreen_clip_pushed = false;
+    }
+    state.is_offscreen_frame = false;
     ImGui::End();
     ImGui::PopStyleVar(4);   // WindowPadding, ItemSpacing, FramePadding, IndentSpacing
     ImGui::PopStyleColor(3); // WindowBg, PopupBg, Border
@@ -1223,6 +1264,8 @@ namespace TimedTooltip {
         bool font_pushed = false;
         int card_pushed_colors_inner = 0;
         bool did_offscreen_measure = false; // One-shot guard for Frame-1 offscreen sizing of custom BeginStationaryTooltip cards
+        bool card_is_offscreen_frame = false;
+        bool card_offscreen_clip_pushed = false;
         int last_frame_updated = 0;
         ImGuiContext* last_context_updated = nullptr;
         int last_ticked_frame = -1;
@@ -1911,15 +1954,19 @@ namespace TimedTooltip {
                 card_state.last_size             = state.last_size;
                 card_state.perfect_size          = state.perfect_size;
                 card_state.did_offscreen_measure = state.did_offscreen_measure;
+                card_state.is_offscreen_frame    = false;
+                card_state.offscreen_clip_pushed = false;
                 card_state.font_pushed           = false;
                 card_state.pushed_colors_inner   = 0;
 
                 BeginInfoCard(window_name, state.locked_mouse_pos, state.locked_mouse_pos,
                               card_style, card_state, 0, false, true, false);
-                state.last_rendered_frame      = cur_frame;
-                state.did_offscreen_measure    = card_state.did_offscreen_measure;
-                state.font_pushed              = card_state.font_pushed;
-                state.card_pushed_colors_inner = card_state.pushed_colors_inner;
+                state.last_rendered_frame        = cur_frame;
+                state.did_offscreen_measure      = card_state.did_offscreen_measure;
+                state.card_is_offscreen_frame    = card_state.is_offscreen_frame;
+                state.card_offscreen_clip_pushed = card_state.offscreen_clip_pushed;
+                state.font_pushed                = card_state.font_pushed;
+                state.card_pushed_colors_inner   = card_state.pushed_colors_inner;
 
                 // Once Begin() is called, always return true so caller invokes EndStationaryTooltip()
                 // to properly close the window and pop styles, avoiding 1-frame titlebar blips on appearance.
@@ -1958,14 +2005,18 @@ namespace TimedTooltip {
         card_state.last_size             = state.last_size;
         card_state.perfect_size          = state.perfect_size;
         card_state.did_offscreen_measure = state.did_offscreen_measure;
+        card_state.is_offscreen_frame    = state.card_is_offscreen_frame;
+        card_state.offscreen_clip_pushed = state.card_offscreen_clip_pushed;
         card_state.font_pushed           = state.font_pushed;
         card_state.pushed_colors_inner   = state.card_pushed_colors_inner;
 
         EndInfoCard(card_state);
 
-        state.last_size                = card_state.last_size;
-        state.font_pushed              = false;
-        state.card_pushed_colors_inner = 0;
+        state.last_size                  = card_state.last_size;
+        state.card_is_offscreen_frame    = false;
+        state.card_offscreen_clip_pushed = false;
+        state.font_pushed                = false;
+        state.card_pushed_colors_inner   = 0;
     }
 
     inline void EndStationaryTooltip(const char* str_id) {
@@ -2618,6 +2669,9 @@ namespace InfoBoxDetail {
         bool*   p_open                   = nullptr;
         bool    dismiss_on_outside_click = true;
         bool    dismiss_on_escape        = true;
+        bool    wrap_pos_pushed          = false;
+        ImVec2  anchor_min               = ImVec2(0.0f, 0.0f);
+        ImVec2  anchor_max               = ImVec2(0.0f, 0.0f);
     };
 
     inline std::unordered_map<ImGuiID, InfoBoxRuntimeState>& GetInfoBoxStateMap() {
@@ -2680,6 +2734,8 @@ namespace InfoBoxDetail {
         if (!p_open || !(*p_open)) {
             rt.was_open                   = false;
             rt.card.did_offscreen_measure = false;
+            rt.card.is_offscreen_frame    = false;
+            rt.card.offscreen_clip_pushed = false;
             rt.card.last_size             = ImVec2(0.0f, 0.0f);
             rt.card.perfect_size          = ImVec2(0.0f, 0.0f);
             rt.card.close_button_clicked  = false;
@@ -2692,6 +2748,8 @@ namespace InfoBoxDetail {
             rt.was_open                   = true;
             rt.opened_frame               = cur_frame;
             rt.card.did_offscreen_measure = false;
+            rt.card.is_offscreen_frame    = false;
+            rt.card.offscreen_clip_pushed = false;
             rt.card.last_size             = ImVec2(0.0f, 0.0f);
             rt.card.close_button_clicked  = false;
         }
@@ -2707,6 +2765,8 @@ namespace InfoBoxDetail {
             *p_open                       = false;
             rt.was_open                   = false;
             rt.card.did_offscreen_measure = false;
+            rt.card.is_offscreen_frame    = false;
+            rt.card.offscreen_clip_pushed = false;
             return false;
         }
 
@@ -2716,7 +2776,25 @@ namespace InfoBoxDetail {
             if (!premeasured_body_size) {
                 rt.card.last_size             = ImVec2(0.0f, 0.0f);
                 rt.card.did_offscreen_measure = false;
+                rt.card.is_offscreen_frame    = false;
+                rt.card.offscreen_clip_pushed = false;
             }
+        }
+
+        float target_wrap_w = 0.0f;
+        bool  should_push_wrap = false;
+        if (!premeasured_body_size && cfg.default_wrap_width > 0.0f) {
+            const float max_screen_w = (std::max)(100.0f, ImGui::GetIO().DisplaySize.x - 40.0f);
+            float min_w = cfg.min_wrap_width * scale;
+            float max_w = cfg.max_wrap_width * scale;
+            if (min_w < 50.0f * scale) min_w = 50.0f * scale;
+            if (max_w < min_w) max_w = min_w;
+            if (max_w > max_screen_w) max_w = max_screen_w;
+            if (min_w > max_w) min_w = max_w;
+            target_wrap_w = cfg.default_wrap_width * scale;
+            if (target_wrap_w < min_w) target_wrap_w = min_w;
+            if (target_wrap_w > max_w) target_wrap_w = max_w;
+            should_push_wrap = true;
         }
 
         const InfoCardStyle card_style = BuildCardStyleFromInfoBox(cfg, scale);
@@ -2724,13 +2802,20 @@ namespace InfoBoxDetail {
         snprintf(win_name, sizeof(win_name), "##IB_%08X", static_cast<unsigned int>(box_id));
 
         BeginInfoCard(win_name, anchor_min, anchor_max, card_style, rt.card,
-                      0, cfg.interactive, false, cfg.show_close_button);
+                      0, cfg.interactive, false, cfg.show_close_button, target_wrap_w);
+
+        if (should_push_wrap) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + target_wrap_w);
+        }
 
         ActiveInfoBoxFrame frame;
         frame.id                       = box_id;
         frame.p_open                   = p_open;
         frame.dismiss_on_outside_click = cfg.dismiss_on_outside_click;
         frame.dismiss_on_escape        = cfg.dismiss_on_escape;
+        frame.wrap_pos_pushed          = should_push_wrap;
+        frame.anchor_min               = anchor_min;
+        frame.anchor_max               = anchor_max;
         GetActiveInfoBoxStack().push_back(frame);
         return true;
     }
@@ -2752,8 +2837,11 @@ inline void EndInfoBox() {
     stack.pop_back();
 
     InfoBoxDetail::InfoBoxRuntimeState& rt = InfoBoxDetail::GetInfoBoxStateMap()[frame.id];
-    const bool was_offscreen_measure = rt.card.did_offscreen_measure;
+    const bool was_offscreen_measure = rt.card.is_offscreen_frame;
 
+    if (frame.wrap_pos_pushed) {
+        ImGui::PopTextWrapPos();
+    }
     EndInfoCard(rt.card);
 
     if (!frame.p_open || !(*frame.p_open)) {
@@ -2773,7 +2861,14 @@ inline void EndInfoBox() {
             const bool inside_card = (wsz.x > 0.0f && wsz.y > 0.0f &&
                                       mp.x >= wpos.x && mp.x <= wpos.x + wsz.x &&
                                       mp.y >= wpos.y && mp.y <= wpos.y + wsz.y);
-            if (!inside_card) {
+            // Skip outside-click dismissal when the user clicks the anchor trigger itself so
+            // toggle buttons (`if (Button(...)) open = !open;`) close cleanly on MouseUp
+            // instead of closing on MouseDown and immediately re-opening on MouseUp.
+            const bool inside_anchor = (frame.anchor_max.x > frame.anchor_min.x &&
+                                        frame.anchor_max.y > frame.anchor_min.y &&
+                                        mp.x >= frame.anchor_min.x && mp.x <= frame.anchor_max.x &&
+                                        mp.y >= frame.anchor_min.y && mp.y <= frame.anchor_max.y);
+            if (!inside_card && !inside_anchor) {
                 should_close = true;
             }
         }
@@ -2783,6 +2878,8 @@ inline void EndInfoBox() {
         *frame.p_open                 = false;
         rt.was_open                   = false;
         rt.card.did_offscreen_measure = false;
+        rt.card.is_offscreen_frame    = false;
+        rt.card.offscreen_clip_pushed = false;
         rt.card.close_button_clicked  = false;
     }
 }
