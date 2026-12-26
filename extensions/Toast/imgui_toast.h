@@ -44,6 +44,7 @@
 #ifndef IMGUI_TOAST_H
 #define IMGUI_TOAST_H
 #define IMGEE_TOAST_DRAG_HANDLE_DEFINED 1
+#define IMGEE_TOAST_SERIALIZE_DEFINED   1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -79,6 +80,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -1234,6 +1237,128 @@ private:
     float                   m_last_fade_out_sec     = 0.25f;
     ImVec4                  m_last_drag_handle_rect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
 };
+
+// ============================================================================
+// 4. Zero-Alloc Single-Line ToastConfig Persistence Codec
+// ============================================================================
+
+namespace ToastSerializeDetail {
+
+    inline bool ParseIntStrict(const char* s, int& out_val) {
+        if (!s || !s[0]) return false;
+        char* endp = nullptr;
+        const long v = std::strtol(s, &endp, 10);
+        if (!endp || endp == s || *endp != '\0') return false;
+        out_val = static_cast<int>(v);
+        return true;
+    }
+
+    inline bool ParseFloatStrict(const char* s, float& out_val) {
+        if (!s || !s[0]) return false;
+        char* endp = nullptr;
+        const float v = std::strtof(s, &endp);
+        if (!endp || endp == s || *endp != '\0' || !std::isfinite(v)) return false;
+        out_val = v;
+        return true;
+    }
+
+} // namespace ToastSerializeDetail
+
+/** Serializes user-facing ToastConfig preferences as a single newline-free,
+ *  space-free ASCII key=value; string (`zoom=%.2f;max=%d;op=%d;pb=%d;gu=%d;pah=%d`).
+ *  Zero heap allocations; always NUL-terminates when out_cap > 0 and returns
+ *  the number of bytes written (excluding the trailing NUL). */
+inline size_t SerializeToastConfig(const ToastConfig& cfg, char* out_buf, size_t out_cap) {
+    if (!out_buf || out_cap == 0) return 0;
+    const float clamped_zoom = ToastDetail::ClampF(cfg.zoom_scale, 0.50f, 3.0f);
+    const int   clamped_max  = (cfg.max_visible >= 1) ? cfg.max_visible : 1;
+    const int n = std::snprintf(
+        out_buf, out_cap,
+        "zoom=%.2f;max=%d;op=%d;pb=%d;gu=%d;pah=%d",
+        static_cast<double>(clamped_zoom),
+        clamped_max,
+        cfg.force_opaque_backdrop ? 1 : 0,
+        cfg.show_progress_bar ? 1 : 0,
+        cfg.grow_upward ? 1 : 0,
+        cfg.pause_all_on_hover ? 1 : 0);
+    if (n < 0) {
+        out_buf[0] = '\0';
+        return 0;
+    }
+    const size_t written = (static_cast<size_t>(n) < out_cap) ? static_cast<size_t>(n) : (out_cap - 1);
+    out_buf[written] = '\0';
+    return written;
+}
+
+/** Parses ToastConfig keys (`zoom`, `max`, `op`, `pb`, `gu`, `pah`) from a
+ *  semicolon-delimited ASCII persistence string while silently ignoring any
+ *  unknown or host-owned keys (e.g. `v=`, `anc=`, `mar=`, `pos=`, `vrp=`).
+ *  Zero heap allocations. Returns true if at least one recognized key parsed. */
+inline bool DeserializeToastConfig(const char* str, ToastConfig& cfg) {
+    if (!str || !str[0]) return false;
+    bool parsed_any = false;
+    const char* p = str;
+    while (*p) {
+        while (*p == ';' || *p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+        if (!*p) break;
+        const char* tok_start = p;
+        while (*p && *p != ';' && *p != '\r' && *p != '\n') ++p;
+        const char* tok_end = p;
+        while (tok_end > tok_start && (tok_end[-1] == ' ' || tok_end[-1] == '\t')) --tok_end;
+
+        const char* eq = tok_start;
+        while (eq < tok_end && *eq != '=') ++eq;
+        if (eq == tok_end || eq == tok_start) continue;
+
+        const size_t key_len = static_cast<size_t>(eq - tok_start);
+        const char*  val     = eq + 1;
+        const size_t val_len = static_cast<size_t>(tok_end - val);
+        if (val_len == 0 || val_len >= 64) continue;
+
+        char vbuf[64];
+        std::memcpy(vbuf, val, val_len);
+        vbuf[val_len] = '\0';
+
+        if (key_len == 4 && std::strncmp(tok_start, "zoom", 4) == 0) {
+            float zs = 1.0f;
+            if (ToastSerializeDetail::ParseFloatStrict(vbuf, zs) && zs >= 0.50f && zs <= 3.0f) {
+                cfg.zoom_scale = zs;
+                parsed_any = true;
+            }
+        } else if (key_len == 3 && std::strncmp(tok_start, "max", 3) == 0) {
+            int mv = 1;
+            if (ToastSerializeDetail::ParseIntStrict(vbuf, mv) && mv >= 1 && mv <= 32) {
+                cfg.max_visible = mv;
+                parsed_any = true;
+            }
+        } else if (key_len == 2 && std::strncmp(tok_start, "op", 2) == 0) {
+            int iv = 1;
+            if (ToastSerializeDetail::ParseIntStrict(vbuf, iv)) {
+                cfg.force_opaque_backdrop = (iv != 0);
+                parsed_any = true;
+            }
+        } else if (key_len == 2 && std::strncmp(tok_start, "pb", 2) == 0) {
+            int iv = 1;
+            if (ToastSerializeDetail::ParseIntStrict(vbuf, iv)) {
+                cfg.show_progress_bar = (iv != 0);
+                parsed_any = true;
+            }
+        } else if (key_len == 2 && std::strncmp(tok_start, "gu", 2) == 0) {
+            int iv = 0;
+            if (ToastSerializeDetail::ParseIntStrict(vbuf, iv)) {
+                cfg.grow_upward = (iv != 0);
+                parsed_any = true;
+            }
+        } else if (key_len == 3 && std::strncmp(tok_start, "pah", 3) == 0) {
+            int iv = 1;
+            if (ToastSerializeDetail::ParseIntStrict(vbuf, iv)) {
+                cfg.pause_all_on_hover = (iv != 0);
+                parsed_any = true;
+            }
+        }
+    }
+    return parsed_any;
+}
 
 } // namespace ImGui
 

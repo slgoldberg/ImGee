@@ -15809,6 +15809,528 @@ int main(int argc, char** argv) {
 
                                 ImGui::GetStyle() = savedStyle7zzt;
                             }
+
+                            // 7zzu. v1.8.0 Slice-3 Regressions:
+                            //   (1) Level-3 WindowChromeTier::Strip front face + inline Flipside back-face
+                            //   (2) Row-1 [Dock]/[Unpin] + [Gear] dock prefs + want_transient_canvas
+                            //   (3) DrawWindowDockTab all 4 edges + AutoHideUntilHover 0-vertex check
+                            //   (4) Zero-alloc WindowChromeState & ToastConfig (with pah) serialization codecs
+                            {
+#if !defined(IMGEE_WINDOW_CHROME_DOCK_DEFINED) || !defined(IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED) || !defined(IMGEE_TOAST_SERIALIZE_DEFINED)
+#error "Slice-3 feature macros must be defined"
+#endif
+                                ImGuiStyle savedStyle7zzu = ImGui::GetStyle();
+                                ImGui::StyleColorsDark();
+
+                                auto setEsc7zzu = [&](bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+                                    io.AddKeyEvent(ImGuiKey_Escape, down);
+#else
+                                    io.KeysDown[io.KeyMap[ImGuiKey_Escape]] = down;
+#endif
+                                };
+
+                                // 1. Level-3 WindowChromeTier::Strip + Flipside
+                                {
+                                    ImGui::WindowChromeConfig stripCfg7zzu;
+                                    stripCfg7zzu.tier               = ImGui::WindowChromeTier::Strip;
+                                    stripCfg7zzu.title              = "HUD Strip";
+                                    stripCfg7zzu.id_prefix          = "##wc_strip_7zzu";
+                                    stripCfg7zzu.enable_close_button = true;
+                                    stripCfg7zzu.enable_dock_button  = true;
+                                    stripCfg7zzu.show_separator      = false;
+
+                                    ImGui::WindowChromeConfig panelCfg7zzu = stripCfg7zzu;
+                                    panelCfg7zzu.tier = ImGui::WindowChromeTier::Panel;
+
+                                    ImGui::WindowChromeHost stripHost7zzu;
+                                    stripHost7zzu.is_self_decorated = true;
+                                    stripHost7zzu.is_dockable       = true;
+                                    stripHost7zzu.dock_visibility   = 0;
+                                    stripHost7zzu.dock_expand_mode  = 2;
+
+                                    ImGui::WindowChromeState stripState7zzu;
+
+                                    float minWStrip = 0.0f;
+                                    float minWPanel = 0.0f;
+                                    ImGui::WindowChromeActions frontAct7zzu;
+                                    ImVec2 gearPt7zzu(0.0f, 0.0f);
+
+                                    // Frame 0: measure front face & locate [Gear] flip button
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(5.0f, 5.0f);
+                                    io.MouseDown[0] = false;
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(760.0f, 56.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##strip_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    minWStrip    = ImGui::CalcChromeMinWidth(stripCfg7zzu, &stripHost7zzu);
+                                    minWPanel    = ImGui::CalcChromeMinWidth(panelCfg7zzu, &stripHost7zzu);
+                                    {
+                                        const ImVec2 wpos = ImGui::GetWindowPos();
+                                        const ImVec2 wpad = ImGui::GetStyle().WindowPadding;
+                                        const float fh = ImGui::GetFrameHeight();
+                                        const float isp = ImGui::GetStyle().ItemInnerSpacing.x;
+                                        // [X] is at wpos.x + wpad.x; [Gear] flip is immediately to its right
+                                        gearPt7zzu = ImVec2(wpos.x + wpad.x + fh + isp + fh * 0.5f,
+                                                            wpos.y + wpad.y + fh * 0.5f);
+                                    }
+                                    frontAct7zzu = ImGui::DrawWindowChromeBar(stripCfg7zzu, stripHost7zzu, stripState7zzu);
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+
+                                    IMGEE_TEST_CHECK(minWStrip > 0.0f && minWStrip < minWPanel);
+                                    IMGEE_TEST_CHECK(frontAct7zzu.measured_chrome_h > 14.0f && frontAct7zzu.measured_chrome_h <= 48.0f);
+                                    IMGEE_TEST_CHECK(frontAct7zzu.drag_rect_max.x > frontAct7zzu.drag_rect_min.x);
+                                    IMGEE_TEST_CHECK(!stripState7zzu.flipside_open);
+                                    IMGEE_TEST_CHECK(!stripState7zzu.configurator_open);
+
+                                    // Click [Gear] flip button -> opens inline Flipside back-face (NOT popup)
+                                    for (int f = 0; f < 3; ++f) {
+                                        io.DeltaTime    = 1.0f / 60.0f;
+                                        io.MousePos     = gearPt7zzu;
+                                        io.MouseDown[0] = (f == 1);
+                                        ImGui::NewFrame();
+                                        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                        ImGui::SetNextWindowSize(ImVec2(760.0f, 56.0f), ImGuiCond_Always);
+                                        ImGui::Begin("##strip_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                        (void)ImGui::DrawWindowChromeBar(stripCfg7zzu, stripHost7zzu, stripState7zzu);
+                                        ImGui::End();
+                                        ImGui::Render();
+                                        CompleteHeadlessRenderTextures();
+                                    }
+                                    IMGEE_TEST_CHECK(stripState7zzu.flipside_open);
+                                    IMGEE_TEST_CHECK(!stripState7zzu.configurator_open);
+
+                                    // On Flipside: verify [Done] sits at left, zoom [+] works, and Esc closes Flipside
+                                    ImVec2 doneBtnPt7zzu(0.0f, 0.0f);
+                                    ImVec2 zincBtnPt7zzu(0.0f, 0.0f);
+                                    {
+                                        io.DeltaTime    = 1.0f / 60.0f;
+                                        io.MousePos     = ImVec2(5.0f, 5.0f);
+                                        io.MouseDown[0] = false;
+                                        ImGui::NewFrame();
+                                        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                        ImGui::SetNextWindowSize(ImVec2(760.0f, 56.0f), ImGuiCond_Always);
+                                        ImGui::Begin("##strip_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                        const ImVec2 wpos = ImGui::GetWindowPos();
+                                        const ImVec2 wpad = ImGui::GetStyle().WindowPadding;
+                                        const float fh = ImGui::GetFrameHeight();
+                                        const float sp = ImGui::GetStyle().ItemSpacing.x;
+                                        const float isp = ImGui::GetStyle().ItemInnerSpacing.x;
+                                        const float fpx = ImGui::GetStyle().FramePadding.x;
+                                        const float doneW = ImGui::CalcTextSize("Done").x + fpx * 2.0f + fh * 0.55f;
+                                        const float zSliderW = (std::max)(fh * 2.2f, ImGui::CalcTextSize("200%").x + fpx * 3.0f);
+                                        doneBtnPt7zzu = ImVec2(wpos.x + wpad.x + doneW * 0.5f, wpos.y + wpad.y + fh * 0.5f);
+                                        zincBtnPt7zzu = ImVec2(wpos.x + wpad.x + doneW + sp + fh + isp + zSliderW + isp + fh * 0.5f,
+                                                               wpos.y + wpad.y + fh * 0.5f);
+                                        (void)ImGui::DrawWindowChromeBar(stripCfg7zzu, stripHost7zzu, stripState7zzu);
+                                        ImGui::End();
+                                        ImGui::Render();
+                                        CompleteHeadlessRenderTextures();
+                                    }
+
+                                    bool stripZoomCommitted = false;
+                                    for (int f = 0; f < 3; ++f) {
+                                        io.DeltaTime    = 1.0f / 60.0f;
+                                        io.MousePos     = zincBtnPt7zzu;
+                                        io.MouseDown[0] = (f == 1);
+                                        ImGui::NewFrame();
+                                        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                        ImGui::SetNextWindowSize(ImVec2(760.0f, 56.0f), ImGuiCond_Always);
+                                        ImGui::Begin("##strip_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                        const ImGui::WindowChromeActions actZ =
+                                            ImGui::DrawWindowChromeBar(stripCfg7zzu, stripHost7zzu, stripState7zzu);
+                                        if (actZ.zoom_committed) stripZoomCommitted = true;
+                                        ImGui::End();
+                                        ImGui::Render();
+                                        CompleteHeadlessRenderTextures();
+                                    }
+                                    IMGEE_TEST_CHECK(stripZoomCommitted);
+                                    IMGEE_TEST_CHECK(stripState7zzu.GetZoom() > 1.01f);
+
+                                    // Escape exits Flipside cleanly
+                                    setEsc7zzu(true);
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(5.0f, 5.0f);
+                                    io.MouseDown[0] = false;
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(760.0f, 56.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##strip_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    (void)ImGui::DrawWindowChromeBar(stripCfg7zzu, stripHost7zzu, stripState7zzu);
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+                                    setEsc7zzu(false);
+                                    IMGEE_TEST_CHECK(!stripState7zzu.flipside_open);
+
+                                    // Re-open Flipside and click [Done] -> exits Flipside
+                                    stripState7zzu.flipside_open = true;
+                                    for (int f = 0; f < 3; ++f) {
+                                        io.DeltaTime    = 1.0f / 60.0f;
+                                        io.MousePos     = doneBtnPt7zzu;
+                                        io.MouseDown[0] = (f == 1);
+                                        ImGui::NewFrame();
+                                        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                        ImGui::SetNextWindowSize(ImVec2(760.0f, 56.0f), ImGuiCond_Always);
+                                        ImGui::Begin("##strip_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                        (void)ImGui::DrawWindowChromeBar(stripCfg7zzu, stripHost7zzu, stripState7zzu);
+                                        ImGui::End();
+                                        ImGui::Render();
+                                        CompleteHeadlessRenderTextures();
+                                    }
+                                    IMGEE_TEST_CHECK(!stripState7zzu.flipside_open);
+                                }
+
+                                // 2. Row-1 [Dock]/[Unpin] & want_transient_canvas overflow signal
+                                {
+                                    ImGui::WindowChromeConfig dockRowCfg7zzu;
+                                    dockRowCfg7zzu.tier                 = ImGui::WindowChromeTier::Widget;
+                                    dockRowCfg7zzu.title                = "Dockable Widget";
+                                    dockRowCfg7zzu.id_prefix            = "##wc_dockrow_7zzu";
+                                    dockRowCfg7zzu.enable_dock_button   = true;
+                                    dockRowCfg7zzu.enable_popout_button = true;
+
+                                    ImGui::WindowChromeHost dockRowHost7zzu;
+                                    dockRowHost7zzu.is_self_decorated = true;
+                                    dockRowHost7zzu.is_dockable       = true;
+                                    dockRowHost7zzu.is_docked         = false;
+                                    dockRowHost7zzu.is_peek_expanded  = false;
+
+                                    ImGui::WindowChromeState dockRowState7zzu;
+                                    ImVec2 dockBtnPt7zzu(0.0f, 0.0f);
+
+                                    // Locate Row-1 [Dock] button (immediately left of [Pop-Out])
+                                    io.DeltaTime    = 1.0f / 60.0f;
+                                    io.MousePos     = ImVec2(5.0f, 5.0f);
+                                    io.MouseDown[0] = false;
+                                    ImGui::NewFrame();
+                                    ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                    ImGui::SetNextWindowSize(ImVec2(320.0f, 92.0f), ImGuiCond_Always);
+                                    ImGui::Begin("##dockrow_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                    {
+                                        const ImVec2 wpos = ImGui::GetWindowPos();
+                                        const ImVec2 wpad = ImGui::GetStyle().WindowPadding;
+                                        const float fh = ImGui::GetFrameHeight();
+                                        const float isp = ImGui::GetStyle().ItemInnerSpacing.x;
+                                        const float rightEdge = wpos.x + 320.0f - wpad.x;
+                                        dockBtnPt7zzu = ImVec2(rightEdge - fh - isp - fh * 0.5f,
+                                                               wpos.y + wpad.y + fh * 0.5f);
+                                    }
+                                    (void)ImGui::DrawWindowChromeBar(dockRowCfg7zzu, dockRowHost7zzu, dockRowState7zzu);
+                                    ImGui::End();
+                                    ImGui::Render();
+                                    CompleteHeadlessRenderTextures();
+
+                                    // Click [Dock] while floating -> dock_toggled = true, want_dock = true
+                                    bool gotDockOn  = false;
+                                    bool wantDockOn = false;
+                                    for (int f = 0; f < 3; ++f) {
+                                        io.DeltaTime    = 1.0f / 60.0f;
+                                        io.MousePos     = dockBtnPt7zzu;
+                                        io.MouseDown[0] = (f == 1);
+                                        ImGui::NewFrame();
+                                        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                        ImGui::SetNextWindowSize(ImVec2(320.0f, 92.0f), ImGuiCond_Always);
+                                        ImGui::Begin("##dockrow_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                        const ImGui::WindowChromeActions actD =
+                                            ImGui::DrawWindowChromeBar(dockRowCfg7zzu, dockRowHost7zzu, dockRowState7zzu);
+                                        if (actD.dock_toggled) {
+                                            gotDockOn  = true;
+                                            wantDockOn = actD.want_dock;
+                                        }
+                                        ImGui::End();
+                                        ImGui::Render();
+                                        CompleteHeadlessRenderTextures();
+                                    }
+                                    IMGEE_TEST_CHECK(gotDockOn && wantDockOn);
+
+                                    // Click [Unpin] while peek-expanded -> dock_toggled = true, want_dock = false
+                                    dockRowHost7zzu.is_peek_expanded = true;
+                                    bool gotUnpin  = false;
+                                    bool wantDockAfterUnpin = true;
+                                    for (int f = 0; f < 3; ++f) {
+                                        io.DeltaTime    = 1.0f / 60.0f;
+                                        io.MousePos     = dockBtnPt7zzu;
+                                        io.MouseDown[0] = (f == 1);
+                                        ImGui::NewFrame();
+                                        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                        ImGui::SetNextWindowSize(ImVec2(320.0f, 92.0f), ImGuiCond_Always);
+                                        ImGui::Begin("##dockrow_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                        const ImGui::WindowChromeActions actU =
+                                            ImGui::DrawWindowChromeBar(dockRowCfg7zzu, dockRowHost7zzu, dockRowState7zzu);
+                                        if (actU.dock_toggled) {
+                                            gotUnpin           = true;
+                                            wantDockAfterUnpin = actU.want_dock;
+                                        }
+                                        ImGui::End();
+                                        ImGui::Render();
+                                        CompleteHeadlessRenderTextures();
+                                    }
+                                    IMGEE_TEST_CHECK(gotUnpin && !wantDockAfterUnpin);
+
+                                    // Tight height (92px) with configurator_open = true -> want_transient_canvas == true
+                                    dockRowHost7zzu.is_peek_expanded  = false;
+                                    dockRowState7zzu.configurator_open = true;
+                                    bool sawWantCanvasTight = false;
+                                    for (int f = 0; f < 2; ++f) {
+                                        io.DeltaTime    = 1.0f / 60.0f;
+                                        io.MousePos     = ImVec2(5.0f, 5.0f);
+                                        io.MouseDown[0] = false;
+                                        ImGui::NewFrame();
+                                        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                        ImGui::SetNextWindowSize(ImVec2(320.0f, 92.0f), ImGuiCond_Always);
+                                        ImGui::Begin("##dockrow_host_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                        const ImGui::WindowChromeActions actC =
+                                            ImGui::DrawWindowChromeBar(dockRowCfg7zzu, dockRowHost7zzu, dockRowState7zzu);
+                                        if (actC.want_transient_canvas) sawWantCanvasTight = true;
+                                        ImGui::End();
+                                        ImGui::Render();
+                                        CompleteHeadlessRenderTextures();
+                                    }
+                                    IMGEE_TEST_CHECK(sawWantCanvasTight);
+
+                                    // Spacious height (380px) -> want_transient_canvas == false
+                                    dockRowState7zzu.configurator_open = true;
+                                    bool sawWantCanvasTall = false;
+                                    for (int f = 0; f < 2; ++f) {
+                                        io.DeltaTime    = 1.0f / 60.0f;
+                                        io.MousePos     = ImVec2(5.0f, 5.0f);
+                                        io.MouseDown[0] = false;
+                                        ImGui::NewFrame();
+                                        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                                        ImGui::SetNextWindowSize(ImVec2(380.0f, 380.0f), ImGuiCond_Always);
+                                        ImGui::Begin("##dockrow_tall_7zzu", nullptr, ImGuiWindowFlags_NoDecoration);
+                                        const ImGui::WindowChromeActions actT =
+                                            ImGui::DrawWindowChromeBar(dockRowCfg7zzu, dockRowHost7zzu, dockRowState7zzu);
+                                        if (actT.want_transient_canvas) sawWantCanvasTall = true;
+                                        ImGui::End();
+                                        ImGui::Render();
+                                        CompleteHeadlessRenderTextures();
+                                    }
+                                    IMGEE_TEST_CHECK(!sawWantCanvasTall);
+                                }
+
+                                // 3. DrawWindowDockTab all 4 edges (AlwaysShowTab) + AutoHideUntilHover 0-vertex check
+                                {
+                                    ImGui::WindowChromeConfig tabCfg7zzu;
+                                    tabCfg7zzu.title          = "Nav";
+                                    tabCfg7zzu.id_prefix      = "##wc_tab_7zzu";
+                                    tabCfg7zzu.dock_tab_icon  = "plane";
+                                    tabCfg7zzu.dock_tab_label = "Nav";
+
+                                    ImGui::WindowChromeState tabState7zzu;
+                                    tabState7zzu.dynamic_cursors = true;
+
+                                    for (int edgeIdx = 1; edgeIdx <= 4; ++edgeIdx) {
+                                        if (edgeIdx == 3) ImGui::StyleColorsLight();
+                                        else              ImGui::StyleColorsDark();
+                                        tabState7zzu.glass_on = (edgeIdx % 2 == 1);
+
+                                        ImGui::WindowChromeHost tabHost7zzu;
+                                        tabHost7zzu.is_dockable      = true;
+                                        tabHost7zzu.is_docked        = true;
+                                        tabHost7zzu.dock_edge        = edgeIdx;
+                                        tabHost7zzu.dock_visibility  = 0; // AlwaysShowTab
+                                        tabHost7zzu.dock_expand_mode = edgeIdx % 3;
+
+                                        const ImVec2 tabSz = (edgeIdx <= 2) ? ImVec2(30.0f, 90.0f) : ImVec2(130.0f, 28.0f);
+                                        const ImVec2 tabPos(80.0f, 80.0f);
+                                        const ImVec2 tabCtr(tabPos.x + tabSz.x * 0.5f, tabPos.y + tabSz.y * 0.5f);
+
+                                        int vtxDelta = 0;
+                                        bool tabClicked = false;
+                                        bool tabWantDock = true;
+                                        ImGuiMouseCursor tabHoverCursor = ImGuiMouseCursor_Arrow;
+
+                                        for (int f = 0; f < 4; ++f) {
+                                            io.DeltaTime    = 1.0f / 60.0f;
+                                            io.MousePos     = tabCtr;
+                                            io.MouseDown[0] = (f == 2);
+                                            ImGui::NewFrame();
+                                            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                                            ImGui::SetNextWindowPos(tabPos, ImGuiCond_Always);
+                                            ImGui::SetNextWindowSize(tabSz, ImGuiCond_Always);
+                                            ImGui::Begin("##dock_tab_win_7zzu", nullptr,
+                                                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
+                                            ImDrawList* dlTab = ImGui::GetWindowDrawList();
+                                            const int v0 = dlTab->VtxBuffer.Size;
+                                            ImGui::WindowChromeActions tabAct;
+                                            ImGui::DrawWindowDockTab(tabCfg7zzu, tabHost7zzu, tabState7zzu, tabAct);
+                                            if (f == 1) {
+                                                vtxDelta       = dlTab->VtxBuffer.Size - v0;
+                                                tabHoverCursor = ImGui::GetMouseCursor();
+                                            }
+                                            if (tabAct.dock_toggled) {
+                                                tabClicked  = true;
+                                                tabWantDock = tabAct.want_dock;
+                                            }
+                                            ImGui::End();
+                                            ImGui::PopStyleVar();
+                                            ImGui::Render();
+                                            CompleteHeadlessRenderTextures();
+                                        }
+                                        IMGEE_TEST_CHECK(vtxDelta > 0);
+                                        IMGEE_TEST_CHECK(tabHoverCursor == ImGuiMouseCursor_Hand);
+                                        IMGEE_TEST_CHECK(tabClicked && !tabWantDock);
+                                    }
+
+                                    // AutoHideUntilHover (dock_visibility == 1): strictly 0 vertices, still clickable!
+                                    ImGui::StyleColorsDark();
+                                    ImGui::WindowChromeHost hideHost7zzu;
+                                    hideHost7zzu.is_dockable      = true;
+                                    hideHost7zzu.is_docked        = true;
+                                    hideHost7zzu.dock_edge        = 2;
+                                    hideHost7zzu.dock_visibility  = 1; // AutoHideUntilHover
+                                    hideHost7zzu.dock_expand_mode = 2;
+
+                                    const ImVec2 hidePos(120.0f, 120.0f);
+                                    const ImVec2 hideSz(6.0f, 96.0f);
+                                    const ImVec2 hideCtr(hidePos.x + 3.0f, hidePos.y + 48.0f);
+                                    int hideVtxDelta = -1;
+                                    bool hideClicked = false;
+                                    bool hideWantDock = true;
+
+                                    for (int f = 0; f < 3; ++f) {
+                                        io.DeltaTime    = 1.0f / 60.0f;
+                                        io.MousePos     = hideCtr;
+                                        io.MouseDown[0] = (f == 1);
+                                        ImGui::NewFrame();
+                                        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                                        ImGui::SetNextWindowPos(hidePos, ImGuiCond_Always);
+                                        ImGui::SetNextWindowSize(hideSz, ImGuiCond_Always);
+                                        ImGui::Begin("##dock_hide_win_7zzu", nullptr,
+                                                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
+                                        ImDrawList* dlHide = ImGui::GetWindowDrawList();
+                                        const int v0 = dlHide->VtxBuffer.Size;
+                                        ImGui::WindowChromeActions hideAct;
+                                        ImGui::DrawWindowDockTab(tabCfg7zzu, hideHost7zzu, tabState7zzu, hideAct);
+                                        if (f == 0) {
+                                            hideVtxDelta = dlHide->VtxBuffer.Size - v0;
+                                        }
+                                        if (hideAct.dock_toggled) {
+                                            hideClicked  = true;
+                                            hideWantDock = hideAct.want_dock;
+                                        }
+                                        ImGui::End();
+                                        ImGui::PopStyleVar();
+                                        ImGui::Render();
+                                        CompleteHeadlessRenderTextures();
+                                    }
+                                    IMGEE_TEST_CHECK(hideVtxDelta == 0);
+                                    IMGEE_TEST_CHECK(hideClicked && !hideWantDock);
+                                }
+
+                                // 4. Zero-alloc State Serializers (WindowChromeState & ToastConfig with pah)
+                                {
+                                    // 4a. Canonical theme name helpers
+                                    IMGEE_TEST_CHECK(std::strcmp(ImGui::WindowChromeThemeName(ImGui::WindowChromeTheme_Charcoal), "Charcoal") == 0);
+                                    IMGEE_TEST_CHECK(std::strcmp(ImGui::WindowChromeThemeName(ImGui::WindowChromeTheme_Rusty),    "Rusty")    == 0);
+                                    IMGEE_TEST_CHECK(std::strcmp(ImGui::WindowChromeThemeName(ImGui::WindowChromeTheme_Dark),     "Dark")     == 0);
+                                    IMGEE_TEST_CHECK(std::strcmp(ImGui::WindowChromeThemeName(ImGui::WindowChromeTheme_Classic),  "Classic")  == 0);
+                                    IMGEE_TEST_CHECK(std::strcmp(ImGui::WindowChromeThemeName(ImGui::WindowChromeTheme_Light),    "Light")    == 0);
+                                    IMGEE_TEST_CHECK(std::strcmp(ImGui::WindowChromeThemeName(999),                               "Charcoal") == 0);
+
+                                    IMGEE_TEST_CHECK(ImGui::WindowChromeThemeFromName("Charcoal") == ImGui::WindowChromeTheme_Charcoal);
+                                    IMGEE_TEST_CHECK(ImGui::WindowChromeThemeFromName("Rusty")    == ImGui::WindowChromeTheme_Rusty);
+                                    IMGEE_TEST_CHECK(ImGui::WindowChromeThemeFromName("Dark")     == ImGui::WindowChromeTheme_Dark);
+                                    IMGEE_TEST_CHECK(ImGui::WindowChromeThemeFromName("Classic")  == ImGui::WindowChromeTheme_Classic);
+                                    IMGEE_TEST_CHECK(ImGui::WindowChromeThemeFromName("Light")    == ImGui::WindowChromeTheme_Light);
+                                    IMGEE_TEST_CHECK(ImGui::WindowChromeThemeFromName("Unknown", ImGui::WindowChromeTheme_Rusty) == ImGui::WindowChromeTheme_Rusty);
+
+                                    // 4b. WindowChromeState round-trip + buffer safety + unknown-key tolerance
+                                    ImGui::WindowChromeState srcWc;
+                                    srcWc.theme_index       = ImGui::WindowChromeTheme_Rusty;
+                                    srcWc.glass_on          = false;
+                                    srcWc.glass_opacity     = 0.72f;
+                                    srcWc.opaque_saturation = 0.45f;
+                                    srcWc.dynamic_cursors   = false;
+                                    srcWc.SetZoom(1.35f);
+
+                                    char wcBuf[192];
+                                    const size_t wcLen = ImGui::SerializeWindowChromeState(srcWc, wcBuf, sizeof(wcBuf));
+                                    IMGEE_TEST_CHECK(wcLen > 0 && wcLen == std::strlen(wcBuf));
+                                    IMGEE_TEST_CHECK(std::strchr(wcBuf, ' ') == nullptr && std::strchr(wcBuf, '\n') == nullptr);
+                                    IMGEE_TEST_CHECK(std::strcmp(wcBuf, "theme=Rusty;glass=0;alpha=0.72;sat=0.45;cur=0;zoom=1.35") == 0);
+
+                                    // Truncation & zero-cap safety
+                                    char tinyWc[12];
+                                    const size_t tinyWcLen = ImGui::SerializeWindowChromeState(srcWc, tinyWc, sizeof(tinyWc));
+                                    IMGEE_TEST_CHECK(tinyWcLen == 11 && tinyWc[11] == '\0');
+                                    char oneWc[1] = { 'X' };
+                                    IMGEE_TEST_CHECK(ImGui::SerializeWindowChromeState(srcWc, oneWc, 1) == 0 && oneWc[0] == '\0');
+                                    IMGEE_TEST_CHECK(ImGui::SerializeWindowChromeState(srcWc, nullptr, 16) == 0);
+
+                                    ImGui::WindowChromeState dstWc;
+                                    IMGEE_TEST_CHECK(ImGui::DeserializeWindowChromeState(wcBuf, dstWc));
+                                    IMGEE_TEST_CHECK(dstWc.theme_index == ImGui::WindowChromeTheme_Rusty);
+                                    IMGEE_TEST_CHECK(!dstWc.glass_on);
+                                    IMGEE_TEST_CHECK(std::fabs(dstWc.glass_opacity - 0.72f) < 0.005f);
+                                    IMGEE_TEST_CHECK(std::fabs(dstWc.opaque_saturation - 0.45f) < 0.005f);
+                                    IMGEE_TEST_CHECK(!dstWc.dynamic_cursors);
+                                    IMGEE_TEST_CHECK(std::fabs(dstWc.GetZoom() - 1.35f) < 0.005f);
+
+                                    // Combined ImgWindow string with unknown/host keys silently ignored
+                                    ImGui::WindowChromeState combWc;
+                                    const char* combinedWcStr =
+                                        "v=1;geom=10,20,500,400;base=480,360;dock=R,0.50,0,2;"
+                                        "theme=Light;glass=1;alpha=0.88;sat=0.60;cur=0;zoom=1.25;future_key=xyz";
+                                    IMGEE_TEST_CHECK(ImGui::DeserializeWindowChromeState(combinedWcStr, combWc));
+                                    IMGEE_TEST_CHECK(combWc.theme_index == ImGui::WindowChromeTheme_Light);
+                                    IMGEE_TEST_CHECK(combWc.glass_on);
+                                    IMGEE_TEST_CHECK(std::fabs(combWc.glass_opacity - 0.88f) < 0.005f);
+                                    IMGEE_TEST_CHECK(std::fabs(combWc.opaque_saturation - 0.60f) < 0.005f);
+                                    IMGEE_TEST_CHECK(!combWc.dynamic_cursors);
+                                    IMGEE_TEST_CHECK(std::fabs(combWc.GetZoom() - 1.25f) < 0.005f);
+                                    IMGEE_TEST_CHECK(!ImGui::DeserializeWindowChromeState("v=1;unknown=foo;bar=123", combWc));
+
+                                    // 4c. ToastConfig round-trip (with pah=%d) + unknown-key tolerance
+                                    ImGui::ToastConfig srcTc;
+                                    srcTc.zoom_scale            = 1.25f;
+                                    srcTc.max_visible           = 3;
+                                    srcTc.force_opaque_backdrop = false;
+                                    srcTc.show_progress_bar     = false;
+                                    srcTc.grow_upward           = true;
+                                    srcTc.pause_all_on_hover    = false;
+
+                                    char tcBuf[192];
+                                    const size_t tcLen = ImGui::SerializeToastConfig(srcTc, tcBuf, sizeof(tcBuf));
+                                    IMGEE_TEST_CHECK(tcLen > 0 && tcLen == std::strlen(tcBuf));
+                                    IMGEE_TEST_CHECK(std::strchr(tcBuf, ' ') == nullptr && std::strchr(tcBuf, '\n') == nullptr);
+                                    IMGEE_TEST_CHECK(std::strcmp(tcBuf, "zoom=1.25;max=3;op=0;pb=0;gu=1;pah=0") == 0);
+
+                                    char tinyTc[10];
+                                    const size_t tinyTcLen = ImGui::SerializeToastConfig(srcTc, tinyTc, sizeof(tinyTc));
+                                    IMGEE_TEST_CHECK(tinyTcLen == 9 && tinyTc[9] == '\0');
+                                    IMGEE_TEST_CHECK(ImGui::SerializeToastConfig(srcTc, nullptr, 16) == 0);
+
+                                    ImGui::ToastConfig dstTc;
+                                    IMGEE_TEST_CHECK(ImGui::DeserializeToastConfig(tcBuf, dstTc));
+                                    IMGEE_TEST_CHECK(std::fabs(dstTc.zoom_scale - 1.25f) < 0.005f);
+                                    IMGEE_TEST_CHECK(dstTc.max_visible == 3);
+                                    IMGEE_TEST_CHECK(!dstTc.force_opaque_backdrop);
+                                    IMGEE_TEST_CHECK(!dstTc.show_progress_bar);
+                                    IMGEE_TEST_CHECK(dstTc.grow_upward);
+                                    IMGEE_TEST_CHECK(!dstTc.pause_all_on_hover);
+
+                                    // Combined ImgToastWindow string with host keys & missing pah preserves default pah=true
+                                    ImGui::ToastConfig combTc;
+                                    const char* combinedTcStr =
+                                        "v=1;anc=0.50,0.00;mar=20,16;vrp=1;pos=400,60;zoom=1.50;max=4;op=1;pb=0;gu=1;future=abc";
+                                    IMGEE_TEST_CHECK(ImGui::DeserializeToastConfig(combinedTcStr, combTc));
+                                    IMGEE_TEST_CHECK(std::fabs(combTc.zoom_scale - 1.50f) < 0.005f);
+                                    IMGEE_TEST_CHECK(combTc.max_visible == 4);
+                                    IMGEE_TEST_CHECK(combTc.force_opaque_backdrop);
+                                    IMGEE_TEST_CHECK(!combTc.show_progress_bar);
+                                    IMGEE_TEST_CHECK(combTc.grow_upward);
+                                    IMGEE_TEST_CHECK(combTc.pause_all_on_hover);
+                                    IMGEE_TEST_CHECK(!ImGui::DeserializeToastConfig("v=1;anc=0.50,0.00;future=abc", combTc));
+                                }
+
+                                ImGui::GetStyle() = savedStyle7zzu;
+                            }
                         }
                     }
                 }

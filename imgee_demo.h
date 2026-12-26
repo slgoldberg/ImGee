@@ -327,6 +327,13 @@ struct ImGeeDemoState {
     int                       infobox_preset_idx  = 1; // 0=StickyNote, 1=InfoNote, 2=IdeInspector
     bool                      infobox_open        = false;
 #endif
+#if defined(IMGUI_WINDOW_CHROME_H) && !defined(IMGEE_DISABLE_WINDOW_CHROME) && !defined(CONTRIB_DISABLE_WINDOW_CHROME)
+    ImGui::WindowChromeState  demo_strip_state;
+    int                       demo_dock_edge      = 2; // 1=Left, 2=Right, 3=Top, 4=Bottom
+    int                       demo_dock_vis       = 0; // 0=AlwaysShowTab, 1=AutoHideUntilHover
+    int                       demo_dock_exp       = 2; // 0=Restore Float, 1=Click Drawer, 2=Hover Peek
+    int                       demo_dock_clicks    = 0;
+#endif
 
     // Tab 5: Icons
     char   icon_filter[64]  = {};
@@ -2050,6 +2057,146 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
     }
 #else
     RenderDisabledBanner("ConfirmDialog", "IMGEE_DISABLE_CONFIRM_DIALOG");
+#endif
+
+    // --- Level-3 Micro Strip Flipside & Edge-Docking Tab Preview (v1.8.0 Slice 3) ---
+    ImGui::Spacing();
+    static const DemoHeaderTag kStripDockTags[] = {
+        { DemoTag_Pill, "v1.8.0 Strip + Edge-Dock", 1,
+          "**Level-3 `WindowChromeTier::Strip` Flipside & `DrawWindowDockTab` (`v1.8.0`)**\nUltra-compact 1-row strip chrome with an in-place inline **Flipside** configurator (`[Gear]` / `[Done]` / `Esc`) and a pure-ImGui collapsed monitor-edge docking tab pill with inward-only rounded corners, zero-vertex `AutoHideUntilHover`, and zero-alloc state serialization." }
+    };
+    DemoSectionHeader(st, "Level-3 Strip Flipside & Edge-Docking Tab", kStripDockTags, 1);
+#if defined(IMGUI_WINDOW_CHROME_H) && !defined(IMGEE_DISABLE_WINDOW_CHROME) && !defined(CONTRIB_DISABLE_WINDOW_CHROME)
+    {
+        // 1. Live Level-3 Micro Strip + Inline Flipside card
+        ImGui::WindowChromeConfig strip_cfg;
+        strip_cfg.tier               = ImGui::WindowChromeTier::Strip;
+        strip_cfg.title              = "Cockpit Status Strip";
+        strip_cfg.id_prefix          = "##demo_strip_wc";
+        strip_cfg.enable_close_button  = false;
+        strip_cfg.enable_popout_button = true;
+        strip_cfg.enable_dock_button   = true;
+        strip_cfg.show_separator       = false;
+
+        ImGui::WindowChromeHost strip_host;
+        strip_host.is_self_decorated = true;
+        strip_host.is_dockable       = true;
+        strip_host.dock_edge         = st.demo_dock_edge;
+        strip_host.dock_visibility   = st.demo_dock_vis;
+        strip_host.dock_expand_mode  = st.demo_dock_exp;
+
+        const float strip_h = st.demo_strip_state.flipside_open
+            ? (ImGui::GetFrameHeight() * 2.55f + ImGui::GetStyle().WindowPadding.y * 2.0f)
+            : (ImGui::GetFrameHeight() * 2.15f + ImGui::GetStyle().WindowPadding.y * 2.0f);
+        if (BeginChildCompat("##demo_strip_preview", ImVec2(0.0f, strip_h), true,
+                             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+        {
+            const ImGui::WindowChromeActions s_act =
+                ImGui::DrawWindowChromeBar(strip_cfg, strip_host, st.demo_strip_state);
+            if (s_act.dock_prefs_changed) {
+                st.demo_dock_vis = s_act.new_dock_visibility;
+                st.demo_dock_exp = s_act.new_dock_expand_mode;
+                st.last_action_note = "Updated Strip Flipside dock preferences.";
+            }
+            if (s_act.dock_toggled) {
+                ++st.demo_dock_clicks;
+                st.last_action_note = s_act.want_dock
+                    ? "Strip [Dock] clicked (want_dock = true)."
+                    : "Strip [Unpin] clicked (want_dock = false).";
+            }
+            if (s_act.theme_changed) {
+                st.last_action_note = std::string("Strip Flipside theme selected: ") +
+                                      ImGui::WindowChromeThemeName(st.demo_strip_state.theme_index);
+            }
+            if (s_act.zoom_committed) {
+                char zb[64];
+                std::snprintf(zb, sizeof(zb), "Strip Flipside zoom committed: %.0f%%",
+                              static_cast<double>(s_act.to_zoom * 100.0f));
+                st.last_action_note = zb;
+            }
+            if (!st.demo_strip_state.flipside_open) {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("HDG 270  |  ALT 4,500 ft  |  GS 128 kt  |  Click [Gear] above to flip inline settings");
+            }
+        }
+        ImGui::EndChild();
+
+        char ser_buf[192];
+        ImGui::SerializeWindowChromeState(st.demo_strip_state, ser_buf, sizeof(ser_buf));
+        ImGui::TextDisabled("Serialized: %s", ser_buf);
+
+        // 2. Interactive Edge-Docking Tab preview (All 4 monitor edges + AlwaysShowTab / AutoHide)
+        ImGui::Spacing();
+        static const char* const kEdgeNames[4] = { "Left", "Right", "Top", "Bottom" };
+        static const char* const kVisNames[2]  = { "Always Show Tab", "Auto-Hide Strip" };
+        static const char* const kExpNames[3]  = { "Restore Float", "Click Drawer", "Hover Peek" };
+        int edge_idx = (st.demo_dock_edge >= 1 && st.demo_dock_edge <= 4) ? (st.demo_dock_edge - 1) : 1;
+
+        ImGui::SetNextItemWidth(92.0f);
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_COMBO)
+        if (ImGui::MouseWheelCombo("Edge##demo_dock_edge", &edge_idx, kEdgeNames, 4, -1, true)) {
+            st.demo_dock_edge = edge_idx + 1;
+        }
+#else
+        if (ImGui::Combo("Edge##demo_dock_edge", &edge_idx, kEdgeNames, 4)) {
+            st.demo_dock_edge = edge_idx + 1;
+        }
+#endif
+        DemoTooltip(st, "**Docked Monitor Edge**\nSwitches inward-only rounded corners and directional inward chevron across Left, Right, Top, and Bottom bezels.");
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SetNextItemWidth(148.0f);
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_COMBO)
+        ImGui::MouseWheelCombo("Visibility##demo_dock_vis", &st.demo_dock_vis, kVisNames, 2, -1, true);
+#else
+        ImGui::Combo("Visibility##demo_dock_vis", &st.demo_dock_vis, kVisNames, 2);
+#endif
+        DemoTooltip(st, "**Docked Visibility**\n`Always Show Tab` renders an edge-hugged pill; `Auto-Hide Strip` emits strictly 0 draw vertices until hovered or clicked.");
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SetNextItemWidth(135.0f);
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_COMBO)
+        ImGui::MouseWheelCombo("Expand##demo_dock_exp", &st.demo_dock_exp, kExpNames, 3, -1, true);
+#else
+        ImGui::Combo("Expand##demo_dock_exp", &st.demo_dock_exp, kExpNames, 3);
+#endif
+        DemoTooltip(st, "**Docked Expand Mode**\nConfigures tooltip cue and Layer-3 action (`ClickToRestoreFloating`, `EdgeDrawerClickToggle`, `EdgeDrawerHoverPeek`).");
+
+        ImGui::WindowChromeConfig dock_cfg;
+        dock_cfg.title          = "Nav Strip";
+        dock_cfg.id_prefix      = "##demo_dock_tab_wc";
+        dock_cfg.dock_tab_icon  = "plane";
+        dock_cfg.dock_tab_label = "Nav";
+
+        ImGui::WindowChromeHost dock_host;
+        dock_host.is_dockable      = true;
+        dock_host.is_docked        = true;
+        dock_host.dock_edge        = st.demo_dock_edge;
+        dock_host.dock_visibility  = st.demo_dock_vis;
+        dock_host.dock_expand_mode = st.demo_dock_exp;
+
+        const bool is_vert_edge = (st.demo_dock_edge == 1 || st.demo_dock_edge == 2);
+        const ImVec2 tab_sz = is_vert_edge ? ImVec2(32.0f, 84.0f) : ImVec2(140.0f, 30.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        if (BeginChildCompat("##demo_dock_tab_box", tab_sz, st.demo_dock_vis == 1,
+                             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+        {
+            ImGui::WindowChromeActions tab_act;
+            ImGui::DrawWindowDockTab(dock_cfg, dock_host, st.demo_strip_state, tab_act);
+            if (tab_act.dock_toggled) {
+                ++st.demo_dock_clicks;
+                st.last_action_note = "Clicked collapsed edge tab (want_dock = false -> expand/undock).";
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::SameLine(0.0f, 12.0f);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Edge: %s  |  Tab clicks: %d%s",
+                            kEdgeNames[(st.demo_dock_edge >= 1 && st.demo_dock_edge <= 4) ? (st.demo_dock_edge - 1) : 1],
+                            st.demo_dock_clicks,
+                            (st.demo_dock_vis == 1) ? "  (0-vertex invisible sensor strip)" : "");
+    }
+#else
+    RenderDisabledBanner("WindowChrome", "IMGEE_DISABLE_WINDOW_CHROME");
 #endif
 }
 
