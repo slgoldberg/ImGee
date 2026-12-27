@@ -224,6 +224,117 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_PROPORTIONAL_CHECKBOX_DEFINED
 
+#ifndef IMGEE_PROPORTIONAL_RADIO_BUTTON_DEFINED
+#define IMGEE_PROPORTIONAL_RADIO_BUTTON_DEFINED 1
+namespace ImGui {
+    namespace Detail {
+        inline float& GetDefaultRadioButtonScaleStorage() {
+            static float s_Scale = 0.85f;
+            return s_Scale;
+        }
+
+        inline bool ProportionalRadioButton(const char* label,
+                                            bool active,
+                                            ImVec2* out_circle_min = nullptr,
+                                            ImVec2* out_circle_max = nullptr)
+        {
+            const char* safe_label = label ? label : "";
+            const float scale = GetDefaultRadioButtonScaleStorage();
+            const float row_h = ImGui::GetFrameHeight();
+
+            if (scale <= 0.0f || std::fabs(scale - 1.0f) < 0.005f) {
+                const bool pressed = ImGui::RadioButton(safe_label, active);
+                if (out_circle_min || out_circle_max) {
+                    const ImVec2 mn = ImGui::GetItemRectMin();
+                    if (out_circle_min) *out_circle_min = mn;
+                    if (out_circle_max) *out_circle_max = ImVec2(mn.x + row_h, mn.y + row_h);
+                }
+                return pressed;
+            }
+
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float raw_d    = std::round(row_h * scale);
+            const float min_d    = (std::min)(10.0f, row_h);
+            const float circle_d = (std::max)(min_d, raw_d);
+            const float eff_h    = (std::max)(row_h, circle_d);
+
+            const char* id_pos = std::strstr(safe_label, "##");
+            const bool has_visible_text = (id_pos != safe_label) && (safe_label[0] != '\0');
+            const ImVec2 label_sz = has_visible_text
+                ? ImGui::CalcTextSize(safe_label, id_pos, false)
+                : ImVec2(0.0f, 0.0f);
+
+            const float total_w = has_visible_text
+                ? (circle_d + style.ItemInnerSpacing.x + label_sz.x)
+                : circle_d;
+
+            ImGui::AlignTextToFramePadding();
+            const char* btn_id = (safe_label[0] != '\0') ? safe_label : "##imgee_radio";
+            const bool pressed = ImGui::InvisibleButton(btn_id, ImVec2(total_w, eff_h));
+
+            const bool hovered = ImGui::IsItemHovered();
+            const bool held    = ImGui::IsItemActive();
+
+            const ImVec2 item_min = ImGui::GetItemRectMin();
+            const float circle_y = std::floor(item_min.y + (eff_h - circle_d) * 0.5f + 0.5f);
+            const ImVec2 circle_min(item_min.x, circle_y);
+            const ImVec2 circle_max(item_min.x + circle_d, circle_y + circle_d);
+
+            if (out_circle_min) *out_circle_min = circle_min;
+            if (out_circle_max) *out_circle_max = circle_max;
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (dl) {
+                const ImVec2 center(
+                    std::floor(circle_min.x + circle_d * 0.5f + 0.5f),
+                    std::floor(circle_min.y + circle_d * 0.5f + 0.5f));
+                const float radius = (std::max)(3.0f, (circle_d - 1.0f) * 0.5f);
+
+                const ImU32 bg_col = ImGui::GetColorU32(
+                    (held && hovered) ? ImGuiCol_FrameBgActive
+                                      : (hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg));
+                dl->AddCircleFilled(center, radius, bg_col, 0);
+
+                if (active) {
+                    const float pad   = (std::max)(1.0f, std::floor(circle_d / 6.0f));
+                    const float dot_r = (std::max)(1.5f, radius - pad);
+                    dl->AddCircleFilled(center, dot_r, ImGui::GetColorU32(ImGuiCol_CheckMark), 0);
+                }
+
+                if (style.FrameBorderSize > 0.0f) {
+                    if (style.Colors[ImGuiCol_BorderShadow].w > 0.0f) {
+                        dl->AddCircle(ImVec2(center.x + 1.0f, center.y + 1.0f), radius,
+                                      ImGui::GetColorU32(ImGuiCol_BorderShadow), 0, style.FrameBorderSize);
+                    }
+                    dl->AddCircle(center, radius, ImGui::GetColorU32(ImGuiCol_Border), 0, style.FrameBorderSize);
+                }
+
+                if (has_visible_text) {
+                    const float text_x = circle_max.x + style.ItemInnerSpacing.x;
+                    const float text_y = std::floor(item_min.y + (eff_h - label_sz.y) * 0.5f + 0.5f);
+                    dl->AddText(ImVec2(text_x, text_y), ImGui::GetColorU32(ImGuiCol_Text), safe_label, id_pos);
+                }
+            }
+
+            return pressed;
+        }
+    } // namespace Detail
+
+    inline IMGUI_API void SetDefaultRadioButtonScale(float scale) {
+        if (!(scale == scale)) {
+            scale = 0.85f;
+        }
+        if (scale < 0.50f) scale = 0.50f;
+        if (scale > 1.25f) scale = 1.25f;
+        Detail::GetDefaultRadioButtonScaleStorage() = scale;
+    }
+
+    inline IMGUI_API float GetDefaultRadioButtonScale() {
+        return Detail::GetDefaultRadioButtonScaleStorage();
+    }
+} // namespace ImGui
+#endif // IMGEE_PROPORTIONAL_RADIO_BUTTON_DEFINED
+
 #ifndef IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
 #define IMGEE_STRIP_WHEEL_NAV_BRIDGE_DEFINED
 namespace ImGui {
@@ -579,16 +690,19 @@ namespace ImGui {
 
     inline IMGUI_API bool RadioButtonLink(const char* label, bool active)
     {
-        bool result = RadioButton(label, active);
+        const bool result = Detail::ProportionalRadioButton(label, active);
         AttachItemCursor();
         return result;
     }
 
     inline IMGUI_API bool RadioButtonLink(const char* label, int* v, int v_button)
     {
-        bool result = RadioButton(label, v, v_button);
+        const bool pressed = Detail::ProportionalRadioButton(label, (v != nullptr) && (*v == v_button));
+        if (pressed && v != nullptr) {
+            *v = v_button;
+        }
         AttachItemCursor();
-        return result;
+        return pressed;
     }
 
     inline IMGUI_API bool SelectableLink(const char* label,

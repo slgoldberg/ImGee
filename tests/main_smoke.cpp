@@ -2551,6 +2551,200 @@ static void RunSection7zzzbTickerFeedTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzzc: Proportional RadioButtonLink Sizing Parity
+// (SetDefaultRadioButtonScale / GetDefaultRadioButtonScale, 0.85f vs 1.0f vs
+// 1.20f circle/dot scaling, click activation on both overloads, Hand cursor)
+// -----------------------------------------------------------------------------
+static void RunSection7zzzcProportionalRadioButtonTests(ImGuiIO& io) {
+#if !defined(IMGEE_PROPORTIONAL_RADIO_BUTTON_DEFINED)
+#error "IMGEE_PROPORTIONAL_RADIO_BUTTON_DEFINED must be defined by widgets/imgui_clickable_links.h"
+#endif
+
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    const float savedRadioScale = ImGui::GetDefaultRadioButtonScale();
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::StyleColorsCharcoal();
+
+    // 1. Default 0.85f + [0.50f..1.25f] clamping + NaN guard
+    IMGEE_TEST_CHECK(std::fabs(savedRadioScale - 0.85f) < 0.001f);
+    ImGui::SetDefaultRadioButtonScale(0.10f);
+    IMGEE_TEST_CHECK(std::fabs(ImGui::GetDefaultRadioButtonScale() - 0.50f) < 0.001f);
+    ImGui::SetDefaultRadioButtonScale(2.50f);
+    IMGEE_TEST_CHECK(std::fabs(ImGui::GetDefaultRadioButtonScale() - 1.25f) < 0.001f);
+    ImGui::SetDefaultRadioButtonScale(std::numeric_limits<float>::quiet_NaN());
+    IMGEE_TEST_CHECK(std::fabs(ImGui::GetDefaultRadioButtonScale() - 0.85f) < 0.001f);
+
+    // 2. Circle scaling across 0.85f, 1.0f (stock), 0.60f, and 1.20f + active dot + border
+    {
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+        io.MouseDown[0] = false;
+        ImGui::GetStyle().FrameBorderSize = 1.0f;
+
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 260.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzc_radio_scale", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            StackSnapshot snap = StackSnapshot::Capture();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float rowH = ImGui::GetFrameHeight();
+
+            ImVec2 cMin85(0, 0), cMax85(0, 0), cMin100(0, 0), cMax100(0, 0), cMin120(0, 0), cMax120(0, 0);
+
+            // 0.85f inactive vs active (active inner dot emits extra circle vertices)
+            ImGui::SetDefaultRadioButtonScale(0.85f);
+            const int v0 = dl->VtxBuffer.Size;
+            ImGui::Detail::ProportionalRadioButton("NAV 1##r85_off", false, &cMin85, &cMax85);
+            const int vtxInactive85 = dl->VtxBuffer.Size - v0;
+            const ImVec2 itemSz85   = ImGui::GetItemRectSize();
+
+            const int v1 = dl->VtxBuffer.Size;
+            ImGui::Detail::ProportionalRadioButton("NAV 1##r85_on", true);
+            const int vtxActive85 = dl->VtxBuffer.Size - v1;
+
+            // 1.0f stock delegation
+            ImGui::SetDefaultRadioButtonScale(1.0f);
+            ImGui::Detail::ProportionalRadioButton("NAV 1##r100", true, &cMin100, &cMax100);
+            const ImVec2 itemSz100 = ImGui::GetItemRectSize();
+
+            // 1.20f scaled up
+            ImGui::SetDefaultRadioButtonScale(1.20f);
+            ImGui::Detail::ProportionalRadioButton("NAV 1##r120", true, &cMin120, &cMax120);
+            const ImVec2 itemSz120 = ImGui::GetItemRectSize();
+
+            const float d85  = cMax85.x - cMin85.x;
+            const float d100 = cMax100.x - cMin100.x;
+            const float d120 = cMax120.x - cMin120.x;
+
+            IMGEE_TEST_CHECK(d85 >= 10.0f && d85 < d100 - 1.0f);
+            IMGEE_TEST_CHECK(std::fabs(d100 - rowH) < 0.5f);
+            IMGEE_TEST_CHECK(d120 > d100 + 1.0f);
+            // Full row height preserved at 0.85f; expanded cleanly at 1.20f
+            IMGEE_TEST_CHECK(std::fabs(itemSz85.y - rowH) < 0.5f);
+            IMGEE_TEST_CHECK(itemSz120.y >= d120 - 0.5f);
+            // Total width shrinks with circle diameter
+            IMGEE_TEST_CHECK(itemSz85.x < itemSz100.x - 1.0f);
+            // Active state renders inner filled dot
+            IMGEE_TEST_CHECK(vtxInactive85 > 0 && vtxActive85 > vtxInactive85);
+
+            snap.VerifyBalanced("7zzzc_radio_scale");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // 3. Click activation + Hand cursor affordance on both RadioButtonLink overloads
+    {
+        ImGui::SetDefaultRadioButtonScale(0.85f);
+        int selectedMode = 0;
+        bool boolClicked = false;
+        bool intClicked  = false;
+        ImVec2 boolLabelHit(0, 0);
+        ImVec2 intCircleHit(0, 0);
+
+        // Warmup frame to capture exact item rects
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 200.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzc_radio_click", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            ImGui::RadioButtonLink("Bool Option##r_bool", false);
+            const ImVec2 bMin = ImGui::GetItemRectMin();
+            const ImVec2 bMax = ImGui::GetItemRectMax();
+            // Aim at the right-hand text label portion to verify full label+circle hitbox
+            boolLabelHit = ImVec2(bMin.x + (bMax.x - bMin.x) * 0.78f, (bMin.y + bMax.y) * 0.5f);
+
+            ImGui::RadioButtonLink("Mode Zero##r_m0", &selectedMode, 0);
+            ImGui::RadioButtonLink("Mode One##r_m1",  &selectedMode, 1);
+            const ImVec2 iMin = ImGui::GetItemRectMin();
+            const ImVec2 iMax = ImGui::GetItemRectMax();
+            intCircleHit = ImVec2(iMin.x + 8.0f, (iMin.y + iMax.y) * 0.5f);
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+
+        // Hover & click bool overload on text label -> Hand cursor + returns true
+        ImGuiMouseCursor boolCur = ImGuiMouseCursor_Arrow;
+        for (int f = 0; f < 3; ++f) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = boolLabelHit;
+            io.MouseDown[0] = (f == 1);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(480.0f, 200.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzc_radio_click", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                if (ImGui::RadioButtonLink("Bool Option##r_bool", false)) {
+                    boolClicked = true;
+                }
+                if (f == 0) boolCur = ImGui::GetMouseCursor();
+                ImGui::RadioButtonLink("Mode Zero##r_m0", &selectedMode, 0);
+                ImGui::RadioButtonLink("Mode One##r_m1",  &selectedMode, 1);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        }
+        IMGEE_TEST_CHECK(boolCur == ImGuiMouseCursor_Hand);
+        IMGEE_TEST_CHECK(boolClicked);
+
+        // Hover & click int* overload on circle -> Hand cursor + switches selectedMode 0 -> 1
+        ImGuiMouseCursor intCur = ImGuiMouseCursor_Arrow;
+        for (int f = 0; f < 3; ++f) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = intCircleHit;
+            io.MouseDown[0] = (f == 1);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(480.0f, 200.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzc_radio_click", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::RadioButtonLink("Bool Option##r_bool", false);
+                ImGui::RadioButtonLink("Mode Zero##r_m0", &selectedMode, 0);
+                if (ImGui::RadioButtonLink("Mode One##r_m1", &selectedMode, 1)) {
+                    intClicked = true;
+                }
+                if (f == 0) intCur = ImGui::GetMouseCursor();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        }
+        IMGEE_TEST_CHECK(intCur == ImGuiMouseCursor_Hand);
+        IMGEE_TEST_CHECK(intClicked && selectedMode == 1);
+
+        // Dynamic cursor opt-out respected
+        ImGui::SetDynamicCursorsEnabled(false);
+        ImGuiMouseCursor optOutCur = ImGuiMouseCursor_Hand;
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = intCircleHit;
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 200.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzc_radio_click", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            ImGui::RadioButtonLink("Bool Option##r_bool", false);
+            ImGui::RadioButtonLink("Mode Zero##r_m0", &selectedMode, 0);
+            ImGui::RadioButtonLink("Mode One##r_m1",  &selectedMode, 1);
+            optOutCur = ImGui::GetMouseCursor();
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+        IMGEE_TEST_CHECK(optOutCur == ImGuiMouseCursor_Arrow);
+    }
+
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::SetDefaultRadioButtonScale(savedRadioScale);
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -18741,6 +18935,9 @@ int main(int argc, char** argv) {
     // Section 7zzzb: Slice 4B-2 (ImGui::TickerFeed -- ChipShift, SmoothSweep, CaptionRoll,
     // VerticalStack, tail-only coalescing, VR hoverless 1.75x TTL, RenderHistoryLog & codec)
     RunSection7zzzbTickerFeedTests(io);
+
+    // Section 7zzzc: Proportional RadioButtonLink sizing parity (0.85f default)
+    RunSection7zzzcProportionalRadioButtonTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
