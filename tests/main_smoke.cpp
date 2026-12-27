@@ -1718,6 +1718,262 @@ static void RunSection7zzzPerContextLightboxAndColorParityTests(const AtlasFonts
     }
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzza (v1.8.0 Slice 4B-1: Hoverless VR Laser-Wand Ergonomics for
+// ImGui::ToastManager -- SetToastHostHoverlessPointerCallback, one-time 1.75x
+// Render()-side TTL stretch across off-frame Post(), hoverless-only [||] Hold/Pin
+// button with frozen TTL/fade-out, Dismiss/Consume parity, and vrm/vrh codec)
+// -----------------------------------------------------------------------------
+static void RunSection7zzzaToastVrHoverlessTests(ImGuiIO& io) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    const ImGui::ToastHostHoverlessPointerFn savedCb = ImGui::GetToastHostHoverlessPointerCallback();
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::StyleColorsCharcoal();
+
+    static bool s_TestHoverlessActive = false;
+    auto queryHoverless = []() -> bool { return s_TestHoverlessActive; };
+
+    auto renderToastFrame = [&](ImGui::ToastManager& mgr, const ImGui::ToastConfig& cfg,
+                                double nowSec, const char* winName,
+                                ImVec2 mousePos, bool mouseDown,
+                                int* outVtxDelta = nullptr,
+                                ImVec2* outCardMin = nullptr,
+                                ImVec2* outSz = nullptr) {
+        io.MousePos     = mousePos;
+        io.MouseDown[0] = mouseDown;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 320.0f), ImGuiCond_Always);
+        if (ImGui::Begin(winName, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            StackSnapshot snap = StackSnapshot::Capture();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const int vtxBefore = dl->VtxBuffer.Size;
+            const ImVec2 cStart = ImGui::GetCursorScreenPos();
+            std::vector<ImVec4> hitRects;
+            const ImVec2 sz = mgr.Render(cfg, nowSec, &hitRects);
+            if (outVtxDelta) *outVtxDelta = dl->VtxBuffer.Size - vtxBefore;
+            if (outCardMin)  *outCardMin  = cStart;
+            if (outSz)       *outSz       = sz;
+            snap.VerifyBalanced("7zzza_toast_vr");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    };
+
+    // 1. Zero visual/TTL/vertex delta when callback is nullptr or returns false (2D / 3D VR Mouse)
+    {
+        ImGui::ToastConfig cfg;
+        cfg.fade_in_sec  = 0.0f;
+        cfg.fade_out_sec = 0.25f;
+        IMGEE_TEST_CHECK(std::fabs(cfg.vr_duration_multiplier - 1.75f) < 0.001f);
+        IMGEE_TEST_CHECK(cfg.show_vr_hold_button);
+
+        ImGui::ToastManager mgrNull, mgrFalse;
+        ImGui::ToastRequest req1;
+        req1.title        = "2D Parity";
+        req1.body         = "Zero extra pixels or TTL change in 2D mode.";
+        req1.duration_sec = 4.0f;
+        mgrNull.Post(req1, 100.0);
+        mgrFalse.Post(req1, 100.0);
+
+        int vtxNull = 0, vtxFalse = 0;
+        ImVec2 szNull(0, 0), szFalse(0, 0);
+        ImGui::SetToastHostHoverlessPointerCallback(nullptr);
+        renderToastFrame(mgrNull, cfg, 100.2, "##7zzza_2d_null", ImVec2(-FLT_MAX, -FLT_MAX), false, &vtxNull, nullptr, &szNull);
+
+        s_TestHoverlessActive = false;
+        ImGui::SetToastHostHoverlessPointerCallback(queryHoverless);
+        renderToastFrame(mgrFalse, cfg, 100.2, "##7zzza_2d_false", ImVec2(-FLT_MAX, -FLT_MAX), false, &vtxFalse, nullptr, &szFalse);
+
+        IMGEE_TEST_CHECK(vtxNull > 0 && vtxNull == vtxFalse);
+        IMGEE_TEST_CHECK(std::fabs(szNull.x - szFalse.x) < 0.5f && std::fabs(szNull.y - szFalse.y) < 0.5f);
+        // Unstretched 4.0s TTL: alive at +3.5s, expired at +4.2s
+        IMGEE_TEST_CHECK(mgrNull.HasActive(103.5) && mgrFalse.HasActive(103.5));
+        IMGEE_TEST_CHECK(!mgrNull.HasActive(104.2) && !mgrFalse.HasActive(104.2));
+    }
+
+    // 2. Off-frame Post() -> hoverless Render() applies one-time 1.75x stretch (never compounds across frames)
+    //    and sticky toasts omit the [||] Hold button cleanly
+    {
+        ImGui::ToastConfig cfg;
+        cfg.fade_in_sec  = 0.0f;
+        cfg.fade_out_sec = 0.25f;
+
+        // Post while hoverless callback returns false (simulating FlyWithLua off-frame flight loop)
+        s_TestHoverlessActive = false;
+        ImGui::SetToastHostHoverlessPointerCallback(queryHoverless);
+        ImGui::ToastManager mgrVr, mgr2d;
+        ImGui::ToastRequest req;
+        req.title        = "VR Stretch";
+        req.body         = "Off-frame posted alert.";
+        req.duration_sec = 4.0f;
+        mgrVr.Post(req, 200.0);
+        mgr2d.Post(req, 200.0);
+
+        int vtx2d = 0, vtxVr = 0;
+        ImVec2 sz2d(0, 0), szVr(0, 0);
+        renderToastFrame(mgr2d, cfg, 200.2, "##7zzza_cmp_2d", ImVec2(-FLT_MAX, -FLT_MAX), false, &vtx2d, nullptr, &sz2d);
+
+        // Now enter VR wand Render() across multiple frames: must stretch ONCE to 4.0 * 1.75 = 7.0s
+        s_TestHoverlessActive = true;
+        renderToastFrame(mgrVr, cfg, 200.2, "##7zzza_cmp_vr", ImVec2(-FLT_MAX, -FLT_MAX), false, &vtxVr, nullptr, &szVr);
+        renderToastFrame(mgrVr, cfg, 200.5, "##7zzza_cmp_vr", ImVec2(-FLT_MAX, -FLT_MAX), false);
+        renderToastFrame(mgrVr, cfg, 201.0, "##7zzza_cmp_vr", ImVec2(-FLT_MAX, -FLT_MAX), false);
+
+        IMGEE_TEST_CHECK(vtxVr > vtx2d); // Hoverless [||] button glyph emitted
+        // Off-frame queries preserve stretched 7.0s expiry (alive past 4.0s at 206.5, expired at 207.2)
+        s_TestHoverlessActive = false;
+        IMGEE_TEST_CHECK(mgrVr.HasActive(206.5));
+        IMGEE_TEST_CHECK(!mgrVr.HasActive(207.2));
+
+        // Sticky toast (duration_sec <= 0) in hoverless mode must NOT render [||] Hold button
+        ImGui::ToastRequest stickyReq;
+        stickyReq.title        = "Sticky Alert";
+        stickyReq.body         = "Already pinned.";
+        stickyReq.duration_sec = 0.0f;
+        ImGui::ToastManager sticky2d, stickyVr;
+        sticky2d.Post(stickyReq, 210.0);
+        stickyVr.Post(stickyReq, 210.0);
+        int stickyVtx2d = 0, stickyVtxVr = 0;
+        s_TestHoverlessActive = false;
+        renderToastFrame(sticky2d, cfg, 210.1, "##7zzza_sticky_2d", ImVec2(-FLT_MAX, -FLT_MAX), false, &stickyVtx2d);
+        s_TestHoverlessActive = true;
+        renderToastFrame(stickyVr, cfg, 210.1, "##7zzza_sticky_vr", ImVec2(-FLT_MAX, -FLT_MAX), false, &stickyVtxVr);
+        IMGEE_TEST_CHECK(stickyVtx2d > 0 && stickyVtxVr == stickyVtx2d);
+
+        // Multiplier < 1.0f clamps to 1.0f (never shrinks TTL)
+        ImGui::ToastConfig badMultCfg = cfg;
+        badMultCfg.vr_duration_multiplier = 0.25f;
+        ImGui::ToastManager mgrClamp;
+        mgrClamp.Post(req, 220.0);
+        s_TestHoverlessActive = true;
+        renderToastFrame(mgrClamp, badMultCfg, 220.2, "##7zzza_clamp_vr", ImVec2(-FLT_MAX, -FLT_MAX), false);
+        IMGEE_TEST_CHECK(mgrClamp.HasActive(223.5));
+        IMGEE_TEST_CHECK(!mgrClamp.HasActive(224.2));
+    }
+
+    // 3. Hoverless [||] Hold/Pin button interaction: freezes TTL indefinitely without firing on_click,
+    //    unpins cleanly on second click, and [X] Dismiss / Body Consume still work while pinned
+    {
+        s_TestHoverlessActive = true;
+        ImGui::SetToastHostHoverlessPointerCallback(queryHoverless);
+        ImGui::ToastConfig cfg;
+        cfg.fade_in_sec  = 0.0f;
+        cfg.fade_out_sec = 0.25f;
+
+        int clickCount = 0;
+        ImGui::ToastManager mgr;
+        ImGui::ToastRequest req;
+        req.title        = "Holdable VR Toast";
+        req.body         = "Click pause to hold open indefinitely.";
+        req.duration_sec = 4.0f;
+        req.on_click     = [&]() { ++clickCount; };
+        mgr.Post(req, 300.0);
+
+        ImVec2 cardMin(0, 0), cardSz(0, 0);
+        renderToastFrame(mgr, cfg, 300.2, "##7zzza_hold_win", ImVec2(-FLT_MAX, -FLT_MAX), false, nullptr, &cardMin, &cardSz);
+        IMGEE_TEST_CHECK(cardSz.x >= 260.0f && cardSz.y >= 38.0f);
+
+        // Exact layout coords of [X] and [||] at zoom_scale = 1.0
+        const float fontSz = (std::max)(8.0f, ImGui::GetFontSize());
+        const float btnSz  = std::round((std::max)(18.0f, fontSz * 1.15f));
+        const float dismissCx = cardMin.x + 4.0f + 10.0f + btnSz * 0.5f;
+        const float holdCx    = cardMin.x + 4.0f + 10.0f + btnSz + 4.0f + btnSz * 0.5f;
+        const float btnCy     = cardMin.y + 8.0f + btnSz * 0.5f;
+
+        // Hover [||] -> Hand cursor, then click [||] to pin
+        io.MousePos = ImVec2(holdCx, btnCy);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 320.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzza_hold_win", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            (void)mgr.Render(cfg, 300.3);
+            IMGEE_TEST_CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+
+        renderToastFrame(mgr, cfg, 300.4, "##7zzza_hold_win", ImVec2(holdCx, btnCy), true);
+        renderToastFrame(mgr, cfg, 300.5, "##7zzza_hold_win", ImVec2(holdCx, btnCy), false);
+        IMGEE_TEST_CHECK(clickCount == 0); // Clicking [||] must NOT invoke on_click!
+
+        // Move pointer off-card and jump wall clock far forward: pinned toast MUST remain alive & unpruned!
+        IMGEE_TEST_CHECK(mgr.HasActive(10300.0));
+        mgr.PruneExpired(10300.0);
+        IMGEE_TEST_CHECK(mgr.HasActive(10300.0));
+        ImVec2 heldSz(0, 0);
+        renderToastFrame(mgr, cfg, 5000.0, "##7zzza_hold_win", ImVec2(-FLT_MAX, -FLT_MAX), false, nullptr, nullptr, &heldSz);
+        IMGEE_TEST_CHECK(heldSz.x >= 260.0f && heldSz.y >= 38.0f);
+        IMGEE_TEST_CHECK(mgr.HasActive(9000.0));
+
+        // Click [||] a second time to unpin -> countdown resumes cleanly and expires after remaining TTL
+        renderToastFrame(mgr, cfg, 5000.1, "##7zzza_hold_win", ImVec2(holdCx, btnCy), false);
+        renderToastFrame(mgr, cfg, 5000.2, "##7zzza_hold_win", ImVec2(holdCx, btnCy), true);
+        renderToastFrame(mgr, cfg, 5000.3, "##7zzza_hold_win", ImVec2(holdCx, btnCy), false);
+        IMGEE_TEST_CHECK(clickCount == 0);
+        renderToastFrame(mgr, cfg, 5000.4, "##7zzza_hold_win", ImVec2(-FLT_MAX, -FLT_MAX), false);
+        IMGEE_TEST_CHECK(mgr.HasActive(5003.0));
+        IMGEE_TEST_CHECK(!mgr.HasActive(5010.0));
+
+        // While pinned, clicking [X] still dismisses without firing on_click
+        mgr.DismissAll();
+        mgr.Post(req, 6000.0);
+        renderToastFrame(mgr, cfg, 6000.1, "##7zzza_hold_win", ImVec2(holdCx, btnCy), false);
+        renderToastFrame(mgr, cfg, 6000.2, "##7zzza_hold_win", ImVec2(holdCx, btnCy), true);
+        renderToastFrame(mgr, cfg, 6000.3, "##7zzza_hold_win", ImVec2(holdCx, btnCy), false);
+        IMGEE_TEST_CHECK(mgr.HasActive(9999.0));
+        renderToastFrame(mgr, cfg, 6000.4, "##7zzza_hold_win", ImVec2(dismissCx, btnCy), false);
+        renderToastFrame(mgr, cfg, 6000.5, "##7zzza_hold_win", ImVec2(dismissCx, btnCy), true);
+        renderToastFrame(mgr, cfg, 6000.6, "##7zzza_hold_win", ImVec2(dismissCx, btnCy), false);
+        IMGEE_TEST_CHECK(!mgr.HasActive(6000.7));
+        IMGEE_TEST_CHECK(clickCount == 0);
+
+        // While pinned, clicking body still consumes and invokes on_click
+        mgr.Post(req, 7000.0);
+        renderToastFrame(mgr, cfg, 7000.1, "##7zzza_hold_win", ImVec2(holdCx, btnCy), false, nullptr, &cardMin, &cardSz);
+        renderToastFrame(mgr, cfg, 7000.2, "##7zzza_hold_win", ImVec2(holdCx, btnCy), true);
+        renderToastFrame(mgr, cfg, 7000.3, "##7zzza_hold_win", ImVec2(holdCx, btnCy), false);
+        IMGEE_TEST_CHECK(mgr.HasActive(12000.0));
+        const float bodyX = cardMin.x + cardSz.x - 24.0f;
+        const float bodyY = cardMin.y + cardSz.y * 0.5f;
+        renderToastFrame(mgr, cfg, 7000.4, "##7zzza_hold_win", ImVec2(bodyX, bodyY), false);
+        renderToastFrame(mgr, cfg, 7000.5, "##7zzza_hold_win", ImVec2(bodyX, bodyY), true);
+        renderToastFrame(mgr, cfg, 7000.6, "##7zzza_hold_win", ImVec2(bodyX, bodyY), false);
+        IMGEE_TEST_CHECK(!mgr.HasActive(7000.7));
+        IMGEE_TEST_CHECK(clickCount == 1);
+    }
+
+    // 4. ToastConfig serializer backward-compat + optional vrm/vrh round-trip
+    {
+        ImGui::ToastConfig defCfg;
+        char buf[192];
+        ImGui::SerializeToastConfig(defCfg, buf, sizeof(buf));
+        IMGEE_TEST_CHECK(std::strstr(buf, "vrm=") == nullptr && std::strstr(buf, "vrh=") == nullptr);
+
+        ImGui::ToastConfig customCfg;
+        customCfg.vr_duration_multiplier = 2.25f;
+        customCfg.show_vr_hold_button    = false;
+        ImGui::SerializeToastConfig(customCfg, buf, sizeof(buf));
+        IMGEE_TEST_CHECK(std::strstr(buf, ";vrm=2.25") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(buf, ";vrh=0") != nullptr);
+
+        ImGui::ToastConfig parsed;
+        IMGEE_TEST_CHECK(ImGui::DeserializeToastConfig(buf, parsed));
+        IMGEE_TEST_CHECK(std::fabs(parsed.vr_duration_multiplier - 2.25f) < 0.005f);
+        IMGEE_TEST_CHECK(!parsed.show_vr_hold_button);
+    }
+
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::SetToastHostHoverlessPointerCallback(savedCb);
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -17901,6 +18157,9 @@ int main(int argc, char** argv) {
     // Section 7zzz: Issues #2 & #3 (Per-context lightbox telemetry + Markdown:: aliases,
     // unified StyledText/Markdown named color table, wrapped <u>/<s> & MD::RegisterStyleTag in StyledText)
     RunSection7zzzPerContextLightboxAndColorParityTests(atlasFonts);
+
+    // Section 7zzza: Slice 4B-1 (Hoverless VR laser-wand ToastManager ergonomics)
+    RunSection7zzzaToastVrHoverlessTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
