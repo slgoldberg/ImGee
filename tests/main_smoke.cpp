@@ -1974,6 +1974,583 @@ static void RunSection7zzzaToastVrHoverlessTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzzb: Slice 4B-2 -- ImGui::TickerFeed (ChipShift, SmoothSweep,
+// CaptionRoll, VerticalStack, tail-only coalescing Count vs HoldDuration,
+// ClearLive vs HistoryCount, 0-vertex idle, drag handle vs strip click,
+// off-frame-safe VR 1.75x TTL stretch, RenderHistoryLog & zero-alloc codec)
+// -----------------------------------------------------------------------------
+static void RunSection7zzzbTickerFeedTests(ImGuiIO& io) {
+#if !defined(IMGUI_TICKER_H) || !defined(IMGEE_TICKER_HOVERLESS_CALLBACK_DEFINED) || \
+    !defined(IMGEE_TICKER_SERIALIZE_DEFINED) || !defined(IMGEE_TICKER_DRAG_HANDLE_DEFINED)
+#error "ImGui::TickerFeed capability macros must be defined by extensions/Ticker/imgui_ticker.h"
+#endif
+
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    const ImGui::TickerHostHoverlessPointerFn savedCb = ImGui::GetTickerHostHoverlessPointerCallback();
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::StyleColorsCharcoal();
+
+    static bool s_TickerHoverlessActive = false;
+    auto queryTickerHoverless = []() -> bool { return s_TickerHoverlessActive; };
+    ImGui::SetTickerHostHoverlessPointerCallback(nullptr);
+
+    auto renderTickerFrame = [&](ImGui::TickerFeed& feed, const ImGui::TickerConfig& cfg,
+                                 double nowSec, const char* winName,
+                                 ImVec2 mousePos, bool mouseDown,
+                                 int* outVtxDelta = nullptr,
+                                 ImVec2* outStartPos = nullptr,
+                                 ImVec2* outWinPos = nullptr,
+                                 ImVec2* outSz = nullptr,
+                                 std::vector<ImVec4>* outHits = nullptr,
+                                 float* outScrollMaxX = nullptr,
+                                 ImGuiMouseCursor* outCursor = nullptr) {
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = mousePos;
+        io.MouseDown[0] = mouseDown;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(740.0f, 360.0f), ImGuiCond_Always);
+        if (ImGui::Begin(winName, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            StackSnapshot snap = StackSnapshot::Capture();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const int vtxBefore = dl->VtxBuffer.Size;
+            const ImVec2 wPos   = ImGui::GetWindowPos();
+            const ImVec2 cStart = ImGui::GetCursorScreenPos();
+            std::vector<ImVec4> localHits;
+            const ImVec2 sz = feed.RenderOverlay(cfg, nowSec, outHits ? outHits : &localHits);
+            if (outVtxDelta)   *outVtxDelta   = dl->VtxBuffer.Size - vtxBefore;
+            if (outStartPos)   *outStartPos   = cStart;
+            if (outWinPos)     *outWinPos     = wPos;
+            if (outSz)         *outSz         = sz;
+            if (outScrollMaxX) *outScrollMaxX = ImGui::GetScrollMaxX();
+            if (outCursor)     *outCursor     = ImGui::GetMouseCursor();
+            snap.VerifyBalanced("7zzzb_ticker_overlay");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    };
+
+    // 1. Strictly 0-vertex idle on empty feed & category-filtered empty feed
+    {
+        ImGui::TickerFeed emptyFeed;
+        ImGui::TickerConfig cfg;
+        int vtxDelta = -1;
+        ImVec2 sz(99.0f, 99.0f);
+        std::vector<ImVec4> hits;
+        renderTickerFrame(emptyFeed, cfg, 10.0, "##7zzzb_empty", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &vtxDelta, nullptr, nullptr, &sz, &hits);
+        IMGEE_TEST_CHECK(vtxDelta == 0);
+        IMGEE_TEST_CHECK(sz.x == 0.0f && sz.y == 0.0f);
+        IMGEE_TEST_CHECK(hits.empty());
+        IMGEE_TEST_CHECK(!emptyFeed.HasLiveItems(0xFFFFFFFFu, 10.0));
+        IMGEE_TEST_CHECK(emptyFeed.LiveCount(0xFFFFFFFFu, 10.0) == 0);
+        IMGEE_TEST_CHECK(emptyFeed.HistoryCount() == 0);
+        IMGEE_TEST_CHECK(!emptyFeed.WasStripClicked());
+        const ImVec4 dh = emptyFeed.GetLastDragHandleRect();
+        IMGEE_TEST_CHECK(dh.x == 0.0f && dh.y == 0.0f && dh.z == 0.0f && dh.w == 0.0f);
+
+        // Item in category 0x02u masked out by visible_categories = 0x01u -> 0 vertices
+        ImGui::TickerItem cat2;
+        cat2.label         = "Cat2 Only";
+        cat2.category_mask = 0x02u;
+        cat2.ttl_sec       = 5.0f;
+        emptyFeed.Push(cat2, 10.0);
+        cfg.visible_categories = 0x01u;
+        renderTickerFrame(emptyFeed, cfg, 10.1, "##7zzzb_empty_cat", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &vtxDelta, nullptr, nullptr, &sz, &hits);
+        IMGEE_TEST_CHECK(vtxDelta == 0);
+        IMGEE_TEST_CHECK(sz.x == 0.0f && sz.y == 0.0f);
+        IMGEE_TEST_CHECK(!emptyFeed.HasLiveItems(0x01u, 10.1));
+        IMGEE_TEST_CHECK(emptyFeed.HasLiveItems(0x02u, 10.1));
+        IMGEE_TEST_CHECK(emptyFeed.LiveCount(0x02u, 10.1) == 1);
+    }
+
+    // 2. Tail-only chronological coalescing (Count & HoldDuration), interleaving break,
+    //    coalesce_window_sec <= 0 disable, max_history ring cap, and ClearLive vs HistoryCount
+    {
+        ImGui::TickerFeed feed(16);
+
+        ImGui::TickerItem zoom;
+        zoom.label        = "<kbd>+</kbd> Zoom In";
+        zoom.coalesce_key = "abc_zoom_in";
+        zoom.repeat_style = ImGui::TickerRepeatStyle::Count;
+        zoom.ttl_sec      = 4.0f;
+
+        const uint64_t id1 = feed.Push(zoom, 100.0, 1.50f);
+        const uint64_t id2 = feed.Push(zoom, 100.4, 1.50f);
+        const uint64_t id3 = feed.Push(zoom, 100.8, 1.50f);
+        IMGEE_TEST_CHECK(id1 != 0 && id2 == id1 && id3 == id1);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 1);
+        IMGEE_TEST_CHECK(feed.LiveCount(0xFFFFFFFFu, 100.8) == 1);
+        // TTL refreshed at 100.8 -> alive at 104.5, expired at 105.0
+        IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, 104.5));
+        IMGEE_TEST_CHECK(!feed.HasLiveItems(0xFFFFFFFFu, 105.0));
+
+        // Interleaving command breaks coalescing to preserve chronological order
+        ImGui::TickerItem pan;
+        pan.label        = "<kbd>←</kbd> Pan Left";
+        pan.coalesce_key = "abc_pan_left";
+        pan.repeat_style = ImGui::TickerRepeatStyle::Count;
+        pan.ttl_sec      = 4.0f;
+        const uint64_t idPan = feed.Push(pan, 101.0, 1.50f);
+        IMGEE_TEST_CHECK(idPan != id1);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 2);
+
+        const uint64_t idZoomAfterPan = feed.Push(zoom, 101.2, 1.50f);
+        IMGEE_TEST_CHECK(idZoomAfterPan != id1 && idZoomAfterPan != idPan);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 3);
+
+        // coalesce_window_sec <= 0 disables coalescing even on identical tail key
+        const uint64_t idNoCoalesce = feed.Push(zoom, 101.3, 0.0f);
+        IMGEE_TEST_CHECK(idNoCoalesce != idZoomAfterPan);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 4);
+
+        // Outside coalesce_window_sec creates a new entry
+        const uint64_t idLate = feed.Push(zoom, 103.5, 1.50f);
+        IMGEE_TEST_CHECK(idLate != idNoCoalesce);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 5);
+
+        // HoldDuration style coalesces consecutively and tracks hold duration
+        ImGui::TickerFeed holdFeed(8);
+        ImGui::TickerItem holdIt;
+        holdIt.label        = "<kbd>→</kbd> Pan Right";
+        holdIt.coalesce_key = "abc_hold_right";
+        holdIt.repeat_style = ImGui::TickerRepeatStyle::HoldDuration;
+        holdIt.ttl_sec      = 4.0f;
+        const uint64_t h1 = holdFeed.Push(holdIt, 200.0, 1.50f);
+        const uint64_t h2 = holdFeed.Push(holdIt, 200.8, 1.50f);
+        const uint64_t h3 = holdFeed.Push(holdIt, 201.4, 1.50f);
+        IMGEE_TEST_CHECK(h1 != 0 && h2 == h1 && h3 == h1);
+        IMGEE_TEST_CHECK(holdFeed.HistoryCount() == 1);
+        IMGEE_TEST_CHECK(holdFeed.HasLiveItems(0xFFFFFFFFu, 205.2)); // 201.4 + 4.0 = 205.4
+        IMGEE_TEST_CHECK(!holdFeed.HasLiveItems(0xFFFFFFFFu, 205.6));
+
+        // Render HoldDuration chip to ensure badge draw path emits vertices cleanly
+        ImGui::TickerConfig hcfg;
+        int holdVtx = 0;
+        ImVec2 holdSz(0.0f, 0.0f);
+        renderTickerFrame(holdFeed, hcfg, 201.5, "##7zzzb_hold", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &holdVtx, nullptr, nullptr, &holdSz);
+        IMGEE_TEST_CHECK(holdVtx > 0 && holdSz.x > 60.0f && holdSz.y > 16.0f);
+
+        // ClearLive hides live items (0-vertex idle) while preserving HistoryCount
+        feed.ClearLive(103.6);
+        IMGEE_TEST_CHECK(!feed.HasLiveItems(0xFFFFFFFFu, 103.6));
+        IMGEE_TEST_CHECK(feed.LiveCount(0xFFFFFFFFu, 103.6) == 0);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 5);
+
+        int clrVtx = -1;
+        ImVec2 clrSz(9.0f, 9.0f);
+        renderTickerFrame(feed, hcfg, 103.7, "##7zzzb_cleared", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &clrVtx, nullptr, nullptr, &clrSz);
+        IMGEE_TEST_CHECK(clrVtx == 0 && clrSz.x == 0.0f && clrSz.y == 0.0f);
+
+        // Pushing same coalesce_key after ClearLive creates a fresh visible item
+        const uint64_t idFresh = feed.Push(zoom, 103.8, 1.50f);
+        IMGEE_TEST_CHECK(idFresh != idLate);
+        IMGEE_TEST_CHECK(feed.LiveCount(0xFFFFFFFFu, 103.8) == 1);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 6);
+
+        // ClearHistory purges everything
+        feed.ClearHistory();
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 0 && !feed.HasLiveItems(0xFFFFFFFFu, 103.9));
+
+        // Ring-buffer cap enforcement
+        ImGui::TickerFeed ringFeed(3);
+        for (int i = 0; i < 6; ++i) {
+            ImGui::TickerItem ri;
+            ri.label   = "Evt " + std::to_string(i);
+            ri.ttl_sec = 5.0f;
+            ringFeed.Push(ri, 300.0 + static_cast<double>(i) * 0.1);
+        }
+        IMGEE_TEST_CHECK(ringFeed.HistoryCount() == 3);
+    }
+
+    // 3. ChipShift (HorizontalQueue): zero scrollbar, capped to max_width, drag handle vs strip click, hover pause
+    {
+        ImGui::TickerFeed chipFeed;
+        for (int i = 0; i < 8; ++i) {
+            ImGui::TickerItem it;
+            it.label        = "<badge bg=#1F4E79 fg=#FFFFFF>CMD</badge> Camera Action Number " + std::to_string(i);
+            it.detail       = "Detail for action " + std::to_string(i);
+            it.coalesce_key = (i == 7) ? "last_cmd" : "";
+            it.ttl_sec      = 3.0f;
+            chipFeed.Push(it, 400.0 + static_cast<double>(i) * 0.05);
+        }
+        // Coalesce the newest item once so repeat pill ("x 2") renders on ChipShift
+        {
+            ImGui::TickerItem bump;
+            bump.label        = "<badge bg=#1F4E79 fg=#FFFFFF>CMD</badge> Camera Action Number 7";
+            bump.coalesce_key = "last_cmd";
+            bump.ttl_sec      = 3.0f;
+            chipFeed.Push(bump, 400.45);
+        }
+
+        ImGui::TickerConfig cfg;
+        cfg.layout           = ImGui::TickerLayout::HorizontalQueue;
+        cfg.motion_mode      = ImGui::TickerMotionMode::ChipShift;
+        cfg.max_width        = 320.0f;
+        cfg.show_drag_handle = true;
+        cfg.pause_on_hover   = true;
+
+        int vtx = 0;
+        ImVec2 startPos(0, 0), winPos(0, 0), sz(0, 0);
+        std::vector<ImVec4> hits;
+        float scrollMaxX = -1.0f;
+        renderTickerFrame(chipFeed, cfg, 400.5, "##7zzzb_chip", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &vtx, &startPos, &winPos, &sz, &hits, &scrollMaxX);
+        IMGEE_TEST_CHECK(vtx > 0);
+        IMGEE_TEST_CHECK(sz.x > 60.0f && sz.x <= 320.5f);
+        IMGEE_TEST_CHECK(sz.y >= 18.0f && sz.y <= 48.0f);
+        IMGEE_TEST_CHECK(scrollMaxX == 0.0f);
+        IMGEE_TEST_CHECK(hits.size() == 1);
+
+        const ImVec4 gripLocal = chipFeed.GetLastDragHandleRect();
+        IMGEE_TEST_CHECK(gripLocal.z > gripLocal.x + 4.0f && gripLocal.w > gripLocal.y + 8.0f);
+
+        // Hover & click on drag handle -> ResizeAll cursor, MUST NOT fire WasStripClicked()
+        const ImVec2 gripCenter(
+            winPos.x + (gripLocal.x + gripLocal.z) * 0.5f,
+            winPos.y + (gripLocal.y + gripLocal.w) * 0.5f);
+        ImGuiMouseCursor gripCur = ImGuiMouseCursor_Arrow;
+        renderTickerFrame(chipFeed, cfg, 400.6, "##7zzzb_chip", gripCenter, false,
+                          nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &gripCur);
+        IMGEE_TEST_CHECK(gripCur == ImGuiMouseCursor_ResizeAll);
+        renderTickerFrame(chipFeed, cfg, 400.65, "##7zzzb_chip", gripCenter, true);
+        renderTickerFrame(chipFeed, cfg, 400.70, "##7zzzb_chip", gripCenter, false);
+        IMGEE_TEST_CHECK(!chipFeed.WasStripClicked());
+
+        // Hover on strip body -> Hand cursor + pauses TTL while hovered; click fires WasStripClicked()
+        const ImVec2 bodyCenter(
+            winPos.x + gripLocal.z + (sz.x - (gripLocal.z - gripLocal.x)) * 0.5f,
+            startPos.y + sz.y * 0.5f);
+        ImGuiMouseCursor bodyCur = ImGuiMouseCursor_Arrow;
+        renderTickerFrame(chipFeed, cfg, 400.8, "##7zzzb_chip", bodyCenter, false,
+                          nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &bodyCur);
+        IMGEE_TEST_CHECK(bodyCur == ImGuiMouseCursor_Hand);
+
+        // Advance time far past 3.0s TTL while continuously hovering -> paused, stays alive!
+        for (int step = 0; step < 5; ++step) {
+            renderTickerFrame(chipFeed, cfg, 401.8 + static_cast<double>(step) * 1.0, "##7zzzb_chip", bodyCenter, false);
+        }
+        IMGEE_TEST_CHECK(chipFeed.HasLiveItems(0xFFFFFFFFu, 405.8));
+
+        // Click strip body (press -> release) -> WasStripClicked() == true on release frame
+        renderTickerFrame(chipFeed, cfg, 405.85, "##7zzzb_chip", bodyCenter, true);
+        IMGEE_TEST_CHECK(!chipFeed.WasStripClicked());
+        renderTickerFrame(chipFeed, cfg, 405.90, "##7zzzb_chip", bodyCenter, false);
+        IMGEE_TEST_CHECK(chipFeed.WasStripClicked());
+
+        // Next frame without click resets WasStripClicked() to false
+        renderTickerFrame(chipFeed, cfg, 405.95, "##7zzzb_chip", ImVec2(-FLT_MAX, -FLT_MAX), false);
+        IMGEE_TEST_CHECK(!chipFeed.WasStripClicked());
+    }
+
+    // 4. SmoothSweep (HorizontalQueue): zero scrollbar, hover-pause, exits left cleanly to 0-vertex idle
+    {
+        ImGui::TickerFeed sweepFeed;
+        ImGui::TickerItem atis;
+        atis.label   = "<badge bg=#0F5C4E fg=#FFFFFF>ATIS</badge> KLAX INFO BRAVO WIND 250 AT 12";
+        atis.ttl_sec = 2.0f;
+        sweepFeed.Push(atis, 500.0);
+
+        ImGui::TickerConfig cfg;
+        cfg.layout            = ImGui::TickerLayout::HorizontalQueue;
+        cfg.motion_mode       = ImGui::TickerMotionMode::SmoothSweep;
+        cfg.max_width         = 280.0f;
+        cfg.scroll_px_per_sec = 260.0f;
+        cfg.pause_on_hover    = true;
+
+        int vtx0 = 0;
+        ImVec2 sz0(0, 0), start0(0, 0);
+        float scrollX = -1.0f;
+        renderTickerFrame(sweepFeed, cfg, 500.05, "##7zzzb_sweep", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &vtx0, &start0, nullptr, &sz0, nullptr, &scrollX);
+        IMGEE_TEST_CHECK(vtx0 > 0);
+        IMGEE_TEST_CHECK(std::fabs(sz0.x - 280.0f) < 1.0f && sz0.y >= 18.0f);
+        IMGEE_TEST_CHECK(scrollX == 0.0f);
+
+        // Hover-pause holds utterance live indefinitely
+        const ImVec2 hoverPt(start0.x + 120.0f, start0.y + sz0.y * 0.5f);
+        double t = 500.10;
+        for (int f = 0; f < 40; ++f) {
+            t += 0.08;
+            renderTickerFrame(sweepFeed, cfg, t, "##7zzzb_sweep", hoverPt, false);
+        }
+        IMGEE_TEST_CHECK(sweepFeed.HasLiveItems(0xFFFFFFFFu, t));
+
+        // Unhover and advance clamped dt frames until utterance exits completely off-left
+        int exitVtx = -1;
+        ImVec2 exitSz(99.0f, 99.0f);
+        for (int f = 0; f < 60; ++f) {
+            t += 0.08;
+            renderTickerFrame(sweepFeed, cfg, t, "##7zzzb_sweep", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                              &exitVtx, nullptr, nullptr, &exitSz);
+            if (exitSz.x == 0.0f && exitSz.y == 0.0f) break;
+        }
+        IMGEE_TEST_CHECK(exitVtx == 0 && exitSz.x == 0.0f && exitSz.y == 0.0f);
+        IMGEE_TEST_CHECK(!sweepFeed.HasLiveItems(0xFFFFFFFFu, t));
+        IMGEE_TEST_CHECK(sweepFeed.HistoryCount() == 1); // Still preserved in history!
+    }
+
+    // 5. CaptionRoll (static wrapped lines 1..caption_max_lines) & VerticalStack (max_height cap)
+    {
+        ImGui::TickerFeed capFeed;
+        for (int i = 0; i < 5; ++i) {
+            ImGui::TickerItem it;
+            it.label   = "<badge bg=#1F4E79 fg=#FFFFFF>TWR</badge> N172SP cleared for takeoff runway 28R callout #" + std::to_string(i);
+            it.ttl_sec = 4.0f;
+            capFeed.Push(it, 600.0 + static_cast<double>(i) * 0.1);
+        }
+
+        ImGui::TickerConfig cap2;
+        cap2.motion_mode       = ImGui::TickerMotionMode::CaptionRoll;
+        cap2.max_width         = 360.0f;
+        cap2.caption_max_lines = 2;
+        cap2.show_drag_handle  = true;
+
+        ImGui::TickerConfig cap5 = cap2;
+        cap5.caption_max_lines   = 5;
+
+        int vtx2 = 0, vtx5 = 0;
+        ImVec2 sz2(0, 0), sz5(0, 0);
+        renderTickerFrame(capFeed, cap2, 600.6, "##7zzzb_cap2", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &vtx2, nullptr, nullptr, &sz2);
+        const ImVec4 capGrip = capFeed.GetLastDragHandleRect();
+        IMGEE_TEST_CHECK(capGrip.z > capGrip.x + 12.0f && capGrip.w > capGrip.y + 4.0f);
+
+        renderTickerFrame(capFeed, cap5, 600.65, "##7zzzb_cap5", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &vtx5, nullptr, nullptr, &sz5);
+        IMGEE_TEST_CHECK(vtx2 > 0 && vtx5 > 0);
+        IMGEE_TEST_CHECK(sz2.x <= 360.5f && sz5.x <= 360.5f);
+        IMGEE_TEST_CHECK(sz5.y > sz2.y + 10.0f);
+
+        // Expire all captions cleanly -> 0-vertex idle
+        int expVtx = -1;
+        ImVec2 expSz(10.0f, 10.0f);
+        renderTickerFrame(capFeed, cap2, 606.0, "##7zzzb_cap_exp", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &expVtx, nullptr, nullptr, &expSz);
+        IMGEE_TEST_CHECK(expVtx == 0 && expSz.x == 0.0f && expSz.y == 0.0f);
+
+        // VerticalStack honoring max_height & newest_at_bottom (both true and false)
+        ImGui::TickerFeed vFeed;
+        for (int i = 0; i < 6; ++i) {
+            ImGui::TickerItem it;
+            it.label   = "Row entry #" + std::to_string(i);
+            it.ttl_sec = 5.0f;
+            vFeed.Push(it, 650.0 + static_cast<double>(i) * 0.05);
+        }
+        ImGui::TickerConfig vcfg;
+        vcfg.layout           = ImGui::TickerLayout::VerticalStack;
+        vcfg.motion_mode      = ImGui::TickerMotionMode::ChipShift;
+        vcfg.max_width        = 300.0f;
+        vcfg.max_height       = 84.0f;
+        vcfg.newest_at_bottom = true;
+
+        int vVtx = 0;
+        ImVec2 vSz(0, 0);
+        renderTickerFrame(vFeed, vcfg, 650.4, "##7zzzb_vstack_bot", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &vVtx, nullptr, nullptr, &vSz);
+        IMGEE_TEST_CHECK(vVtx > 0 && vSz.x <= 300.5f && vSz.y > 20.0f && vSz.y <= 84.5f);
+
+        vcfg.newest_at_bottom = false;
+        renderTickerFrame(vFeed, vcfg, 650.45, "##7zzzb_vstack_top", ImVec2(-FLT_MAX, -FLT_MAX), false,
+                          &vVtx, nullptr, nullptr, &vSz);
+        IMGEE_TEST_CHECK(vVtx > 0 && vSz.y <= 84.5f);
+    }
+
+    // 6. Off-frame-safe VR laser-wand 1.75x TTL stretch (never compounds; 2D unaffected; sticky unaffected; <1x clamped)
+    {
+        ImGui::TickerConfig cfg;
+        IMGEE_TEST_CHECK(std::fabs(cfg.vr_duration_multiplier - 1.75f) < 0.001f);
+
+        // Push off-frame while hoverless callback returns false
+        s_TickerHoverlessActive = false;
+        ImGui::SetTickerHostHoverlessPointerCallback(queryTickerHoverless);
+
+        ImGui::TickerFeed feed2d, feedVr, feedClamp, feedSticky;
+        ImGui::TickerItem item;
+        item.label   = "VR Timing Check";
+        item.ttl_sec = 4.0f;
+        feed2d.Push(item, 700.0);
+        feedVr.Push(item, 700.0);
+        feedClamp.Push(item, 700.0);
+
+        ImGui::TickerItem stickyItem;
+        stickyItem.label   = "Sticky Ticker Item";
+        stickyItem.ttl_sec = 0.0f;
+        feedSticky.Push(stickyItem, 700.0);
+
+        // 2D mode: unstretched 4.0s TTL
+        renderTickerFrame(feed2d, cfg, 700.2, "##7zzzb_vr_2d", ImVec2(-FLT_MAX, -FLT_MAX), false);
+        IMGEE_TEST_CHECK(feed2d.HasLiveItems(0xFFFFFFFFu, 703.5));
+        IMGEE_TEST_CHECK(!feed2d.HasLiveItems(0xFFFFFFFFu, 704.2));
+
+        // Enter VR hoverless mode across multiple RenderOverlay frames -> stretches ONCE to 7.0s
+        s_TickerHoverlessActive = true;
+        renderTickerFrame(feedVr, cfg, 700.2, "##7zzzb_vr_on", ImVec2(-FLT_MAX, -FLT_MAX), false);
+        renderTickerFrame(feedVr, cfg, 700.5, "##7zzzb_vr_on", ImVec2(-FLT_MAX, -FLT_MAX), false);
+        renderTickerFrame(feedVr, cfg, 701.0, "##7zzzb_vr_on", ImVec2(-FLT_MAX, -FLT_MAX), false);
+
+        // Off-frame queries preserve stretched 7.0s expiry (alive at 706.5, expired at 707.2)
+        s_TickerHoverlessActive = false;
+        IMGEE_TEST_CHECK(feedVr.HasLiveItems(0xFFFFFFFFu, 706.5));
+        IMGEE_TEST_CHECK(!feedVr.HasLiveItems(0xFFFFFFFFu, 707.2));
+
+        // Sticky item remains alive indefinitely in VR hoverless mode
+        s_TickerHoverlessActive = true;
+        renderTickerFrame(feedSticky, cfg, 700.2, "##7zzzb_vr_sticky", ImVec2(-FLT_MAX, -FLT_MAX), false);
+        IMGEE_TEST_CHECK(feedSticky.HasLiveItems(0xFFFFFFFFu, 9999.0));
+
+        // vr_duration_multiplier < 1.0f clamps to 1.0f (never shrinks TTL)
+        ImGui::TickerConfig badMult = cfg;
+        badMult.vr_duration_multiplier = 0.25f;
+        renderTickerFrame(feedClamp, badMult, 700.2, "##7zzzb_vr_clamp", ImVec2(-FLT_MAX, -FLT_MAX), false);
+        IMGEE_TEST_CHECK(feedClamp.HasLiveItems(0xFFFFFFFFu, 703.5));
+        IMGEE_TEST_CHECK(!feedClamp.HasLiveItems(0xFFFFFFFFu, 704.2));
+    }
+
+    // 7. RenderHistoryLog (timestamps, live+expired entries, category filter pills, clipboard-aware Copy All)
+    {
+        static std::string s_CapturedTickerClip;
+        s_CapturedTickerClip.clear();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19110)
+        auto savedClipFn = ImGui::GetPlatformIO().Platform_SetClipboardTextFn;
+        ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) {
+            s_CapturedTickerClip = text ? text : "";
+        };
+#else
+        auto savedClipFn = io.SetClipboardTextFn;
+        io.SetClipboardTextFn = [](void*, const char* text) {
+            s_CapturedTickerClip = text ? text : "";
+        };
+#endif
+
+        ImGui::TickerFeed logFeed;
+        ImGui::TickerItem e1;
+        e1.label         = "<kbd>+</kbd> Zoom In";
+        e1.detail        = "Discrete zoom";
+        e1.category_mask = 0x01u;
+        e1.ttl_sec       = 2.0f;
+        logFeed.Push(e1, 10.0);
+        ImGui::TickerItem e2;
+        e2.label         = "<badge bg=#1F4E79 fg=#FFFFFF>TWR</badge> Cleared for takeoff";
+        e2.detail        = "Tower clearance";
+        e2.category_mask = 0x02u;
+        e2.ttl_sec       = 10.0f;
+        logFeed.Push(e2, 15.0);
+
+        ImGui::TickerConfig lcfg;
+        uint32_t catFilter = 0xFFFFFFFFu;
+        static const char* const kCats[2] = { "ABC", "ATC" };
+
+        // Render both with clipboard enabled and with clipboard unavailable (nullptr)
+        for (int pass = 0; pass < 2; ++pass) {
+            if (pass == 1) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19110)
+                ImGui::GetPlatformIO().Platform_SetClipboardTextFn = nullptr;
+#else
+                io.SetClipboardTextFn = nullptr;
+#endif
+            }
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 320.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzb_hist_log", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                StackSnapshot snap = StackSnapshot::Capture();
+                logFeed.RenderHistoryLog(lcfg, &catFilter, kCats, 2);
+                snap.VerifyBalanced("7zzzb_history_log");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        }
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19110)
+        ImGui::GetPlatformIO().Platform_SetClipboardTextFn = savedClipFn;
+#else
+        io.SetClipboardTextFn = savedClipFn;
+#endif
+    }
+
+    // 8. Zero-alloc SerializeTickerConfig / DeserializeTickerConfig round-trip & buffer/unknown-key safety
+    {
+        ImGui::TickerConfig defCfg;
+        char buf[256];
+        const size_t defLen = ImGui::SerializeTickerConfig(defCfg, buf, sizeof(buf));
+        IMGEE_TEST_CHECK(defLen > 0 && defLen == std::strlen(buf));
+        IMGEE_TEST_CHECK(std::strchr(buf, ' ') == nullptr && std::strchr(buf, '\n') == nullptr);
+        IMGEE_TEST_CHECK(std::strcmp(buf, "lay=h;mot=chip;zoom=1.00;mw=680;mh=220;ml=3;spd=72;op=1;nb=1") == 0);
+        IMGEE_TEST_CHECK(std::strstr(buf, "vrm=") == nullptr); // Omitted when default 1.75
+
+        // Tiny buffer & nullptr safety
+        char tiny[12];
+        const size_t tinyLen = ImGui::SerializeTickerConfig(defCfg, tiny, sizeof(tiny));
+        IMGEE_TEST_CHECK(tinyLen == 11 && tiny[11] == '\0');
+        char one[1] = { 'Z' };
+        IMGEE_TEST_CHECK(ImGui::SerializeTickerConfig(defCfg, one, 1) == 0 && one[0] == '\0');
+        IMGEE_TEST_CHECK(ImGui::SerializeTickerConfig(defCfg, nullptr, 32) == 0);
+        IMGEE_TEST_CHECK(ImGui::SerializeTickerConfig(defCfg, buf, 0) == 0);
+
+        // Full non-default round-trip (including VerticalStack, CaptionRoll, and non-default vrm)
+        ImGui::TickerConfig src;
+        src.layout                 = ImGui::TickerLayout::VerticalStack;
+        src.motion_mode            = ImGui::TickerMotionMode::CaptionRoll;
+        src.zoom_scale             = 1.35f;
+        src.max_width              = 520.0f;
+        src.max_height             = 180.0f;
+        src.caption_max_lines      = 4;
+        src.scroll_px_per_sec      = 96.0f;
+        src.force_opaque_backdrop  = false;
+        src.newest_at_bottom       = false;
+        src.vr_duration_multiplier = 2.25f;
+
+        const size_t srcLen = ImGui::SerializeTickerConfig(src, buf, sizeof(buf));
+        IMGEE_TEST_CHECK(srcLen > 0 && srcLen == std::strlen(buf));
+        IMGEE_TEST_CHECK(std::strcmp(buf, "lay=v;mot=cap;zoom=1.35;mw=520;mh=180;ml=4;spd=96;op=0;nb=0;vrm=2.25") == 0);
+
+        ImGui::TickerConfig dst;
+        IMGEE_TEST_CHECK(ImGui::DeserializeTickerConfig(buf, dst));
+        IMGEE_TEST_CHECK(dst.layout == ImGui::TickerLayout::VerticalStack);
+        IMGEE_TEST_CHECK(dst.motion_mode == ImGui::TickerMotionMode::CaptionRoll);
+        IMGEE_TEST_CHECK(std::fabs(dst.zoom_scale - 1.35f) < 0.005f);
+        IMGEE_TEST_CHECK(std::fabs(dst.max_width - 520.0f) < 0.5f);
+        IMGEE_TEST_CHECK(std::fabs(dst.max_height - 180.0f) < 0.5f);
+        IMGEE_TEST_CHECK(dst.caption_max_lines == 4);
+        IMGEE_TEST_CHECK(std::fabs(dst.scroll_px_per_sec - 96.0f) < 0.5f);
+        IMGEE_TEST_CHECK(!dst.force_opaque_backdrop);
+        IMGEE_TEST_CHECK(!dst.newest_at_bottom);
+        IMGEE_TEST_CHECK(std::fabs(dst.vr_duration_multiplier - 2.25f) < 0.005f);
+
+        // SmoothSweep + host/unknown keys silently ignored
+        ImGui::TickerConfig hostComb;
+        const char* hostStr =
+            "v=1;anc=0.50,1.00;mar=16,24;pos=200,900;lay=h;mot=sweep;zoom=1.20;mw=600;mh=200;ml=2;spd=110;op=1;nb=1;future=xyz";
+        IMGEE_TEST_CHECK(ImGui::DeserializeTickerConfig(hostStr, hostComb));
+        IMGEE_TEST_CHECK(hostComb.layout == ImGui::TickerLayout::HorizontalQueue);
+        IMGEE_TEST_CHECK(hostComb.motion_mode == ImGui::TickerMotionMode::SmoothSweep);
+        IMGEE_TEST_CHECK(std::fabs(hostComb.zoom_scale - 1.20f) < 0.005f);
+        IMGEE_TEST_CHECK(std::fabs(hostComb.scroll_px_per_sec - 110.0f) < 0.5f);
+        IMGEE_TEST_CHECK(hostComb.caption_max_lines == 2);
+        IMGEE_TEST_CHECK(std::fabs(hostComb.vr_duration_multiplier - 1.75f) < 0.005f); // Default preserved
+        IMGEE_TEST_CHECK(!ImGui::DeserializeTickerConfig("v=1;anc=0.50,1.00;unknown=foo", hostComb));
+        IMGEE_TEST_CHECK(!ImGui::DeserializeTickerConfig(nullptr, hostComb));
+        IMGEE_TEST_CHECK(!ImGui::DeserializeTickerConfig("", hostComb));
+    }
+
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::SetTickerHostHoverlessPointerCallback(savedCb);
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -18160,6 +18737,10 @@ int main(int argc, char** argv) {
 
     // Section 7zzza: Slice 4B-1 (Hoverless VR laser-wand ToastManager ergonomics)
     RunSection7zzzaToastVrHoverlessTests(io);
+
+    // Section 7zzzb: Slice 4B-2 (ImGui::TickerFeed -- ChipShift, SmoothSweep, CaptionRoll,
+    // VerticalStack, tail-only coalescing, VR hoverless 1.75x TTL, RenderHistoryLog & codec)
+    RunSection7zzzbTickerFeedTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

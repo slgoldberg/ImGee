@@ -18,6 +18,7 @@
 //   #define IMGEE_DISABLE_WINDOW_CHROME      // Exclude pure-ImGui WindowChrome
 //   #define IMGEE_DISABLE_OVERLAY            // Exclude passive HUD OverlayCanvas
 //   #define IMGEE_DISABLE_TOAST              // Exclude interactive ToastManager ("Growl")
+//   #define IMGEE_DISABLE_TICKER             // Exclude ephemeral TickerFeed & captions
 // ============================================================================
 
 #pragma once
@@ -95,6 +96,12 @@
     !defined(CONTRIB_DISABLE_TOAST) && \
     !defined(IMGUI_DISABLE_TOAST)
 #include "Toast/imgui_toast.h"
+#endif
+
+#if !defined(IMGEE_DISABLE_TICKER) && \
+    !defined(CONTRIB_DISABLE_TICKER) && \
+    !defined(IMGUI_DISABLE_TICKER)
+#include "Ticker/imgui_ticker.h"
 #endif
 
 #endif // !CONTRIB_DISABLE_EXTENSIONS

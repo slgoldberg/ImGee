@@ -74,6 +74,9 @@
 #if defined(CONTRIB_DISABLE_TOAST) && !defined(IMGEE_DISABLE_TOAST)
     #define IMGEE_DISABLE_TOAST
 #endif
+#if defined(CONTRIB_DISABLE_TICKER) && !defined(IMGEE_DISABLE_TICKER)
+    #define IMGEE_DISABLE_TICKER
+#endif
 #if defined(CONTRIB_DISABLE_TEXT_MD) && !defined(IMGEE_DISABLE_TEXT_MD)
     #define IMGEE_DISABLE_TEXT_MD
 #endif
@@ -160,6 +163,7 @@
 // #define IMGEE_DISABLE_WINDOW_CHROME          // Exclude standalone pure-ImGui WindowChrome extension
 // #define IMGEE_DISABLE_OVERLAY                // Exclude standalone passive HUD OverlayCanvas extension
 // #define IMGEE_DISABLE_TOAST                  // Exclude standalone interactive ToastManager ("Growl") extension
+// #define IMGEE_DISABLE_TICKER                 // Exclude standalone ephemeral TickerFeed & caption extension
 // #define IMGEE_DISABLE_TEXT_MD                // Exclude all root ImGui::TextMD / TextWrappedMD aliases
 // #define IMGEE_DISABLE_TEXT_WRAPPED_MD        // Exclude ONLY root ImGui::TextWrappedMD (retains TextMD)
 // #define IMGEE_DISABLE_BUTTON_MD              // Exclude all root ImGui::ButtonMD / ButtonMarkdown aliases
@@ -230,6 +234,9 @@
     #ifndef IMGEE_DISABLE_TOAST
         #define IMGEE_DISABLE_TOAST
     #endif
+    #ifndef IMGEE_DISABLE_TICKER
+        #define IMGEE_DISABLE_TICKER
+    #endif
 #endif
 #if defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
     #define CONTRIB_DISABLE_WIDGETS
@@ -257,6 +264,9 @@
 #endif
 #if defined(IMGEE_DISABLE_TOAST) && !defined(CONTRIB_DISABLE_TOAST)
     #define CONTRIB_DISABLE_TOAST
+#endif
+#if defined(IMGEE_DISABLE_TICKER) && !defined(CONTRIB_DISABLE_TICKER)
+    #define CONTRIB_DISABLE_TICKER
 #endif
 #if defined(IMGEE_DISABLE_TEXT_MD) && !defined(CONTRIB_DISABLE_TEXT_MD)
     #define CONTRIB_DISABLE_TEXT_MD

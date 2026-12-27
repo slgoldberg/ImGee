@@ -318,6 +318,15 @@ struct ImGeeDemoState {
     int                 toast_dismissed_cnt = 0;
     int                 toast_dropped_cnt  = 0;
 #endif
+#if defined(IMGUI_TICKER_H) && !defined(IMGEE_DISABLE_TICKER) && !defined(CONTRIB_DISABLE_TICKER)
+    ImGui::TickerFeed   ticker_feed;
+    int                 ticker_mode_idx     = 0; // 0=ChipShift, 1=SmoothSweep, 2=CaptionRoll, 3=VerticalStack
+    bool                ticker_show_history = false;
+    bool                ticker_show_grip    = false;
+    uint32_t            ticker_cat_filter   = 0xFFFFFFFFu;
+    int                 ticker_atc_seq      = 0;
+    double              ticker_hold_last_t  = -10.0;
+#endif
 #if defined(IMGUI_CONFIRM_DIALOG_H) && !defined(IMGEE_DISABLE_CONFIRM_DIALOG) && !defined(CONTRIB_DISABLE_CONFIRM_DIALOG) && !defined(IMGEE_DISABLE_WIDGETS)
     ImGui::ConfirmDialogState confirm_simple_state;
     ImGui::ConfirmDialogState confirm_multi_state;
@@ -1985,6 +1994,166 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
     }
 #else
     RenderDisabledBanner("ToastManager", "IMGEE_DISABLE_TOAST");
+#endif
+
+    // --- Ephemeral Ticker & ATC Captions (ImGui::TickerFeed, v1.8.0 Slice 4B-2) ---
+    ImGui::Spacing();
+    static const DemoHeaderTag kTickerTags[] = {
+        { DemoTag_Pill, "v1.8.0 ChipShift / SmoothSweep / CaptionRoll", 1,
+          "**Ephemeral Ticker & Closed Captions (`ImGui::TickerFeed`, `v1.8.0`)**\nUnified ring buffer supporting 4 modes (`ChipShift`, `SmoothSweep`, `CaptionRoll`, `VerticalStack`), tail-only chronological coalescing (`Count` `x 2` vs. `HoldDuration` `1.4s`), 0-vertex empty idle, VR laser-wand `1.75x` TTL stretch, and a scrollable `RenderHistoryLog()` catch-up drawer." }
+    };
+    DemoSectionHeader(st, "Ephemeral Ticker & ATC Captions (TickerFeed)", kTickerTags, 1);
+#if defined(IMGUI_TICKER_H) && !defined(IMGEE_DISABLE_TICKER) && !defined(CONTRIB_DISABLE_TICKER)
+    {
+        static const char* const kTickerModes[4] = {
+            "ChipShift (Screencast)",
+            "SmoothSweep (ATIS Marquee)",
+            "CaptionRoll (ATC Captions)",
+            "VerticalStack"
+        };
+        static const char* const kTickerCatNames[3] = { "ABC", "ATIS", "ATC" };
+
+        ImGui::SetNextItemWidth(205.0f);
+#if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_COMBO)
+        ImGui::MouseWheelCombo("Mode##tk_mode", &st.ticker_mode_idx, kTickerModes, 4, -1, true);
+#else
+        ImGui::Combo("Mode##tk_mode", &st.ticker_mode_idx, kTickerModes, 4);
+#endif
+        DemoTooltip(st, "**Ticker Display Mode**\nSwitch live between `ChipShift` (discrete screencast chips), `SmoothSweep` (continuous marquee), `CaptionRoll` (static wrapped ATC captions), and `VerticalStack`.");
+        ImGui::SameLine(0.0f, 12.0f);
+        DemoToggle("History Log##tk_hist_tog", &st.ticker_show_history);
+        DemoTooltip(st, "**Toggle Catch-Up History Log (`RenderHistoryLog`)**\nOpens the scrollable timestamped log with category filter pills and Copy-All (clicking the live strip body also toggles this).");
+        ImGui::SameLine(0.0f, 12.0f);
+        DemoToggle("Drag Grip##tk_grip_tog", &st.ticker_show_grip);
+        DemoTooltip(st, "**Show Drag Handle (`show_drag_handle`)**\nRenders the subtle grab pill excluded from strip-body clicks for live left-drag repositioning in `ImgTickerWindow`.");
+
+        const double tk_now = ImGui::GetTime();
+        if (DemoButton("ABC Zoom In (xN)##tk_cnt")) {
+            ImGui::TickerItem it;
+            it.label         = "<kbd>+</kbd> Zoom In";
+            it.detail        = "A-Better-Camera discrete zoom step (click repeatedly within 1.5s to coalesce x 2, x 3)";
+            it.coalesce_key  = "abc_zoom_in";
+            it.repeat_style  = ImGui::TickerRepeatStyle::Count;
+            it.category_mask = 0x01u;
+            it.ttl_sec       = 5.0f;
+            it.accent_color  = ImVec4(0.24f, 0.64f, 0.96f, 1.0f);
+            st.ticker_feed.Push(std::move(it), tk_now);
+            st.last_action_note = "Pushed ABC discrete command (Count coalescing).";
+        }
+        DemoTooltip(st, "**ABC Discrete Command (`TickerRepeatStyle::Count`)**\nClick multiple times within `1.5s` to coalesce cleanly into `x 2`, `x 3`; firing another command breaks coalescing to preserve chronological order.");
+
+        ImGui::SameLine();
+        const bool hold_clicked = DemoButton("ABC Pan (Hold)##tk_hold");
+        const bool hold_active  = ImGui::IsItemActive();
+        DemoTooltip(st, "**ABC Continuous Command (`TickerRepeatStyle::HoldDuration`)**\nClick or hold down to push continuous updates -- displays live hold duration (`0.4s`, `1.2s`) instead of noisy tick counts.");
+        if (hold_clicked || (hold_active && (tk_now - st.ticker_hold_last_t) >= 0.12)) {
+            st.ticker_hold_last_t = tk_now;
+            ImGui::TickerItem it;
+            it.label         = "<kbd>→</kbd> Pan Right";
+            it.detail        = "Continuous camera pan nudge (HoldDuration coalescing)";
+            it.coalesce_key  = "abc_pan_right";
+            it.repeat_style  = ImGui::TickerRepeatStyle::HoldDuration;
+            it.category_mask = 0x01u;
+            it.ttl_sec       = 5.0f;
+            it.accent_color  = ImVec4(0.18f, 0.78f, 0.45f, 1.0f);
+            st.ticker_feed.Push(std::move(it), tk_now);
+            if (hold_clicked) {
+                st.last_action_note = "Pushed ABC held command (HoldDuration coalescing).";
+            }
+        }
+
+        ImGui::SameLine();
+        if (DemoButton("ATIS Sweep##tk_atis")) {
+            st.ticker_mode_idx = 1; // SmoothSweep
+            ImGui::TickerItem it;
+            it.label         = "<badge bg=#0F5C4E fg=#FFFFFF>ATIS</badge> KLAX INFO BRAVO 1853Z WIND 250 AT 12 VIS 10 FEW025 TEMP 21 DEWPOINT 14 ALTIMETER 2998 ARRIVING RWY 24R 25L";
+            it.detail        = "Automated Terminal Information Service broadcast";
+            it.category_mask = 0x02u;
+            it.ttl_sec       = 8.0f;
+            it.accent_color  = ImVec4(0.10f, 0.68f, 0.56f, 1.0f);
+            st.ticker_feed.Push(std::move(it), tk_now);
+            st.last_action_note = "Pushed ATIS broadcast in SmoothSweep marquee mode.";
+        }
+        DemoTooltip(st, "**Fire ATIS Marquee (`SmoothSweep`)**\nSwitches to `SmoothSweep` and streams a continuous right-to-left ATIS bulletin clipped with zero scrollbar.");
+
+        ImGui::SameLine();
+        if (DemoButton("ATC Caption##tk_atc")) {
+            static const char* const kAtcLines[4] = {
+                "<badge bg=#1F4E79 fg=#FFFFFF>TWR</badge> N172SP, cleared for takeoff runway 28R, fly runway heading.",
+                "<badge bg=#2B6CB0 fg=#FFFFFF>PILOT</badge> Cleared for takeoff runway 28R, runway heading, N172SP.",
+                "<badge bg=#6B46C1 fg=#FFFFFF>DEP</badge> N172SP, radar contact, climb and maintain 5,000.",
+                "<badge bg=#2B6CB0 fg=#FFFFFF>PILOT</badge> Climbing to 5,000, N172SP."
+            };
+            st.ticker_mode_idx = 2; // CaptionRoll
+            ImGui::TickerItem it;
+            it.label         = kAtcLines[st.ticker_atc_seq % 4];
+            it.detail        = "ATC closed-caption radio transcript";
+            it.category_mask = 0x04u;
+            it.ttl_sec       = 7.0f;
+            it.accent_color  = (st.ticker_atc_seq % 2 == 0)
+                ? ImVec4(0.30f, 0.62f, 0.98f, 1.0f)
+                : ImVec4(0.62f, 0.45f, 0.96f, 1.0f);
+            ++st.ticker_atc_seq;
+            st.ticker_feed.Push(std::move(it), tk_now);
+            st.last_action_note = "Pushed ATC closed caption in CaptionRoll mode.";
+        }
+        DemoTooltip(st, "**Fire ATC Closed Caption (`CaptionRoll`)**\nSwitches to `CaptionRoll` and rolls static wrapped speaker-tagged captions upward (`1..3` lines, zero horizontal motion).");
+
+        ImGui::SameLine();
+        if (DemoButton("Clear Live##tk_clrlive")) {
+            st.ticker_feed.ClearLive(tk_now);
+            st.last_action_note = "Cleared live ticker items while preserving full history.";
+        }
+        DemoTooltip(st, "**`ClearLive()`**\nHides active live chips/captions (0-vertex idle) while keeping every item intact in `RenderHistoryLog()`.");
+
+        ImGui::SameLine();
+        if (DemoButton("Clear History##tk_clrhist")) {
+            st.ticker_feed.ClearHistory();
+            st.last_action_note = "Purged live ticker and history buffer.";
+        }
+        DemoTooltip(st, "**`ClearHistory()`**\nClears both live overlay items and stored history.");
+
+        ImGui::TickerConfig tk_cfg;
+        tk_cfg.layout                = (st.ticker_mode_idx == 3)
+            ? ImGui::TickerLayout::VerticalStack
+            : ImGui::TickerLayout::HorizontalQueue;
+        tk_cfg.motion_mode           = (st.ticker_mode_idx == 1)
+            ? ImGui::TickerMotionMode::SmoothSweep
+            : ((st.ticker_mode_idx == 2) ? ImGui::TickerMotionMode::CaptionRoll : ImGui::TickerMotionMode::ChipShift);
+        tk_cfg.max_width             = (std::min)(620.0f, (std::max)(260.0f, ImGui::GetContentRegionAvail().x - 8.0f));
+        tk_cfg.max_height            = 160.0f;
+        tk_cfg.caption_max_lines     = 3;
+        tk_cfg.scroll_px_per_sec     = 72.0f;
+        tk_cfg.force_opaque_backdrop = true;
+        tk_cfg.show_repeat_badge     = true;
+        tk_cfg.show_drag_handle      = st.ticker_show_grip;
+        tk_cfg.zoom_scale            = 1.0f;
+
+        char tk_ser[160];
+        ImGui::SerializeTickerConfig(tk_cfg, tk_ser, sizeof(tk_ser));
+        ImGui::TextDisabled("Live: %zu  |  History: %zu  |  Codec: %s",
+                            st.ticker_feed.LiveCount(tk_cfg.visible_categories, tk_now),
+                            st.ticker_feed.HistoryCount(),
+                            tk_ser);
+
+        if (st.ticker_feed.HasLiveItems(tk_cfg.visible_categories, tk_now)) {
+            ImGui::Spacing();
+            st.ticker_feed.RenderOverlay(tk_cfg, tk_now);
+            if (st.ticker_feed.WasStripClicked()) {
+                st.ticker_show_history = !st.ticker_show_history;
+                st.last_action_note = st.ticker_show_history
+                    ? "Clicked ticker strip -> opened History Log."
+                    : "Clicked ticker strip -> closed History Log.";
+            }
+        }
+
+        if (st.ticker_show_history) {
+            ImGui::Spacing();
+            st.ticker_feed.RenderHistoryLog(tk_cfg, &st.ticker_cat_filter, kTickerCatNames, 3);
+        }
+    }
+#else
+    RenderDisabledBanner("TickerFeed", "IMGEE_DISABLE_TICKER");
 #endif
 
     // --- Confirmation Modals (ImGui::DrawConfirmDialog) ---
