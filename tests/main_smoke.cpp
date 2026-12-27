@@ -903,8 +903,10 @@ static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasF
     const ImU32 kDarkHeaderBg  = IM_COL32(32, 33, 40, 240);
     const ImU32 kLightMdChip   = IM_COL32(22, 114, 86, 245);
     const ImU32 kLightCopyIdle = IM_COL32(248, 250, 252, 245);
+    const ImU32 kLightCopyDis  = IM_COL32(228, 232, 236, 180);
     const ImU32 kLightPillOff  = ImGui::ColorConvertFloat4ToU32(ImVec4(0.78f, 0.81f, 0.85f, 0.96f));
     const ImU32 kLightPillOn   = ImGui::ColorConvertFloat4ToU32(ImVec4(0.08f, 0.44f, 0.84f, 0.98f));
+    auto noopClipboardFn = [](const char*, void*) {};
 
     const char* kCppSample =
         "```cpp\n"
@@ -1120,6 +1122,7 @@ static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasF
                 cfg.monoFont           = fonts.baseline14;
                 cfg.wrapWidth          = testW;
                 cfg.showCodeCopyButton = true;
+                cfg.setClipboardTextFn = noopClipboardFn;
                 cfg.defaultMarkdownCodeBlockPreview = false;
                 ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
 
@@ -1167,7 +1170,7 @@ static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasF
                             } else if (colNear(a.col, kLightPillOff, 2) || colNear(a.col, kLightPillOn, 2)) {
                                 pillMinX = (std::min)(pillMinX, triMinX);
                                 pillMaxX = (std::max)(pillMaxX, triMaxX);
-                            } else if (colNear(a.col, kLightCopyIdle, 2)) {
+                            } else if (colNear(a.col, kLightCopyIdle, 2) || colNear(a.col, kLightCopyDis, 2)) {
                                 copyMinX = (std::min)(copyMinX, triMinX);
                                 copyMaxX = (std::max)(copyMaxX, triMaxX);
                             }
@@ -1218,6 +1221,7 @@ static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasF
                 cfg.monoFont           = fonts.baseline14;
                 cfg.wrapWidth          = 200.0f;
                 cfg.showCodeCopyButton = true;
+                cfg.setClipboardTextFn = noopClipboardFn;
                 cfg.defaultMarkdownCodeBlockPreview = false;
                 ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
 
@@ -1254,6 +1258,7 @@ static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasF
                 cfg.monoFont           = fonts.baseline14;
                 cfg.wrapWidth          = 200.0f;
                 cfg.showCodeCopyButton = true;
+                cfg.setClipboardTextFn = noopClipboardFn;
                 cfg.defaultMarkdownCodeBlockPreview = false;
                 ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
                 IMGEE_TEST_CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
@@ -1274,6 +1279,7 @@ static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasF
                 cfg.monoFont           = fonts.baseline14;
                 cfg.wrapWidth          = 200.0f;
                 cfg.showCodeCopyButton = true;
+                cfg.setClipboardTextFn = noopClipboardFn;
                 cfg.defaultMarkdownCodeBlockPreview = false;
                 ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
             }
@@ -1292,6 +1298,7 @@ static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasF
                 cfg.monoFont           = fonts.baseline14;
                 cfg.wrapWidth          = 200.0f;
                 cfg.showCodeCopyButton = true;
+                cfg.setClipboardTextFn = noopClipboardFn;
                 cfg.defaultMarkdownCodeBlockPreview = false;
                 ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
             }
@@ -1313,6 +1320,7 @@ static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasF
                 cfg.monoFont           = fonts.baseline14;
                 cfg.wrapWidth          = 200.0f;
                 cfg.showCodeCopyButton = true;
+                cfg.setClipboardTextFn = noopClipboardFn;
                 cfg.defaultMarkdownCodeBlockPreview = false;
                 ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
 
