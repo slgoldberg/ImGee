@@ -807,6 +807,540 @@ static void RunSection7zzwSlice4AErgonomicsTests(ImGuiIO& io, const AtlasFonts& 
     }
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzx (PR #1 by Peter Buckner / pbuckner: wrapped underline & strikethrough
+// decorations via ScopedTextDecorations stack in RenderTextWithSearchHighlight)
+// -----------------------------------------------------------------------------
+static void RunSection7zzxWrappedDecorationLinesTests() {
+    const char* words = "several words here that are long enough to wrap";
+    float wordsWidth = 0.0f;
+    // Total length of the 1px horizontal lines drawn for `md` in a window `width` wide:
+    auto decoratedLength = [&](const std::string& md, float width) -> float {
+        float total = 0.0f;
+        const ImU32 magenta = IM_COL32(255, 0, 255, 255);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(width, 400.0f));
+        ImGui::Begin("##smoke_decorations", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImDrawListFlags savedFlags = dl->Flags;
+        dl->Flags &= ~(ImDrawListFlags_AntiAliasedLines | ImDrawListFlags_AntiAliasedLinesUseTex); // 1 quad per line
+        ImGui::PushStyleColor(ImGuiCol_Text, magenta);
+        wordsWidth = ImGui::CalcTextSize(words).x;
+        const int before = dl->VtxBuffer.Size;
+        ImGui::Markdown::TextWrapped(md);
+        for (int vi = before; vi + 3 < dl->VtxBuffer.Size; ++vi) {
+            const ImDrawVert* v = &dl->VtxBuffer[vi];
+            const bool sameUv = v[0].uv.x == v[1].uv.x && v[1].uv.x == v[2].uv.x && v[2].uv.x == v[3].uv.x &&
+                                v[0].uv.y == v[1].uv.y && v[1].uv.y == v[2].uv.y && v[2].uv.y == v[3].uv.y;
+            if (sameUv && v[0].col == magenta && v[3].col == magenta &&
+                std::fabs(std::fabs(v[0].pos.y - v[3].pos.y) - 1.0f) < 0.05f) {
+                total += std::fabs(v[1].pos.x - v[0].pos.x);
+                vi += 3;
+            }
+        }
+        ImGui::PopStyleColor();
+        dl->Flags = savedFlags;
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+        return total;
+    };
+
+    const char* forms[] = { "<u>%s</u>", "<s>%s</s>", "<style underline>%s</style>", "<style strike>%s</style>",
+                            "<small underline>%s</small>", "++%s++", "~~%s~~" };
+    for (const char* form : forms) {
+        char md[256];
+        std::snprintf(md, sizeof(md), form, words);
+        const float oneLine = decoratedLength(md, 900.0f);
+        const float wrapped = decoratedLength(md, 160.0f);
+        IMGEE_TEST_CHECK(oneLine > wordsWidth * 0.5f);              // (<small> is narrower; the last word: < 0.1)
+        IMGEE_TEST_CHECK(wrapped > oneLine * 0.85f);                // (spaces at the breaks are not drawn)
+        IMGEE_TEST_CHECK(wrapped < oneLine * 1.05f);
+    }
+    // Both at once: two lines; and nothing leaks into the text after the tag, or the next text
+    const float one  = decoratedLength("<u>three words here</u>", 900.0f);
+    const float both = decoratedLength("<style underline strike>three words here</style>", 900.0f);
+    IMGEE_TEST_CHECK(std::fabs(both - 2.0f * one) < 1.0f);
+    const float tail = decoratedLength("<u>three words here</u> and plain words after it", 900.0f);
+    IMGEE_TEST_CHECK(std::fabs(tail - one) < 1.0f);
+    IMGEE_TEST_CHECK(decoratedLength("plain words", 900.0f) == 0.0f);
+    IMGEE_TEST_CHECK(ImGui::MarkdownDetail::GetTextDecorationStack().empty());
+}
+
+// -----------------------------------------------------------------------------
+// Section 7zzy (v1.8.0: Light-Theme Fenced Code Blocks & Markdown Preview
+// Contrast + Narrow-Column Header Progressive Compaction / Zero Overlap)
+// -----------------------------------------------------------------------------
+static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasFonts& fonts) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    ImGui::SetDynamicCursorsEnabled(true);
+
+    ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+    ImGui::SetFontRole(ImGui::ImFontRole::Bold, fonts.bold16);
+    ImGui::SetFontRole(ImGui::ImFontRole::Monospace, fonts.baseline14);
+
+    auto colLum = [](ImU32 col) -> float {
+        const ImVec4 c = ImGui::ColorConvertU32ToFloat4(col);
+        return c.x * 0.299f + c.y * 0.587f + c.z * 0.114f;
+    };
+    auto colNear = [](ImU32 a, ImU32 b, int tol) -> bool {
+        const int dr = std::abs(static_cast<int>((a >> IM_COL32_R_SHIFT) & 0xFF) - static_cast<int>((b >> IM_COL32_R_SHIFT) & 0xFF));
+        const int dg = std::abs(static_cast<int>((a >> IM_COL32_G_SHIFT) & 0xFF) - static_cast<int>((b >> IM_COL32_G_SHIFT) & 0xFF));
+        const int db = std::abs(static_cast<int>((a >> IM_COL32_B_SHIFT) & 0xFF) - static_cast<int>((b >> IM_COL32_B_SHIFT) & 0xFF));
+        const int da = std::abs(static_cast<int>((a >> IM_COL32_A_SHIFT) & 0xFF) - static_cast<int>((b >> IM_COL32_A_SHIFT) & 0xFF));
+        return dr <= tol && dg <= tol && db <= tol && da <= tol;
+    };
+    auto isSolidTri = [](const ImDrawVert& a, const ImDrawVert& b, const ImDrawVert& c) -> bool {
+        return std::fabs(a.uv.x - b.uv.x) < 1e-6f && std::fabs(b.uv.x - c.uv.x) < 1e-6f &&
+               std::fabs(a.uv.y - b.uv.y) < 1e-6f && std::fabs(b.uv.y - c.uv.y) < 1e-6f;
+    };
+
+    const ImU32 kLightBodyBg   = IM_COL32(246, 248, 250, 250);
+    const ImU32 kLightHeaderBg = IM_COL32(234, 236, 239, 250);
+    const ImU32 kDarkBodyBg    = IM_COL32(22, 22, 26, 240);
+    const ImU32 kDarkHeaderBg  = IM_COL32(32, 33, 40, 240);
+    const ImU32 kLightMdChip   = IM_COL32(22, 114, 86, 245);
+    const ImU32 kLightCopyIdle = IM_COL32(248, 250, 252, 245);
+    const ImU32 kLightPillOff  = ImGui::ColorConvertFloat4ToU32(ImVec4(0.78f, 0.81f, 0.85f, 0.96f));
+    const ImU32 kLightPillOn   = ImGui::ColorConvertFloat4ToU32(ImVec4(0.08f, 0.44f, 0.84f, 0.98f));
+
+    const char* kCppSample =
+        "```cpp\n"
+        "// Light theme syntax test\n"
+        "#include <cstdio>\n"
+        "const int count = 42;\n"
+        "const char* msg = \"hello\";\n"
+        "```\n";
+
+    const char* kMdPreviewSample =
+        "```markdown\n"
+        "## Preview Heading\n"
+        "**Bold** and `inline_code` and [Link](https://example.com)\n"
+        "```\n";
+
+    // 1. Light-theme raw C++ code block contrast (both Paper Light and stock ImGui Light)
+    for (int themePass = 0; themePass < 2; ++themePass) {
+        if (themePass == 0) ImGui::StyleColorsPaperLight();
+        else                ImGui::StyleColorsLight();
+
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 360.0f));
+        if (ImGui::Begin("##7zzy_light_cpp", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            StackSnapshot snap = StackSnapshot::Capture();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const int idxBefore = dl->IdxBuffer.Size;
+            const ImVec2 startPos = ImGui::GetCursorScreenPos();
+
+            ImGui::MarkdownConfig cfg;
+            cfg.regularFont = fonts.regular16;
+            cfg.boldFont    = fonts.bold16;
+            cfg.monoFont    = fonts.baseline14;
+            cfg.wrapWidth   = 560.0f;
+            ImGui::Markdown::Render(kCppSample, std::strlen(kCppSample), cfg);
+
+            const float headerCutY = startPos.y + 34.0f;
+            bool sawLightBody = false, sawLightHeader = false;
+            bool sawDarkBody  = false, sawDarkHeader  = false;
+            int bodyGlyphTris = 0;
+            float maxBodyGlyphLum = 0.0f;
+
+            for (int ii = idxBefore; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                if (isSolidTri(a, b, c)) {
+                    if (a.col == kLightBodyBg)   sawLightBody   = true;
+                    if (a.col == kLightHeaderBg) sawLightHeader = true;
+                    if (a.col == kDarkBodyBg)    sawDarkBody    = true;
+                    if (a.col == kDarkHeaderBg)  sawDarkHeader  = true;
+                } else if (((a.col >> IM_COL32_A_SHIFT) & 0xFF) >= 180) {
+                    const float cy = (a.pos.y + b.pos.y + c.pos.y) / 3.0f;
+                    if (cy > headerCutY) {
+                        ++bodyGlyphTris;
+                        const float lum = colLum(a.col);
+                        if (lum > maxBodyGlyphLum) maxBodyGlyphLum = lum;
+                    }
+                }
+            }
+
+            IMGEE_TEST_CHECK(sawLightBody && sawLightHeader);
+            IMGEE_TEST_CHECK(!sawDarkBody && !sawDarkHeader);
+            IMGEE_TEST_CHECK(colLum(kLightBodyBg) > 0.90f && colLum(kLightHeaderBg) > 0.85f);
+            IMGEE_TEST_CHECK(bodyGlyphTris > 20);
+            IMGEE_TEST_CHECK(maxBodyGlyphLum < 0.50f);
+            snap.VerifyBalanced("7zzy_light_cpp");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // 2. Light-theme Markdown Preview contrast + ScopedSearchDarkSurface skipped on light cards
+    {
+        ImGui::StyleColorsPaperLight();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 400.0f));
+        if (ImGui::Begin("##7zzy_light_md_preview", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            StackSnapshot snap = StackSnapshot::Capture();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const int idxBefore = dl->IdxBuffer.Size;
+            const ImVec2 startPos = ImGui::GetCursorScreenPos();
+
+            ImGui::MarkdownConfig cfg;
+            cfg.regularFont = fonts.regular16;
+            cfg.boldFont    = fonts.bold16;
+            cfg.monoFont    = fonts.baseline14;
+            cfg.wrapWidth   = 560.0f;
+            cfg.defaultMarkdownCodeBlockPreview = true;
+            ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
+
+            const float headerCutY = startPos.y + 34.0f;
+            bool sawLightBody = false, sawDarkBody = false;
+            int previewGlyphTris = 0;
+            float maxPreviewGlyphLum = 0.0f;
+
+            for (int ii = idxBefore; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                if (isSolidTri(a, b, c)) {
+                    if (a.col == kLightBodyBg) sawLightBody = true;
+                    if (a.col == kDarkBodyBg)  sawDarkBody  = true;
+                } else if (((a.col >> IM_COL32_A_SHIFT) & 0xFF) >= 180) {
+                    const float cy = (a.pos.y + b.pos.y + c.pos.y) / 3.0f;
+                    if (cy > headerCutY) {
+                        ++previewGlyphTris;
+                        const float lum = colLum(a.col);
+                        if (lum > maxPreviewGlyphLum) maxPreviewGlyphLum = lum;
+                    }
+                }
+            }
+
+            IMGEE_TEST_CHECK(sawLightBody && !sawDarkBody);
+            IMGEE_TEST_CHECK(previewGlyphTris > 20);
+            IMGEE_TEST_CHECK(maxPreviewGlyphLum < 0.48f);
+
+            // Search highlight inside light-theme code block must use light-surface highlight, NOT darkSurface!
+            const int idxSearchBefore = dl->IdxBuffer.Size;
+            ImGui::MarkdownDetail::MarkdownSearchContext sc;
+            sc.query         = "hello";
+            sc.queryLen      = 5;
+            sc.activeIndex   = 0;
+            sc.caseSensitive = false;
+            sc.darkSurface   = false;
+            {
+                ImGui::MarkdownDetail::ScopedMarkdownSearchContext searchGuard(&sc);
+                ImGui::MarkdownConfig rawCfg = cfg;
+                rawCfg.defaultMarkdownCodeBlockPreview = false;
+                ImGui::Markdown::Render(kCppSample, std::strlen(kCppSample), rawCfg);
+            }
+            const ImU32 kLightSearchActive = IM_COL32(255, 170, 38, 220);
+            const ImU32 kLightSearchMatch  = IM_COL32(255, 232, 85, 185);
+            const ImU32 kDarkSearchActive  = IM_COL32(255, 148, 24, 155);
+            const ImU32 kDarkSearchMatch   = IM_COL32(255, 210, 48, 86);
+            bool sawLightSearch = false, sawDarkSearch = false;
+            for (int ii = idxSearchBefore; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                if (isSolidTri(a, b, c)) {
+                    if (a.col == kLightSearchActive || a.col == kLightSearchMatch) sawLightSearch = true;
+                    if (a.col == kDarkSearchActive  || a.col == kDarkSearchMatch)  sawDarkSearch  = true;
+                }
+            }
+            IMGEE_TEST_CHECK(sc.matchCount >= 1);
+            IMGEE_TEST_CHECK(sawLightSearch && !sawDarkSearch);
+
+            snap.VerifyBalanced("7zzy_light_md_preview");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // 3. Dark-theme preservation (Charcoal keeps dark #16161A body & #202128 header)
+    {
+        ImGui::StyleColorsCharcoal();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 360.0f));
+        if (ImGui::Begin("##7zzy_dark_cpp", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            StackSnapshot snap = StackSnapshot::Capture();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const int idxBefore = dl->IdxBuffer.Size;
+            ImGui::MarkdownConfig cfg;
+            cfg.regularFont = fonts.regular16;
+            cfg.boldFont    = fonts.bold16;
+            cfg.monoFont    = fonts.baseline14;
+            cfg.wrapWidth   = 560.0f;
+            ImGui::Markdown::Render(kCppSample, std::strlen(kCppSample), cfg);
+
+            bool sawDarkBody = false, sawDarkHeader = false, sawLightBody = false;
+            for (int ii = idxBefore; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                if (isSolidTri(a, b, c)) {
+                    if (a.col == kDarkBodyBg)   sawDarkBody   = true;
+                    if (a.col == kDarkHeaderBg) sawDarkHeader = true;
+                    if (a.col == kLightBodyBg)  sawLightBody  = true;
+                }
+            }
+            IMGEE_TEST_CHECK(sawDarkBody && sawDarkHeader && !sawLightBody);
+            snap.VerifyBalanced("7zzy_dark_cpp");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // 4. Narrow-column header progressive compaction: zero control overlap & strict box bounds
+    {
+        ImGui::StyleColorsPaperLight();
+        const float widths[] = { 500.0f, 200.0f, 150.0f, 100.0f };
+        for (float testW : widths) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 360.0f));
+            char winName[64];
+            std::snprintf(winName, sizeof(winName), "##7zzy_hdr_w_%d", static_cast<int>(testW));
+            if (ImGui::Begin(winName, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                StackSnapshot snap = StackSnapshot::Capture();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const int idxBefore = dl->IdxBuffer.Size;
+                const ImVec2 startPos = ImGui::GetCursorScreenPos();
+
+                ImGui::MarkdownConfig cfg;
+                cfg.regularFont        = fonts.regular16;
+                cfg.boldFont           = fonts.bold16;
+                cfg.monoFont           = fonts.baseline14;
+                cfg.wrapWidth          = testW;
+                cfg.showCodeCopyButton = true;
+                cfg.defaultMarkdownCodeBlockPreview = false;
+                ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
+
+                // Extract exact card bounds and each rendered header control's [minX, maxX]
+                float cardMinX = FLT_MAX, cardMaxX = -FLT_MAX;
+                float headerMaxY = -FLT_MAX;
+                float chipMinX = FLT_MAX, chipMaxX = -FLT_MAX;
+                float pillMinX = FLT_MAX, pillMaxX = -FLT_MAX;
+                float copyMinX = FLT_MAX, copyMaxX = -FLT_MAX;
+
+                for (int ii = idxBefore; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                    const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                    const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                    const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                    if (!isSolidTri(a, b, c)) continue;
+                    const float triMinX = (std::min)(a.pos.x, (std::min)(b.pos.x, c.pos.x));
+                    const float triMaxX = (std::max)(a.pos.x, (std::max)(b.pos.x, c.pos.x));
+                    const float triMaxY = (std::max)(a.pos.y, (std::max)(b.pos.y, c.pos.y));
+                    if (a.col == kLightBodyBg) {
+                        cardMinX = (std::min)(cardMinX, triMinX);
+                        cardMaxX = (std::max)(cardMaxX, triMaxX);
+                    } else if (a.col == kLightHeaderBg) {
+                        headerMaxY = (std::max)(headerMaxY, triMaxY);
+                    }
+                }
+                IMGEE_TEST_CHECK(cardMinX < cardMaxX && headerMaxY > startPos.y + 10.0f);
+                IMGEE_TEST_CHECK((cardMaxX - cardMinX) <= testW + 1.5f);
+
+                float minHdrVtxX = FLT_MAX, maxHdrVtxX = -FLT_MAX;
+                for (int ii = idxBefore; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                    const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                    const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                    const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                    const float triMinX = (std::min)(a.pos.x, (std::min)(b.pos.x, c.pos.x));
+                    const float triMaxX = (std::max)(a.pos.x, (std::max)(b.pos.x, c.pos.x));
+                    const float triMinY = (std::min)(a.pos.y, (std::min)(b.pos.y, c.pos.y));
+                    const float triMaxY = (std::max)(a.pos.y, (std::max)(b.pos.y, c.pos.y));
+                    if (triMinY >= startPos.y - 1.0f && triMaxY <= headerMaxY + 1.0f) {
+                        minHdrVtxX = (std::min)(minHdrVtxX, triMinX);
+                        maxHdrVtxX = (std::max)(maxHdrVtxX, triMaxX);
+                        if (isSolidTri(a, b, c)) {
+                            if (colNear(a.col, kLightMdChip, 2)) {
+                                chipMinX = (std::min)(chipMinX, triMinX);
+                                chipMaxX = (std::max)(chipMaxX, triMaxX);
+                            } else if (colNear(a.col, kLightPillOff, 2) || colNear(a.col, kLightPillOn, 2)) {
+                                pillMinX = (std::min)(pillMinX, triMinX);
+                                pillMaxX = (std::max)(pillMaxX, triMaxX);
+                            } else if (colNear(a.col, kLightCopyIdle, 2)) {
+                                copyMinX = (std::min)(copyMinX, triMinX);
+                                copyMaxX = (std::max)(copyMaxX, triMaxX);
+                            }
+                        }
+                    }
+                }
+
+                // Every vertex in the header must stay strictly within [cardMinX, cardMaxX]
+                IMGEE_TEST_CHECK(minHdrVtxX >= cardMinX - 1.0f);
+                IMGEE_TEST_CHECK(maxHdrVtxX <= cardMaxX + 1.0f);
+
+                const bool hasChip = (chipMinX < chipMaxX);
+                const bool hasPill = (pillMinX < pillMaxX);
+                const bool hasCopy = (copyMinX < copyMaxX);
+
+                // Interactive toggle pill & Copy button remain present across all widths >= 100px
+                IMGEE_TEST_CHECK(hasPill && hasCopy);
+                if (testW >= 400.0f) {
+                    IMGEE_TEST_CHECK(hasChip);
+                }
+                // Strict horizontal non-overlap invariants
+                IMGEE_TEST_CHECK(pillMaxX + 2.0f <= copyMinX);
+                if (hasChip) {
+                    IMGEE_TEST_CHECK(chipMaxX + 2.0f <= pillMinX);
+                }
+                snap.VerifyBalanced("7zzy_narrow_hdr");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        }
+
+        // Verify hovering & clicking the compact 200px toggle pill inside a dedicated front window
+        // activates Hand cursor and flips Raw -> Preview cleanly!
+        {
+            float pillMidX = 0.0f, pillMidY = 0.0f;
+            // Frame 1: locate compact toggle pill center
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 360.0f));
+            if (ImGui::Begin("##7zzy_hdr_200_click", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const int idxBefore = dl->IdxBuffer.Size;
+                const ImVec2 startPos = ImGui::GetCursorScreenPos();
+                ImGui::MarkdownConfig cfg;
+                cfg.regularFont        = fonts.regular16;
+                cfg.boldFont           = fonts.bold16;
+                cfg.monoFont           = fonts.baseline14;
+                cfg.wrapWidth          = 200.0f;
+                cfg.showCodeCopyButton = true;
+                cfg.defaultMarkdownCodeBlockPreview = false;
+                ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
+
+                float pMinX = FLT_MAX, pMaxX = -FLT_MAX, pMinY = FLT_MAX, pMaxY = -FLT_MAX;
+                for (int ii = idxBefore; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                    const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                    const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                    const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                    if (isSolidTri(a, b, c) && colNear(a.col, kLightPillOff, 2)) {
+                        pMinX = (std::min)(pMinX, (std::min)(a.pos.x, (std::min)(b.pos.x, c.pos.x)));
+                        pMaxX = (std::max)(pMaxX, (std::max)(a.pos.x, (std::max)(b.pos.x, c.pos.x)));
+                        pMinY = (std::min)(pMinY, (std::min)(a.pos.y, (std::min)(b.pos.y, c.pos.y)));
+                        pMaxY = (std::max)(pMaxY, (std::max)(a.pos.y, (std::max)(b.pos.y, c.pos.y)));
+                    }
+                }
+                IMGEE_TEST_CHECK(pMinX < pMaxX && pMinY >= startPos.y);
+                pillMidX = (pMinX + pMaxX) * 0.5f;
+                pillMidY = (pMinY + pMaxY) * 0.5f;
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+
+            // Frame 2: hover compact pill -> Hand cursor
+            io.MousePos = ImVec2(pillMidX, pillMidY);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 360.0f));
+            if (ImGui::Begin("##7zzy_hdr_200_click", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::MarkdownConfig cfg;
+                cfg.regularFont        = fonts.regular16;
+                cfg.boldFont           = fonts.bold16;
+                cfg.monoFont           = fonts.baseline14;
+                cfg.wrapWidth          = 200.0f;
+                cfg.showCodeCopyButton = true;
+                cfg.defaultMarkdownCodeBlockPreview = false;
+                ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
+                IMGEE_TEST_CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+
+            // Frame 3+4: press + release mouse button on compact pill
+            io.MouseDown[0] = true;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 360.0f));
+            if (ImGui::Begin("##7zzy_hdr_200_click", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::MarkdownConfig cfg;
+                cfg.regularFont        = fonts.regular16;
+                cfg.boldFont           = fonts.bold16;
+                cfg.monoFont           = fonts.baseline14;
+                cfg.wrapWidth          = 200.0f;
+                cfg.showCodeCopyButton = true;
+                cfg.defaultMarkdownCodeBlockPreview = false;
+                ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 360.0f));
+            if (ImGui::Begin("##7zzy_hdr_200_click", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::MarkdownConfig cfg;
+                cfg.regularFont        = fonts.regular16;
+                cfg.boldFont           = fonts.bold16;
+                cfg.monoFont           = fonts.baseline14;
+                cfg.wrapWidth          = 200.0f;
+                cfg.showCodeCopyButton = true;
+                cfg.defaultMarkdownCodeBlockPreview = false;
+                ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+
+            // Frame 5: pill color transitions toward active blue (kLightPillOn)
+            io.DeltaTime = 0.25f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 360.0f));
+            if (ImGui::Begin("##7zzy_hdr_200_click", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const int idxBefore = dl->IdxBuffer.Size;
+                ImGui::MarkdownConfig cfg;
+                cfg.regularFont        = fonts.regular16;
+                cfg.boldFont           = fonts.bold16;
+                cfg.monoFont           = fonts.baseline14;
+                cfg.wrapWidth          = 200.0f;
+                cfg.showCodeCopyButton = true;
+                cfg.defaultMarkdownCodeBlockPreview = false;
+                ImGui::Markdown::Render(kMdPreviewSample, std::strlen(kMdPreviewSample), cfg);
+
+                bool sawActiveBluePill = false;
+                for (int ii = idxBefore; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                    const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                    const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                    const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                    if (isSolidTri(a, b, c) && colNear(a.col, kLightPillOn, 4)) {
+                        sawActiveBluePill = true;
+                        break;
+                    }
+                }
+                IMGEE_TEST_CHECK(sawActiveBluePill);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            io.DeltaTime = 1.0f / 60.0f;
+            io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+        }
+    }
+
+    ImGui::ClearFontRoles();
+    ImGui::GetStyle() = savedStyle;
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -14824,64 +15358,6 @@ int main(int argc, char** argv) {
                             "<big><b><badge bg=#273952>foo_bar</badge> text</b></big>");
                     }
 
-                    // 7zzw. Underline / strikethrough cover the whole text when it wraps: text in tags is emitted
-                    //       word by word and emphasis line by line, and a line drawn from the last item's rect only
-                    //       covered the last word (<u>, <s>, <style underline>) or the last line (++ ++, ~~ ~~).
-                    {
-                        const char* words = "several words here that are long enough to wrap";
-                        float wordsWidth = 0.0f;
-                        // Total length of the 1px horizontal lines drawn for `md` in a window `width` wide:
-                        auto decoratedLength = [&](const std::string& md, float width) -> float {
-                            float total = 0.0f;
-                            const ImU32 magenta = IM_COL32(255, 0, 255, 255);
-                            ImGui::NewFrame();
-                            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-                            ImGui::SetNextWindowSize(ImVec2(width, 400.0f));
-                            ImGui::Begin("##smoke_decorations", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-                            ImDrawList* dl = ImGui::GetWindowDrawList();
-                            const ImDrawListFlags savedFlags = dl->Flags;
-                            dl->Flags &= ~(ImDrawListFlags_AntiAliasedLines | ImDrawListFlags_AntiAliasedLinesUseTex); // 1 quad per line
-                            ImGui::PushStyleColor(ImGuiCol_Text, magenta);
-                            wordsWidth = ImGui::CalcTextSize(words).x;
-                            const int before = dl->VtxBuffer.Size;
-                            ImGui::Markdown::TextWrapped(md);
-                            for (int vi = before; vi + 3 < dl->VtxBuffer.Size; ++vi) {
-                                const ImDrawVert* v = &dl->VtxBuffer[vi];
-                                const bool sameUv = v[0].uv.x == v[1].uv.x && v[1].uv.x == v[2].uv.x && v[2].uv.x == v[3].uv.x &&
-                                                    v[0].uv.y == v[1].uv.y && v[1].uv.y == v[2].uv.y && v[2].uv.y == v[3].uv.y;
-                                if (sameUv && v[0].col == magenta && v[3].col == magenta &&
-                                    std::fabs(std::fabs(v[0].pos.y - v[3].pos.y) - 1.0f) < 0.05f) {
-                                    total += std::fabs(v[1].pos.x - v[0].pos.x);
-                                    vi += 3;
-                                }
-                            }
-                            ImGui::PopStyleColor();
-                            dl->Flags = savedFlags;
-                            ImGui::End();
-                            ImGui::Render();
-                            return total;
-                        };
-                        const char* forms[] = { "<u>%s</u>", "<s>%s</s>", "<style underline>%s</style>", "<style strike>%s</style>",
-                                                "<small underline>%s</small>", "++%s++", "~~%s~~" };
-                        for (const char* form : forms) {
-                            char md[256];
-                            std::snprintf(md, sizeof(md), form, words);
-                            const float oneLine = decoratedLength(md, 900.0f);
-                            const float wrapped = decoratedLength(md, 160.0f);
-                            IMGEE_TEST_CHECK(oneLine > wordsWidth * 0.5f);              // (<small> is narrower; the last word: < 0.1)
-                            IMGEE_TEST_CHECK(wrapped > oneLine * 0.85f);                // (spaces at the breaks are not drawn)
-                            IMGEE_TEST_CHECK(wrapped < oneLine * 1.05f);
-                        }
-                        // Both at once: two lines; and nothing leaks into the text after the tag, or the next text
-                        const float one  = decoratedLength("<u>three words here</u>", 900.0f);
-                        const float both = decoratedLength("<style underline strike>three words here</style>", 900.0f);
-                        IMGEE_TEST_CHECK(std::fabs(both - 2.0f * one) < 1.0f);
-                        const float tail = decoratedLength("<u>three words here</u> and plain words after it", 900.0f);
-                        IMGEE_TEST_CHECK(std::fabs(tail - one) < 1.0f);
-                        IMGEE_TEST_CHECK(decoratedLength("plain words", 900.0f) == 0.0f);
-                        IMGEE_TEST_CHECK(ImGui::MarkdownDetail::GetTextDecorationStack().empty());
-                    }
-
                     // 7zzk. v1.8.0 ImGui::ToastManager (priority gating, dedupe, wall-clock TTL,
                     //       hover-to-pause, explicit [X] Dismiss vs. Body Consume, hit-rects & Markdown body)
                     {
@@ -17038,6 +17514,12 @@ int main(int argc, char** argv) {
     // Section 7zzw: Slice 4A (ImFontRole::Medium, framerate-independent TimedTooltip,
     // BeginTabItemLink, SearchFilterBar/PassesSearchFilter, "compass" icon, ScopedAbuttingFrame)
     RunSection7zzwSlice4AErgonomicsTests(io, atlasFonts);
+
+    // Section 7zzx: PR #1 (Peter Buckner / pbuckner -- wrapped underline & strikethrough decorations)
+    RunSection7zzxWrappedDecorationLinesTests();
+
+    // Section 7zzy: Light-theme fenced code blocks & Markdown Preview contrast + narrow header compaction
+    RunSection7zzyCodeBlockLightAndNarrowTests(io, atlasFonts);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

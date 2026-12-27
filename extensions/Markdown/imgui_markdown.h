@@ -1400,20 +1400,23 @@ namespace ImGui
 
         struct ScopedSearchDarkSurface
         {
-            MarkdownSearchContext* ctx  = nullptr;
-            bool                   prev = false;
-            ScopedSearchDarkSurface()
+            MarkdownSearchContext* ctx    = nullptr;
+            bool                   prev   = false;
+            bool                   active = false;
+            explicit ScopedSearchDarkSurface( bool enable = true )
             {
+                if( !enable ) return;
                 ctx = GetActiveSearchContext();
                 if( ctx )
                 {
                     prev = ctx->darkSurface;
                     ctx->darkSurface = true;
+                    active = true;
                 }
             }
             ~ScopedSearchDarkSurface()
             {
-                if( ctx ) ctx->darkSurface = prev;
+                if( active && ctx ) ctx->darkSurface = prev;
             }
         };
     } // namespace MarkdownDetail
@@ -1987,8 +1990,15 @@ namespace ImGui
         }
     }
 
-    inline void DefaultRenderCodeLine( const std::string& line_str, bool is_lua, bool is_cpp, float wrap_screen_x = -FLT_MAX, float scale = 1.0f, bool is_python = false )
+    inline void DefaultRenderCodeLine( const std::string& line_str, bool is_lua, bool is_cpp, float wrap_screen_x = -FLT_MAX, float scale = 1.0f, bool is_python = false, bool is_light_theme = false )
     {
+        // Theme-adaptive syntax highlight palette (GitHub-Light inspired on light themes, VS-Dark on dark themes)
+        const ImU32 col_default = is_light_theme ? IM_COL32( 36, 41, 47, 255 )    : IM_COL32( 220, 225, 235, 255 );
+        const ImU32 col_comment = is_light_theme ? IM_COL32( 62, 112, 52, 255 )   : IM_COL32( 106, 153, 85, 255 );
+        const ImU32 col_preproc = is_light_theme ? IM_COL32( 111, 66, 193, 255 )  : IM_COL32( 198, 120, 221, 255 );
+        const ImU32 col_string  = is_light_theme ? IM_COL32( 163, 42, 21, 255 )   : IM_COL32( 206, 145, 120, 255 );
+        const ImU32 col_keyword = is_light_theme ? IM_COL32( 111, 66, 193, 255 )  : IM_COL32( 198, 120, 221, 255 );
+
         // Line comment starting at line_str[i]: Lua --, C++ //, Python #
         auto is_comment_at = [&]( size_t i ) {
             if( i >= line_str.length() ) return false;
@@ -2008,7 +2018,7 @@ namespace ImGui
 
         if( !is_lua && !is_cpp && !is_python )
         {
-            ImGui::PushStyleColor( ImGuiCol_Text, IM_COL32( 220, 225, 235, 255 ) );
+            ImGui::PushStyleColor( ImGuiCol_Text, col_default );
             if( has_wrap )
             {
                 ImGuiWindow* win = ImGui::GetCurrentWindow();
@@ -2039,7 +2049,7 @@ namespace ImGui
         {
             if( is_comment_at( first_non_space ) )
             {
-                ImGui::PushStyleColor( ImGuiCol_Text, IM_COL32( 106, 153, 85, 255 ) ); // Comment green
+                ImGui::PushStyleColor( ImGuiCol_Text, col_comment );
                 if( has_wrap )
                 {
                     ImGuiWindow* win = ImGui::GetCurrentWindow();
@@ -2057,7 +2067,7 @@ namespace ImGui
             }
             if( is_cpp && line_str[first_non_space] == '#' )
             {
-                ImGui::PushStyleColor( ImGuiCol_Text, IM_COL32( 198, 120, 221, 255 ) ); // Preprocessor purple
+                ImGui::PushStyleColor( ImGuiCol_Text, col_preproc );
                 if( has_wrap )
                 {
                     ImGuiWindow* win = ImGui::GetCurrentWindow();
@@ -2140,7 +2150,7 @@ namespace ImGui
             // 1. Comments:
             if( is_comment_at( pos ) )
             {
-                renderToken( line_str.c_str() + pos, line_str.c_str() + len, IM_COL32( 106, 153, 85, 255 ), true );
+                renderToken( line_str.c_str() + pos, line_str.c_str() + len, col_comment, true );
                 break;
             }
 
@@ -2155,7 +2165,7 @@ namespace ImGui
                     ++q_end;
                 }
                 if( q_end < len ) ++q_end;
-                renderToken( line_str.c_str() + pos, line_str.c_str() + q_end, IM_COL32( 206, 145, 120, 255 ), q_end >= len );
+                renderToken( line_str.c_str() + pos, line_str.c_str() + q_end, col_string, q_end >= len );
                 pos = q_end;
                 continue;
             }
@@ -2189,7 +2199,7 @@ namespace ImGui
                     for( int k = 0; kws[k]; ++k ) { if( word == kws[k] ) { is_kw = true; break; } }
                 }
 
-                ImU32 col = is_kw ? IM_COL32( 198, 120, 221, 255 ) : IM_COL32( 220, 225, 235, 255 );
+                ImU32 col = is_kw ? col_keyword : col_default;
                 renderToken( word.c_str(), word.c_str() + word.length(), col, w_end >= len );
                 pos = w_end;
                 continue;
@@ -2203,7 +2213,7 @@ namespace ImGui
             {
                 ++other_end;
             }
-            renderToken( line_str.c_str() + pos, line_str.c_str() + other_end, IM_COL32( 220, 225, 235, 255 ), other_end >= len );
+            renderToken( line_str.c_str() + pos, line_str.c_str() + other_end, col_default, other_end >= len );
             pos = other_end;
         }
     }
@@ -2710,6 +2720,9 @@ namespace ImGui
         ImVec2 content_clip_max = ImVec2( start_pos.x + avail_width, window->ClipRect.Max.y );
         dl->PushClipRect( content_clip_min, content_clip_max, true );
 
+        const ImVec4 win_bg_col = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+        const bool is_light_theme = ( win_bg_col.x * 0.299f + win_bg_col.y * 0.587f + win_bg_col.z * 0.114f ) > 0.55f;
+
         ImGui::SetCursorScreenPos( ImVec2( start_pos.x + pad_x, start_pos.y + header_h + pad_y ) );
         ImGui::BeginGroup();
 
@@ -2717,8 +2730,13 @@ namespace ImGui
         {
             MarkdownDetail::ScopedCodeBlockPreviewDepth preview_depth_guard;
             if( mono_font ) ImGui::PopFont();
+            // Expose the code card's actual surface polarity to nested Markdown callouts,
+            // <style bg=...> composites, search highlights, and nested code blocks.
+            ImGui::PushStyleColor( ImGuiCol_WindowBg, is_light_theme
+                ? ImVec4( 246.0f / 255.0f, 248.0f / 255.0f, 250.0f / 255.0f, 1.0f )
+                : ImVec4( 22.0f / 255.0f, 22.0f / 255.0f, 26.0f / 255.0f, 1.0f ) );
             MarkdownConfig preview_config = mdConfig_;
-            preview_config.wrapWidth = avail_width - 2.0f * pad_x;
+            preview_config.wrapWidth = (std::max)( 1.0f, avail_width - 2.0f * pad_x );
             if( fence_indent > 0 )
             {
                 std::string stripped_preview;
@@ -2745,6 +2763,7 @@ namespace ImGui
             {
                 ImGui::Markdown::Render( code_, codeLength_, preview_config );
             }
+            ImGui::PopStyleColor();
             if( mono_font ) MarkdownDetail::PushMarkdownFont( mono_font );
         }
         else if( mdConfig_.codeBlockCallback )
@@ -2760,7 +2779,7 @@ namespace ImGui
         }
         else
         {
-            MarkdownDetail::ScopedSearchDarkSurface dark_code_search;
+            MarkdownDetail::ScopedSearchDarkSurface dark_code_search( !is_light_theme );
             float wrap_screen_x = start_pos.x + avail_width - pad_x;
             const char* p = code_;
             const char* end = code_ + codeLength_;
@@ -2780,7 +2799,7 @@ namespace ImGui
                 }
 
                 ExpandTabs( line_start, line_end, line_buf, mdConfig_.tabSize > 0 ? mdConfig_.tabSize : 4 );
-                DefaultRenderCodeLine( line_buf, is_lua, is_cpp, wrap_screen_x, scale, is_python );
+                DefaultRenderCodeLine( line_buf, is_lua, is_cpp, wrap_screen_x, scale, is_python, is_light_theme );
 
                 if( p < end && *p == '\r' ) ++p;
                 if( p < end && *p == '\n' ) ++p;
@@ -2843,14 +2862,14 @@ namespace ImGui
         ImVec2 box_max = ImVec2( start_pos.x + block_width, start_pos.y + block_height );
 
         underlay.BeginBackground();
-        ImU32 bg_col = IM_COL32( 22, 22, 26, 240 );
-        ImU32 border_col = IM_COL32( 60, 60, 70, 180 );
+        ImU32 bg_col     = is_light_theme ? IM_COL32( 246, 248, 250, 250 ) : IM_COL32( 22, 22, 26, 240 );
+        ImU32 border_col = is_light_theme ? IM_COL32( 208, 215, 222, 235 ) : IM_COL32( 60, 60, 70, 180 );
         dl->AddRectFilled( box_min, box_max, bg_col, rounding );
 
         if( header_h > 0.0f )
         {
-            ImU32 header_bg = IM_COL32( 32, 33, 40, 240 );
-            ImU32 divider_col = IM_COL32( 50, 52, 62, 200 );
+            ImU32 header_bg   = is_light_theme ? IM_COL32( 234, 236, 239, 250 ) : IM_COL32( 32, 33, 40, 240 );
+            ImU32 divider_col = is_light_theme ? IM_COL32( 208, 215, 222, 235 ) : IM_COL32( 50, 52, 62, 200 );
             ImVec2 header_max( box_max.x, start_pos.y + header_h );
 #if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 18200)
 #ifndef ImDrawFlags_RoundCornersTop
@@ -2867,15 +2886,106 @@ namespace ImGui
 
         if( header_h > 0.0f )
         {
-            // 1. Language pill on the LEFT (Steve TextLink with tooltip & hand cursor):
-            if( lang_tag.length() > 0 )
+            // Progressive narrow-header compaction so controls NEVER overlap or escape [box_min.x, box_max.x]:
+            const float header_left     = box_min.x + pad_x;
+            const float header_right    = box_max.x - pad_x;
+            const float inner_header_w  = (std::max)( 0.0f, header_right - header_left );
+            const float icon_only_copy_w = icon_w + 10.0f * scale;
+
+            bool  show_chip           = !lang_tag.empty();
+            bool  show_copy           = mdConfig_.showCodeCopyButton;
+            bool  show_copy_label     = show_copy;
+            bool  show_toggle         = is_markdown;
+            bool  show_toggle_labels  = is_markdown;
+            float eff_chip_w          = show_chip ? chip_w : 0.0f;
+            float eff_copy_w          = show_copy ? fixed_copy_w : 0.0f;
+            float eff_toggle_w        = show_toggle ? toggle_total_w : 0.0f;
+            float eff_toggle_copy_gap = ( show_toggle && show_copy ) ? ( 14.0f * scale ) : 0.0f;
+            float eff_chip_right_gap  = ( show_chip && ( show_toggle || show_copy ) ) ? ( 10.0f * scale ) : 0.0f;
+
+            auto requiredHeaderW = [&]() -> float {
+                float w = 0.0f;
+                if( show_chip ) w += eff_chip_w;
+                if( show_chip && ( show_toggle || show_copy ) ) w += eff_chip_right_gap;
+                if( show_toggle ) w += eff_toggle_w;
+                if( show_toggle && show_copy ) w += eff_toggle_copy_gap;
+                if( show_copy ) w += eff_copy_w;
+                return w;
+            };
+
+            // Stage 1: tighten inter-control gaps first
+            if( requiredHeaderW() > inner_header_w )
             {
-                ImVec2 chip_min( start_pos.x + pad_x, control_y );
-                ImVec2 chip_max( chip_min.x + chip_w, control_y + control_h );
+                if( show_toggle && show_copy ) eff_toggle_copy_gap = 6.0f * scale;
+                if( show_chip && ( show_toggle || show_copy ) ) eff_chip_right_gap = 6.0f * scale;
+            }
+            // Stage 2: drop the left language chip when interactive right controls need the width
+            if( requiredHeaderW() > inner_header_w && show_chip && ( show_toggle || show_copy ) )
+            {
+                show_chip = false;
+                eff_chip_w = 0.0f;
+                eff_chip_right_gap = 0.0f;
+            }
+            // Stage 3: compact Markdown Raw/Preview switch down to the sliding pill alone
+            if( requiredHeaderW() > inner_header_w && show_toggle && show_toggle_labels )
+            {
+                show_toggle_labels = false;
+                eff_toggle_w = toggle_track_w;
+                // Restore a short language chip (e.g. "md") if it fits cleanly alongside the compact pill
+                if( !lang_tag.empty() && !show_chip )
+                {
+                    const float restore_w = chip_w + 6.0f * scale + eff_toggle_w + eff_toggle_copy_gap + ( show_copy ? eff_copy_w : 0.0f );
+                    if( restore_w <= inner_header_w )
+                    {
+                        show_chip = true;
+                        eff_chip_w = chip_w;
+                        eff_chip_right_gap = 6.0f * scale;
+                    }
+                }
+            }
+            // Stage 4: compact Copy button down to icon-only in very narrow columns
+            if( requiredHeaderW() > inner_header_w && show_copy && show_copy_label )
+            {
+                show_copy_label = false;
+                eff_copy_w = icon_only_copy_w;
+            }
+            // Stage 5: absolute micro-width safety guards (never overlap or paint outside box bounds)
+            if( requiredHeaderW() > inner_header_w && show_chip && ( show_toggle || show_copy ) )
+            {
+                show_chip = false;
+                eff_chip_w = 0.0f;
+                eff_chip_right_gap = 0.0f;
+            }
+            if( requiredHeaderW() > inner_header_w && show_toggle )
+            {
+                show_toggle = false;
+                eff_toggle_w = 0.0f;
+                eff_toggle_copy_gap = 0.0f;
+            }
+            if( show_copy && eff_copy_w > inner_header_w )
+            {
+                show_copy = false;
+                eff_copy_w = 0.0f;
+            }
+            if( show_chip )
+            {
+                eff_chip_w = (std::min)( eff_chip_w, inner_header_w );
+                if( eff_chip_w < 8.0f * scale )
+                {
+                    show_chip = false;
+                    eff_chip_w = 0.0f;
+                }
+            }
+
+            // 1. Language pill on the LEFT (TextLink with tooltip & hand cursor):
+            if( show_chip )
+            {
+                ImVec2 chip_min( header_left, control_y );
+                ImVec2 chip_max( chip_min.x + eff_chip_w, control_y + control_h );
 
                 ImGui::SetCursorScreenPos( chip_min );
                 ImGui::PushID( (int)code_id + 3 );
-                ImGui::InvisibleButton( "##lang_chip", ImVec2( chip_w, control_h ) );
+                ImGui::InvisibleButton( "##lang_chip", ImVec2( eff_chip_w, control_h ) );
                 bool chip_hovered = ImGui::IsItemHovered();
                 if( chip_hovered )
                 {
@@ -2901,59 +3011,63 @@ namespace ImGui
                 MarkdownDetail::ShowCodeBlockTooltip( code_id + 3u, chip_hovered, tip_text, true );
                 ImGui::PopID();
 
-                // Style colors:
-                ImU32 chip_bg = IM_COL32( 40, 42, 48, 180 );
-                ImU32 chip_bg_hover = IM_COL32( 50, 52, 60, 210 );
-                ImU32 chip_fg = IM_COL32( 150, 155, 165, 220 );
+                // Style colors (light-theme vs. dark-theme):
+                ImU32 chip_bg       = is_light_theme ? IM_COL32( 216, 222, 228, 235 ) : IM_COL32( 40, 42, 48, 180 );
+                ImU32 chip_bg_hover = is_light_theme ? IM_COL32( 202, 210, 218, 250 ) : IM_COL32( 50, 52, 60, 210 );
+                ImU32 chip_fg       = is_light_theme ? IM_COL32( 48, 54, 61, 255 )    : IM_COL32( 150, 155, 165, 220 );
 
                 if( is_lua )
                 {
-                    chip_bg = IM_COL32( 24, 75, 135, 230 );
-                    chip_bg_hover = IM_COL32( 32, 95, 170, 245 );
-                    chip_fg = IM_COL32( 215, 235, 255, 255 );
+                    chip_bg       = is_light_theme ? IM_COL32( 22, 92, 168, 245 )  : IM_COL32( 24, 75, 135, 230 );
+                    chip_bg_hover = is_light_theme ? IM_COL32( 18, 76, 144, 255 )  : IM_COL32( 32, 95, 170, 245 );
+                    chip_fg       = is_light_theme ? IM_COL32( 255, 255, 255, 255 ): IM_COL32( 215, 235, 255, 255 );
                 }
                 else if( is_cpp )
                 {
-                    chip_bg = IM_COL32( 40, 60, 140, 230 );
-                    chip_bg_hover = IM_COL32( 52, 78, 175, 245 );
-                    chip_fg = IM_COL32( 220, 230, 255, 255 );
+                    chip_bg       = is_light_theme ? IM_COL32( 54, 72, 166, 245 )  : IM_COL32( 40, 60, 140, 230 );
+                    chip_bg_hover = is_light_theme ? IM_COL32( 44, 58, 142, 255 )  : IM_COL32( 52, 78, 175, 245 );
+                    chip_fg       = is_light_theme ? IM_COL32( 255, 255, 255, 255 ): IM_COL32( 220, 230, 255, 255 );
                 }
                 else if( is_python )
                 {
-                    chip_bg = IM_COL32( 52, 101, 164, 230 );       // Python blue, with its yellow as the text
-                    chip_bg_hover = IM_COL32( 64, 122, 196, 245 );
-                    chip_fg = IM_COL32( 255, 222, 87, 255 );
+                    chip_bg       = is_light_theme ? IM_COL32( 46, 94, 156, 245 )  : IM_COL32( 52, 101, 164, 230 ); // Python blue, with its yellow as the text
+                    chip_bg_hover = is_light_theme ? IM_COL32( 36, 78, 134, 255 )  : IM_COL32( 64, 122, 196, 245 );
+                    chip_fg       = is_light_theme ? IM_COL32( 255, 226, 102, 255 ): IM_COL32( 255, 222, 87, 255 );
                 }
                 else if( is_markdown )
                 {
-                    chip_bg = IM_COL32( 28, 95, 75, 230 );
-                    chip_bg_hover = IM_COL32( 36, 120, 95, 245 );
-                    chip_fg = IM_COL32( 200, 245, 225, 255 );
+                    chip_bg       = is_light_theme ? IM_COL32( 22, 114, 86, 245 )  : IM_COL32( 28, 95, 75, 230 );
+                    chip_bg_hover = is_light_theme ? IM_COL32( 16, 94, 70, 255 )   : IM_COL32( 36, 120, 95, 245 );
+                    chip_fg       = is_light_theme ? IM_COL32( 255, 255, 255, 255 ): IM_COL32( 200, 245, 225, 255 );
                 }
                 else if( is_plaintext )
                 {
-                    chip_bg = IM_COL32( 45, 60, 80, 220 );
-                    chip_bg_hover = IM_COL32( 58, 76, 102, 245 );
-                    chip_fg = IM_COL32( 210, 225, 235, 255 );
+                    chip_bg       = is_light_theme ? IM_COL32( 90, 106, 124, 240 ) : IM_COL32( 45, 60, 80, 220 );
+                    chip_bg_hover = is_light_theme ? IM_COL32( 74, 88, 104, 255 )  : IM_COL32( 58, 76, 102, 245 );
+                    chip_fg       = is_light_theme ? IM_COL32( 255, 255, 255, 255 ): IM_COL32( 210, 225, 235, 255 );
                 }
                 else if( is_custom )
                 {
-                    chip_bg = IM_COL32( 75, 45, 120, 230 );
-                    chip_bg_hover = IM_COL32( 95, 58, 150, 245 );
-                    chip_fg = IM_COL32( 235, 215, 255, 255 );
+                    chip_bg       = is_light_theme ? IM_COL32( 104, 58, 168, 245 ) : IM_COL32( 75, 45, 120, 230 );
+                    chip_bg_hover = is_light_theme ? IM_COL32( 86, 46, 144, 255 )  : IM_COL32( 95, 58, 150, 245 );
+                    chip_fg       = is_light_theme ? IM_COL32( 255, 255, 255, 255 ): IM_COL32( 235, 215, 255, 255 );
                 }
 
                 ImU32 cur_bg = chip_hovered ? chip_bg_hover : chip_bg;
                 dl->AddRectFilled( chip_min, chip_max, cur_bg, 3.0f * scale );
                 if( !is_recognized )
                 {
-                    ImGui::MarkdownDetail::AddRectCompat( dl, chip_min, chip_max, IM_COL32( 65, 68, 75, 180 ), 3.0f * scale, 0, 1.0f * scale );
+                    ImU32 unrec_border = is_light_theme ? IM_COL32( 175, 184, 193, 220 ) : IM_COL32( 65, 68, 75, 180 );
+                    ImGui::MarkdownDetail::AddRectCompat( dl, chip_min, chip_max, unrec_border, 3.0f * scale, 0, 1.0f * scale );
                 }
 
                 ImVec2 tag_sz = ImGui::CalcTextSize( lang_tag.c_str() );
-                float text_x = chip_min.x + ( chip_w - tag_sz.x ) * 0.5f;
+                const bool clip_chip = ( eff_chip_w < chip_w );
+                if( clip_chip ) dl->PushClipRect( chip_min, chip_max, true );
+                float text_x = clip_chip ? ( chip_min.x + 4.0f * scale ) : ( chip_min.x + ( eff_chip_w - tag_sz.x ) * 0.5f );
                 float text_y = control_y + ( control_h - font_sz ) * 0.5f;
                 dl->AddText( ImVec2( text_x, text_y ), chip_fg, lang_tag.c_str() );
+                if( clip_chip ) dl->PopClipRect();
             }
 
             // 2. Copy button on far RIGHT (Actionable push-button with vector icon & tooltip):
@@ -2962,14 +3076,14 @@ namespace ImGui
             bool is_recently_copied = ( now >= last_time ) && ( ( now - last_time ) < 1.5f );
             const char* copy_label = is_recently_copied ? "Copied!" : "Copy";
 
-            float cur_copy_x = box_max.x - fixed_copy_w - pad_x;
+            float cur_copy_x = header_right - eff_copy_w;
 
             bool is_clipboard_supported = IsMarkdownClipboardSupported( mdConfig_ );
 
-            if( mdConfig_.showCodeCopyButton )
+            if( show_copy )
             {
                 ImVec2 btn_min( cur_copy_x, control_y );
-                ImVec2 btn_max( cur_copy_x + fixed_copy_w, control_y + control_h );
+                ImVec2 btn_max( cur_copy_x + eff_copy_w, control_y + control_h );
 
                 ImGui::SetCursorScreenPos( btn_min );
                 ImGui::PushID( (int)code_id + 2 );
@@ -2980,7 +3094,7 @@ namespace ImGui
 
                 if( is_clipboard_supported )
                 {
-                    btn_clicked = ImGui::InvisibleButton( "##copy_btn", ImVec2( fixed_copy_w, control_h ) );
+                    btn_clicked = ImGui::InvisibleButton( "##copy_btn", ImVec2( eff_copy_w, control_h ) );
                     btn_hovered = ImGui::IsItemHovered();
                     btn_active = ImGui::IsItemActive();
 
@@ -3041,7 +3155,7 @@ namespace ImGui
                 }
                 else
                 {
-                    ImGui::InvisibleButton( "##copy_btn_disabled", ImVec2( fixed_copy_w, control_h ) );
+                    ImGui::InvisibleButton( "##copy_btn_disabled", ImVec2( eff_copy_w, control_h ) );
                     btn_hovered = ImGui::IsItemHovered();
 
                     if( MarkdownDetail::GetDisabledCopyTooltipFn() )
@@ -3055,52 +3169,52 @@ namespace ImGui
                     }
                 }
 
-                // Render Actionable Button Visuals:
+                // Render Actionable Button Visuals (light-theme vs. dark-theme):
                 ImU32 btn_bg, btn_border, btn_text_col, icon_col;
                 if( !is_clipboard_supported )
                 {
-                    btn_bg = IM_COL32( 36, 38, 44, 140 );
-                    btn_border = IM_COL32( 55, 58, 66, 160 );
-                    btn_text_col = IM_COL32( 115, 120, 130, 160 );
-                    icon_col = IM_COL32( 105, 110, 120, 150 );
+                    btn_bg       = is_light_theme ? IM_COL32( 228, 232, 236, 180 ) : IM_COL32( 36, 38, 44, 140 );
+                    btn_border   = is_light_theme ? IM_COL32( 198, 206, 214, 190 ) : IM_COL32( 55, 58, 66, 160 );
+                    btn_text_col = is_light_theme ? IM_COL32( 130, 140, 152, 210 ) : IM_COL32( 115, 120, 130, 160 );
+                    icon_col     = is_light_theme ? IM_COL32( 138, 148, 160, 200 ) : IM_COL32( 105, 110, 120, 150 );
                 }
                 else if( is_recently_copied )
                 {
-                    btn_bg = IM_COL32( 28, 92, 45, 230 );
-                    btn_border = IM_COL32( 45, 140, 70, 240 );
-                    btn_text_col = IM_COL32( 180, 250, 195, 255 );
-                    icon_col = IM_COL32( 180, 250, 195, 255 );
+                    btn_bg       = is_light_theme ? IM_COL32( 218, 251, 225, 250 ) : IM_COL32( 28, 92, 45, 230 );
+                    btn_border   = is_light_theme ? IM_COL32( 36, 148, 72, 235 )   : IM_COL32( 45, 140, 70, 240 );
+                    btn_text_col = is_light_theme ? IM_COL32( 20, 108, 46, 255 )   : IM_COL32( 180, 250, 195, 255 );
+                    icon_col     = is_light_theme ? IM_COL32( 20, 108, 46, 255 )   : IM_COL32( 180, 250, 195, 255 );
                 }
                 else if( btn_active )
                 {
-                    btn_bg = IM_COL32( 65, 70, 84, 255 );
-                    btn_border = IM_COL32( 95, 105, 125, 255 );
-                    btn_text_col = IM_COL32( 240, 243, 250, 255 );
-                    icon_col = IM_COL32( 220, 230, 245, 255 );
+                    btn_bg       = is_light_theme ? IM_COL32( 212, 220, 228, 255 ) : IM_COL32( 65, 70, 84, 255 );
+                    btn_border   = is_light_theme ? IM_COL32( 140, 154, 168, 255 ) : IM_COL32( 95, 105, 125, 255 );
+                    btn_text_col = is_light_theme ? IM_COL32( 24, 28, 34, 255 )    : IM_COL32( 240, 243, 250, 255 );
+                    icon_col     = is_light_theme ? IM_COL32( 36, 42, 50, 255 )    : IM_COL32( 220, 230, 245, 255 );
                 }
                 else if( btn_hovered )
                 {
-                    btn_bg = IM_COL32( 52, 56, 68, 240 );
-                    btn_border = IM_COL32( 85, 95, 115, 240 );
-                    btn_text_col = IM_COL32( 235, 240, 248, 255 );
-                    icon_col = IM_COL32( 210, 220, 235, 240 );
+                    btn_bg       = is_light_theme ? IM_COL32( 232, 237, 242, 255 ) : IM_COL32( 52, 56, 68, 240 );
+                    btn_border   = is_light_theme ? IM_COL32( 164, 174, 186, 255 ) : IM_COL32( 85, 95, 115, 240 );
+                    btn_text_col = is_light_theme ? IM_COL32( 24, 28, 34, 255 )    : IM_COL32( 235, 240, 248, 255 );
+                    icon_col     = is_light_theme ? IM_COL32( 48, 54, 62, 255 )    : IM_COL32( 210, 220, 235, 240 );
                 }
                 else
                 {
-                    btn_bg = IM_COL32( 40, 42, 50, 210 );
-                    btn_border = IM_COL32( 65, 70, 82, 180 );
-                    btn_text_col = IM_COL32( 195, 202, 215, 230 );
-                    icon_col = IM_COL32( 165, 175, 192, 210 );
+                    btn_bg       = is_light_theme ? IM_COL32( 248, 250, 252, 245 ) : IM_COL32( 40, 42, 50, 210 );
+                    btn_border   = is_light_theme ? IM_COL32( 196, 204, 212, 235 ) : IM_COL32( 65, 70, 82, 180 );
+                    btn_text_col = is_light_theme ? IM_COL32( 48, 54, 61, 255 )    : IM_COL32( 195, 202, 215, 230 );
+                    icon_col     = is_light_theme ? IM_COL32( 76, 86, 98, 240 )    : IM_COL32( 165, 175, 192, 210 );
                 }
 
                 float btn_rounding = 3.5f * scale;
                 dl->AddRectFilled( btn_min, btn_max, btn_bg, btn_rounding );
                 ImGui::MarkdownDetail::AddRectCompat( dl, btn_min, btn_max, btn_border, btn_rounding, 0, 1.0f * scale );
 
-                // Layout icon & text centered inside button:
-                ImVec2 cur_text_sz = ImGui::CalcTextSize( copy_label );
-                float total_inner_w = icon_w + icon_gap + cur_text_sz.x;
-                float start_inner_x = btn_min.x + ( fixed_copy_w - total_inner_w ) * 0.5f;
+                // Layout icon (& optional label) centered inside button:
+                ImVec2 cur_text_sz = show_copy_label ? ImGui::CalcTextSize( copy_label ) : ImVec2( 0.0f, 0.0f );
+                float total_inner_w = show_copy_label ? ( icon_w + icon_gap + cur_text_sz.x ) : icon_w;
+                float start_inner_x = btn_min.x + ( eff_copy_w - total_inner_w ) * 0.5f;
                 float icon_x = start_inner_x;
                 float icon_y = btn_min.y + ( control_h - 10.0f * scale ) * 0.5f;
 
@@ -3130,40 +3244,49 @@ namespace ImGui
                     ImGui::MarkdownDetail::AddRectCompat( dl, f_min, f_max, icon_col, 1.0f * scale, 0, 1.0f * scale );
                 }
 
-                // Draw Label:
-                float text_x = start_inner_x + icon_w + icon_gap;
-                float text_y = btn_min.y + ( control_h - font_sz ) * 0.5f;
-                dl->AddText( ImVec2( text_x, text_y ), btn_text_col, copy_label );
+                // Draw Label (omitted in icon-only micro-column fallback):
+                if( show_copy_label )
+                {
+                    float text_x = start_inner_x + icon_w + icon_gap;
+                    float text_y = btn_min.y + ( control_h - font_sz ) * 0.5f;
+                    dl->AddText( ImVec2( text_x, text_y ), btn_text_col, copy_label );
+                }
 
                 ImGui::PopID();
             }
 
-            // 3. Markdown Mode Toggle: Raw [===O] Preview
-            if( is_markdown )
+            // 3. Markdown Mode Toggle: Raw [===O] Preview (or compact [===O] pill in narrow columns)
+            if( show_toggle )
             {
-                float toggle_x = ( mdConfig_.showCodeCopyButton ? cur_copy_x : ( box_max.x - pad_x ) ) - toggle_total_w - 14.0f * scale;
+                const float toggle_right = show_copy ? ( cur_copy_x - eff_toggle_copy_gap ) : header_right;
+                const float toggle_x     = toggle_right - eff_toggle_w;
 
                 ImGui::PushID( (int)code_id + 1 );
                 ImVec2 toggle_start( toggle_x, control_y );
 
-                // Zone 1: Raw text button
-                ImGui::SetCursorScreenPos( toggle_start );
-                if( ImGui::InvisibleButton( "##raw_zone", ImVec2( raw_sz.x + 2.0f * scale, control_h ) ) )
+                // Zone 1: Raw text button (when full labels fit)
+                if( show_toggle_labels )
                 {
-                    is_preview = !is_preview;
-                    if( storage )
+                    ImGui::SetCursorScreenPos( toggle_start );
+                    if( ImGui::InvisibleButton( "##raw_zone", ImVec2( raw_sz.x + 2.0f * scale, control_h ) ) )
                     {
-                        storage->SetInt( code_id, is_preview ? 1 : 0 );
-                        storage->SetInt( preview_id, is_preview ? 1 : 0 );
+                        is_preview = !is_preview;
+                        if( storage )
+                        {
+                            storage->SetInt( code_id, is_preview ? 1 : 0 );
+                            storage->SetInt( preview_id, is_preview ? 1 : 0 );
+                        }
+                        MarkdownDetail::ClearActiveTooltip();
                     }
-                    MarkdownDetail::ClearActiveTooltip();
+                    bool raw_hovered = ImGui::IsItemHovered();
+                    if( raw_hovered ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
+                    MarkdownDetail::ShowCodeBlockTooltip( code_id + 4u, raw_hovered, "Switch to raw markdown text format (Unrendered plain text with markdown syntax).", false );
                 }
-                bool raw_hovered = ImGui::IsItemHovered();
-                if( raw_hovered ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
-                MarkdownDetail::ShowCodeBlockTooltip( code_id + 4u, raw_hovered, "Switch to raw markdown text format (Unrendered plain text with markdown syntax).", false );
 
-                // Zone 2: Switch track (middle)
-                ImVec2 track_pos( toggle_start.x + raw_sz.x + 2.0f * scale + toggle_gap, control_y + ( control_h - toggle_track_h ) * 0.5f );
+                // Zone 2: Switch track (middle, or sole compact pill when narrow)
+                ImVec2 track_pos(
+                    show_toggle_labels ? ( toggle_start.x + raw_sz.x + 2.0f * scale + toggle_gap ) : toggle_start.x,
+                    control_y + ( control_h - toggle_track_h ) * 0.5f );
                 ImGui::SetCursorScreenPos( ImVec2( track_pos.x, control_y ) );
                 if( ImGui::InvisibleButton( "##track_zone", ImVec2( toggle_track_w, control_h ) ) )
                 {
@@ -3211,22 +3334,25 @@ namespace ImGui
                 }
                 MarkdownDetail::ShowCodeBlockTooltip( code_id + 1u, track_hovered, "Toggle between raw source markdown and rendered preview (Click or mouse wheel).", false );
 
-                // Zone 3: Preview text button
+                // Zone 3: Preview text button (when full labels fit)
                 ImVec2 prev_pos( track_pos.x + toggle_track_w + toggle_gap, control_y );
-                ImGui::SetCursorScreenPos( prev_pos );
-                if( ImGui::InvisibleButton( "##prev_zone", ImVec2( prev_sz.x + 2.0f * scale, control_h ) ) )
+                if( show_toggle_labels )
                 {
-                    is_preview = !is_preview;
-                    if( storage )
+                    ImGui::SetCursorScreenPos( prev_pos );
+                    if( ImGui::InvisibleButton( "##prev_zone", ImVec2( prev_sz.x + 2.0f * scale, control_h ) ) )
                     {
-                        storage->SetInt( code_id, is_preview ? 1 : 0 );
-                        storage->SetInt( preview_id, is_preview ? 1 : 0 );
+                        is_preview = !is_preview;
+                        if( storage )
+                        {
+                            storage->SetInt( code_id, is_preview ? 1 : 0 );
+                            storage->SetInt( preview_id, is_preview ? 1 : 0 );
+                        }
+                        MarkdownDetail::ClearActiveTooltip();
                     }
-                    MarkdownDetail::ClearActiveTooltip();
+                    bool prev_hovered = ImGui::IsItemHovered();
+                    if( prev_hovered ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
+                    MarkdownDetail::ShowCodeBlockTooltip( code_id + 5u, prev_hovered, "Switch to live rendered markdown preview (Formatted headings, lists, pills, and styles).", false );
                 }
-                bool prev_hovered = ImGui::IsItemHovered();
-                if( prev_hovered ) ImGui::Detail::SetActiveMouseCursor( ImGuiMouseCursor_Hand );
-                MarkdownDetail::ShowCodeBlockTooltip( code_id + 5u, prev_hovered, "Switch to live rendered markdown preview (Formatted headings, lists, pills, and styles).", false );
 
                 // Animation smoothing
                 ImGuiID anim_id = ImGui::GetID( "##raw_prev_anim" );
@@ -3241,18 +3367,24 @@ namespace ImGui
                 }
                 float t = p_t ? *p_t : target_t;
 
-                // Visual Rendering:
-                // Text "Raw"
-                ImU32 raw_text_col = !is_preview ? IM_COL32( 240, 243, 250, 255 ) : IM_COL32( 135, 140, 150, 180 );
+                // Visual Rendering (light-theme vs. dark-theme):
+                const ImU32 active_toggle_col   = is_light_theme ? IM_COL32( 28, 33, 40, 255 )    : IM_COL32( 240, 243, 250, 255 );
+                const ImU32 inactive_toggle_col = is_light_theme ? IM_COL32( 110, 119, 129, 225 ) : IM_COL32( 135, 140, 150, 180 );
                 float r_font_sz = ( regular_font && regular_font != mono_font ) ? regular_font_sz : font_sz;
-                float raw_y = control_y + ( control_h - r_font_sz ) * 0.5f;
-                if( regular_font && regular_font != mono_font )
+
+                // Text "Raw"
+                if( show_toggle_labels )
                 {
-                    dl->AddText( regular_font, r_font_sz, ImVec2( toggle_start.x, raw_y ), raw_text_col, "Raw" );
-                }
-                else
-                {
-                    dl->AddText( ImVec2( toggle_start.x, raw_y ), raw_text_col, "Raw" );
+                    ImU32 raw_text_col = !is_preview ? active_toggle_col : inactive_toggle_col;
+                    float raw_y = control_y + ( control_h - r_font_sz ) * 0.5f;
+                    if( regular_font && regular_font != mono_font )
+                    {
+                        dl->AddText( regular_font, r_font_sz, ImVec2( toggle_start.x, raw_y ), raw_text_col, "Raw" );
+                    }
+                    else
+                    {
+                        dl->AddText( ImVec2( toggle_start.x, raw_y ), raw_text_col, "Raw" );
+                    }
                 }
 
                 // Track pill
@@ -3260,8 +3392,8 @@ namespace ImGui
                 ImVec2 pill_min = track_pos;
                 ImVec2 pill_max( track_pos.x + toggle_track_w, track_pos.y + toggle_track_h );
 
-                ImVec4 c_off( 0.16f, 0.17f, 0.20f, 0.90f );
-                ImVec4 c_on( 0.15f, 0.35f, 0.65f, 0.95f );
+                ImVec4 c_off = is_light_theme ? ImVec4( 0.78f, 0.81f, 0.85f, 0.96f ) : ImVec4( 0.16f, 0.17f, 0.20f, 0.90f );
+                ImVec4 c_on  = is_light_theme ? ImVec4( 0.08f, 0.44f, 0.84f, 0.98f ) : ImVec4( 0.15f, 0.35f, 0.65f, 0.95f );
                 ImVec4 track_c(
                     c_off.x + ( c_on.x - c_off.x ) * t,
                     c_off.y + ( c_on.y - c_off.y ) * t,
@@ -3269,8 +3401,9 @@ namespace ImGui
                     c_off.w + ( c_on.w - c_off.w ) * t
                 );
                 ImU32 track_col = ImGui::ColorConvertFloat4ToU32( track_c );
+                ImU32 track_border = is_light_theme ? IM_COL32( 158, 168, 180, 220 ) : IM_COL32( 70, 74, 85, 180 );
                 dl->AddRectFilled( pill_min, pill_max, track_col, track_r );
-                ImGui::MarkdownDetail::AddRectCompat( dl, pill_min, pill_max, IM_COL32( 70, 74, 85, 180 ), track_r, 0, 1.0f * scale );
+                ImGui::MarkdownDetail::AddRectCompat( dl, pill_min, pill_max, track_border, track_r, 0, 1.0f * scale );
 
                 // Sliding thumb
                 float thumb_r = track_r - 1.25f * scale;
@@ -3279,19 +3412,22 @@ namespace ImGui
                 float thumb_x_max = pill_max.x - track_r;
                 float thumb_x = thumb_x_min + ( thumb_x_max - thumb_x_min ) * t;
                 float thumb_y = pill_min.y + track_r;
-                dl->AddCircleFilled( ImVec2( thumb_x, thumb_y ), thumb_r, IM_COL32( 250, 250, 252, 255 ) );
-                dl->AddCircle( ImVec2( thumb_x, thumb_y ), thumb_r, IM_COL32( 0, 0, 0, 60 ), 0, 1.0f * scale );
+                dl->AddCircleFilled( ImVec2( thumb_x, thumb_y ), thumb_r, is_light_theme ? IM_COL32( 255, 255, 255, 255 ) : IM_COL32( 250, 250, 252, 255 ) );
+                dl->AddCircle( ImVec2( thumb_x, thumb_y ), thumb_r, is_light_theme ? IM_COL32( 0, 0, 0, 85 ) : IM_COL32( 0, 0, 0, 60 ), 0, 1.0f * scale );
 
                 // Text "Preview"
-                ImU32 prev_text_col = is_preview ? IM_COL32( 240, 243, 250, 255 ) : IM_COL32( 135, 140, 150, 180 );
-                float prev_y = control_y + ( control_h - r_font_sz ) * 0.5f;
-                if( regular_font && regular_font != mono_font )
+                if( show_toggle_labels )
                 {
-                    dl->AddText( regular_font, r_font_sz, ImVec2( prev_pos.x, prev_y ), prev_text_col, "Preview" );
-                }
-                else
-                {
-                    dl->AddText( ImVec2( prev_pos.x, prev_y ), prev_text_col, "Preview" );
+                    ImU32 prev_text_col = is_preview ? active_toggle_col : inactive_toggle_col;
+                    float prev_y = control_y + ( control_h - r_font_sz ) * 0.5f;
+                    if( regular_font && regular_font != mono_font )
+                    {
+                        dl->AddText( regular_font, r_font_sz, ImVec2( prev_pos.x, prev_y ), prev_text_col, "Preview" );
+                    }
+                    else
+                    {
+                        dl->AddText( ImVec2( prev_pos.x, prev_y ), prev_text_col, "Preview" );
+                    }
                 }
 
                 ImGui::PopID();
@@ -8789,8 +8925,10 @@ namespace ImGui
         case MarkdownFormatType::LINK:
         {
             // Resolve link color: prefer ImGuiCol_TextLink if available and non-zero,
-            // otherwise use a crisp, high-contrast sky blue accent (0.45f, 0.75f, 1.0f).
-            ImVec4 linkCol = ImVec4(0.45f, 0.75f, 1.00f, 1.00f);
+            // otherwise pick a high-contrast theme-aware blue accent (deep blue on light themes, sky blue on dark themes).
+            const ImVec4 linkWinBg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+            const bool linkOnLight = ( linkWinBg.x * 0.299f + linkWinBg.y * 0.587f + linkWinBg.z * 0.114f ) > 0.55f;
+            ImVec4 linkCol = linkOnLight ? ImVec4(0.04f, 0.41f, 0.85f, 1.00f) : ImVec4(0.45f, 0.75f, 1.00f, 1.00f);
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19100)
             if (ImGui::GetStyle().Colors[ImGuiCol_TextLink].w > 0.0f) {
                 linkCol = ImGui::GetStyle().Colors[ImGuiCol_TextLink];
