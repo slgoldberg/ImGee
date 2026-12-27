@@ -395,6 +395,418 @@ static void RunSection7zzvVisualAndIconPolishTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// Section 7zzw (v1.8.0 Slice 4A: ImFontRole::Medium + Light Auto-Wiring, Framerate-Independent
+// TimedTooltip, BeginTabItemLink, SearchFilterBar + PassesSearchFilter, "compass" Vector Icon,
+// and Public ScopedAbuttingFrame):
+// Extracted as a standalone helper function to guarantee zero MSVC /W4 /WX C4456 shadowing.
+static void RunSection7zzwSlice4AErgonomicsTests(ImGuiIO& io, const AtlasFonts& fonts) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors = ImGui::GetDynamicCursorsEnabled();
+
+    // ------------------------------------------------------------------------
+    // 1. ImFontRole::Medium + Dark-on-Light Auto-Wiring
+    // ------------------------------------------------------------------------
+#if !defined(IMGEE_FONT_ROLE_MEDIUM_DEFINED)
+#error "IMGEE_FONT_ROLE_MEDIUM_DEFINED must be defined when Typography is enabled"
+#endif
+    {
+        ImGui::ClearFontRoles();
+        ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+
+        // Unset Medium falls back cleanly to Regular (never nullptr)
+        IMGEE_TEST_CHECK(ImGui::GetFont(ImGui::ImFontRole::Medium) == fonts.regular16);
+        IMGEE_TEST_CHECK(ImGui::InfoCardDetail::ResolveBaseCardFont(nullptr, true) == fonts.regular16);
+        IMGEE_TEST_CHECK(ImGui::InfoCardDetail::ResolveBaseCardFont(nullptr, false) == fonts.regular16);
+
+        ImGui::ApplyWindowChromeTheme(ImGui::WindowChromeTheme_Light);
+        IMGEE_TEST_CHECK(ImGui::WindowChromeDetail::ResolveRegularFont() == fonts.regular16);
+
+        // Explicitly register Medium -> light cards & Paper Light chrome auto-select Medium
+        ImGui::SetFontRole(ImGui::ImFontRole::Medium, fonts.bold16);
+        IMGEE_TEST_CHECK(ImGui::GetFont(ImGui::ImFontRole::Medium) == fonts.bold16);
+        IMGEE_TEST_CHECK(ImGui::InfoCardDetail::ResolveBaseCardFont(nullptr, true) == fonts.bold16);
+        IMGEE_TEST_CHECK(ImGui::InfoCardDetail::ResolveBaseCardFont(nullptr, false) == fonts.regular16);
+        // Explicit font override always wins even on light cards
+        IMGEE_TEST_CHECK(ImGui::InfoCardDetail::ResolveBaseCardFont(fonts.small9, true) == fonts.small9);
+
+        const ImGui::TimedTooltip::TooltipConfig stickyCfg =
+            ImGui::TimedTooltip::TooltipConfig::FromPreset(ImGui::InfoCardPreset::StickyNote);
+        const ImGui::TimedTooltip::TooltipConfig infoNoteCfg =
+            ImGui::TimedTooltip::TooltipConfig::FromPreset(ImGui::InfoCardPreset::InfoNote);
+        const ImGui::TimedTooltip::TooltipConfig ideDarkCfg =
+            ImGui::TimedTooltip::TooltipConfig::FromPreset(ImGui::InfoCardPreset::IdeInspector);
+        IMGEE_TEST_CHECK(ImGui::TimedTooltip::Detail::ResolveBaseTooltipFont(&stickyCfg) == fonts.bold16);
+        IMGEE_TEST_CHECK(ImGui::TimedTooltip::Detail::ResolveBaseTooltipFont(&infoNoteCfg) == fonts.bold16);
+        IMGEE_TEST_CHECK(ImGui::TimedTooltip::Detail::ResolveBaseTooltipFont(&ideDarkCfg) == fonts.regular16);
+
+        // Paper Light WindowChrome resolves Medium; Charcoal keeps Regular
+        ImGui::ApplyWindowChromeTheme(ImGui::WindowChromeTheme_Light);
+        IMGEE_TEST_CHECK(ImGui::WindowChromeDetail::ResolveRegularFont() == fonts.bold16);
+        ImGui::ApplyWindowChromeTheme(ImGui::WindowChromeTheme_Charcoal);
+        IMGEE_TEST_CHECK(ImGui::WindowChromeDetail::ResolveRegularFont() == fonts.regular16);
+
+        // Live BeginInfoCard font selection on light InfoNote vs dark IdeInspector
+        io.DeltaTime = 1.0f / 60.0f;
+        io.MousePos  = ImVec2(10.0f, 10.0f);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(320.0f, 200.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzw_medium_host", nullptr, ImGuiWindowFlags_NoDecoration)) {
+            ImGui::InfoCardState lightCardSt;
+            ImGui::InfoCardStyle lightCardStyle = ImGui::InfoCardStyle::FromPreset(ImGui::InfoCardPreset::InfoNote);
+            if (ImGui::BeginInfoCard("##7zzw_light_card", ImVec2(40.0f, 40.0f), ImVec2(120.0f, 60.0f), lightCardStyle, lightCardSt)) {
+                IMGEE_TEST_CHECK(ImGui::GetFont() == fonts.bold16);
+                ImGui::TextUnformatted("Light InfoNote stem check");
+                ImGui::EndInfoCard(lightCardSt);
+            }
+            ImGui::InfoCardState darkCardSt;
+            ImGui::InfoCardStyle darkCardStyle = ImGui::InfoCardStyle::FromPreset(ImGui::InfoCardPreset::IdeInspector);
+            if (ImGui::BeginInfoCard("##7zzw_dark_card", ImVec2(40.0f, 80.0f), ImVec2(120.0f, 100.0f), darkCardStyle, darkCardSt)) {
+                IMGEE_TEST_CHECK(ImGui::GetFont() == fonts.regular16);
+                ImGui::TextUnformatted("Dark IdeInspector stem check");
+                ImGui::EndInfoCard(darkCardSt);
+            }
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+
+        ImGui::ClearFontRoles();
+        ImGui::GetStyle() = savedStyle;
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. Framerate-Independent TimedTooltip (20 FPS, 60 FPS, 144 FPS + spike clamp)
+    // ------------------------------------------------------------------------
+    {
+        const ImGui::TimedTooltip::TooltipConfig* savedTtCfgPtr = ImGui::TimedTooltip::GetDefaultTooltipConfig();
+        ImGui::TimedTooltip::TooltipConfig ttCfg = savedTtCfgPtr
+            ? *savedTtCfgPtr
+            : ImGui::TimedTooltip::TooltipConfig();
+        ttCfg.hover_delay_cycles           = 25;   // ~0.4167s at 60 Hz reference
+        ttCfg.grace_period_cycles          = 12;   // ~0.20s at 60 Hz reference
+        ttCfg.max_display_cycles           = 30;   // ~0.50s base
+        ttCfg.size_skew_multiplier         = 0.0f;
+        ttCfg.pin_click_toggled_tooltips   = true;
+        ttCfg.click_pin_timeout_multiplier = 2.0f;
+        ttCfg.dismiss_cooldown_sec         = 0.0f;
+        ImGui::TimedTooltip::SetDefaultTooltipConfig(&ttCfg);
+
+        auto measureHoverAndGraceAtFps = [&](float fps, int& outHoverFrames, float& outHoverSec, float& outGraceSec) {
+            const float dt = 1.0f / fps;
+            ImVec2 btnCenter(80.0f, 54.0f);
+            const ImVec2 offPt(360.0f, 240.0f);
+            ImGuiID activeId = 0;
+
+            auto stepFrame = [&](const ImVec2& ptr) {
+                io.DeltaTime    = dt;
+                io.MousePos     = ptr;
+                io.MouseDown[0] = false;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 280.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowFocus();
+                if (ImGui::Begin("##7zzw_fps_win", nullptr, ImGuiWindowFlags_NoDecoration)) {
+                    (void)ImGui::Button("FPS Probe##7zzw_fps_btn", ImVec2(140.0f, 28.0f));
+                    const ImVec2 mn = ImGui::GetItemRectMin();
+                    const ImVec2 mx = ImGui::GetItemRectMax();
+                    btnCenter = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                    ImGui::TimedTooltip::Text("Framerate-independent probe tooltip");
+                    activeId = ImGui::TimedTooltip::GetActiveTooltipID();
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+            };
+
+            ImGui::TimedTooltip::ClearActiveTooltip();
+            stepFrame(offPt);
+            stepFrame(offPt);
+
+            int hFrames = 0;
+            while (activeId == 0 && hFrames < 200) {
+                stepFrame(btnCenter);
+                ++hFrames;
+            }
+            IMGEE_TEST_CHECK(activeId != 0);
+            outHoverFrames = hFrames;
+            outHoverSec    = static_cast<float>(hFrames) * dt;
+
+            int gFrames = 0;
+            while (activeId != 0 && gFrames < 100) {
+                stepFrame(offPt);
+                ++gFrames;
+            }
+            IMGEE_TEST_CHECK(activeId == 0);
+            outGraceSec = static_cast<float>(gFrames) * dt;
+        };
+
+        int frames20 = 0, frames60 = 0, frames144 = 0;
+        float hoverSec20 = 0.0f, hoverSec60 = 0.0f, hoverSec144 = 0.0f;
+        float graceSec20 = 0.0f, graceSec60 = 0.0f, graceSec144 = 0.0f;
+        measureHoverAndGraceAtFps(20.0f,  frames20,  hoverSec20,  graceSec20);
+        measureHoverAndGraceAtFps(60.0f,  frames60,  hoverSec60,  graceSec60);
+        measureHoverAndGraceAtFps(144.0f, frames144, hoverSec144, graceSec144);
+
+        // Frame counts scale with FPS while wall-clock times stay consistent (~0.42s hover, ~0.20-0.25s grace)
+        IMGEE_TEST_CHECK(frames20 < frames60 && frames60 < frames144);
+        IMGEE_TEST_CHECK(std::fabs(hoverSec20  - hoverSec60) < 0.06f);
+        IMGEE_TEST_CHECK(std::fabs(hoverSec144 - hoverSec60) < 0.03f);
+        IMGEE_TEST_CHECK(std::fabs(graceSec20  - graceSec60) < 0.06f);
+        IMGEE_TEST_CHECK(std::fabs(graceSec144 - graceSec60) < 0.03f);
+
+        // Huge pause spike (io.DeltaTime = 3.0s) must clamp to <= 0.1s (6 ref cycles), never instantly opening a 25-cycle hover delay
+        ImGui::TimedTooltip::ClearActiveTooltip();
+        ImVec2 spikeBtnCenter(80.0f, 54.0f);
+        ImGuiID spikeActive = 0;
+        for (int sf = 0; sf < 2; ++sf) {
+            io.DeltaTime = (sf == 0) ? (1.0f / 60.0f) : 3.0f;
+            io.MousePos  = (sf == 0) ? ImVec2(360.0f, 240.0f) : spikeBtnCenter;
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(400.0f, 280.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowFocus();
+            if (ImGui::Begin("##7zzw_fps_win", nullptr, ImGuiWindowFlags_NoDecoration)) {
+                (void)ImGui::Button("FPS Probe##7zzw_fps_btn", ImVec2(140.0f, 28.0f));
+                const ImVec2 mn = ImGui::GetItemRectMin();
+                const ImVec2 mx = ImGui::GetItemRectMax();
+                spikeBtnCenter = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                ImGui::TimedTooltip::Text("Framerate-independent probe tooltip");
+                spikeActive = ImGui::TimedTooltip::GetActiveTooltipID();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        }
+        IMGEE_TEST_CHECK(spikeActive == 0);
+
+        ImGui::TimedTooltip::ClearActiveTooltip();
+        ImGui::TimedTooltip::SetDefaultTooltipConfig(savedTtCfgPtr);
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. BeginTabItemLink (Hand cursor on hover + dynamic cursor toggle respect)
+    // ------------------------------------------------------------------------
+    {
+        ImVec2 tabBCenter(0.0f, 0.0f);
+        auto runTabFrame = [&](const ImVec2& ptr, bool dynEnabled, ImGuiMouseCursor& outCursor) {
+            ImGui::SetDynamicCursorsEnabled(dynEnabled);
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ptr;
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(360.0f, 180.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowFocus();
+            if (ImGui::Begin("##7zzw_tab_win", nullptr, ImGuiWindowFlags_NoDecoration)) {
+                const StackSnapshot snap = StackSnapshot::Capture();
+                if (ImGui::BeginTabBar("##7zzw_tabs")) {
+                    if (ImGui::BeginTabItemLink("Tab Alpha")) {
+                        ImGui::TextUnformatted("Alpha content");
+                        ImGui::EndTabItem();
+                    }
+                    if (ImGui::BeginTabItemLink("Tab Bravo")) {
+                        ImGui::TextUnformatted("Bravo content");
+                        ImGui::EndTabItem();
+                    }
+                    const ImVec2 mn = ImGui::GetItemRectMin();
+                    const ImVec2 mx = ImGui::GetItemRectMax();
+                    tabBCenter = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                    ImGui::EndTabBar();
+                }
+                outCursor = ImGui::GetMouseCursor();
+                snap.VerifyBalanced("7zzw_tab_link");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        ImGuiMouseCursor cur = ImGuiMouseCursor_Arrow;
+        // Brand-new ImGui TabBar computes tab layout rects on Frame 1 -> valid on Frame 2
+        runTabFrame(ImVec2(300.0f, 140.0f), true, cur);
+        runTabFrame(ImVec2(300.0f, 140.0f), true, cur);
+        IMGEE_TEST_CHECK(tabBCenter.x > 0.0f && tabBCenter.y > 0.0f);
+        runTabFrame(tabBCenter, true, cur);
+        IMGEE_TEST_CHECK(cur == ImGuiMouseCursor_Hand);
+        runTabFrame(tabBCenter, false, cur);
+        IMGEE_TEST_CHECK(cur != ImGuiMouseCursor_Hand);
+        ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    }
+
+    // ------------------------------------------------------------------------
+    // 4. SearchFilterBar + PassesSearchFilter
+    // ------------------------------------------------------------------------
+    {
+        IMGEE_TEST_CHECK(ImGui::PassesSearchFilter("Runway 09L", ""));
+        IMGEE_TEST_CHECK(ImGui::PassesSearchFilter("Runway 09L", "   \t "));
+        IMGEE_TEST_CHECK(ImGui::PassesSearchFilter(nullptr, ""));
+        IMGEE_TEST_CHECK(!ImGui::PassesSearchFilter(nullptr, "rwy"));
+        IMGEE_TEST_CHECK(!ImGui::PassesSearchFilter("", "rwy"));
+        IMGEE_TEST_CHECK(ImGui::PassesSearchFilter("Min. landing flaps", "FLAPS min"));
+        IMGEE_TEST_CHECK(!ImGui::PassesSearchFilter("Max. takeoff flaps", "flaps min"));
+        IMGEE_TEST_CHECK(ImGui::PassesSearchFilter(std::string("X-RAAS2 Visual Alert"), std::string("visual alert")));
+
+        char filterBuf[64] = "rwy";
+        std::string filterStr = "flaps";
+        ImVec2 clearBtnPt(0.0f, 0.0f);
+        bool clearedChar = false;
+        ImGuiMouseCursor clearCursor = ImGuiMouseCursor_Arrow;
+
+        for (int f = 0; f < 4; ++f) {
+            io.DeltaTime = 1.0f / 60.0f;
+            if (f == 0) {
+                io.MousePos     = ImVec2(10.0f, 10.0f);
+                io.MouseDown[0] = false;
+            } else if (f == 1) {
+                io.MousePos     = clearBtnPt;
+                io.MouseDown[0] = false;
+            } else if (f == 2) {
+                io.MousePos     = clearBtnPt;
+                io.MouseDown[0] = true;
+            } else {
+                io.MousePos     = clearBtnPt;
+                io.MouseDown[0] = false;
+            }
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(420.0f, 200.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowFocus();
+            if (ImGui::Begin("##7zzw_search_win", nullptr, ImGuiWindowFlags_NoDecoration)) {
+                const StackSnapshot snap = StackSnapshot::Capture();
+                const ImVec2 barPos = ImGui::GetCursorScreenPos();
+                const float  fh     = ImGui::GetFrameHeight();
+                const float  barW   = 220.0f;
+                const bool ch = ImGui::SearchFilterBar("##7zzw_sfb", filterBuf, sizeof(filterBuf),
+                                                       "Filter commands...", 0, 48, barW);
+                if (ch) clearedChar = true;
+                if (f == 0) {
+                    const ImGuiStyle& st = ImGui::GetStyle();
+                    const float bW = std::ceil(ImGui::CalcTextSize("0 / 48").x + st.FramePadding.x * 2.0f + 4.0f);
+                    const float pillW = (std::max)(60.0f, barW - (bW + st.ItemInnerSpacing.x));
+                    clearBtnPt = ImVec2(barPos.x + pillW - fh * 0.5f, barPos.y + fh * 0.5f);
+                }
+                if (f == 1) {
+                    clearCursor = ImGui::GetMouseCursor();
+                }
+
+                (void)ImGui::SearchFilterBar("##7zzw_sfb_str", &filterStr, "Filter settings...", 12, 48, -FLT_MIN);
+                snap.VerifyBalanced("7zzw_search_filter");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        }
+        IMGEE_TEST_CHECK(clearCursor == ImGuiMouseCursor_Hand);
+        IMGEE_TEST_CHECK(clearedChar);
+        IMGEE_TEST_CHECK(filterBuf[0] == '\0');
+    }
+
+    // ------------------------------------------------------------------------
+    // 5. Procedural "compass" Vector Icon + 6. Public ScopedAbuttingFrame
+    // ------------------------------------------------------------------------
+    {
+#if !defined(IMGEE_SCOPED_ABUTTING_FRAME_DEFINED)
+#error "IMGEE_SCOPED_ABUTTING_FRAME_DEFINED must be defined in widgets/imgui_mouse_wheel_controls.h"
+#endif
+        IMGEE_TEST_CHECK(ImGui::IsVectorIcon("compass"));
+        IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("compass"));
+        IMGEE_TEST_CHECK(ImGui::NormalizeIconName("ICON_FA_COMPASS") == "compass");
+        IMGEE_TEST_CHECK(ImGui::NormalizeIconName("hdg") == "compass");
+
+        ImGuiStyle& st = ImGui::GetStyle();
+        st = savedStyle;
+        st.FrameRounding            = 8.0f;
+        st.FrameBorderSize          = 1.0f;
+        st.Colors[ImGuiCol_FrameBg] = ImVec4(0.18f, 0.22f, 0.28f, 0.54f);
+        st.Colors[ImGuiCol_Button]  = ImVec4(0.28f, 0.31f, 0.37f, 0.85f);
+
+        char pathBuf[64] = "Resources/fonts/Roboto.ttf";
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(10.0f, 10.0f);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(420.0f, 220.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzw_compass_abut_win", nullptr, ImGuiWindowFlags_NoDecoration)) {
+            const StackSnapshot snap = StackSnapshot::Capture();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImU32 whiteCol = IM_COL32(255, 255, 255, 255);
+
+            // 5. "compass" at 14px and 24px
+            const int vtxC14 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawVectorIcon(dl, ImVec2(40.0f, 40.0f), 14.0f, whiteCol, "compass"));
+            IMGEE_TEST_CHECK(dl->VtxBuffer.Size > vtxC14);
+            const int vtxC24 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(70.0f, 40.0f), 24.0f, whiteCol, "compass"));
+            IMGEE_TEST_CHECK(dl->VtxBuffer.Size > vtxC24);
+
+            // 6. 3-part seamless strip: [Browse (RoundCornersLeft)] + [InputText (RoundCornersNone)] + [Reset (RoundCornersRight)]
+            const ImVec2 browsePos = ImGui::GetCursorScreenPos();
+            const float  fh        = ImGui::GetFrameHeight();
+            const int vtxBrowse0 = dl->VtxBuffer.Size;
+            {
+                ImGui::ScopedAbuttingFrame leftGuard(ImDrawFlags_RoundCornersLeft, true);
+                (void)ImGui::Button("Browse##7zzw_br", ImVec2(64.0f, fh));
+            }
+            const int vtxBrowse1 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(vtxBrowse1 > vtxBrowse0);
+
+            const ImU32 expBtn = ImGui::GetColorU32(ImGuiCol_Button);
+            bool browseHasLeftArc = false;
+            for (int vi = vtxBrowse0; vi < vtxBrowse1; ++vi) {
+                const ImDrawVert& v = dl->VtxBuffer[vi];
+                if (v.col != expBtn) continue;
+                if (v.pos.x > browsePos.x + 1.0f && v.pos.x < browsePos.x + 7.5f &&
+                    v.pos.y > browsePos.y + 0.5f && v.pos.y < browsePos.y + fh * 0.45f) {
+                    browseHasLeftArc = true;
+                }
+            }
+            IMGEE_TEST_CHECK(browseHasLeftArc);
+
+            ImGui::SameLine(0.0f, 0.0f);
+            const ImVec2 midPos = ImGui::GetCursorScreenPos();
+            const int vtxMid0 = dl->VtxBuffer.Size;
+            {
+                ImGui::ScopedAbuttingFrame midGuard(ImDrawFlags_RoundCornersNone);
+                ImGui::SetNextItemWidth(160.0f);
+                (void)ImGui::InputText("##7zzw_path", pathBuf, sizeof(pathBuf));
+            }
+            const int vtxMid1 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(vtxMid1 > vtxMid0);
+
+            const ImU32 expFrame = ImGui::GetColorU32(ImGuiCol_FrameBg);
+            bool midHasSharpTopLeft = false;
+            for (int vi = vtxMid0; vi < vtxMid1; ++vi) {
+                const ImDrawVert& v = dl->VtxBuffer[vi];
+                if (v.col != expFrame) continue;
+                if (std::fabs(v.pos.x - midPos.x) < 0.25f && std::fabs(v.pos.y - midPos.y) < 0.25f) {
+                    midHasSharpTopLeft = true;
+                }
+            }
+            IMGEE_TEST_CHECK(midHasSharpTopLeft);
+
+            ImGui::SameLine(0.0f, 0.0f);
+            (void)ImGui::ResetButton("##7zzw_strip_rst", true, 0.0f, true);
+
+            ImGui::SameLine(0.0f, 8.0f);
+            {
+                ImGui::ScopedAbuttingFrame rightGuard(ImDrawFlags_RoundCornersRight, true);
+                (void)ImGui::Button("Apply##7zzw_rt", ImVec2(56.0f, fh));
+            }
+
+            snap.VerifyBalanced("7zzw_compass_abutting");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+
+        ImGui::GetStyle() = savedStyle;
+        ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2316,7 +2728,7 @@ int main(int argc, char** argv) {
         };
 
         const char* kSymmetricIcons[] = {
-            "info", "important", "warning", "caution", "lightbulb", "plus", "cross", "plane"
+            "info", "important", "warning", "caution", "lightbulb", "plus", "cross", "plane", "compass"
         };
         const float iconSz = 16.0f;
         const ImU32 iconCol = IM_COL32(240, 245, 255, 255);
@@ -6305,16 +6717,16 @@ int main(int argc, char** argv) {
                     CompleteHeadlessRenderTextures();
                 }
 
-                // 7zd. Geometry-Driven Vector Icon Bounds Self-Verification (All 28 Canonical Icons):
+                // 7zd. Geometry-Driven Vector Icon Bounds Self-Verification (All 29 Canonical Icons):
                 {
-                    static const char* const kAll28Icons[28] = {
+                    static const char* const kAll29Icons[29] = {
                         "undo", "redo", "external-link",
                         "caret-up", "caret-down", "caret-left", "caret-right",
                         "arrow-up", "arrow-down", "arrow-left", "arrow-right",
                         "check", "cross", "plus", "minus",
                         "gear", "info", "lightbulb", "important",
                         "warning", "caution", "star",
-                        "search", "plane", "circle", "square",
+                        "search", "plane", "compass", "circle", "square",
                         "ouroboros", "ouroboros-alt"
                     };
 
@@ -6345,8 +6757,8 @@ int main(int argc, char** argv) {
 
                     const float probeSize = 24.0f;
                     const ImVec2 probeOrigin(64.0f, 64.0f);
-                    for (int iconIdx = 0; iconIdx < 28; ++iconIdx) {
-                        const char* iconName = kAll28Icons[iconIdx];
+                    for (int iconIdx = 0; iconIdx < 29; ++iconIdx) {
+                        const char* iconName = kAll29Icons[iconIdx];
                         const int vtxStart = ibDl->VtxBuffer.Size;
                         const bool drawn = ImGui::DrawVectorIcon(ibDl, probeOrigin, probeSize, IM_COL32(255, 255, 255, 255), iconName);
                         IMGEE_TEST_CHECK(drawn);
@@ -16564,6 +16976,10 @@ int main(int argc, char** argv) {
 
     // Section 7zzv: Visual & Icon Polish Pass (*WithReset seam, crisp "info", PUA ICON_FA_* passthrough)
     RunSection7zzvVisualAndIconPolishTests(io);
+
+    // Section 7zzw: Slice 4A (ImFontRole::Medium, framerate-independent TimedTooltip,
+    // BeginTabItemLink, SearchFilterBar/PassesSearchFilter, "compass" icon, ScopedAbuttingFrame)
+    RunSection7zzwSlice4AErgonomicsTests(io, atlasFonts);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

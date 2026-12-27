@@ -5750,6 +5750,15 @@ namespace TimedTooltip {
         local_md.showCodeCopyButton = false; // Tooltips are non-interactive; never draw an unclickable [Copy] button
         if (config->bullet_spacing > 0.0f) local_md.bulletSpacing = config->bullet_spacing * scale;
         if (no_wrap) local_md.wrapWidth = -1.0f;
+        if (!config->font &&
+            InfoCardDetail::IsColorLight(config->bg_color) &&
+            !InfoCardDetail::IsColorLight(config->text_color)) {
+            if (InfoCardDetail::RoleFontResolverFn med_fn = InfoCardDetail::GetMediumFontResolver()) {
+                if (ImFont* med_font = med_fn()) {
+                    local_md.regularFont = med_font;
+                }
+            }
+        }
 
         const bool scale_changed = (std::abs(scale - state.last_scale) > 0.001f);
         if (scale_changed) {
@@ -6284,6 +6293,13 @@ namespace MarkdownDetail {
             }
             local_md.showCodeCopyButton = allow_copy_button;
             local_md.wrapWidth          = wrap_w;
+            if (ImGui::InfoCardDetail::RoleFontResolverFn med_fn = ImGui::InfoCardDetail::GetMediumFontResolver()) {
+                if (ImFont* med_font = med_fn()) {
+                    if (ImGui::GetFont() == med_font) {
+                        local_md.regularFont = med_font;
+                    }
+                }
+            }
             ImGui::ImGeeCompat::SetWindowFontScale(scale);
             if (wrap_w < 0.0f) {
                 MD::Text(std::string(md_text), &local_md);

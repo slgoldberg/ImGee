@@ -530,11 +530,26 @@ namespace WindowChromeDetail {
         return true;
     }
 
+    inline bool IsLightThemeSurface(const ImGuiStyle* style_override = nullptr) {
+        const ImGuiStyle& st = style_override ? *style_override : ImGui::GetStyle();
+        const ImVec4& bg = st.Colors[ImGuiCol_WindowBg];
+        return (0.2126f * bg.x + 0.7152f * bg.y + 0.0722f * bg.z) >= 0.50f;
+    }
+
     // Resolve semantic Regular / Monospace font roles cleanly when Typography is present,
     // falling back to ImGui::GetFont() when Typography is omitted or disabled.
+    // On light themes (Paper Light / ImGui Light), auto-selects explicitly registered
+    // ImFontRole::Medium for crisp dark-on-light stems (zero visual change when unset).
     inline ImFont* ResolveRegularFont() {
 #if (defined(IMGUI_FONT_ROLES_H) || defined(IMGUI_TYPOGRAPHY_H)) && \
     !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+#if defined(IMGEE_FONT_ROLE_MEDIUM_DEFINED)
+        if (IsLightThemeSurface()) {
+            if (ImFont* med = ImGui::Detail::GetFontRoleSlot(ImGui::ImFontRole::Medium)) {
+                return med;
+            }
+        }
+#endif
         ImFont* f = ImGui::GetFont(ImGui::ImFontRole::Regular);
         if (f) return f;
 #endif

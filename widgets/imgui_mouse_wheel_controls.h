@@ -86,11 +86,13 @@
     #define ImDrawFlags_RoundCornersAll   ImDrawCornerFlags_All
     #define ImDrawFlags_RoundCornersLeft  (ImDrawCornerFlags_TopLeft | ImDrawCornerFlags_BotLeft)
     #define ImDrawFlags_RoundCornersRight (ImDrawCornerFlags_TopRight | ImDrawCornerFlags_BotRight)
+    #define ImDrawFlags_RoundCornersNone  (0)
     typedef ImDrawCornerFlags ImDrawFlags;
   #else
     #define ImDrawFlags_RoundCornersAll   (0xF)
     #define ImDrawFlags_RoundCornersLeft  (1 | 4)
     #define ImDrawFlags_RoundCornersRight (2 | 8)
+    #define ImDrawFlags_RoundCornersNone  (0)
     typedef int ImDrawFlags;
   #endif
 #endif
@@ -1180,80 +1182,109 @@ namespace ImGui {
                                          col);
         }
 
-        // Replaces stock Slider/Drag's 4-corner frame and border with a single native
-        // RoundCornersLeft fill + border on Channel 0 behind Channel 1's grabber and text,
-        // matching ResetButton's RoundCornersRight pixel-for-pixel with zero alpha
-        // double-blending on translucent themes and zero curved right-border ghost.
-        struct AbuttingRightCornerGuard {
-            ImDrawList*        dl                = nullptr;
-            ImDrawListSplitter splitter;
-            bool               active            = false;
-            float              saved_rounding    = 0.0f;
-            float              saved_border_size = 0.0f;
-            ImU32              saved_bg          = 0;
-            ImU32              saved_bg_hov      = 0;
-            ImU32              saved_bg_act      = 0;
-            ImU32              saved_border_col  = 0;
+    } // namespace WheelSliderDetail
 
-            explicit AbuttingRightCornerGuard(const ImGuiStyle& style) {
-                if (style.FrameRounding > 0.5f) {
-                    dl = GetWindowDrawList();
-                    if (dl) {
-                        saved_rounding    = style.FrameRounding;
-                        saved_border_size = style.FrameBorderSize;
-                        saved_bg          = GetColorU32(ImGuiCol_FrameBg);
-                        saved_bg_hov      = GetColorU32(ImGuiCol_FrameBgHovered);
-                        saved_bg_act      = GetColorU32(ImGuiCol_FrameBgActive);
-                        saved_border_col  = GetColorU32(ImGuiCol_Border);
+#ifndef IMGEE_SCOPED_ABUTTING_FRAME_DEFINED
+#define IMGEE_SCOPED_ABUTTING_FRAME_DEFINED 1
+    /** Public RAII 2-channel frame guard for seamless abutting multi-part control strips
+     *  (e.g. [Browse] + [InputText] + [Reset] or [Slider] + [Reset]).
+     *
+     *  Pushes transparent FrameBg* (or Button* when `is_button = true`) and FrameBorderSize = 0
+     *  on Channel 1 while the inner stock widget draws, then paints a single native rounded/flat
+     *  background + border on Channel 0 behind it using `round_corners` (e.g.
+     *  ImDrawFlags_RoundCornersLeft, ImDrawFlags_RoundCornersRight, ImDrawFlags_RoundCornersNone).
+     *  Eliminates translucent alpha double-blending and curved internal seam artifacts at any
+     *  FrameRounding. If Finish() is not called manually, ~ScopedAbuttingFrame() auto-finishes
+     *  using IsItemActive() / IsItemHovered() / GetItemRectMin()..Max(). */
+    struct ScopedAbuttingFrame {
+        ImDrawList*        dl                = nullptr;
+        ImDrawListSplitter splitter;
+        bool               active            = false;
+        bool               is_button_style   = false;
+        ImDrawFlags        corner_flags      = ImDrawFlags_RoundCornersLeft;
+        float              saved_rounding    = 0.0f;
+        float              saved_border_size = 0.0f;
+        ImU32              saved_bg          = 0;
+        ImU32              saved_bg_hov      = 0;
+        ImU32              saved_bg_act      = 0;
+        ImU32              saved_border_col  = 0;
 
+        explicit ScopedAbuttingFrame(ImDrawFlags round_corners = ImDrawFlags_RoundCornersLeft,
+                                     bool is_button = false)
+            : is_button_style(is_button)
+            , corner_flags(round_corners) {
+            const ImGuiStyle& style = GetStyle();
+            if (style.FrameRounding > 0.5f) {
+                dl = GetWindowDrawList();
+                if (dl) {
+                    saved_rounding    = style.FrameRounding;
+                    saved_border_size = style.FrameBorderSize;
+                    saved_border_col  = GetColorU32(ImGuiCol_Border);
+                    if (is_button_style) {
+                        saved_bg     = GetColorU32(ImGuiCol_Button);
+                        saved_bg_hov = GetColorU32(ImGuiCol_ButtonHovered);
+                        saved_bg_act = GetColorU32(ImGuiCol_ButtonActive);
+                        PushStyleColor(ImGuiCol_Button,        ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                        PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                        PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                    } else {
+                        saved_bg     = GetColorU32(ImGuiCol_FrameBg);
+                        saved_bg_hov = GetColorU32(ImGuiCol_FrameBgHovered);
+                        saved_bg_act = GetColorU32(ImGuiCol_FrameBgActive);
                         PushStyleColor(ImGuiCol_FrameBg,        ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
                         PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
                         PushStyleColor(ImGuiCol_FrameBgActive,  ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-                        PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-
-                        splitter.Split(dl, 2);
-                        splitter.SetCurrentChannel(dl, 1);
-                        active = true;
                     }
+                    PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+
+                    splitter.Split(dl, 2);
+                    splitter.SetCurrentChannel(dl, 1);
+                    active = true;
                 }
             }
+        }
 
-            void Finish(bool is_active, bool is_hovered) {
-                if (!active || !dl) return;
-                PopStyleVar(1);
-                PopStyleColor(3);
+        void Finish(bool is_active, bool is_hovered) {
+            if (!active || !dl) return;
+            PopStyleVar(1);
+            PopStyleColor(3);
 
-                const ImVec2 r_min = GetItemRectMin();
-                const ImVec2 r_max = GetItemRectMax();
-                if ((r_max.x - r_min.x) > 2.0f && (r_max.y - r_min.y) > 2.0f) {
-                    const ImU32 bg_col = is_active ? saved_bg_act
-                                                   : (is_hovered ? saved_bg_hov : saved_bg);
-#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM < 18200)
-                    const ImDrawCornerFlags left_flags = ImDrawCornerFlags_Left;
-#else
-                    const ImDrawFlags left_flags = ImDrawFlags_RoundCornersLeft;
-#endif
-                    splitter.SetCurrentChannel(dl, 0);
-                    dl->AddRectFilled(r_min, r_max, bg_col, saved_rounding, left_flags);
-                    if (saved_border_size > 0.0f) {
+            const ImVec2 r_min = GetItemRectMin();
+            const ImVec2 r_max = GetItemRectMax();
+            if ((r_max.x - r_min.x) > 2.0f && (r_max.y - r_min.y) > 2.0f) {
+                const bool use_act = is_button_style ? (is_active && is_hovered) : is_active;
+                const ImU32 bg_col = use_act ? saved_bg_act
+                                             : (is_hovered ? saved_bg_hov : saved_bg);
+                const bool flat_all = (corner_flags == ImDrawFlags_RoundCornersNone);
+                const float eff_rounding = flat_all ? 0.0f : saved_rounding;
+                splitter.SetCurrentChannel(dl, 0);
+                dl->AddRectFilled(r_min, r_max, bg_col, eff_rounding, corner_flags);
+                if (saved_border_size > 0.0f) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
-                        dl->AddRect(r_min, r_max, saved_border_col, saved_rounding, saved_border_size, left_flags);
+                    dl->AddRect(r_min, r_max, saved_border_col, eff_rounding, saved_border_size, corner_flags);
 #else
-                        dl->AddRect(r_min, r_max, saved_border_col, saved_rounding, left_flags, saved_border_size);
+                    dl->AddRect(r_min, r_max, saved_border_col, eff_rounding, corner_flags, saved_border_size);
 #endif
-                    }
                 }
-                splitter.Merge(dl);
-                active = false;
             }
+            splitter.Merge(dl);
+            active = false;
+        }
 
-            ~AbuttingRightCornerGuard() {
-                if (active && dl) {
-                    PopStyleVar(1);
-                    PopStyleColor(3);
-                    splitter.Merge(dl);
-                }
+        ~ScopedAbuttingFrame() {
+            if (active && dl) {
+                Finish(IsItemActive(), IsItemHovered());
             }
+        }
+    };
+#endif // IMGEE_SCOPED_ABUTTING_FRAME_DEFINED
+
+    namespace WheelSliderDetail {
+
+        // Internal convenience adapter used by *WithReset sliders/drags:
+        struct AbuttingRightCornerGuard : public ImGui::ScopedAbuttingFrame {
+            explicit AbuttingRightCornerGuard(const ImGuiStyle& /*style*/)
+                : ImGui::ScopedAbuttingFrame(ImDrawFlags_RoundCornersLeft, false) {}
         };
 
         inline bool ComboWithWheelEx(const char* label,

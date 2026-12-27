@@ -219,6 +219,10 @@ namespace InfoCardDetail {
         static RoleFontResolverFn s_fn = nullptr;
         return s_fn;
     }
+    inline RoleFontResolverFn& GetMediumFontResolver() {
+        static RoleFontResolverFn s_fn = nullptr;
+        return s_fn;
+    }
     inline IconDrawFn& GetIconDrawFn() {
         static IconDrawFn s_fn = nullptr;
         return s_fn;
@@ -236,8 +240,15 @@ namespace InfoCardDetail {
         return s_fn;
     }
 
-    inline ImFont* ResolveBaseCardFont(ImFont* explicit_font = nullptr) {
+    inline ImFont* ResolveBaseCardFont(ImFont* explicit_font = nullptr, bool prefer_medium_for_light = false) {
         if (explicit_font) return explicit_font;
+        if (prefer_medium_for_light) {
+            if (RoleFontResolverFn med_resolver = GetMediumFontResolver()) {
+                if (ImFont* med_font = med_resolver()) {
+                    return med_font;
+                }
+            }
+        }
         if (RoleFontResolverFn resolver = GetBaseFontResolver()) {
             if (ImFont* role_font = resolver()) {
                 return role_font;
@@ -801,7 +812,9 @@ inline bool BeginInfoCard(const char* window_name,
 
     const float scale = (style.font_scale > 0.0f) ? style.font_scale : 1.0f;
     const ImVec2 scaled_padding(style.padding.x * scale, style.padding.y * scale);
-    ImFont* target_font = InfoCardDetail::ResolveBaseCardFont(style.font);
+    const bool is_dark_on_light = InfoCardDetail::IsColorLight(style.bg_color) &&
+                                  !InfoCardDetail::IsColorLight(style.text_color);
+    ImFont* target_font = InfoCardDetail::ResolveBaseCardFont(style.font, is_dark_on_light);
 
     const InfoCardDetail::HeaderMetrics hdr_metrics =
         InfoCardDetail::MeasureInfoCardHeader(style.header, target_font, scale, show_close_button);
@@ -1142,26 +1155,28 @@ namespace TimedTooltip {
 
         // Resolves the isolated base font for tooltips so transient caller PushFont(...) scopes
         // (such as compact toolbar footers) never shrink tooltip body text relative to inline roles.
+        // Auto-selects registered ImFontRole::Medium on light surfaces with dark ink (StickyNote / InfoNote).
         inline ImFont* ResolveBaseTooltipFont(const TooltipConfig* config = nullptr) {
             if (config && config->font) {
                 return config->font;
             }
-            BaseFontResolverFn resolver = GetBaseFontResolver();
-            if (resolver) {
-                if (ImFont* role_font = resolver()) {
-                    return role_font;
-                }
-            }
-            if (ImGui::GetCurrentContext()) {
-                ImGuiIO& io = ImGui::GetIO();
-                if (io.FontDefault) {
-                    return io.FontDefault;
-                }
-                if (io.Fonts && io.Fonts->Fonts.Size > 0) {
-                    return io.Fonts->Fonts[0];
-                }
-            }
-            return nullptr;
+            const bool is_dark_on_light = config
+                ? (InfoCardDetail::IsColorLight(config->bg_color) && !InfoCardDetail::IsColorLight(config->text_color))
+                : true; // Default TooltipConfig is StickyNote (dark ink on warm yellow)
+            return InfoCardDetail::ResolveBaseCardFont(nullptr, is_dark_on_light);
+        }
+
+        // Converts ImGui::GetIO().DeltaTime into 60-Hz reference cycles, clamping huge
+        // pause/loading spikes to 0.10s (6 reference cycles) so hover delays, grace windows,
+        // display timeouts, and click-pin durations stay identical at 20, 60, and 144 FPS.
+        inline float GetClampedFrameCycles(const ImGuiIO& io) {
+            constexpr float kRefFps     = 60.0f;
+            constexpr float kMaxFrameDt = 0.1f;
+            const float raw_dt = io.DeltaTime;
+            const float clamped_dt = (raw_dt > 0.0f)
+                ? ((raw_dt > kMaxFrameDt) ? kMaxFrameDt : raw_dt)
+                : (1.0f / kRefFps);
+            return clamped_dt * kRefFps;
         }
 
         inline float GetFontNativePixelSize(const ImFont* font) {
@@ -1242,6 +1257,26 @@ namespace TimedTooltip {
         int hover_cycles = 0;
         int unhover_grace_cycles = 0;
         int display_cycles = 0;
+        float hover_elapsed_cycles = 0.0f;         // Framerate-independent 60-Hz equivalent hover dwell
+        float unhover_grace_elapsed_cycles = 0.0f; // Framerate-independent 60-Hz equivalent unhover grace
+        float display_elapsed_cycles = 0.0f;       // Framerate-independent 60-Hz equivalent display duration
+
+        inline void ResetHoverCycles() {
+            hover_cycles = 0;
+            hover_elapsed_cycles = 0.0f;
+        }
+        inline void ResetGraceCycles() {
+            unhover_grace_cycles = 0;
+            unhover_grace_elapsed_cycles = 0.0f;
+        }
+        inline void ResetDisplayCycles() {
+            display_cycles = 0;
+            display_elapsed_cycles = 0.0f;
+        }
+        inline void SetHoverCyclesExact(int cycles) {
+            hover_cycles = cycles;
+            hover_elapsed_cycles = static_cast<float>(cycles);
+        }
         ImVec2 last_mouse_pos = ImVec2(-1, -1);
         ImVec2 locked_mouse_pos = ImVec2(-1, -1);
         ImVec2 locked_pos = ImVec2(-1, -1);
@@ -1301,8 +1336,9 @@ namespace TimedTooltip {
             state.opening_click_held = false;
             state.opened_frame = -1;
             state.opened_time = -1e9;
-            state.hover_cycles = 0;
-            state.unhover_grace_cycles = 0;
+            state.ResetHoverCycles();
+            state.ResetGraceCycles();
+            state.ResetDisplayCycles();
             state.is_cooldown = false;
             state.manual_trigger = false;
             GetActiveTooltipID() = 0;
@@ -1315,8 +1351,9 @@ namespace TimedTooltip {
                 kv.second.opening_click_held = false;
                 kv.second.opened_frame = -1;
                 kv.second.opened_time = -1e9;
-                kv.second.hover_cycles = 0;
-                kv.second.unhover_grace_cycles = 0;
+                kv.second.ResetHoverCycles();
+                kv.second.ResetGraceCycles();
+                kv.second.ResetDisplayCycles();
                 kv.second.is_cooldown = false;
                 kv.second.manual_trigger = false;
             }
@@ -1373,8 +1410,9 @@ namespace TimedTooltip {
             if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
         }
         state.did_offscreen_measure = false;
-        state.hover_cycles = 0;
-        state.unhover_grace_cycles = 0;
+        state.ResetHoverCycles();
+        state.ResetGraceCycles();
+        state.ResetDisplayCycles();
         state.is_cooldown = false;
         state.manual_trigger = false;
         if (config->suppress_after_interaction) {
@@ -1574,8 +1612,9 @@ namespace TimedTooltip {
                 state.opening_click_held = false;
                 state.opened_frame = -1;
                 state.opened_time = -1e9;
-                state.hover_cycles = 0;
-                state.unhover_grace_cycles = 0;
+                state.ResetHoverCycles();
+                state.ResetGraceCycles();
+                state.ResetDisplayCycles();
                 state.is_cooldown = false;
                 state.last_ticked_frame = -1;
                 state.last_rendered_frame = -1;
@@ -1618,8 +1657,9 @@ namespace TimedTooltip {
                     active_state.opening_click_held = false;
                     active_state.opened_frame = -1;
                     active_state.opened_time = -1e9;
-                    active_state.hover_cycles = 0;
-                    active_state.unhover_grace_cycles = 0;
+                    active_state.ResetHoverCycles();
+                    active_state.ResetGraceCycles();
+                    active_state.ResetDisplayCycles();
                     active_state.is_cooldown = false;
                     active_state.manual_trigger = false;
                     GetActiveTooltipID() = 0;
@@ -1636,6 +1676,7 @@ namespace TimedTooltip {
                 : (std::max)(6, config->hover_delay_cycles);
 
             ImGuiIO& io = GetIO();
+            const float dt_cycles = Detail::GetClampedFrameCycles(io);
             if (state.opening_click_held && !io.MouseDown[0]) {
                 state.opening_click_held = false;
             }
@@ -1662,8 +1703,9 @@ namespace TimedTooltip {
             if (is_host_window_moving) {
                 // Moving the host window is not interacting with this specific widget:
                 // dismiss active tooltips cleanly WITHOUT latching dismissed_until_unhover or cooldown.
-                state.hover_cycles = 0;
-                state.unhover_grace_cycles = 0;
+                state.ResetHoverCycles();
+                state.ResetGraceCycles();
+                state.ResetDisplayCycles();
                 state.manual_trigger = false;
                 state.pinned_by_click = false;
                 state.opening_click_held = false;
@@ -1696,8 +1738,9 @@ namespace TimedTooltip {
             }
 
             if (is_typing_in_target) {
-                state.hover_cycles = 0;
-                state.unhover_grace_cycles = 0;
+                state.ResetHoverCycles();
+                state.ResetGraceCycles();
+                state.ResetDisplayCycles();
                 state.manual_trigger = false;
                 state.pinned_by_click = false;
                 state.opening_click_held = false;
@@ -1734,8 +1777,9 @@ namespace TimedTooltip {
                 if (is_input_suppressing || other_widget_active) {
                     // User input active (wheel, drag, active widget, or another widget taking active focus)
                     // -> dismiss immediately with zero grace and slam low-water timer back to 0!
-                    state.hover_cycles = 0;
-                    state.unhover_grace_cycles = 0;
+                    state.ResetHoverCycles();
+                    state.ResetGraceCycles();
+                    state.ResetDisplayCycles();
                     state.manual_trigger = false;
                     state.pinned_by_click = false;
                     state.opening_click_held = false;
@@ -1748,14 +1792,17 @@ namespace TimedTooltip {
                         state.is_cooldown = false;
                     }
                 } else if (is_hovered) {
-                    state.unhover_grace_cycles = 0;
+                    state.ResetGraceCycles();
                     if (hover_suppressed) {
                         // Post-interaction latch or release cooldown active -> keep hover timer at 0
                         // and block the is_cooldown mouse-wiggle shortcut from re-opening.
-                        state.hover_cycles = 0;
+                        state.ResetHoverCycles();
                     } else if (!state.is_cooldown) {
                         if (effective_delay >= 0) {
-                            state.hover_cycles++;
+                            state.hover_elapsed_cycles += dt_cycles;
+                            state.hover_cycles = (state.hover_elapsed_cycles > 0.0f)
+                                ? (std::max)(1, static_cast<int>(std::floor(state.hover_elapsed_cycles + 1e-4f)))
+                                : 0;
                         }
                     } else if (effective_delay >= 0) {
                         // If in cooldown, wiggling the mouse wakes it back up instantly (skip in click-only mode)
@@ -1763,7 +1810,7 @@ namespace TimedTooltip {
                         if (current_mouse.x > -FLT_MAX * 0.5f && current_mouse.y > -FLT_MAX * 0.5f &&
                             (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f)) {
                             state.is_cooldown = false;
-                            state.hover_cycles = effective_delay; // Instant pop!
+                            state.SetHoverCyclesExact(effective_delay); // Instant pop!
                         }
                     }
                 } else {
@@ -1786,17 +1833,19 @@ namespace TimedTooltip {
                                 state.opened_frame = -1;
                                 state.opened_time = -1e9;
                                 if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
-                                state.hover_cycles = 0;
-                                state.unhover_grace_cycles = 0;
+                                state.ResetHoverCycles();
+                                state.ResetGraceCycles();
+                                state.ResetDisplayCycles();
                                 state.is_cooldown = false;
                                 state.manual_trigger = false;
                             }
                         } else {
                             // Hover-capable pointer moved off item (grace period) or exited window (-FLT_MAX -> immediate),
                             // or another widget preempted / user clicked outside (immediate, zero grace).
-                            state.unhover_grace_cycles++;
+                            state.unhover_grace_elapsed_cycles += dt_cycles;
+                            state.unhover_grace_cycles = static_cast<int>(std::floor(state.unhover_grace_elapsed_cycles + 1e-4f));
                             if (preempted_by_other_widget || outside_click || cursor_invalidated ||
-                                state.unhover_grace_cycles > config->grace_period_cycles) {
+                                state.unhover_grace_elapsed_cycles > static_cast<float>(config->grace_period_cycles) + 1e-4f) {
                                 state.is_displayed = false;
                                 state.did_offscreen_measure = false;
                                 state.pinned_by_click = false;
@@ -1804,14 +1853,15 @@ namespace TimedTooltip {
                                 state.opened_frame = -1;
                                 state.opened_time = -1e9;
                                 if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
-                                state.hover_cycles = 0;
-                                state.unhover_grace_cycles = 0;
+                                state.ResetHoverCycles();
+                                state.ResetGraceCycles();
+                                state.ResetDisplayCycles();
                                 state.is_cooldown = false;
                                 state.manual_trigger = false;
                             }
                         }
                     } else {
-                        state.hover_cycles = 0;
+                        state.ResetHoverCycles();
                         state.is_cooldown = false;
                         state.pinned_by_click = false;
                         state.opening_click_held = false;
@@ -1843,7 +1893,7 @@ namespace TimedTooltip {
                                      !state.is_cooldown &&
                                      !is_input_suppressing &&
                                      (effective_delay >= 0) &&
-                                     (state.hover_cycles >= effective_delay);
+                                     (state.hover_elapsed_cycles >= static_cast<float>(effective_delay) - 1e-4f);
             if (!state.is_displayed && !is_input_suppressing && (state.manual_trigger || hover_ready)) {
                 if (GetActiveTooltipID() == 0 || GetActiveTooltipID() == hash_id) {
                     const bool opened_via_click = state.manual_trigger;
@@ -1855,7 +1905,7 @@ namespace TimedTooltip {
                     state.opened_frame = cur_frame;
                     state.opened_time = now;
                     state.manual_trigger = false;
-                    state.display_cycles = 0;
+                    state.ResetDisplayCycles();
                     state.suppressed_text_hash = 0;
                     state.last_interaction_time = -1e9;
                     // Lock anchor position (offset slightly so the cursor doesn't cover the text).
@@ -1882,14 +1932,15 @@ namespace TimedTooltip {
                     // If they move the mouse more than a micro-pixel while hovering the target, reset the auto-hide timer!
                     if (std::abs(current_mouse.x - state.last_mouse_pos.x) > 1.0f || 
                         std::abs(current_mouse.y - state.last_mouse_pos.y) > 1.0f) {
-                        state.display_cycles = 0;
+                        state.ResetDisplayCycles();
                         state.opened_time = now;
                         state.last_mouse_pos = current_mouse;
                     }
                 }
             
                 if (!already_ticked_this_frame) {
-                    state.display_cycles++;
+                    state.display_elapsed_cycles += dt_cycles;
+                    state.display_cycles = static_cast<int>(std::floor(state.display_elapsed_cycles + 1e-4f));
                 }
             
                 // Calculate size-skewed High Watermark using true inner content height (excluding window padding),
@@ -1914,7 +1965,7 @@ namespace TimedTooltip {
                         max_timeout = static_cast<int>(std::ceil(static_cast<float>(max_timeout) * mult));
                     }
 
-                    if (state.display_cycles > max_timeout) {
+                    if (state.display_elapsed_cycles > static_cast<float>(max_timeout) + 1e-4f) {
                         high_water_expired = true;
                     }
                 }
@@ -1929,7 +1980,8 @@ namespace TimedTooltip {
                     state.opened_time = -1e9;
                     if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0; // RELEASE MUTEX
                     state.is_cooldown = true; // Prevent it from instantly popping back up!
-                    state.hover_cycles = 0;
+                    state.ResetHoverCycles();
+                    state.ResetDisplayCycles();
                     return false;
                 }
 
@@ -2233,8 +2285,9 @@ namespace TimedTooltip {
             state.opened_frame = -1;
             state.opened_time = -1e9;
             if (GetActiveTooltipID() == hash_id) GetActiveTooltipID() = 0;
-            state.hover_cycles = 0;
-            state.unhover_grace_cycles = 0;
+            state.ResetHoverCycles();
+            state.ResetGraceCycles();
+            state.ResetDisplayCycles();
             state.is_cooldown = false;
             state.manual_trigger = false;
             if (config->suppress_after_interaction) {
@@ -2254,12 +2307,13 @@ namespace TimedTooltip {
             state.suppressed_text_hash = 0;
             state.did_offscreen_measure = false;
             state.is_cooldown = false;
-            state.unhover_grace_cycles = 0;
+            state.ResetGraceCycles();
             state.manual_trigger = true;
-            state.hover_cycles = 1000000; // Satisfies hover_delay_cycles immediately in BeginStationaryTooltipProxy!
+            state.SetHoverCyclesExact(1000000); // Satisfies hover_delay_cycles immediately in BeginStationaryTooltipProxy!
         } else {
-            state.hover_cycles = 0;
-            state.unhover_grace_cycles = 0;
+            state.ResetHoverCycles();
+            state.ResetGraceCycles();
+            state.ResetDisplayCycles();
             state.is_cooldown = false;
             state.manual_trigger = false;
             state.pinned_by_click = false;
@@ -3026,11 +3080,15 @@ namespace Detail {
     inline ImFont* ResolveItalicFontViaTypographyRole() {
         return ImGui::GetFont(ImGui::ImFontRole::Italic);
     }
+    inline ImFont* ResolveMediumFontViaTypographyRole() {
+        return ImGui::Detail::GetFontRoleSlot(ImGui::ImFontRole::Medium);
+    }
     struct TimedTooltipTypographyBridgeRunner {
         TimedTooltipTypographyBridgeRunner() {
             GetBaseFontResolver() = &ResolveBaseFontViaTypographyRole;
             ImGui::InfoCardDetail::GetBoldFontResolver()   = &ResolveBoldFontViaTypographyRole;
             ImGui::InfoCardDetail::GetItalicFontResolver() = &ResolveItalicFontViaTypographyRole;
+            ImGui::InfoCardDetail::GetMediumFontResolver() = &ResolveMediumFontViaTypographyRole;
         }
     };
     static TimedTooltipTypographyBridgeRunner s_TimedTooltipTypographyBridgeRunner;

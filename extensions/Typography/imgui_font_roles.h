@@ -40,6 +40,8 @@
 
 namespace ImGui {
 
+#define IMGEE_FONT_ROLE_MEDIUM_DEFINED 1
+
     /** Semantic typography roles for application and plugin UI */
     enum class ImFontRole {
         Regular = 0,        // Slot 0: Primary interface font (e.g. Roboto Regular 14px)
@@ -55,6 +57,7 @@ namespace ImGui {
         Heading2,           // Markdown H2 section header
         Heading3,           // Markdown H3 subsection header
         Tiny,               // Micro subtext, footnotes, annunciator labels (e.g. Roboto 10px / fallback to Small)
+        Medium,             // Medium weight (e.g. Roboto Medium 500) for crisp dark-on-light stems; falls back to Regular
         Count
     };
 
@@ -130,6 +133,10 @@ namespace ImGui {
                 break;
             case ImFontRole::Tiny:
                 f = GetFont(ImFontRole::Small);
+                if (f) return f;
+                break;
+            case ImFontRole::Medium:
+                f = GetFont(ImFontRole::Regular);
                 if (f) return f;
                 break;
             default:
@@ -329,11 +336,15 @@ namespace Detail {
     inline ImFont* ResolveItalicFontViaTypographyRole() {
         return ImGui::GetFont(ImGui::ImFontRole::Italic);
     }
+    inline ImFont* ResolveMediumFontViaTypographyRole() {
+        return ImGui::Detail::GetFontRoleSlot(ImGui::ImFontRole::Medium);
+    }
     struct TimedTooltipTypographyBridgeRunner {
         TimedTooltipTypographyBridgeRunner() {
             GetBaseFontResolver() = &ResolveBaseFontViaTypographyRole;
             ImGui::InfoCardDetail::GetBoldFontResolver()   = &ResolveBoldFontViaTypographyRole;
             ImGui::InfoCardDetail::GetItalicFontResolver() = &ResolveItalicFontViaTypographyRole;
+            ImGui::InfoCardDetail::GetMediumFontResolver() = &ResolveMediumFontViaTypographyRole;
         }
     };
     static TimedTooltipTypographyBridgeRunner s_TimedTooltipTypographyBridgeRunner;

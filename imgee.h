@@ -125,6 +125,9 @@
 #if defined(CONTRIB_DISABLE_CONFIRM_DIALOG) && !defined(IMGEE_DISABLE_CONFIRM_DIALOG)
     #define IMGEE_DISABLE_CONFIRM_DIALOG
 #endif
+#if defined(CONTRIB_DISABLE_SEARCH_FILTER) && !defined(IMGEE_DISABLE_SEARCH_FILTER)
+    #define IMGEE_DISABLE_SEARCH_FILTER
+#endif
 #if defined(CONTRIB_DISABLE_THEMES) && !defined(IMGEE_DISABLE_THEMES)
     #define IMGEE_DISABLE_THEMES
 #endif
@@ -173,6 +176,7 @@
 // #define IMGEE_DISABLE_KNOBS                  // Exclude Knob, DimmerKnob & KnobWithReset
 // #define IMGEE_DISABLE_FILE_DIALOG            // Exclude FilePickerCombo, OpenFileDialog & SaveFileDialog
 // #define IMGEE_DISABLE_CONFIRM_DIALOG         // Exclude DrawConfirmDialog, MakeConfirmDialog & TrackDirtyPopoverClose
+// #define IMGEE_DISABLE_SEARCH_FILTER          // Exclude SearchFilterBar & PassesSearchFilter
 // #define IMGEE_DISABLE_POPUP_MENUS            // Exclude SelectPulldown, OpenPopupAtItem & BeginAnchoredPopup
 // #define IMGEE_DISABLE_ICONS                  // Exclude procedural vector icon engine & ImGui::Icon
 // #define IMGEE_DISABLE_ICON_BUTTON            // Exclude IconButton & ButtonIcon
@@ -292,6 +296,9 @@
 #endif
 #if defined(IMGEE_DISABLE_CONFIRM_DIALOG) && !defined(CONTRIB_DISABLE_CONFIRM_DIALOG)
     #define CONTRIB_DISABLE_CONFIRM_DIALOG
+#endif
+#if defined(IMGEE_DISABLE_SEARCH_FILTER) && !defined(CONTRIB_DISABLE_SEARCH_FILTER)
+    #define CONTRIB_DISABLE_SEARCH_FILTER
 #endif
 #if defined(IMGEE_DISABLE_POPUP_MENUS) && !defined(CONTRIB_DISABLE_POPUP_MENUS)
     #define CONTRIB_DISABLE_POPUP_MENUS

@@ -2206,8 +2206,8 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 
 inline void RenderTabVectorIcons(ImGeeDemoState& st) {
     static const DemoHeaderTag kIconTags[] = {
-        { DemoTag_Pill, "28 Built-In Icons -- Click Any Tile to Copy", 1,
-          "**Procedural Vector Icons (`imgui_icons.h`)**\n28 crisp antialiased icons rendered straight to `ImDrawList` -- click any tile to copy its `:shortcode:` for Markdown, `StyledText`, or `ImGui::Icon(...)`." }
+        { DemoTag_Pill, "29 Built-In Icons -- Click Any Tile to Copy", 1,
+          "**Procedural Vector Icons (`imgui_icons.h`)**\n29 crisp antialiased icons rendered straight to `ImDrawList` -- click any tile to copy its `:shortcode:` for Markdown, `StyledText`, or `ImGui::Icon(...)`." }
     };
     DemoSectionHeader(st, "Procedural Vector Icon Browser", kIconTags, 1);
 #if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
@@ -2218,41 +2218,36 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
         "check", "cross", "plus", "minus",
         "gear", "info", "lightbulb", "important",
         "warning", "caution", "star",
-        "search", "plane", "circle", "square",
+        "search", "plane", "compass", "circle", "square",
         "ouroboros", "ouroboros-alt"
     };
     const size_t kIconCount = sizeof(kAllIcons) / sizeof(kAllIcons[0]);
 
-    ImGui::SetNextItemWidth(165.0f);
-    ImGui::InputTextWithHint("##icon_filter", "Filter icons...", st.icon_filter, sizeof(st.icon_filter));
-    DemoTooltip(st, "**Filter Vector Icons**\nType any substring (e.g. `arrow`, `caret`, `plane`, `ouro`) to filter all 28 procedural icons live.");
-    ImGui::SameLine(0.0f, 2.0f);
-    {
-        const bool filter_empty = (st.icon_filter[0] == '\0');
-        if (filter_empty) {
-#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18500)
-            ImGui::BeginDisabled(true);
-#else
-            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.45f);
-#endif
-        }
-        if (ImGui::IconButton("##icon_filter_clear", "cross", ImVec2(0.0f, 0.0f),
-                              filter_empty
-                                  ? "**Clear Filter**\nFilter is currently empty."
-                                  : "**Clear Filter**\nResets the icon search filter to show all 28 procedural icons.")) {
-            if (!filter_empty) {
-                st.icon_filter[0] = '\0';
-                st.last_action_note = "Cleared icon filter.";
-            }
-        }
-        if (filter_empty) {
-#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18500)
-            ImGui::EndDisabled();
-#else
-            ImGui::PopStyleVar();
-#endif
+#if defined(IMGUI_SEARCH_FILTER_H) && !defined(IMGEE_DISABLE_SEARCH_FILTER) && !defined(CONTRIB_DISABLE_SEARCH_FILTER)
+    int matched_icon_count = 0;
+    for (size_t i = 0; i < kIconCount; ++i) {
+        if (ImGui::PassesSearchFilter(kAllIcons[i], st.icon_filter)) {
+            ++matched_icon_count;
         }
     }
+    if (ImGui::SearchFilterBar("##icon_filter", st.icon_filter, sizeof(st.icon_filter),
+                               "Filter icons...", matched_icon_count, static_cast<int>(kIconCount), 220.0f)) {
+        if (st.icon_filter[0] == '\0') {
+            st.last_action_note = "Cleared icon filter.";
+        }
+    }
+    DemoTooltip(st, "**`ImGui::SearchFilterBar(...)` (`v1.8.0`)**\nCompact search input with unified `search` icon, inline `[X]` clear button, live match-count badge, and multi-token `PassesSearchFilter()` matching (try `arrow`, `compass`, `ouro`).");
+#else
+    ImGui::SetNextItemWidth(165.0f);
+    ImGui::InputTextWithHint("##icon_filter", "Filter icons...", st.icon_filter, sizeof(st.icon_filter));
+    DemoTooltip(st, "**Filter Vector Icons**\nType any substring (e.g. `arrow`, `caret`, `compass`, `plane`, `ouro`) to filter all 29 procedural icons live.");
+    ImGui::SameLine(0.0f, 2.0f);
+    if (ImGui::IconButton("##icon_filter_clear", "cross", ImVec2(0.0f, 0.0f),
+                          "**Clear Filter**\nResets the icon search filter.")) {
+        st.icon_filter[0] = '\0';
+        st.last_action_note = "Cleared icon filter.";
+    }
+#endif
     ImGui::SameLine(0.0f, 18.0f);
     ImGui::SetNextItemWidth(135.0f);
     DemoSliderFloat("Size", &st.icon_size, 18.0f, 12.0f, 36.0f, "%.0f px", 1.0f);
@@ -2278,18 +2273,14 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
     ImGui::ButtonIcon("Settings##demo_btn_icon", "gear", ImVec2(0.0f, 0.0f), false, "**ButtonIcon (`gear`)**\nLeading procedural vector icon paired with standard button text.");
     ImGui::SameLine();
     ImGui::ButtonIcon("Flight Plan##demo_btn_plane", "plane", ImVec2(0.0f, 0.0f), false, "**ButtonIcon (`plane`)**\nAviation-ready vector icon button with automatic baseline centering.");
+    ImGui::SameLine();
+    ImGui::ButtonIcon("Heading##demo_btn_compass", "compass", ImVec2(0.0f, 0.0f), false, "**ButtonIcon (`compass`, `v1.8.0`)**\nCrisp procedural navigation compass with bezel, 4 cardinal ticks, and diamond needle.");
     if (!st.last_icon_copied.empty()) {
         ImGui::SameLine(0.0f, 12.0f);
         ImGui::TextDisabled("Copied: %s", st.last_icon_copied.c_str());
     }
 
     ImGui::Separator();
-
-    // Case-insensitive substring filter
-    std::string filt(st.icon_filter);
-    for (size_t i = 0; i < filt.size(); ++i) {
-        filt[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(filt[i])));
-    }
 
     const float z = st.content_zoom;
     const float draw_icon_sz = st.icon_size * z;
@@ -2299,9 +2290,19 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
     int shown = 0;
     for (size_t i = 0; i < kIconCount; ++i) {
         const char* nm = kAllIcons[i];
+#if defined(IMGUI_SEARCH_FILTER_H) && !defined(IMGEE_DISABLE_SEARCH_FILTER) && !defined(CONTRIB_DISABLE_SEARCH_FILTER)
+        if (!ImGui::PassesSearchFilter(nm, st.icon_filter)) {
+            continue;
+        }
+#else
+        std::string filt(st.icon_filter);
+        for (size_t fi = 0; fi < filt.size(); ++fi) {
+            filt[fi] = static_cast<char>(std::tolower(static_cast<unsigned char>(filt[fi])));
+        }
         if (!filt.empty() && std::strstr(nm, filt.c_str()) == nullptr) {
             continue;
         }
+#endif
         if (shown > 0 && (shown % cols) != 0) {
             ImGui::SameLine(0.0f, 8.0f * z);
         }

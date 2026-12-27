@@ -611,6 +611,26 @@ namespace ImGui {
         return result;
     }
 
+#define IMGEE_TAB_ITEM_LINK_DEFINED 1
+
+    /// Drop-in replacement for ImGui::BeginTabItem() that applies the Hand cursor
+    /// on hover (honoring GetDynamicCursorsEnabled()) for Zero-Inert Cursor Law parity.
+    inline IMGUI_API bool BeginTabItemLink(const char* label,
+                                           bool* p_open = nullptr,
+                                           ImGuiTabItemFlags flags = 0)
+    {
+        bool open = BeginTabItem(label, p_open, flags);
+        AttachItemCursor();
+        return open;
+    }
+
+    inline IMGUI_API bool BeginTabItemLink(const std::string& label,
+                                           bool* p_open = nullptr,
+                                           ImGuiTabItemFlags flags = 0)
+    {
+        return BeginTabItemLink(label.c_str(), p_open, flags);
+    }
+
     inline IMGUI_API bool NativeMenuItem(const char* label,
                                          const char* shortcut = nullptr,
                                          bool selected = false,

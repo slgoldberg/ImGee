@@ -393,6 +393,7 @@ namespace ImGui {
         if (s == "favorite") return "star";
         if (s == "magnifier" || s == "find") return "search";
         if (s == "aircraft" || s == "airplane") return "plane";
+        if (s == "heading" || s == "hdg" || s == "navigation" || s == "rose") return "compass";
         if (s == "dot") return "circle";
         if (s == "ouroboros" || s == "dragon" || s == "gee-crest") return "ouroboros";
         if (s == "ouroboros-alt" || s == "dragon-alt") return "ouroboros-alt";
@@ -410,7 +411,7 @@ namespace ImGui {
                 n == "check" || n == "cross" || n == "plus" || n == "minus" ||
                 n == "gear" || n == "info" || n == "lightbulb" || n == "important" ||
                 n == "warning" || n == "caution" || n == "star" ||
-                n == "search" || n == "plane" || n == "circle" || n == "square" ||
+                n == "search" || n == "plane" || n == "compass" || n == "circle" || n == "square" ||
                 n == "ouroboros" || n == "ouroboros-alt");
     }
 
@@ -771,6 +772,32 @@ namespace ImGui {
             return true;
         }
 
+        if (id == "compass") {
+            // Crisp aviation/navigation compass: bezel ring + 4 cardinal ticks + diamond needle
+            const float r = size * 0.42f;
+            const float thickness = Detail::IconMin(2.3f, Detail::IconMax(1.2f, size * 0.085f));
+            draw_list->AddCircle(center, r, col, 24, thickness);
+
+            const float tick_outer = r - thickness * 0.35f;
+            const float tick_inner = r * 0.74f;
+            const float tick_th    = Detail::IconMax(1.0f, thickness * 0.80f);
+            Detail::StrokeIconLine(draw_list, ImVec2(center.x, center.y - tick_outer), ImVec2(center.x, center.y - tick_inner), col, tick_th);
+            Detail::StrokeIconLine(draw_list, ImVec2(center.x, center.y + tick_outer), ImVec2(center.x, center.y + tick_inner), col, tick_th);
+            Detail::StrokeIconLine(draw_list, ImVec2(center.x - tick_outer, center.y), ImVec2(center.x - tick_inner, center.y), col, tick_th);
+            Detail::StrokeIconLine(draw_list, ImVec2(center.x + tick_outer, center.y), ImVec2(center.x + tick_inner, center.y), col, tick_th);
+
+            const float needle_len = r * 0.66f;
+            const float needle_w   = r * 0.27f;
+            const ImVec2 n_tip(center.x, center.y - needle_len);
+            const ImVec2 s_tip(center.x, center.y + needle_len);
+            const ImVec2 l_waist(center.x - needle_w, center.y);
+            const ImVec2 r_waist(center.x + needle_w, center.y);
+            draw_list->AddTriangleFilled(n_tip, r_waist, l_waist, col);
+            const ImVec2 s_pts[3] = { l_waist, s_tip, r_waist };
+            Detail::StrokeIconPolyline(draw_list, s_pts, 3, col, Detail::IconMax(1.0f, thickness * 0.85f), 0);
+            return true;
+        }
+
         if (id == "circle") {
             draw_list->AddCircleFilled(center, size * 0.30f, col, 16);
             return true;
@@ -886,6 +913,7 @@ namespace ImGui {
         else if (id == "star")          { out_min_frac = 0.101f; out_max_frac = 0.899f; }
         else if (id == "search")        { out_min_frac = 0.197f; out_max_frac = 0.925f; }
         else if (id == "plane")         { out_min_frac = 0.086f; out_max_frac = 0.914f; }
+        else if (id == "compass")       { out_min_frac = 0.058f; out_max_frac = 0.942f; }
         else if (id == "circle")        { out_min_frac = 0.200f; out_max_frac = 0.800f; }
         else if (id == "square")        { out_min_frac = 0.200f; out_max_frac = 0.800f; }
         else if (id == "ouroboros")     { out_min_frac = 0.062f; out_max_frac = 0.936f; }
