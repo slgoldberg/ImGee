@@ -4032,12 +4032,40 @@ namespace ImGui {
         }
     }
 
+#ifndef IMGEE_REGISTERED_STYLE_TAG_LOOKUP_DEFINED
+#define IMGEE_REGISTERED_STYLE_TAG_LOOKUP_DEFINED
+    namespace Detail {
+        typedef bool (*LookupRegisteredStyleTagFn)(const char* tag_name, std::string& out_default_params);
+        inline LookupRegisteredStyleTagFn& GetRegisteredStyleTagLookupHook() {
+            static LookupRegisteredStyleTagFn s_Fn = nullptr;
+            return s_Fn;
+        }
+    } // namespace Detail
+#endif // IMGEE_REGISTERED_STYLE_TAG_LOOKUP_DEFINED
+
+    inline std::unordered_map<std::string, std::string>& GetRegisteredStyleTagParams() {
+        static std::unordered_map<std::string, std::string> s_StyleTagParams;
+        return s_StyleTagParams;
+    }
+
+    inline bool LookupRegisteredStyleTagParamsImpl(const char* tag_name, std::string& out_default_params) {
+        if (!tag_name || !*tag_name) return false;
+        std::string norm_name(tag_name);
+        for (char& c : norm_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const auto& map = GetRegisteredStyleTagParams();
+        auto it = map.find(norm_name);
+        if (it == map.end()) return false;
+        out_default_params = it->second;
+        return true;
+    }
+
     // Registration APIs (supporting both 2-arg parameterized and 1-arg simple callbacks):
     // Explicit host registrations always overwrite built-in default tags (such as "callout" or "blockquote").
     inline void RegisterMarkdownTag(const std::string& tag_name, std::function<void(const std::string& inner_text, const std::string& param)> callback) {
         std::string norm_name = tag_name;
         for (char& c : norm_name) c = (char)tolower((unsigned char)c);
         GetCustomMarkdownTags()[norm_name] = callback;
+        GetRegisteredStyleTagParams().erase(norm_name);
     }
 
     inline void RegisterMarkdownTag(const std::string& tag_name, std::function<void(const std::string& inner_text)> callback) {
@@ -4055,6 +4083,7 @@ namespace ImGui {
     }
 
     // Declarative style tag registration: combines colors, fonts, emphasis, and backgrounds into a reusable semantic tag.
+    // Registered style tags are also exposed to ImGui::StyledText / StyledTextWrapped via an order-independent hook.
     // Examples:
     //   RegisterMarkdownStyleTag("cam", "green bold mono");
     //   RegisterMarkdownStyleTag("opt", "gold mono bg=#332a00");
@@ -4070,6 +4099,10 @@ namespace ImGui {
                 it->second(inner_text, combined);
             }
         });
+        std::string norm_name = tag_name;
+        for (char& c : norm_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        GetRegisteredStyleTagParams()[norm_name] = default_style_params;
+        Detail::GetRegisteredStyleTagLookupHook() = &LookupRegisteredStyleTagParamsImpl;
     }
 
     // Declarative markdown template/alias tag registration: expands any arbitrary markdown or XML string template.

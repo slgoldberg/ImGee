@@ -20,6 +20,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <algorithm>
 #include <cmath>
 #include "imgui_internal.h"
@@ -610,134 +611,143 @@ namespace ImGui
     typedef void                MarkdownTableStateCallback( const MarkdownTableState& state, void* userData );
     typedef void                MarkdownTableTooltipCallback( ImGuiID id, bool hovered, const char* markdownText, void* userData );
 
+#ifndef IMGEE_NAMED_COLOR_PARSER_DEFINED
+#define IMGEE_NAMED_COLOR_PARSER_DEFINED
+    namespace Detail {
+        // Unified ImGee named & hex color table shared identically across Markdown and StyledText.
+        // Standardizes on Markdown's canonical RGB values for overlapping names and unions all aliases.
+        inline bool ParseNamedOrHexColor( const char* raw, size_t len, ImVec4& out_col )
+        {
+            if( !raw || len == 0 ) return false;
+
+            std::string str( raw, len );
+            size_t t0 = 0;
+            while( t0 < str.size() && ( str[t0] == ' ' || str[t0] == '\t' || str[t0] == '\r' || str[t0] == '\n' ) ) ++t0;
+            size_t t1 = str.size();
+            while( t1 > t0 && ( str[t1 - 1] == ' ' || str[t1 - 1] == '\t' || str[t1 - 1] == '\r' || str[t1 - 1] == '\n' ) ) --t1;
+            if( t0 >= t1 ) return false;
+            if( t0 > 0 || t1 < str.size() ) str = str.substr( t0, t1 - t0 );
+
+            for( char& c : str ) c = static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
+
+            // Strip optional key= prefix
+            if( str.rfind( "bgcolor=", 0 ) == 0 )       str.erase( 0, 8 );
+            else if( str.rfind( "bgcol=", 0 ) == 0 )    str.erase( 0, 6 );
+            else if( str.rfind( "bg=", 0 ) == 0 )       str.erase( 0, 3 );
+            else if( str.rfind( "fgcolor=", 0 ) == 0 )  str.erase( 0, 8 );
+            else if( str.rfind( "fgcol=", 0 ) == 0 )    str.erase( 0, 6 );
+            else if( str.rfind( "fg=", 0 ) == 0 )       str.erase( 0, 3 );
+            else if( str.rfind( "color=", 0 ) == 0 )    str.erase( 0, 6 );
+            else if( str.rfind( "col=", 0 ) == 0 )      str.erase( 0, 4 );
+            else if( str.rfind( "text=", 0 ) == 0 )     str.erase( 0, 5 );
+            else if( str.rfind( "border=", 0 ) == 0 )   str.erase( 0, 7 );
+            else if( str.rfind( "bcolor=", 0 ) == 0 )   str.erase( 0, 7 );
+            else if( str.rfind( "bcol=", 0 ) == 0 )     str.erase( 0, 5 );
+
+            if( str.size() >= 2 && ( ( str.front() == '"' && str.back() == '"' ) || ( str.front() == '\'' && str.back() == '\'' ) ) )
+            {
+                str = str.substr( 1, str.size() - 2 );
+            }
+            if( str.empty() ) return false;
+
+            // Canonical named UI colors (Markdown palette + union of all StyledText aliases)
+            if( str == "red" )                                             { out_col = ImVec4( 0.95f, 0.25f, 0.25f, 1.0f ); return true; }
+            if( str == "green" )                                           { out_col = ImVec4( 0.25f, 0.85f, 0.35f, 1.0f ); return true; }
+            if( str == "blue" )                                            { out_col = ImVec4( 0.30f, 0.65f, 1.00f, 1.0f ); return true; }
+            if( str == "yellow" )                                          { out_col = ImVec4( 1.00f, 0.85f, 0.20f, 1.0f ); return true; }
+            if( str == "orange" )                                          { out_col = ImVec4( 1.00f, 0.647f, 0.00f, 1.0f ); return true; }
+            if( str == "amber" )                                           { out_col = ImVec4( 245.0f / 255.0f, 158.0f / 255.0f, 11.0f / 255.0f, 1.0f ); return true; }
+            if( str == "gold" )                                            { out_col = ImVec4( 1.00f, 0.84f, 0.00f, 1.0f ); return true; }
+            if( str == "cyan" )                                            { out_col = ImVec4( 0.20f, 0.85f, 0.95f, 1.0f ); return true; }
+            if( str == "magenta" )                                         { out_col = ImVec4( 0.90f, 0.30f, 0.90f, 1.0f ); return true; }
+            if( str == "purple" || str == "violet" )                       { out_col = ImVec4( 0.60f, 0.25f, 0.90f, 1.0f ); return true; }
+            if( str == "white" )                                           { out_col = ImVec4( 1.00f, 1.00f, 1.00f, 1.0f ); return true; }
+            if( str == "black" )                                           { out_col = ImVec4( 0.00f, 0.00f, 0.00f, 1.0f ); return true; }
+            if( str == "gray" || str == "grey" )                           { out_col = ImVec4( 0.60f, 0.60f, 0.60f, 1.0f ); return true; }
+            if( str == "dim" || str == "dimmed" )                          { out_col = ImVec4( 127.0f / 255.0f, 140.0f / 255.0f, 141.0f / 255.0f, 1.0f ); return true; }
+            if( str == "dark" )                                            { out_col = ImVec4( 0.18f, 0.18f, 0.22f, 1.0f ); return true; }
+            if( str == "light" )                                           { out_col = ImVec4( 0.90f, 0.90f, 0.92f, 1.0f ); return true; }
+            if( str == "danger" || str == "error" || str == "critical" )   { out_col = ImVec4( 0.85f, 0.15f, 0.15f, 1.0f ); return true; }
+            if( str == "warning" || str == "warn" )                        { out_col = ImVec4( 0.95f, 0.75f, 0.10f, 1.0f ); return true; }
+            if( str == "success" || str == "ok" )                          { out_col = ImVec4( 0.15f, 0.70f, 0.25f, 1.0f ); return true; }
+            if( str == "info" || str == "primary" )                        { out_col = ImVec4( 0.20f, 0.55f, 0.90f, 1.0f ); return true; }
+
+            // Hex formats: #RGB, #RGBA, #RRGGBB, #RRGGBBAA, 0xRRGGBB, 0xRRGGBBAA, bare hex
+            size_t start = 0;
+            if( str[0] == '#' )
+            {
+                start = 1;
+            }
+            else if( str.size() >= 2 && str[0] == '0' && ( str[1] == 'x' || str[1] == 'X' ) )
+            {
+                start = 2;
+            }
+            else if( std::isxdigit( static_cast<unsigned char>( str[0] ) ) )
+            {
+                start = 0;
+            }
+            else
+            {
+                return false;
+            }
+
+            const size_t hexLen = str.size() - start;
+            if( hexLen != 3 && hexLen != 4 && hexLen != 6 && hexLen != 8 ) return false;
+
+            unsigned long long val = 0;
+            for( size_t i = start; i < str.size(); ++i )
+            {
+                const unsigned char uc = static_cast<unsigned char>( str[i] );
+                unsigned long long digit = 0;
+                if( uc >= '0' && uc <= '9' )      digit = static_cast<unsigned long long>( uc - '0' );
+                else if( uc >= 'a' && uc <= 'f' ) digit = static_cast<unsigned long long>( 10 + ( uc - 'a' ) );
+                else if( uc >= 'A' && uc <= 'F' ) digit = static_cast<unsigned long long>( 10 + ( uc - 'A' ) );
+                else return false;
+                val = ( val << 4 ) | digit;
+            }
+
+            if( hexLen == 3 )
+            {
+                const unsigned int r = static_cast<unsigned int>( ( val >> 8 ) & 0xF );
+                const unsigned int g = static_cast<unsigned int>( ( val >> 4 ) & 0xF );
+                const unsigned int b = static_cast<unsigned int>( val & 0xF );
+                out_col = ImVec4( ( ( r << 4 ) | r ) / 255.0f, ( ( g << 4 ) | g ) / 255.0f, ( ( b << 4 ) | b ) / 255.0f, 1.0f );
+                return true;
+            }
+            if( hexLen == 4 )
+            {
+                const unsigned int r = static_cast<unsigned int>( ( val >> 12 ) & 0xF );
+                const unsigned int g = static_cast<unsigned int>( ( val >> 8 ) & 0xF );
+                const unsigned int b = static_cast<unsigned int>( ( val >> 4 ) & 0xF );
+                const unsigned int a = static_cast<unsigned int>( val & 0xF );
+                out_col = ImVec4( ( ( r << 4 ) | r ) / 255.0f, ( ( g << 4 ) | g ) / 255.0f, ( ( b << 4 ) | b ) / 255.0f, ( ( a << 4 ) | a ) / 255.0f );
+                return true;
+            }
+            if( hexLen == 6 )
+            {
+                out_col = ImVec4(
+                    static_cast<float>( ( val >> 16 ) & 0xFF ) / 255.0f,
+                    static_cast<float>( ( val >> 8 ) & 0xFF ) / 255.0f,
+                    static_cast<float>( val & 0xFF ) / 255.0f,
+                    1.0f );
+                return true;
+            }
+            out_col = ImVec4(
+                static_cast<float>( ( val >> 24 ) & 0xFF ) / 255.0f,
+                static_cast<float>( ( val >> 16 ) & 0xFF ) / 255.0f,
+                static_cast<float>( ( val >> 8 ) & 0xFF ) / 255.0f,
+                static_cast<float>( val & 0xFF ) / 255.0f );
+            return true;
+        }
+    } // namespace Detail
+#endif // IMGEE_NAMED_COLOR_PARSER_DEFINED
+
     // -------------------------------------------------------------------------
     // Markdown Color Parser (Named UI Colors, Hex #RRGGBB, #RRGGBBAA, 0xRRGGBB)
     // -------------------------------------------------------------------------
     inline bool ParseMarkdownColor( const std::string& raw_str, ImVec4& out_col )
     {
-        if( raw_str.empty() ) return false;
-
-        std::string str = raw_str;
-        for( char& c : str ) c = (char)tolower( (unsigned char)c );
-
-        // Strip optional key= prefix
-        if( str.rfind( "bgcolor=", 0 ) == 0 )       str = str.substr( 8 );
-        else if( str.rfind( "bgcol=", 0 ) == 0 )    str = str.substr( 6 );
-        else if( str.rfind( "bg=", 0 ) == 0 )       str = str.substr( 3 );
-        else if( str.rfind( "fgcolor=", 0 ) == 0 )  str = str.substr( 8 );
-        else if( str.rfind( "fgcol=", 0 ) == 0 )    str = str.substr( 6 );
-        else if( str.rfind( "fg=", 0 ) == 0 )       str = str.substr( 3 );
-        else if( str.rfind( "color=", 0 ) == 0 )    str = str.substr( 6 );
-        else if( str.rfind( "col=", 0 ) == 0 )      str = str.substr( 4 );
-        else if( str.rfind( "text=", 0 ) == 0 )     str = str.substr( 5 );
-        else if( str.rfind( "border=", 0 ) == 0 )   str = str.substr( 7 );
-        else if( str.rfind( "bcolor=", 0 ) == 0 )   str = str.substr( 7 );
-        else if( str.rfind( "bcol=", 0 ) == 0 )     str = str.substr( 5 );
-
-        if( str.size() >= 2 && ( ( str.front() == '"' && str.back() == '"' ) || ( str.front() == '\'' && str.back() == '\'' ) ) )
-        {
-            str = str.substr( 1, str.size() - 2 );
-        }
-        if( str.empty() ) return false;
-
-        // Named UI colors
-        if( str == "red" )     { out_col = ImVec4( 0.95f, 0.25f, 0.25f, 1.0f ); return true; }
-        if( str == "green" )   { out_col = ImVec4( 0.25f, 0.85f, 0.35f, 1.0f ); return true; }
-        if( str == "blue" )    { out_col = ImVec4( 0.30f, 0.65f, 1.0f,  1.0f ); return true; }
-        if( str == "yellow" )  { out_col = ImVec4( 1.0f,  0.85f, 0.20f, 1.0f ); return true; }
-        if( str == "orange" )  { out_col = ImVec4( 1.0f,  0.647f, 0.0f, 1.0f ); return true; }
-        if( str == "purple" || str == "violet" ) { out_col = ImVec4( 0.60f, 0.25f, 0.90f, 1.0f ); return true; }
-        if( str == "cyan" )    { out_col = ImVec4( 0.20f, 0.85f, 0.95f, 1.0f ); return true; }
-        if( str == "magenta" ) { out_col = ImVec4( 0.90f, 0.30f, 0.90f, 1.0f ); return true; }
-        if( str == "white" )   { out_col = ImVec4( 1.0f,  1.0f,  1.0f,  1.0f ); return true; }
-        if( str == "black" )   { out_col = ImVec4( 0.0f,  0.0f,  0.0f,  1.0f ); return true; }
-        if( str == "gray" || str == "grey" ) { out_col = ImVec4( 0.60f, 0.60f, 0.60f, 1.0f ); return true; }
-        if( str == "gold" )    { out_col = ImVec4( 1.0f,  0.84f, 0.0f,  1.0f ); return true; }
-        if( str == "dark" )    { out_col = ImVec4( 0.18f, 0.18f, 0.22f, 1.0f ); return true; }
-        if( str == "light" )   { out_col = ImVec4( 0.90f, 0.90f, 0.92f, 1.0f ); return true; }
-        if( str == "danger" || str == "error" || str == "critical" ) { out_col = ImVec4( 0.85f, 0.15f, 0.15f, 1.0f ); return true; }
-        if( str == "warning" || str == "warn" )                      { out_col = ImVec4( 0.95f, 0.75f, 0.10f, 1.0f ); return true; }
-        if( str == "success" || str == "ok" )                        { out_col = ImVec4( 0.15f, 0.70f, 0.25f, 1.0f ); return true; }
-        if( str == "info" )                                          { out_col = ImVec4( 0.20f, 0.55f, 0.90f, 1.0f ); return true; }
-
-        // Hex formats: #RRGGBB, #RRGGBBAA, 0xRRGGBB, 0xRRGGBBAA
-        size_t start = 0;
-        if( str[0] == '#' )
-        {
-            start = 1;
-        }
-        else if( str.size() >= 2 && str[0] == '0' && ( str[1] == 'x' || str[1] == 'X' ) )
-        {
-            start = 2;
-        }
-        else if( isxdigit( (unsigned char)str[0] ) )
-        {
-            start = 0;
-        }
-        else
-        {
-            return false;
-        }
-
-        std::string hex = str.substr( start );
-        auto parseHexU64 = []( const std::string& h, uint64_t& outVal ) -> bool {
-            if( h.empty() ) return false;
-            uint64_t acc = 0;
-            for( char ch : h )
-            {
-                unsigned char uc = static_cast<unsigned char>( ch );
-                uint64_t digit = 0;
-                if( uc >= '0' && uc <= '9' ) digit = static_cast<uint64_t>( uc - '0' );
-                else if( uc >= 'a' && uc <= 'f' ) digit = static_cast<uint64_t>( 10 + ( uc - 'a' ) );
-                else if( uc >= 'A' && uc <= 'F' ) digit = static_cast<uint64_t>( 10 + ( uc - 'A' ) );
-                else return false;
-                acc = ( acc << 4 ) | digit;
-            }
-            outVal = acc;
-            return true;
-        };
-
-        uint64_t val = 0;
-        if( hex.length() == 3 && parseHexU64( hex, val ) )
-        {
-            unsigned int r = static_cast<unsigned int>( ( val >> 8 ) & 0xF );
-            unsigned int g = static_cast<unsigned int>( ( val >> 4 ) & 0xF );
-            unsigned int b = static_cast<unsigned int>( val & 0xF );
-            out_col.x = ( ( r << 4 ) | r ) / 255.0f;
-            out_col.y = ( ( g << 4 ) | g ) / 255.0f;
-            out_col.z = ( ( b << 4 ) | b ) / 255.0f;
-            out_col.w = 1.0f;
-            return true;
-        }
-        else if( hex.length() == 4 && parseHexU64( hex, val ) )
-        {
-            unsigned int r = static_cast<unsigned int>( ( val >> 12 ) & 0xF );
-            unsigned int g = static_cast<unsigned int>( ( val >> 8 ) & 0xF );
-            unsigned int b = static_cast<unsigned int>( ( val >> 4 ) & 0xF );
-            unsigned int a = static_cast<unsigned int>( val & 0xF );
-            out_col.x = ( ( r << 4 ) | r ) / 255.0f;
-            out_col.y = ( ( g << 4 ) | g ) / 255.0f;
-            out_col.z = ( ( b << 4 ) | b ) / 255.0f;
-            out_col.w = ( ( a << 4 ) | a ) / 255.0f;
-            return true;
-        }
-        else if( hex.length() == 6 && parseHexU64( hex, val ) )
-        {
-            out_col.x = static_cast<float>( ( val >> 16 ) & 0xFF ) / 255.0f;
-            out_col.y = static_cast<float>( ( val >> 8 ) & 0xFF ) / 255.0f;
-            out_col.z = static_cast<float>( val & 0xFF ) / 255.0f;
-            out_col.w = 1.0f;
-            return true;
-        }
-        else if( hex.length() == 8 && parseHexU64( hex, val ) )
-        {
-            out_col.x = static_cast<float>( ( val >> 24 ) & 0xFF ) / 255.0f;
-            out_col.y = static_cast<float>( ( val >> 16 ) & 0xFF ) / 255.0f;
-            out_col.z = static_cast<float>( ( val >> 8 ) & 0xFF ) / 255.0f;
-            out_col.w = static_cast<float>( val & 0xFF ) / 255.0f;
-            return true;
-        }
-        return false;
+        return Detail::ParseNamedOrHexColor( raw_str.c_str(), raw_str.size(), out_col );
     }
 
     struct MarkdownConfig
@@ -2467,8 +2477,8 @@ namespace ImGui
         };
 
         inline LightboxViewState& GetLightboxViewState() {
-            static LightboxViewState s_View;
-            return s_View;
+            static std::unordered_map<ImGuiContext*, LightboxViewState> s_Views;
+            return s_Views[ ImGui::GetCurrentContext() ];
         }
 
         struct LightboxTelemetryState {
@@ -2492,8 +2502,8 @@ namespace ImGui
         };
 
         inline LightboxTelemetryState& GetLightboxTelemetryState() {
-            static LightboxTelemetryState s_State;
-            return s_State;
+            static std::unordered_map<ImGuiContext*, LightboxTelemetryState> s_States;
+            return s_States[ ImGui::GetCurrentContext() ];
         }
 
         inline unsigned int NextWindowImageOrdinal( ImGuiWindow* cur_win ) {
@@ -2578,18 +2588,25 @@ namespace ImGui
 
     inline bool IsMarkdownLightboxOpen()
     {
+        if( !ImGui::GetCurrentContext() ) return false;
         const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
         return ( st.openFrame == ImGui::GetFrameCount() ) && ( st.activePopupId != 0 );
     }
 
     inline ImGuiID GetActiveMarkdownLightboxID()
     {
+        if( !ImGui::GetCurrentContext() ) return 0;
         const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
         return ( st.openFrame == ImGui::GetFrameCount() ) ? st.activePopupId : 0;
     }
 
     inline void GetLastMarkdownImageRect( ImVec2* out_min, ImVec2* out_max )
     {
+        if( !ImGui::GetCurrentContext() ) {
+            if( out_min ) *out_min = ImVec2( 0.0f, 0.0f );
+            if( out_max ) *out_max = ImVec2( 0.0f, 0.0f );
+            return;
+        }
         const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
         if( out_min ) *out_min = st.lastInlineImageMin;
         if( out_max ) *out_max = st.lastInlineImageMax;
@@ -2597,10 +2614,35 @@ namespace ImGui
 
     inline void GetLastMarkdownCaptionRect( ImVec2* out_min, ImVec2* out_max )
     {
+        if( !ImGui::GetCurrentContext() ) {
+            if( out_min ) *out_min = ImVec2( 0.0f, 0.0f );
+            if( out_max ) *out_max = ImVec2( 0.0f, 0.0f );
+            return;
+        }
         const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
         if( out_min ) *out_min = st.lastCaptionMin;
         if( out_max ) *out_max = st.lastCaptionMax;
     }
+
+    namespace Markdown
+    {
+        inline bool IsLightboxOpen()
+        {
+            return ImGui::IsMarkdownLightboxOpen();
+        }
+        inline ImGuiID GetActiveLightboxID()
+        {
+            return ImGui::GetActiveMarkdownLightboxID();
+        }
+        inline void GetLastImageRect( ImVec2* out_min, ImVec2* out_max )
+        {
+            ImGui::GetLastMarkdownImageRect( out_min, out_max );
+        }
+        inline void GetLastCaptionRect( ImVec2* out_min, ImVec2* out_max )
+        {
+            ImGui::GetLastMarkdownCaptionRect( out_min, out_max );
+        }
+    } // namespace Markdown
 
     inline bool IsMarkdownClipboardSupported( const MarkdownConfig& config )
     {
@@ -5662,35 +5704,41 @@ namespace ImGui
 
     inline void GetActiveMarkdownLightboxCloseRect( ImVec2* out_min, ImVec2* out_max )
     {
-        const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
-        if( st.openFrame == ImGui::GetFrameCount() ) {
-            if( out_min ) *out_min = st.closeButtonMin;
-            if( out_max ) *out_max = st.closeButtonMax;
-        } else {
-            if( out_min ) *out_min = ImVec2( 0.0f, 0.0f );
-            if( out_max ) *out_max = ImVec2( 0.0f, 0.0f );
+        if( ImGui::GetCurrentContext() ) {
+            const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
+            if( st.openFrame == ImGui::GetFrameCount() ) {
+                if( out_min ) *out_min = st.closeButtonMin;
+                if( out_max ) *out_max = st.closeButtonMax;
+                return;
+            }
         }
+        if( out_min ) *out_min = ImVec2( 0.0f, 0.0f );
+        if( out_max ) *out_max = ImVec2( 0.0f, 0.0f );
     }
 
     inline void GetActiveMarkdownLightboxImageRect( ImVec2* out_min, ImVec2* out_max )
     {
-        const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
-        if( st.openFrame == ImGui::GetFrameCount() ) {
-            if( out_min ) *out_min = st.lightboxImageMin;
-            if( out_max ) *out_max = st.lightboxImageMax;
-        } else {
-            if( out_min ) *out_min = ImVec2( 0.0f, 0.0f );
-            if( out_max ) *out_max = ImVec2( 0.0f, 0.0f );
+        if( ImGui::GetCurrentContext() ) {
+            const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
+            if( st.openFrame == ImGui::GetFrameCount() ) {
+                if( out_min ) *out_min = st.lightboxImageMin;
+                if( out_max ) *out_max = st.lightboxImageMax;
+                return;
+            }
         }
+        if( out_min ) *out_min = ImVec2( 0.0f, 0.0f );
+        if( out_max ) *out_max = ImVec2( 0.0f, 0.0f );
     }
 
     inline bool GetActiveMarkdownLightboxCaptionPlateRect( ImVec2* out_min, ImVec2* out_max )
     {
-        const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
-        if( st.openFrame == ImGui::GetFrameCount() && st.hasLightboxCaption ) {
-            if( out_min ) *out_min = st.lightboxCaptionPlateMin;
-            if( out_max ) *out_max = st.lightboxCaptionPlateMax;
-            return true;
+        if( ImGui::GetCurrentContext() ) {
+            const MarkdownDetail::LightboxTelemetryState& st = MarkdownDetail::GetLightboxTelemetryState();
+            if( st.openFrame == ImGui::GetFrameCount() && st.hasLightboxCaption ) {
+                if( out_min ) *out_min = st.lightboxCaptionPlateMin;
+                if( out_max ) *out_max = st.lightboxCaptionPlateMax;
+                return true;
+            }
         }
         if( out_min ) *out_min = ImVec2( 0.0f, 0.0f );
         if( out_max ) *out_max = ImVec2( 0.0f, 0.0f );

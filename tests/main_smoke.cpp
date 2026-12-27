@@ -1349,6 +1349,375 @@ static void RunSection7zzyCodeBlockLightAndNarrowTests(ImGuiIO& io, const AtlasF
     ImGui::SetDynamicCursorsEnabled(savedDynCursors);
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzz (v1.8.0 GitHub Issues #2 & #3 by Peter Buckner / pbuckner:
+// Per-context Markdown lightbox telemetry + ImGui::Markdown:: aliases,
+// unified StyledText/Markdown named color table, wrapped <u>/<s> in StyledText,
+// MD::RegisterStyleTag() bridge, and strict raw-Markdown non-interference)
+// -----------------------------------------------------------------------------
+static void RunSection7zzzPerContextLightboxAndColorParityTests(const AtlasFonts& fonts) {
+    // 1. Issue #2: Per-context lightbox telemetry isolation across two same-frame-count contexts
+    //    plus ImGui::Markdown:: / ImGui::MD:: alias parity and null-context safety.
+    {
+        ImGuiContext* savedCtx = ImGui::GetCurrentContext();
+        ImGuiContext* ctxA = ImGui::CreateContext();
+        ImGuiContext* ctxB = ImGui::CreateContext();
+
+        ImGui::SetCurrentContext(ctxA);
+        ImGuiIO& ioA = ImGui::GetIO();
+        ioA.DisplaySize = ImVec2(1024.0f, 768.0f);
+        ioA.DeltaTime   = 1.0f / 60.0f;
+        (void)PrepareHeadlessFontAtlas(ioA);
+
+        ImGui::SetCurrentContext(ctxB);
+        ImGuiIO& ioB = ImGui::GetIO();
+        ioB.DisplaySize = ImVec2(1024.0f, 768.0f);
+        ioB.DeltaTime   = 1.0f / 60.0f;
+        (void)PrepareHeadlessFontAtlas(ioB);
+
+        auto dummyImageCb = [](ImGui::MarkdownLinkCallbackData) -> ImGui::MarkdownImageData {
+            ImGui::MarkdownImageData d;
+            d.isValid         = true;
+            d.useLinkCallback = false;
+            d.user_texture_id = (ImTextureID)(uintptr_t)42;
+            d.size            = ImVec2(160.0f, 96.0f);
+            return d;
+        };
+
+        const char* kImgMd = "![Lightbox Telemetry Caption](demo_img.png)\n";
+        ImVec2 imgMinA(0.0f, 0.0f), imgMaxA(0.0f, 0.0f);
+
+        auto renderPairFrame = [&](bool clickDownA, ImVec2 mousePosA) {
+            // Context A
+            ImGui::SetCurrentContext(ctxA);
+            ioA.MousePos     = mousePosA;
+            ioA.MouseDown[0] = clickDownA;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f));
+            if (ImGui::Begin("##7zzz_ctxA", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::MarkdownConfig cfg;
+                cfg.imageCallback       = dummyImageCb;
+                cfg.enableImageLightbox = true;
+                cfg.showImageCaptions   = true;
+                cfg.wrapWidth           = 560.0f;
+                ImGui::Markdown::Render(kImgMd, std::strlen(kImgMd), cfg);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+
+            // Context B (same frame count, no image / no lightbox)
+            ImGui::SetCurrentContext(ctxB);
+            ioB.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            ioB.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f));
+            if (ImGui::Begin("##7zzz_ctxB", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::TextUnformatted("Second context without lightbox");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        // Frame 1: render inline image & caption in ctxA, verify last-rect telemetry & isolation
+        renderPairFrame(false, ImVec2(-FLT_MAX, -FLT_MAX));
+        ImGui::SetCurrentContext(ctxA);
+        const int frame1A = ImGui::GetFrameCount();
+        ImGui::GetLastMarkdownImageRect(&imgMinA, &imgMaxA);
+        ImVec2 aliasImgMinA(0, 0), aliasImgMaxA(0, 0);
+        ImGui::Markdown::GetLastImageRect(&aliasImgMinA, &aliasImgMaxA);
+        ImVec2 mdImgMinA(0, 0), mdImgMaxA(0, 0);
+        ImGui::MD::GetLastImageRect(&mdImgMinA, &mdImgMaxA);
+        IMGEE_TEST_CHECK(imgMaxA.x > imgMinA.x + 100.0f && imgMaxA.y > imgMinA.y + 50.0f);
+        IMGEE_TEST_CHECK(aliasImgMinA.x == imgMinA.x && aliasImgMaxA.y == imgMaxA.y);
+        IMGEE_TEST_CHECK(mdImgMinA.x == imgMinA.x && mdImgMaxA.y == imgMaxA.y);
+
+        ImVec2 capMinA(0, 0), capMaxA(0, 0), aliasCapMinA(0, 0), aliasCapMaxA(0, 0);
+        ImGui::GetLastMarkdownCaptionRect(&capMinA, &capMaxA);
+        ImGui::Markdown::GetLastCaptionRect(&aliasCapMinA, &aliasCapMaxA);
+        IMGEE_TEST_CHECK(capMaxA.x > capMinA.x && capMaxA.y > capMinA.y);
+        IMGEE_TEST_CHECK(aliasCapMinA.x == capMinA.x && aliasCapMaxA.y == capMaxA.y);
+        IMGEE_TEST_CHECK(!ImGui::IsMarkdownLightboxOpen());
+        IMGEE_TEST_CHECK(!ImGui::Markdown::IsLightboxOpen());
+
+        // ctxB must see empty rects and identical frame count
+        ImGui::SetCurrentContext(ctxB);
+        IMGEE_TEST_CHECK(ImGui::GetFrameCount() == frame1A);
+        ImVec2 imgMinB(1, 1), imgMaxB(1, 1), capMinB(1, 1), capMaxB(1, 1);
+        ImGui::Markdown::GetLastImageRect(&imgMinB, &imgMaxB);
+        ImGui::Markdown::GetLastCaptionRect(&capMinB, &capMaxB);
+        IMGEE_TEST_CHECK(imgMinB.x == 0.0f && imgMaxB.x == 0.0f);
+        IMGEE_TEST_CHECK(capMinB.x == 0.0f && capMaxB.x == 0.0f);
+
+        // Frames 2..4: hover, press, release on ctxA's image to open lightbox, then render steady frame
+        const ImVec2 clickCenterA((imgMinA.x + imgMaxA.x) * 0.5f, (imgMinA.y + imgMaxA.y) * 0.5f);
+        renderPairFrame(false, clickCenterA);
+        renderPairFrame(true,  clickCenterA);
+        renderPairFrame(false, clickCenterA);
+        renderPairFrame(false, clickCenterA);
+
+        // ctxA has an open lightbox on this frame
+        ImGui::SetCurrentContext(ctxA);
+        const int openFrameA = ImGui::GetFrameCount();
+        IMGEE_TEST_CHECK(ImGui::IsMarkdownLightboxOpen());
+        IMGEE_TEST_CHECK(ImGui::Markdown::IsLightboxOpen());
+        IMGEE_TEST_CHECK(ImGui::MD::IsLightboxOpen());
+        const ImGuiID lbIdA = ImGui::GetActiveMarkdownLightboxID();
+        IMGEE_TEST_CHECK(lbIdA != 0);
+        IMGEE_TEST_CHECK(ImGui::Markdown::GetActiveLightboxID() == lbIdA);
+        IMGEE_TEST_CHECK(ImGui::MD::GetActiveLightboxID() == lbIdA);
+        ImVec2 lbImgMinA(0, 0), lbImgMaxA(0, 0), lbCloseMinA(0, 0), lbCloseMaxA(0, 0);
+        ImGui::GetActiveMarkdownLightboxImageRect(&lbImgMinA, &lbImgMaxA);
+        ImGui::GetActiveMarkdownLightboxCloseRect(&lbCloseMinA, &lbCloseMaxA);
+        IMGEE_TEST_CHECK(lbImgMaxA.x > lbImgMinA.x && lbImgMaxA.y > lbImgMinA.y);
+        IMGEE_TEST_CHECK(lbCloseMaxA.x > lbCloseMinA.x && lbCloseMaxA.y > lbCloseMinA.y);
+
+        // ctxB is on the EXACT SAME ImGui::GetFrameCount(), yet MUST NOT report ctxA's lightbox!
+        ImGui::SetCurrentContext(ctxB);
+        IMGEE_TEST_CHECK(ImGui::GetFrameCount() == openFrameA);
+        IMGEE_TEST_CHECK(!ImGui::IsMarkdownLightboxOpen());
+        IMGEE_TEST_CHECK(!ImGui::Markdown::IsLightboxOpen());
+        IMGEE_TEST_CHECK(!ImGui::MD::IsLightboxOpen());
+        IMGEE_TEST_CHECK(ImGui::GetActiveMarkdownLightboxID() == 0);
+        IMGEE_TEST_CHECK(ImGui::Markdown::GetActiveLightboxID() == 0);
+        IMGEE_TEST_CHECK(ImGui::MD::GetActiveLightboxID() == 0);
+        ImVec2 lbImgMinB(9, 9), lbImgMaxB(9, 9), lbCloseMinB(9, 9), lbCloseMaxB(9, 9), lbCapMinB(9, 9), lbCapMaxB(9, 9);
+        ImGui::GetActiveMarkdownLightboxImageRect(&lbImgMinB, &lbImgMaxB);
+        ImGui::GetActiveMarkdownLightboxCloseRect(&lbCloseMinB, &lbCloseMaxB);
+        const bool hasCapB = ImGui::GetActiveMarkdownLightboxCaptionPlateRect(&lbCapMinB, &lbCapMaxB);
+        IMGEE_TEST_CHECK(lbImgMinB.x == 0.0f && lbImgMaxB.x == 0.0f);
+        IMGEE_TEST_CHECK(lbCloseMinB.x == 0.0f && lbCloseMaxB.x == 0.0f);
+        IMGEE_TEST_CHECK(!hasCapB && lbCapMinB.x == 0.0f && lbCapMaxB.x == 0.0f);
+
+        // Null-context safety
+        ImGui::SetCurrentContext(nullptr);
+        IMGEE_TEST_CHECK(!ImGui::IsMarkdownLightboxOpen());
+        IMGEE_TEST_CHECK(!ImGui::Markdown::IsLightboxOpen());
+        IMGEE_TEST_CHECK(ImGui::GetActiveMarkdownLightboxID() == 0);
+        IMGEE_TEST_CHECK(ImGui::Markdown::GetActiveLightboxID() == 0);
+
+        ImGui::DestroyContext(ctxB);
+        ImGui::DestroyContext(ctxA);
+        ImGui::SetCurrentContext(savedCtx);
+    }
+
+    // 2. Issue #3A: Unified named color table -- exact bit-for-bit RGB parity between
+    //    ParseMarkdownColor(), Detail::ParseColor(), MD::Text(), and StyledText()
+    {
+        const ImGuiStyle savedStyle = ImGui::GetStyle();
+        ImGui::StyleColorsCharcoal();
+        ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+        ImGui::SetFontRole(ImGui::ImFontRole::Bold, fonts.bold16);
+        ImGui::SetFontRole(ImGui::ImFontRole::Monospace, fonts.baseline14);
+
+        const char* allColorNames[] = {
+            "red", "green", "blue", "yellow", "orange", "amber", "gold",
+            "cyan", "magenta", "purple", "violet", "white", "black",
+            "gray", "grey", "dim", "dimmed", "dark", "light",
+            "danger", "error", "critical", "warning", "warn",
+            "success", "ok", "info", "primary",
+            "#abc", "#123456", "#12345680"
+        };
+
+        auto isGlyphTri = [](const ImDrawVert& a, const ImDrawVert& b, const ImDrawVert& c) -> bool {
+            return std::fabs(a.uv.x - b.uv.x) > 1e-6f || std::fabs(b.uv.x - c.uv.x) > 1e-6f ||
+                   std::fabs(a.uv.y - b.uv.y) > 1e-6f || std::fabs(b.uv.y - c.uv.y) > 1e-6f;
+        };
+
+        // Direct parser parity + canonical RGB checks
+        for (const char* cname : allColorNames) {
+            ImVec4 mdVec(0, 0, 0, 0);
+            ImU32  stU32 = 0;
+            IMGEE_TEST_CHECK(ImGui::ParseMarkdownColor(cname, mdVec));
+            IMGEE_TEST_CHECK(ImGui::Detail::ParseColor(cname, std::strlen(cname), stU32));
+            IMGEE_TEST_CHECK(ImGui::ColorConvertFloat4ToU32(mdVec) == stU32);
+        }
+        // Spot-check canonical RGBs explicitly
+        ImU32 cRed = 0, cCyan = 0, cMagenta = 0, cOrange = 0, cAmber = 0, cDim = 0, cDimmed = 0;
+        ImU32 cInfo = 0, cPrimary = 0, cPurple = 0, cViolet = 0, cDark = 0, cLight = 0;
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("red",     3, cRed)     && cRed     == IM_COL32(242, 64, 64, 255));
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("cyan",    4, cCyan)    && cCyan    == IM_COL32(51, 217, 242, 255));
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("magenta", 7, cMagenta) && cMagenta == IM_COL32(230, 77, 230, 255));
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("orange",  6, cOrange)  && cOrange  == IM_COL32(255, 165, 0, 255));
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("amber",   5, cAmber)   && cAmber   == IM_COL32(245, 158, 11, 255));
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("dim",     3, cDim)     && cDim     == IM_COL32(127, 140, 141, 255));
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("dimmed",  6, cDimmed)  && cDimmed  == cDim);
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("info",    4, cInfo)    && cInfo    == IM_COL32(51, 140, 230, 255));
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("primary", 7, cPrimary) && cPrimary == cInfo);
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("purple",  6, cPurple)  && ImGui::Detail::ParseColor("violet", 6, cViolet) && cViolet == cPurple);
+        IMGEE_TEST_CHECK(ImGui::Detail::ParseColor("dark",    4, cDark)    && ImGui::Detail::ParseColor("light",  5, cLight) && cDark != cLight);
+
+        // Rendered vertex-color parity for every named color in <color=NAME>X</color>
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
+        ImGui::SetNextWindowSize(ImVec2(800.0f, 600.0f));
+        if (ImGui::Begin("##7zzz_color_parity", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            StackSnapshot snap = StackSnapshot::Capture();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            for (const char* cname : allColorNames) {
+                char markup[96];
+                std::snprintf(markup, sizeof(markup), "<color=%s>ColorSample</color>", cname);
+
+                ImGui::SetCursorPos(ImVec2(8.0f, 8.0f));
+                ImU32 mdGlyphCol = 0;
+                const int idxBeforeMd = dl->IdxBuffer.Size;
+                ImGui::Markdown::Text(markup);
+                for (int ii = idxBeforeMd; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                    const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                    const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                    const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                    if (isGlyphTri(a, b, c)) { mdGlyphCol = a.col; break; }
+                }
+
+                ImGui::SetCursorPos(ImVec2(8.0f, 40.0f));
+                ImU32 stGlyphCol = 0;
+                const int idxBeforeSt = dl->IdxBuffer.Size;
+                ImGui::StyledTextUnformatted(markup);
+                for (int ii = idxBeforeSt; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                    const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                    const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                    const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                    if (isGlyphTri(a, b, c)) { stGlyphCol = a.col; break; }
+                }
+
+                IMGEE_TEST_CHECK(mdGlyphCol != 0 && stGlyphCol == mdGlyphCol);
+            }
+            snap.VerifyBalanced("7zzz_color_parity");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+
+        // 3. Issue #3B: Wrapped <u>/<ins>, <s>/<del>/<strike>, <style underline/strike>, <small underline>
+        //    in StyledText + strict non-interpretation of raw Markdown punctuation
+        {
+            const char* words = "several words here that are long enough to wrap";
+            float wordsWidth = 0.0f;
+            auto styledDecoratedLength = [&](const std::string& markup, float width) -> float {
+                float total = 0.0f;
+                const ImU32 magenta = IM_COL32(255, 0, 255, 255);
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+                ImGui::SetNextWindowSize(ImVec2(width, 400.0f));
+                ImGui::Begin("##7zzz_styled_decors", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+                StackSnapshot snap = StackSnapshot::Capture();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImDrawListFlags savedFlags = dl->Flags;
+                dl->Flags &= ~(ImDrawListFlags_AntiAliasedLines | ImDrawListFlags_AntiAliasedLinesUseTex);
+                ImGui::PushStyleColor(ImGuiCol_Text, magenta);
+                wordsWidth = ImGui::CalcTextSize(words).x;
+                const int before = dl->VtxBuffer.Size;
+                ImGui::StyledTextWrappedUnformatted(markup.c_str(), markup.c_str() + markup.size());
+                for (int vi = before; vi + 3 < dl->VtxBuffer.Size; ++vi) {
+                    const ImDrawVert* v = &dl->VtxBuffer[vi];
+                    const bool sameUv = v[0].uv.x == v[1].uv.x && v[1].uv.x == v[2].uv.x && v[2].uv.x == v[3].uv.x &&
+                                        v[0].uv.y == v[1].uv.y && v[1].uv.y == v[2].uv.y && v[2].uv.y == v[3].uv.y;
+                    if (sameUv && v[0].col == magenta && v[3].col == magenta &&
+                        std::fabs(std::fabs(v[0].pos.y - v[3].pos.y) - 1.0f) < 0.05f) {
+                        total += std::fabs(v[1].pos.x - v[0].pos.x);
+                        vi += 3;
+                    }
+                }
+                ImGui::PopStyleColor();
+                dl->Flags = savedFlags;
+                snap.VerifyBalanced("7zzz_styled_decors");
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+                return total;
+            };
+
+            const char* forms[] = {
+                "<u>%s</u>", "<ins>%s</ins>",
+                "<s>%s</s>", "<del>%s</del>", "<strike>%s</strike>",
+                "<style underline>%s</style>", "<style strike>%s</style>",
+                "<small underline>%s</small>"
+            };
+            for (const char* form : forms) {
+                char buf[256];
+                std::snprintf(buf, sizeof(buf), form, words);
+                const float oneLine = styledDecoratedLength(buf, 900.0f);
+                const float wrapped = styledDecoratedLength(buf, 160.0f);
+                IMGEE_TEST_CHECK(oneLine > wordsWidth * 0.5f);
+                IMGEE_TEST_CHECK(wrapped > oneLine * 0.85f);
+                IMGEE_TEST_CHECK(wrapped < oneLine * 1.05f);
+            }
+
+            const float one  = styledDecoratedLength("<u>three words here</u>", 900.0f);
+            const float both = styledDecoratedLength("<style underline strike>three words here</style>", 900.0f);
+            IMGEE_TEST_CHECK(std::fabs(both - 2.0f * one) < 1.0f);
+            const float tail = styledDecoratedLength("<u>three words here</u> and plain words after it", 900.0f);
+            IMGEE_TEST_CHECK(std::fabs(tail - one) < 1.0f);
+
+            // Raw Markdown symbols MUST remain strictly literal in StyledText (zero lines, zero heading/emphasis stripping)
+            IMGEE_TEST_CHECK(styledDecoratedLength("__init__.py *.py # of engines: 2 ~~raw~~ ++raw++", 900.0f) == 0.0f);
+        }
+
+        // 4. Issue #3C: ImGui::MD::RegisterStyleTag() visibility & inline overrides inside StyledText
+        {
+            ImGui::MD::RegisterStyleTag("smoke_cam_7zzz", "amber bold underline bg=#203040");
+            const ImU32 kAmber   = IM_COL32(245, 158, 11, 255);
+            const ImU32 kCyanCol = IM_COL32(51, 217, 242, 255);
+            const ImU32 kBgDark  = IM_COL32(32, 48, 64, 255);
+
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 300.0f));
+            if (ImGui::Begin("##7zzz_reg_tag", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                StackSnapshot snap = StackSnapshot::Capture();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImDrawListFlags savedFlags = dl->Flags;
+                dl->Flags &= ~(ImDrawListFlags_AntiAliasedLines | ImDrawListFlags_AntiAliasedLinesUseTex);
+
+                const int idxBefore = dl->IdxBuffer.Size;
+                ImGui::StyledTextWrapped("<smoke_cam_7zzz>__init__.py</smoke_cam_7zzz> plain");
+                bool sawAmberGlyph = false, sawBgRect = false, sawAmberUnderline = false;
+                for (int ii = idxBefore; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                    const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                    const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                    const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                    if (isGlyphTri(a, b, c)) {
+                        if (a.col == kAmber) sawAmberGlyph = true;
+                    } else {
+                        if (a.col == kBgDark) sawBgRect = true;
+                        if (a.col == kAmber)  sawAmberUnderline = true;
+                    }
+                }
+                IMGEE_TEST_CHECK(sawAmberGlyph);
+                IMGEE_TEST_CHECK(sawBgRect);
+                IMGEE_TEST_CHECK(sawAmberUnderline);
+
+                // Inline color override on registered tag + unclosed tag stack safety
+                const int idxBeforeOvr = dl->IdxBuffer.Size;
+                ImGui::StyledTextWrapped("<smoke_cam_7zzz cyan>*.py</smoke_cam_7zzz> <smoke_cam_7zzz>unclosed");
+                bool sawCyanGlyph = false;
+                for (int ii = idxBeforeOvr; ii + 2 < dl->IdxBuffer.Size; ii += 3) {
+                    const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[ii]];
+                    const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[ii + 1]];
+                    const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[ii + 2]];
+                    if (isGlyphTri(a, b, c) && a.col == kCyanCol) {
+                        sawCyanGlyph = true;
+                        break;
+                    }
+                }
+                IMGEE_TEST_CHECK(sawCyanGlyph);
+
+                dl->Flags = savedFlags;
+                snap.VerifyBalanced("7zzz_reg_tag");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        }
+
+        ImGui::ClearFontRoles();
+        ImGui::GetStyle() = savedStyle;
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -17528,6 +17897,10 @@ int main(int argc, char** argv) {
 
     // Section 7zzy: Light-theme fenced code blocks & Markdown Preview contrast + narrow header compaction
     RunSection7zzyCodeBlockLightAndNarrowTests(io, atlasFonts);
+
+    // Section 7zzz: Issues #2 & #3 (Per-context lightbox telemetry + Markdown:: aliases,
+    // unified StyledText/Markdown named color table, wrapped <u>/<s> & MD::RegisterStyleTag in StyledText)
+    RunSection7zzzPerContextLightboxAndColorParityTests(atlasFonts);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

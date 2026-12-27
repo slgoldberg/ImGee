@@ -159,6 +159,135 @@ namespace ImGui {
 #endif
 #endif
 
+#ifndef IMGEE_NAMED_COLOR_PARSER_DEFINED
+#define IMGEE_NAMED_COLOR_PARSER_DEFINED
+    namespace Detail {
+        // Unified ImGee named & hex color table shared identically across Markdown and StyledText.
+        // Standardizes on Markdown's canonical RGB values for overlapping names and unions all aliases.
+        inline bool ParseNamedOrHexColor(const char* raw, size_t len, ImVec4& out_col) {
+            if (!raw || len == 0) return false;
+
+            std::string str(raw, len);
+            size_t t0 = 0;
+            while (t0 < str.size() && (str[t0] == ' ' || str[t0] == '\t' || str[t0] == '\r' || str[t0] == '\n')) ++t0;
+            size_t t1 = str.size();
+            while (t1 > t0 && (str[t1 - 1] == ' ' || str[t1 - 1] == '\t' || str[t1 - 1] == '\r' || str[t1 - 1] == '\n')) --t1;
+            if (t0 >= t1) return false;
+            if (t0 > 0 || t1 < str.size()) str = str.substr(t0, t1 - t0);
+
+            for (char& c : str) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+            // Strip optional key= prefix
+            if (str.rfind("bgcolor=", 0) == 0)      str.erase(0, 8);
+            else if (str.rfind("bgcol=", 0) == 0)   str.erase(0, 6);
+            else if (str.rfind("bg=", 0) == 0)      str.erase(0, 3);
+            else if (str.rfind("fgcolor=", 0) == 0) str.erase(0, 8);
+            else if (str.rfind("fgcol=", 0) == 0)   str.erase(0, 6);
+            else if (str.rfind("fg=", 0) == 0)      str.erase(0, 3);
+            else if (str.rfind("color=", 0) == 0)   str.erase(0, 6);
+            else if (str.rfind("col=", 0) == 0)     str.erase(0, 4);
+            else if (str.rfind("text=", 0) == 0)    str.erase(0, 5);
+            else if (str.rfind("border=", 0) == 0)  str.erase(0, 7);
+            else if (str.rfind("bcolor=", 0) == 0)  str.erase(0, 7);
+            else if (str.rfind("bcol=", 0) == 0)    str.erase(0, 5);
+
+            if (str.size() >= 2 && ((str.front() == '"' && str.back() == '"') || (str.front() == '\'' && str.back() == '\''))) {
+                str = str.substr(1, str.size() - 2);
+            }
+            if (str.empty()) return false;
+
+            // Canonical named UI colors (Markdown palette + union of all StyledText aliases)
+            if (str == "red")                                             { out_col = ImVec4(0.95f, 0.25f, 0.25f, 1.0f); return true; }
+            if (str == "green")                                           { out_col = ImVec4(0.25f, 0.85f, 0.35f, 1.0f); return true; }
+            if (str == "blue")                                            { out_col = ImVec4(0.30f, 0.65f, 1.00f, 1.0f); return true; }
+            if (str == "yellow")                                          { out_col = ImVec4(1.00f, 0.85f, 0.20f, 1.0f); return true; }
+            if (str == "orange")                                          { out_col = ImVec4(1.00f, 0.647f, 0.00f, 1.0f); return true; }
+            if (str == "amber")                                           { out_col = ImVec4(245.0f / 255.0f, 158.0f / 255.0f, 11.0f / 255.0f, 1.0f); return true; }
+            if (str == "gold")                                            { out_col = ImVec4(1.00f, 0.84f, 0.00f, 1.0f); return true; }
+            if (str == "cyan")                                            { out_col = ImVec4(0.20f, 0.85f, 0.95f, 1.0f); return true; }
+            if (str == "magenta")                                         { out_col = ImVec4(0.90f, 0.30f, 0.90f, 1.0f); return true; }
+            if (str == "purple" || str == "violet")                       { out_col = ImVec4(0.60f, 0.25f, 0.90f, 1.0f); return true; }
+            if (str == "white")                                           { out_col = ImVec4(1.00f, 1.00f, 1.00f, 1.0f); return true; }
+            if (str == "black")                                           { out_col = ImVec4(0.00f, 0.00f, 0.00f, 1.0f); return true; }
+            if (str == "gray" || str == "grey")                           { out_col = ImVec4(0.60f, 0.60f, 0.60f, 1.0f); return true; }
+            if (str == "dim" || str == "dimmed")                          { out_col = ImVec4(127.0f / 255.0f, 140.0f / 255.0f, 141.0f / 255.0f, 1.0f); return true; }
+            if (str == "dark")                                            { out_col = ImVec4(0.18f, 0.18f, 0.22f, 1.0f); return true; }
+            if (str == "light")                                           { out_col = ImVec4(0.90f, 0.90f, 0.92f, 1.0f); return true; }
+            if (str == "danger" || str == "error" || str == "critical")   { out_col = ImVec4(0.85f, 0.15f, 0.15f, 1.0f); return true; }
+            if (str == "warning" || str == "warn")                        { out_col = ImVec4(0.95f, 0.75f, 0.10f, 1.0f); return true; }
+            if (str == "success" || str == "ok")                          { out_col = ImVec4(0.15f, 0.70f, 0.25f, 1.0f); return true; }
+            if (str == "info" || str == "primary")                        { out_col = ImVec4(0.20f, 0.55f, 0.90f, 1.0f); return true; }
+
+            // Hex formats: #RGB, #RGBA, #RRGGBB, #RRGGBBAA, 0xRRGGBB, 0xRRGGBBAA, bare hex
+            size_t start = 0;
+            if (str[0] == '#') {
+                start = 1;
+            } else if (str.size() >= 2 && str[0] == '0' && (str[1] == 'x' || str[1] == 'X')) {
+                start = 2;
+            } else if (std::isxdigit(static_cast<unsigned char>(str[0]))) {
+                start = 0;
+            } else {
+                return false;
+            }
+
+            const size_t hexLen = str.size() - start;
+            if (hexLen != 3 && hexLen != 4 && hexLen != 6 && hexLen != 8) return false;
+
+            unsigned long long val = 0;
+            for (size_t i = start; i < str.size(); ++i) {
+                const unsigned char uc = static_cast<unsigned char>(str[i]);
+                unsigned long long digit = 0;
+                if (uc >= '0' && uc <= '9')      digit = static_cast<unsigned long long>(uc - '0');
+                else if (uc >= 'a' && uc <= 'f') digit = static_cast<unsigned long long>(10 + (uc - 'a'));
+                else if (uc >= 'A' && uc <= 'F') digit = static_cast<unsigned long long>(10 + (uc - 'A'));
+                else return false;
+                val = (val << 4) | digit;
+            }
+
+            if (hexLen == 3) {
+                const unsigned int r = static_cast<unsigned int>((val >> 8) & 0xF);
+                const unsigned int g = static_cast<unsigned int>((val >> 4) & 0xF);
+                const unsigned int b = static_cast<unsigned int>(val & 0xF);
+                out_col = ImVec4(((r << 4) | r) / 255.0f, ((g << 4) | g) / 255.0f, ((b << 4) | b) / 255.0f, 1.0f);
+                return true;
+            }
+            if (hexLen == 4) {
+                const unsigned int r = static_cast<unsigned int>((val >> 12) & 0xF);
+                const unsigned int g = static_cast<unsigned int>((val >> 8) & 0xF);
+                const unsigned int b = static_cast<unsigned int>((val >> 4) & 0xF);
+                const unsigned int a = static_cast<unsigned int>(val & 0xF);
+                out_col = ImVec4(((r << 4) | r) / 255.0f, ((g << 4) | g) / 255.0f, ((b << 4) | b) / 255.0f, ((a << 4) | a) / 255.0f);
+                return true;
+            }
+            if (hexLen == 6) {
+                out_col = ImVec4(
+                    static_cast<float>((val >> 16) & 0xFF) / 255.0f,
+                    static_cast<float>((val >> 8) & 0xFF) / 255.0f,
+                    static_cast<float>(val & 0xFF) / 255.0f,
+                    1.0f);
+                return true;
+            }
+            out_col = ImVec4(
+                static_cast<float>((val >> 24) & 0xFF) / 255.0f,
+                static_cast<float>((val >> 16) & 0xFF) / 255.0f,
+                static_cast<float>((val >> 8) & 0xFF) / 255.0f,
+                static_cast<float>(val & 0xFF) / 255.0f);
+            return true;
+        }
+    } // namespace Detail
+#endif // IMGEE_NAMED_COLOR_PARSER_DEFINED
+
+#ifndef IMGEE_REGISTERED_STYLE_TAG_LOOKUP_DEFINED
+#define IMGEE_REGISTERED_STYLE_TAG_LOOKUP_DEFINED
+    namespace Detail {
+        typedef bool (*LookupRegisteredStyleTagFn)(const char* tag_name, std::string& out_default_params);
+        inline LookupRegisteredStyleTagFn& GetRegisteredStyleTagLookupHook() {
+            static LookupRegisteredStyleTagFn s_Fn = nullptr;
+            return s_Fn;
+        }
+    } // namespace Detail
+#endif // IMGEE_REGISTERED_STYLE_TAG_LOOKUP_DEFINED
+
     namespace Detail {
 
         // Helper to parse hex colors: #RGB, #RGBA, #RRGGBB, #RRGGBBAA
@@ -197,36 +326,122 @@ namespace ImGui {
             return true;
         }
 
-        // Helper to parse color names or hex strings
+        // Helper to parse color names or hex strings via the shared canonical table
         inline bool ParseColor(const char* s, size_t len, ImU32& outColor) {
-            if (len == 0) return false;
-            if (s[0] == '#') return ParseHexColor(s, len, outColor);
-
-            std::string name(s, len);
-            for (auto& c : name) c = (char)std::tolower(c);
-
-            if (name == "red")          outColor = IM_COL32(231, 76, 60, 255);
-            else if (name == "green")   outColor = IM_COL32(46, 204, 113, 255);
-            else if (name == "blue")    outColor = IM_COL32(52, 152, 219, 255);
-            else if (name == "yellow")  outColor = IM_COL32(241, 196, 15, 255);
-            else if (name == "orange")  outColor = IM_COL32(230, 126, 34, 255);
-            else if (name == "amber")   outColor = IM_COL32(245, 158, 11, 255);
-            else if (name == "gold")    outColor = IM_COL32(255, 215, 0, 255);
-            else if (name == "cyan")    outColor = IM_COL32(26, 188, 156, 255);
-            else if (name == "magenta") outColor = IM_COL32(155, 89, 182, 255);
-            else if (name == "purple")  outColor = IM_COL32(142, 68, 173, 255);
-            else if (name == "white")   outColor = IM_COL32(255, 255, 255, 255);
-            else if (name == "black")   outColor = IM_COL32(0, 0, 0, 255);
-            else if (name == "gray" || name == "grey") outColor = IM_COL32(149, 165, 166, 255);
-            else if (name == "dim" || name == "dimmed") outColor = IM_COL32(127, 140, 141, 255);
-            else if (name == "danger" || name == "error" || name == "critical") outColor = IM_COL32(231, 76, 60, 255);
-            else if (name == "warning" || name == "warn")                       outColor = IM_COL32(241, 196, 15, 255);
-            else if (name == "success" || name == "ok")                         outColor = IM_COL32(46, 204, 113, 255);
-            else if (name == "info")                                            outColor = IM_COL32(52, 152, 219, 255);
-            else if (name == "primary")                 outColor = IM_COL32(52, 152, 219, 255);
-            else return ParseHexColor(s, len, outColor);
-
+            ImVec4 col;
+            if (!ParseNamedOrHexColor(s, len, col)) return false;
+            outColor = ImGui::ColorConvertFloat4ToU32(col);
             return true;
+        }
+
+        // Inline style attributes shared across <style>, <color>, <u>, <s>, size tags, and registered style tags
+        struct StyledTagAttrs {
+            bool  has_fg       = false;
+            ImU32 fg_col       = 0;
+            bool  has_bg       = false;
+            ImU32 bg_col       = 0;
+            bool  is_bold      = false;
+            bool  is_italic    = false;
+            bool  is_mono      = false;
+            bool  is_underline = false;
+            bool  is_strike    = false;
+        };
+
+        inline void ParseStyledTagAttrs(const std::string& attrStr, StyledTagAttrs& out, bool bare_color_is_bg = false) {
+            if (attrStr.empty()) return;
+
+            auto stripQuotes = [](std::string s) -> std::string {
+                if (s.size() >= 2 && ((s.front() == '"' && s.back() == '"') || (s.front() == '\'' && s.back() == '\''))) {
+                    return s.substr(1, s.size() - 2);
+                }
+                return s;
+            };
+
+            std::string p = attrStr;
+            size_t p_trim = 0;
+            while (p_trim < p.size() && (p[p_trim] == ' ' || p[p_trim] == '\t')) ++p_trim;
+            if (p_trim < p.size() && p[p_trim] == '=') {
+                p.erase(0, p_trim + 1);
+            }
+
+            size_t pos = 0;
+            while (pos < p.size()) {
+                while (pos < p.size() && (p[pos] == ' ' || p[pos] == '\t' || p[pos] == ',' || p[pos] == ';')) ++pos;
+                if (pos >= p.size()) break;
+                size_t end = pos;
+                char in_quote = 0;
+                while (end < p.size()) {
+                    const char ch = p[end];
+                    if (in_quote) {
+                        if (ch == in_quote) in_quote = 0;
+                        ++end;
+                    } else {
+                        if (ch == '"' || ch == '\'') {
+                            in_quote = ch;
+                            ++end;
+                        } else if (ch == ' ' || ch == '\t' || ch == ',' || ch == ';') {
+                            break;
+                        } else {
+                            ++end;
+                        }
+                    }
+                }
+                std::string token = p.substr(pos, end - pos);
+                pos = end;
+                while (!token.empty() && (token.back() == '/' || token.back() == '>')) token.pop_back();
+                if (token.empty()) continue;
+
+                std::string t = token;
+                for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+                if (t == "bolditalic" || t == "bi" || t == "bold-italic" || t == "style=bolditalic" || t == "font=bolditalic") {
+                    out.is_bold = true;
+                    out.is_italic = true;
+                } else if (t == "bold" || t == "b" || t == "font=bold" || t == "style=bold") {
+                    out.is_bold = true;
+                } else if (t == "italic" || t == "italics" || t == "i" || t == "font=italic" || t == "style=italic") {
+                    out.is_italic = true;
+                } else if (t == "mono" || t == "monospace" || t == "code" || t == "m" || t == "font=mono" || t == "style=mono") {
+                    out.is_mono = true;
+                } else if (t == "strike" || t == "strikethrough" || t == "del" || t == "s") {
+                    out.is_strike = true;
+                } else if (t == "underline" || t == "u" || t == "ins") {
+                    out.is_underline = true;
+                } else if (t.rfind("fgcolor=", 0) == 0 || t.rfind("fgcol=", 0) == 0 || t.rfind("fg=", 0) == 0 ||
+                           t.rfind("textcolor=", 0) == 0 || t.rfind("textcol=", 0) == 0 || t.rfind("text=", 0) == 0 ||
+                           t.rfind("color=", 0) == 0 || t.rfind("col=", 0) == 0 || t.rfind("style=", 0) == 0 ||
+                           t.rfind("color:", 0) == 0 || t.rfind("col:", 0) == 0 || t.rfind("fg:", 0) == 0) {
+                    const size_t sep = token.find_first_of("=:");
+                    const std::string val = stripQuotes(token.substr(sep + 1));
+                    ImU32 ucol = 0;
+                    if (!val.empty() && ParseColor(val.c_str(), val.size(), ucol)) {
+                        out.has_fg = true;
+                        out.fg_col = ucol;
+                    }
+                } else if (t.rfind("background=", 0) == 0 || t.rfind("bgcolor=", 0) == 0 ||
+                           t.rfind("bgcol=", 0) == 0 || t.rfind("bg=", 0) == 0 || t.rfind("fill=", 0) == 0 ||
+                           t.rfind("bg:", 0) == 0 || t.rfind("bgcolor:", 0) == 0) {
+                    const size_t sep = token.find_first_of("=:");
+                    const std::string val = stripQuotes(token.substr(sep + 1));
+                    ImU32 ucol = 0;
+                    if (!val.empty() && ParseColor(val.c_str(), val.size(), ucol)) {
+                        out.has_bg = true;
+                        out.bg_col = ucol;
+                    }
+                } else {
+                    const std::string val = stripQuotes(token);
+                    ImU32 ucol = 0;
+                    if (!val.empty() && ParseColor(val.c_str(), val.size(), ucol)) {
+                        if (bare_color_is_bg && !out.has_bg) {
+                            out.has_bg = true;
+                            out.bg_col = ucol;
+                        } else {
+                            out.has_fg = true;
+                            out.fg_col = ucol;
+                        }
+                    }
+                }
+            }
         }
 
         // Helper to extract attribute values e.g. color=#hex or width=120
@@ -488,13 +703,72 @@ namespace ImGui {
             bool needSameLine = false;
             bool softWrapped  = false;
 
+            struct StyledTagFrame {
+                std::string close_name;
+                bool        pushed_font     = false;
+                float       prev_scale_mult = 1.0f;
+                bool        pushed_fg_color = false;
+                bool        has_bg          = false;
+                ImU32       bg_col          = 0;
+                bool        is_underline    = false;
+                bool        is_strike       = false;
+                bool        decor_has_col   = false;
+                ImU32       decor_col       = 0;
+            };
+            std::vector<StyledTagFrame> tagStack;
+            float curScaleMult = 1.0f;
+
             auto emitRawRun = [&](const char* start, const char* end) {
                 if (start >= end) return;
                 if (needSameLine) ImGui::SameLine(0.0f, 0.0f);
+                ImU32 activeBg = 0;
+                bool  hasActiveBg = false;
+                for (size_t bi = tagStack.size(); bi > 0; --bi) {
+                    if (tagStack[bi - 1].has_bg) {
+                        activeBg = tagStack[bi - 1].bg_col;
+                        hasActiveBg = true;
+                        break;
+                    }
+                }
+                if (hasActiveBg) {
+                    const ImVec2 runPos = ImGui::GetCursorScreenPos();
+                    const ImVec2 runSz  = ImGui::CalcTextSize(start, end, false);
+                    const float fontSz  = ImGui::GetFontSize();
+                    const float sc      = (fontSz > 0.0f) ? (fontSz / 14.0f) : 1.0f;
+                    const float padX    = 2.0f * sc;
+                    const float padY    = 1.0f * sc;
+                    if (ImDrawList* dl = ImGui::GetWindowDrawList()) {
+                        dl->AddRectFilled(
+                            ImVec2(runPos.x - padX, runPos.y - padY),
+                            ImVec2(runPos.x + runSz.x + padX, runPos.y + fontSz + padY),
+                            activeBg,
+                            3.0f * sc);
+                    }
+                }
                 if (Detail::TextSearchHighlightHookFn hook = Detail::GetTextSearchHighlightHook()) {
                     hook(start, end);
                 }
                 ImGui::TextUnformatted(start, end);
+                if (!tagStack.empty()) {
+                    const ImVec2 r_min = ImGui::GetItemRectMin();
+                    const ImVec2 r_max = ImGui::GetItemRectMax();
+                    if (ImDrawList* dl = ImGui::GetWindowDrawList()) {
+                        if (r_max.x > r_min.x) {
+                            for (const StyledTagFrame& fr : tagStack) {
+                                if (!fr.is_underline && !fr.is_strike) continue;
+                                const ImU32 lineCol = fr.decor_has_col ? fr.decor_col : ImGui::GetColorU32(ImGuiCol_Text);
+                                if (fr.is_strike) {
+                                    const float midY = std::floor((r_min.y + r_max.y) * 0.5f);
+                                    dl->AddLine(ImVec2(r_min.x, midY), ImVec2(r_max.x, midY), lineCol, 1.0f);
+                                }
+                                if (fr.is_underline) {
+                                    const float underY = std::floor(r_max.y - 1.0f);
+                                    dl->AddLine(ImVec2(r_min.x, underY), ImVec2(r_max.x, underY), lineCol, 1.0f);
+                                }
+                            }
+                        }
+                    }
+                }
                 needSameLine = true;
                 softWrapped  = false;
             };
@@ -600,14 +874,6 @@ namespace ImGui {
 
             const char* cur = text;
 
-            struct StyledFontFrame {
-                bool  pushed_inline_color = false;
-                float prev_scale_mult     = 1.0f;
-            };
-            std::vector<StyledFontFrame> fontStack;
-            std::vector<bool> colorStack;
-            float curScaleMult = 1.0f;
-
             auto pushScaledRole = [&](ImFontRole role) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
                 ImFont* f = ImGui::GetFont(role);
@@ -638,6 +904,88 @@ namespace ImGui {
                 ImGui::PushFontRole(legacyRole);
 #endif
                 return prevScale;
+            };
+
+            auto pushTagAttrs = [&](const std::string& closeName, const Detail::StyledTagAttrs& attrs,
+                                    bool alreadyPushedFont, float prevScale) {
+                StyledTagFrame frame;
+                frame.close_name      = closeName;
+                frame.pushed_font     = alreadyPushedFont;
+                frame.prev_scale_mult = prevScale;
+
+                if (!alreadyPushedFont) {
+                    if (attrs.is_mono) {
+                        pushScaledRole(ImFontRole::Monospace);
+                        frame.pushed_font = true;
+                    } else if (attrs.is_bold && attrs.is_italic) {
+                        pushScaledRole(ImFontRole::BoldItalic);
+                        frame.pushed_font = true;
+                    } else if (attrs.is_bold) {
+                        pushScaledRole(ImFontRole::Bold);
+                        frame.pushed_font = true;
+                    } else if (attrs.is_italic) {
+                        pushScaledRole(ImFontRole::Italic);
+                        frame.pushed_font = true;
+                    }
+                }
+
+                bool effectiveHasFg = attrs.has_fg;
+                ImU32 effectiveFg   = attrs.fg_col;
+                if (attrs.has_bg) {
+                    frame.has_bg = true;
+                    frame.bg_col = attrs.bg_col;
+                    if (!effectiveHasFg) {
+                        const ImVec4 bgF  = ImGui::ColorConvertU32ToFloat4(attrs.bg_col);
+                        const ImVec4 winB = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+                        const float a = bgF.w;
+                        const ImVec4 eff(bgF.x * a + winB.x * (1.0f - a),
+                                         bgF.y * a + winB.y * (1.0f - a),
+                                         bgF.z * a + winB.z * (1.0f - a), 1.0f);
+                        const float lum = eff.x * 0.299f + eff.y * 0.587f + eff.z * 0.114f;
+                        if (lum > 0.60f) {
+                            effectiveFg    = IM_COL32(26, 31, 38, 255);
+                            effectiveHasFg = true;
+                        } else if (lum < 0.35f) {
+                            effectiveFg    = IM_COL32(255, 255, 255, 255);
+                            effectiveHasFg = true;
+                        }
+                    }
+                }
+                if (effectiveHasFg) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, effectiveFg);
+                    frame.pushed_fg_color = true;
+                }
+                frame.is_strike     = attrs.is_strike;
+                frame.is_underline  = attrs.is_underline;
+                frame.decor_has_col = effectiveHasFg;
+                frame.decor_col     = effectiveFg;
+                tagStack.push_back(frame);
+            };
+
+            auto popTagFrameAt = [&](size_t idx) {
+                const StyledTagFrame frame = tagStack[idx];
+                if (frame.pushed_font) {
+                    curScaleMult = frame.prev_scale_mult;
+                    ImGui::PopFontRole();
+                }
+                if (frame.pushed_fg_color) {
+                    ImGui::PopStyleColor();
+                }
+                tagStack.erase(tagStack.begin() + static_cast<std::ptrdiff_t>(idx));
+            };
+
+            auto canonicalTagGroup = [](const std::string& n) -> const char* {
+                if (n == "b" || n == "strong") return "b";
+                if (n == "i" || n == "em") return "i";
+                if (n == "mono" || n == "code") return "mono";
+                if (n == "u" || n == "ins") return "u";
+                if (n == "s" || n == "del" || n == "strike") return "s";
+                if (n == "color" || n == "col" || n == "style") return "style";
+                if (n == "bg" || n == "highlight" || n == "backdrop") return "bg";
+                if (n == "h1" || n == "h2" || n == "h3" ||
+                    n == "small" || n == "tiny" || n == "big" || n == "large" ||
+                    n == "huge" || n == "regular" || n == "prop" || n == "sans") return "font";
+                return nullptr;
             };
 
             while (cur < text_end) {
@@ -777,33 +1125,31 @@ namespace ImGui {
                 // A. Closing tags
                 if (tagStr.rfind("/", 0) == 0) {
                     std::string closeName = tagStr.substr(1);
-                    for (auto& c : closeName) c = (char)std::tolower(c);
+                    size_t cnEnd = closeName.find_first_of(" \t\r\n/");
+                    if (cnEnd != std::string::npos) closeName.erase(cnEnd);
+                    for (auto& c : closeName) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
-                    if (closeName == "b" || closeName == "strong" ||
-                        closeName == "i" || closeName == "em" ||
-                        closeName == "mono" || closeName == "code" ||
-                        closeName == "h1" || closeName == "h2" || closeName == "h3" ||
-                        closeName == "small" || closeName == "tiny" ||
-                        closeName == "big" || closeName == "large" ||
-                        closeName == "huge" ||
-                        closeName == "regular" || closeName == "prop" || closeName == "sans") {
-                        if (!fontStack.empty()) {
-                            const StyledFontFrame frame = fontStack.back();
-                            curScaleMult = frame.prev_scale_mult;
-                            ImGui::PopFontRole();
-                            fontStack.pop_back();
-                            if (frame.pushed_inline_color && !colorStack.empty()) {
-                                ImGui::PopStyleColor();
-                                colorStack.pop_back();
-                            }
+                    const char* closeGrp = canonicalTagGroup(closeName);
+                    bool isKnownRegistered = false;
+                    if (!closeGrp && Detail::GetRegisteredStyleTagLookupHook()) {
+                        std::string dummyParams;
+                        isKnownRegistered = Detail::GetRegisteredStyleTagLookupHook()(closeName.c_str(), dummyParams);
+                    }
+
+                    bool matchedOpen = false;
+                    for (size_t fi = tagStack.size(); fi > 0; --fi) {
+                        const StyledTagFrame& fr = tagStack[fi - 1];
+                        const bool exact = (fr.close_name == closeName);
+                        const char* frGrp = canonicalTagGroup(fr.close_name);
+                        const bool sameGrp = (closeGrp && frGrp && std::strcmp(closeGrp, frGrp) == 0);
+                        if (exact || sameGrp) {
+                            popTagFrameAt(fi - 1);
+                            matchedOpen = true;
+                            break;
                         }
-                        cur = tag_end;
-                        continue;
-                    } else if (closeName == "color" || closeName == "col" || closeName == "style") {
-                        if (!colorStack.empty()) {
-                            ImGui::PopStyleColor();
-                            colorStack.pop_back();
-                        }
+                    }
+
+                    if (matchedOpen || closeGrp != nullptr || isKnownRegistered) {
                         cur = tag_end;
                         continue;
                     }
@@ -815,23 +1161,20 @@ namespace ImGui {
                 size_t spacePos = tagStr.find_first_of(" \t>/=");
                 if (spacePos != std::string::npos) tagName = tagStr.substr(0, spacePos);
                 else tagName = tagStr;
-                for (auto& c : tagName) c = (char)std::tolower(c);
+                for (auto& c : tagName) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+                std::string tagAttrStr;
+                if (spacePos != std::string::npos) {
+                    tagAttrStr = tagStr.substr(spacePos);
+                }
 
                 // <small> / <tiny>
                 if (tagName == "small" || tagName == "tiny") {
                     const float prevScale = pushSizeTag((tagName == "tiny") ? 0.72f : 0.85f,
                                                         (tagName == "tiny") ? ImFontRole::Tiny : ImFontRole::Small);
-                    bool pushedCol = false;
-                    std::string colVal;
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
-                        ImU32 ucol = 0;
-                        if (Detail::ParseColor(colVal.c_str(), colVal.length(), ucol)) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ucol);
-                            colorStack.push_back(true);
-                            pushedCol = true;
-                        }
-                    }
-                    fontStack.push_back({ pushedCol, prevScale });
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    pushTagAttrs(tagName, attrs, true, prevScale);
                     cur = tag_end;
                     continue;
                 }
@@ -839,17 +1182,9 @@ namespace ImGui {
                 // <big> / <large>
                 if (tagName == "big" || tagName == "large") {
                     const float prevScale = pushSizeTag(1.25f, ImFontRole::Title);
-                    bool pushedCol = false;
-                    std::string colVal;
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
-                        ImU32 ucol = 0;
-                        if (Detail::ParseColor(colVal.c_str(), colVal.length(), ucol)) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ucol);
-                            colorStack.push_back(true);
-                            pushedCol = true;
-                        }
-                    }
-                    fontStack.push_back({ pushedCol, prevScale });
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    pushTagAttrs(tagName, attrs, true, prevScale);
                     cur = tag_end;
                     continue;
                 }
@@ -857,17 +1192,9 @@ namespace ImGui {
                 // <huge>
                 if (tagName == "huge") {
                     const float prevScale = pushSizeTag(1.50f, ImFontRole::BoldLarge);
-                    bool pushedCol = false;
-                    std::string colVal;
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
-                        ImU32 ucol = 0;
-                        if (Detail::ParseColor(colVal.c_str(), colVal.length(), ucol)) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ucol);
-                            colorStack.push_back(true);
-                            pushedCol = true;
-                        }
-                    }
-                    fontStack.push_back({ pushedCol, prevScale });
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    pushTagAttrs(tagName, attrs, true, prevScale);
                     cur = tag_end;
                     continue;
                 }
@@ -875,17 +1202,9 @@ namespace ImGui {
                 // <regular> / <prop> / <sans>
                 if (tagName == "regular" || tagName == "prop" || tagName == "sans") {
                     const float prevScale = pushSizeTag(1.00f, ImFontRole::Regular, true);
-                    bool pushedCol = false;
-                    std::string colVal;
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
-                        ImU32 ucol = 0;
-                        if (Detail::ParseColor(colVal.c_str(), colVal.length(), ucol)) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ucol);
-                            colorStack.push_back(true);
-                            pushedCol = true;
-                        }
-                    }
-                    fontStack.push_back({ pushedCol, prevScale });
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    pushTagAttrs(tagName, attrs, true, prevScale);
                     cur = tag_end;
                     continue;
                 }
@@ -893,17 +1212,9 @@ namespace ImGui {
                 // <b> / <strong>
                 if (tagName == "b" || tagName == "strong") {
                     pushScaledRole(ImFontRole::Bold);
-                    bool pushedCol = false;
-                    std::string colVal;
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
-                        ImU32 ucol = 0;
-                        if (Detail::ParseColor(colVal.c_str(), colVal.length(), ucol)) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ucol);
-                            colorStack.push_back(true);
-                            pushedCol = true;
-                        }
-                    }
-                    fontStack.push_back({ pushedCol, curScaleMult });
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    pushTagAttrs(tagName, attrs, true, curScaleMult);
                     cur = tag_end;
                     continue;
                 }
@@ -911,17 +1222,9 @@ namespace ImGui {
                 // <i> / <em>
                 if (tagName == "i" || tagName == "em") {
                     pushScaledRole(ImFontRole::Italic);
-                    bool pushedCol = false;
-                    std::string colVal;
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
-                        ImU32 ucol = 0;
-                        if (Detail::ParseColor(colVal.c_str(), colVal.length(), ucol)) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ucol);
-                            colorStack.push_back(true);
-                            pushedCol = true;
-                        }
-                    }
-                    fontStack.push_back({ pushedCol, curScaleMult });
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    pushTagAttrs(tagName, attrs, true, curScaleMult);
                     cur = tag_end;
                     continue;
                 }
@@ -929,17 +1232,9 @@ namespace ImGui {
                 // <mono> / <code>
                 if (tagName == "mono" || tagName == "code") {
                     pushScaledRole(ImFontRole::Monospace);
-                    bool pushedCol = false;
-                    std::string colVal;
-                    if (Detail::ExtractAttribute(tagStr, "color", colVal)) {
-                        ImU32 ucol = 0;
-                        if (Detail::ParseColor(colVal.c_str(), colVal.length(), ucol)) {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ucol);
-                            colorStack.push_back(true);
-                            pushedCol = true;
-                        }
-                    }
-                    fontStack.push_back({ pushedCol, curScaleMult });
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    pushTagAttrs(tagName, attrs, true, curScaleMult);
                     cur = tag_end;
                     continue;
                 }
@@ -949,33 +1244,47 @@ namespace ImGui {
                     ImFontRole role = (tagName == "h1") ? ImFontRole::Heading1 :
                                       ((tagName == "h2") ? ImFontRole::Heading2 : ImFontRole::Heading3);
                     pushScaledRole(role);
-                    fontStack.push_back({ false, curScaleMult });
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    pushTagAttrs(tagName, attrs, true, curScaleMult);
+                    cur = tag_end;
+                    continue;
+                }
+
+                // <u> / <ins> (underline across wrapped runs)
+                if (tagName == "u" || tagName == "ins") {
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    attrs.is_underline = true;
+                    pushTagAttrs(tagName, attrs, false, curScaleMult);
+                    cur = tag_end;
+                    continue;
+                }
+
+                // <s> / <del> / <strike> (strikethrough across wrapped runs)
+                if (tagName == "s" || tagName == "del" || tagName == "strike") {
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs);
+                    attrs.is_strike = true;
+                    pushTagAttrs(tagName, attrs, false, curScaleMult);
                     cur = tag_end;
                     continue;
                 }
 
                 // <color=#hex>, <color=name>, <col ...>, <style ...>
                 if (tagName == "color" || tagName == "col" || tagName == "style") {
-                    std::string colVal;
-                    if (!Detail::ExtractAttribute(tagStr, "color", colVal) &&
-                        !Detail::ExtractAttribute(tagStr, "col", colVal) &&
-                        !Detail::ExtractAttribute(tagStr, "style", colVal)) {
-                        // Try parsing content right after "=" or space-separated token
-                        size_t eq = tagStr.find('=');
-                        if (eq != std::string::npos) {
-                            colVal = tagStr.substr(eq + 1);
-                        } else {
-                            size_t sp = tagStr.find_first_of(" \t");
-                            if (sp != std::string::npos) colVal = tagStr.substr(sp + 1);
-                        }
-                        while (!colVal.empty() && (colVal.back() == ' ' || colVal.back() == '\t' || colVal.back() == '/' || colVal.back() == '>')) colVal.pop_back();
-                        while (!colVal.empty() && (colVal.front() == ' ' || colVal.front() == '\t')) colVal.erase(0, 1);
-                    }
-                    ImU32 ucol = 0;
-                    if (!colVal.empty() && Detail::ParseColor(colVal.c_str(), colVal.length(), ucol)) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, ucol);
-                        colorStack.push_back(true);
-                    }
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs, false);
+                    pushTagAttrs(tagName, attrs, false, curScaleMult);
+                    cur = tag_end;
+                    continue;
+                }
+
+                // <bg=...>, <highlight=...>, <backdrop=...>
+                if (tagName == "bg" || tagName == "highlight" || tagName == "backdrop") {
+                    Detail::StyledTagAttrs attrs;
+                    Detail::ParseStyledTagAttrs(tagAttrStr, attrs, true);
+                    pushTagAttrs(tagName, attrs, false, curScaleMult);
                     cur = tag_end;
                     continue;
                 }
@@ -1204,19 +1513,30 @@ namespace ImGui {
                 }
 #endif
 
+                // Registered declarative style tags (bridged from ImGui::MD::RegisterStyleTag() when present)
+                if (!tagName.empty() && Detail::GetRegisteredStyleTagLookupHook()) {
+                    std::string defaultParams;
+                    if (Detail::GetRegisteredStyleTagLookupHook()(tagName.c_str(), defaultParams)) {
+                        std::string combined = defaultParams;
+                        if (!tagAttrStr.empty()) {
+                            combined += " " + tagAttrStr;
+                        }
+                        Detail::StyledTagAttrs attrs;
+                        Detail::ParseStyledTagAttrs(combined, attrs, false);
+                        pushTagAttrs(tagName, attrs, false, curScaleMult);
+                        cur = tag_end;
+                        continue;
+                    }
+                }
+
                 // Unrecognized tag: output literally
                 emitTextRun(tag_start, tag_end);
                 cur = tag_end;
             }
 
-            // Clean up unclosed tags on exit
-            while (!fontStack.empty()) {
-                ImGui::PopFontRole();
-                fontStack.pop_back();
-            }
-            while (!colorStack.empty()) {
-                ImGui::PopStyleColor();
-                colorStack.pop_back();
+            // Clean up unclosed tags on exit (guarantees balanced Font/Color stacks even on malformed markup)
+            while (!tagStack.empty()) {
+                popTagFrameAt(tagStack.size() - 1);
             }
         }
 
