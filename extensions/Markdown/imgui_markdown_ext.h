@@ -2462,6 +2462,7 @@ namespace ImGui {
                 }
                 if (has_col) ImGui::PushStyleColor(ImGuiCol_Text, col);
 
+                MarkdownDetail::ScopedTextDecorations decorations(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), style.is_underline, style.is_strike);
                 bool no_wrap = (config && config->wrapWidth < 0.0f);
                 float avail_w = (config && config->wrapWidth > 0.0f) ? config->wrapWidth : ImGui::GetContentRegionAvail().x;
                 if (no_wrap || text_size.x <= avail_w) {
@@ -2471,13 +2472,6 @@ namespace ImGui {
                     ImGui::PushTextWrapPos(wrap_pos);
                     RenderInlineTaggedText(style.clean_text, config);
                     ImGui::PopTextWrapPos();
-                }
-
-                if (style.is_strike) {
-                    DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), true);
-                }
-                if (style.is_underline) {
-                    DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), false);
                 }
 
                 if (has_col) ImGui::PopStyleColor();
@@ -2929,9 +2923,8 @@ namespace ImGui {
                     EnsureTagFitsOnLine(text_size.x);
                 }
 
+                MarkdownDetail::ScopedTextDecorations decorations(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), true, false);
                 RenderInlineTaggedText(style.clean_text, config);
-
-                DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), false);
 
                 if (has_col) ImGui::PopStyleColor();
                 PopMarkdownTagFont(config, style);
@@ -2964,9 +2957,8 @@ namespace ImGui {
                     EnsureTagFitsOnLine(text_size.x);
                 }
 
+                MarkdownDetail::ScopedTextDecorations decorations(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), false, true);
                 RenderInlineTaggedText(style.clean_text, config);
-
-                DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), true);
 
                 if (has_col) ImGui::PopStyleColor();
                 PopMarkdownTagFont(config, style);
@@ -3467,14 +3459,8 @@ namespace ImGui {
                         EnsureTagFitsOnLine(text_size.x);
                     }
 
+                    MarkdownDetail::ScopedTextDecorations decorations(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), style.is_underline, style.is_strike);
                     RenderInlineTaggedText(style.clean_text, config);
-
-                    if (style.is_strike) {
-                        DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), true);
-                    }
-                    if (style.is_underline) {
-                        DrawTextDecorationLine(ImGui::GetColorU32(has_col ? col : ImGui::GetStyle().Colors[ImGuiCol_Text]), false);
-                    }
                 }
 
                 if (has_col) ImGui::PopStyleColor();

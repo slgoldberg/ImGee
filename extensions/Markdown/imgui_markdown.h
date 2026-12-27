@@ -836,6 +836,7 @@ namespace ImGui
     struct TextRegion;
     struct Line;
     inline void UnderLine( ImColor col_ );
+    inline void DrawTextDecorationLine( ImColor col_, bool is_strikethrough_ );
     inline void RenderLine( const char* markdown_, Line& line_, TextRegion& textRegion_, const MarkdownConfig& mdConfig_ );
 
     inline bool IsCharInsideWord( char c_ )
@@ -1304,10 +1305,58 @@ namespace ImGui
             HighlightSearchMatchesOnSingleLine( sc, vpWin, dl, text, text_end, basePos, lineH );
         }
 
+        // Underlines and strikethroughs in effect. Wrapped text is emitted as several items (one per word inside tags,
+        // one per line otherwise), so each item draws its own part of the line as it is emitted: a single line drawn
+        // afterwards from GetItemRect*() would only cover the last item.
+        struct TextDecoration
+        {
+            ImU32 col;
+            bool  is_strikethrough;
+        };
+
+        inline std::vector<TextDecoration>& GetTextDecorationStack()
+        {
+            static std::vector<TextDecoration> s_Stack;
+            return s_Stack;
+        }
+
+        inline void PushTextDecoration( ImU32 col, bool is_strikethrough )
+        {
+            const TextDecoration decoration = { col, is_strikethrough };
+            GetTextDecorationStack().push_back( decoration );
+        }
+
+        inline void PopTextDecoration()
+        {
+            if( !GetTextDecorationStack().empty() ) GetTextDecorationStack().pop_back();
+        }
+
+        // Restores the decorations in effect on scope exit (also when a custom tag or callback throws)
+        struct ScopedTextDecorations
+        {
+            size_t saved_size;
+            ScopedTextDecorations() : saved_size( GetTextDecorationStack().size() ) {}
+            ScopedTextDecorations( ImU32 col, bool underline, bool strikethrough ) : saved_size( GetTextDecorationStack().size() )
+            {
+                if( strikethrough ) PushTextDecoration( col, true );
+                if( underline )     PushTextDecoration( col, false );
+            }
+            ~ScopedTextDecorations()
+            {
+                if( GetTextDecorationStack().size() > saved_size ) GetTextDecorationStack().resize( saved_size );
+            }
+            ScopedTextDecorations( const ScopedTextDecorations& ) = delete;
+            ScopedTextDecorations& operator=( const ScopedTextDecorations& ) = delete;
+        };
+
         inline void RenderTextWithSearchHighlight( const char* text, const char* text_end = nullptr )
         {
             HighlightSearchMatchesBeforeText( text, text_end );
             ImGui::TextUnformatted( text, text_end );
+            for( const TextDecoration& decoration : GetTextDecorationStack() )
+            {
+                DrawTextDecorationLine( decoration.col, decoration.is_strikethrough );
+            }
         }
 
         inline void HighlightSearchMatchesInCapsule( const char* text, size_t len, const ImVec2& itemMin, const ImVec2& itemMax )
@@ -6747,6 +6796,7 @@ namespace ImGui
         // Render-scoped effective config copy so per-document <!-- doc-style: ... --> directives
         // never mutate the caller's MarkdownConfig or leak into other windows/tooltips.
         ScopedRenderNestingDepth renderDepthScope;
+        MarkdownDetail::ScopedTextDecorations textDecorationScope;
         MarkdownConfig mdConfig_ = callerConfig_;
 
         struct ScopedActiveMarkdownConfig {
@@ -8525,29 +8575,26 @@ namespace ImGui
             if( ( markdownFormatInfo_.emphasisChar == '~' || markdownFormatInfo_.emphasisChar == '$' ) && markdownFormatInfo_.level >= 2 )
             {
                 // GFM Strikethrough (~~text~~) or ABC legacy strikethrough ($$text$$):
-                if( !start_ )
-                {
-                    DrawTextDecorationLine( ImGui::GetColorU32( ImGuiCol_Text ), true );
-                }
+                if( start_ ) MarkdownDetail::PushTextDecoration( ImGui::GetColorU32( ImGuiCol_Text ), true );
+                else         MarkdownDetail::PopTextDecoration();
                 break;
             }
 
             if( markdownFormatInfo_.emphasisChar == '_' && markdownFormatInfo_.config && markdownFormatInfo_.config->underlineWithUnderscores && markdownFormatInfo_.level == 2 )
             {
                 // Underline via __text__ when underlineWithUnderscores is enabled:
-                if( !start_ )
-                {
-                    DrawTextDecorationLine( ImGui::GetColorU32( ImGuiCol_Text ), false );
-                }
+                if( start_ ) MarkdownDetail::PushTextDecoration( ImGui::GetColorU32( ImGuiCol_Text ), false );
+                else         MarkdownDetail::PopTextDecoration();
                 break;
             }
 
             if( markdownFormatInfo_.emphasisChar == '+' )
             {
                 // Underline via ++text++ (CriticMarkup / Markdown Extended):
-                if( markdownFormatInfo_.level >= 2 && !start_ )
+                if( markdownFormatInfo_.level >= 2 )
                 {
-                    DrawTextDecorationLine( ImGui::GetColorU32( ImGuiCol_Text ), false );
+                    if( start_ ) MarkdownDetail::PushTextDecoration( ImGui::GetColorU32( ImGuiCol_Text ), false );
+                    else         MarkdownDetail::PopTextDecoration();
                 }
                 break;
             }
