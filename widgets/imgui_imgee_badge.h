@@ -283,7 +283,7 @@ namespace ImGeeBadgeDetail {
         }
 #endif
 #if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
-        if (ImGui::MarkdownLinkCallback cb = ImGui::GetDefaultMarkdownLinkCallback()) {
+        if (ImGui::MarkdownLinkCallback* cb = ImGui::GetDefaultMarkdownLinkCallback()) {
             ImGui::MarkdownLinkCallbackData data;
             data.text       = url;
             data.textLength = static_cast<int>(std::strlen(url));
