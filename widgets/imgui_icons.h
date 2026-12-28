@@ -1023,28 +1023,134 @@ namespace ImGui {
                                      float size,
                                      ImU32 col,
                                      const char* name,
-                                     ImVec2* out_rendered_size = nullptr) {
-            unsigned int cp = 0;
-            if (!draw_list || size <= 0.0f || !DecodeSinglePuaUtf8(name, cp)) return false;
+                                     ImVec2* out_rendered_size = nullptr);
+
+        inline bool& GetPreferFontAwesomeIconsStorage() {
+            static bool s_Prefer = true;
+            return s_Prefer;
+        }
+
+        // Encodes a single PUA codepoint (U+E000..U+F8FF) into a NUL-terminated 3-byte UTF-8 buffer.
+        inline void EncodePuaUtf8(unsigned int cp, char out_utf8[4]) {
+            out_utf8[0] = static_cast<char>(0xE0u | ((cp >> 12) & 0x0Fu));
+            out_utf8[1] = static_cast<char>(0x80u | ((cp >> 6)  & 0x3Fu));
+            out_utf8[2] = static_cast<char>(0x80u | (cp         & 0x3Fu));
+            out_utf8[3] = '\0';
+        }
+
+        // Lightweight semantic icon name -> FontAwesome 5/6 Free Solid PUA codepoint lookup.
+        // Returns 0 when no canonical FA5/6 Free Solid glyph maps to `name` (e.g. custom crests).
+        inline unsigned int LookupSemanticFontAwesomeCodepoint(const char* name) {
+            if (!name || !*name) return 0u;
+            const std::string id = NormalizeIconName(name);
+            if (id.empty()) return 0u;
+
+            if (id == "info")                                         return 0xF05Au; // fa-info-circle
+            if (id == "check")                                        return 0xF00Cu; // fa-check
+            if (id == "success" || id == "check-circle")              return 0xF058u; // fa-check-circle
+            if (id == "warning")                                      return 0xF071u; // fa-exclamation-triangle
+            if (id == "error" || id == "times-circle")                return 0xF057u; // fa-times-circle
+            if (id == "cross")                                        return 0xF00Du; // fa-times (close/times/cancel/x)
+            if (id == "pause")                                        return 0xF04Cu; // fa-pause
+            if (id == "pin" || id == "thumbtack")                     return 0xF08Du; // fa-thumbtack
+            if (id == "search")                                       return 0xF002u; // fa-search
+            if (id == "gear")                                         return 0xF013u; // fa-cog
+            if (id == "undo")                                         return 0xF0E2u; // fa-undo
+            if (id == "redo")                                         return 0xF01Eu; // fa-redo
+            if (id == "compass")                                      return 0xF14Eu; // fa-compass
+            if (id == "copy" || id == "clone")                        return 0xF0C5u; // fa-copy
+            if (id == "external-link")                                return 0xF35Du; // fa-external-link-alt
+            if (id == "star")                                         return 0xF005u; // fa-star
+            if (id == "folder")                                       return 0xF07Bu; // fa-folder
+            if (id == "file")                                         return 0xF15Bu; // fa-file
+            if (id == "book")                                         return 0xF02Du; // fa-book
+            if (id == "help" || id == "question" || id == "question-circle") return 0xF059u; // fa-question-circle
+            if (id == "plus")                                         return 0xF067u; // fa-plus
+            if (id == "minus")                                        return 0xF068u; // fa-minus
+            if (id == "lightbulb")                                    return 0xF0EBu; // fa-lightbulb
+            if (id == "important" || id == "caution")                 return 0xF06Au; // fa-exclamation-circle
+            if (id == "plane")                                        return 0xF072u; // fa-plane
+            if (id == "caret-up")                                     return 0xF0D8u; // fa-caret-up
+            if (id == "caret-down")                                   return 0xF0D7u; // fa-caret-down
+            if (id == "caret-left")                                   return 0xF0D9u; // fa-caret-left
+            if (id == "caret-right")                                  return 0xF0DAu; // fa-caret-right
+            if (id == "arrow-up")                                     return 0xF062u; // fa-arrow-up
+            if (id == "arrow-down")                                   return 0xF063u; // fa-arrow-down
+            if (id == "arrow-left")                                   return 0xF060u; // fa-arrow-left
+            if (id == "arrow-right")                                  return 0xF061u; // fa-arrow-right
+            if (id == "circle")                                       return 0xF111u; // fa-circle
+            if (id == "square")                                       return 0xF0C8u; // fa-square
+            if (id == "lock")                                         return 0xF023u; // fa-lock
+            if (id == "unlock")                                       return 0xF09Cu; // fa-unlock
+            if (id == "play")                                         return 0xF04Bu; // fa-play
+            if (id == "trash" || id == "delete")                      return 0xF1F8u; // fa-trash
+            if (id == "save")                                         return 0xF0C7u; // fa-save
+            if (id == "download")                                     return 0xF019u; // fa-download
+            if (id == "upload")                                       return 0xF093u; // fa-upload
+            if (id == "bell")                                         return 0xF0F3u; // fa-bell
+            if (id == "home")                                         return 0xF015u; // fa-home
+            if (id == "sliders")                                      return 0xF1DEu; // fa-sliders-h
+            if (id == "eye")                                          return 0xF06Eu; // fa-eye
+            if (id == "eye-slash")                                    return 0xF070u; // fa-eye-slash
+            return 0u;
+        }
+
+        inline bool DrawPuaCodepointGlyph(ImDrawList* draw_list,
+                                          ImVec2 pos,
+                                          float size,
+                                          ImU32 col,
+                                          unsigned int cp,
+                                          ImVec2* out_rendered_size = nullptr) {
+            if (!draw_list || size <= 0.0f || cp < 0xE000u || cp > 0xF8FFu) return false;
             if (!ActiveFontHasPuaGlyph(cp)) return false;
             ImFont* font = ImGui::GetFont();
             if (!font) return false;
-            const char* name_end = name + 3;
+            char utf8[4];
+            EncodePuaUtf8(cp, utf8);
+            const char* utf8_end = utf8 + 3;
             float glyph_px = size;
-            ImVec2 gsz = font->CalcTextSizeA(glyph_px, FLT_MAX, -1.0f, name, name_end);
-            if (gsz.x > size * 1.05f) {
-                glyph_px = size * (size / gsz.x);
-                gsz = font->CalcTextSizeA(glyph_px, FLT_MAX, -1.0f, name, name_end);
+            ImVec2 gsz = font->CalcTextSizeA(glyph_px, FLT_MAX, -1.0f, utf8, utf8_end);
+            if (gsz.x > size * 1.05f || gsz.y > size * 1.05f) {
+                const float max_dim = (gsz.x > gsz.y) ? gsz.x : gsz.y;
+                if (max_dim > 0.0f) {
+                    glyph_px = size * (size / max_dim);
+                    gsz = font->CalcTextSizeA(glyph_px, FLT_MAX, -1.0f, utf8, utf8_end);
+                }
             }
             const ImVec2 draw_pos(std::floor(pos.x + (size - gsz.x) * 0.5f + 0.5f),
                                   std::floor(pos.y + (size - gsz.y) * 0.5f + 0.5f));
-            draw_list->AddText(font, glyph_px, draw_pos, col, name, name_end);
+            draw_list->AddText(font, glyph_px, draw_pos, col, utf8, utf8_end);
             if (out_rendered_size) {
                 *out_rendered_size = ImVec2(gsz.x > 0.0f ? gsz.x : size, gsz.y > 0.0f ? gsz.y : size);
             }
             return true;
         }
+
+        inline bool DrawPuaIconGlyph(ImDrawList* draw_list,
+                                     ImVec2 pos,
+                                     float size,
+                                     ImU32 col,
+                                     const char* name,
+                                     ImVec2* out_rendered_size) {
+            unsigned int cp = 0;
+            if (!DecodeSinglePuaUtf8(name, cp)) return false;
+            return DrawPuaCodepointGlyph(draw_list, pos, size, col, cp, out_rendered_size);
+        }
     } // namespace Detail
+
+#ifndef IMGEE_PREFER_FONTAWESOME_ICONS_DEFINED
+#define IMGEE_PREFER_FONTAWESOME_ICONS_DEFINED 1
+    /// Enables or disables preferring merged FontAwesome 5/6 Free Solid glyphs when
+    /// DrawIconUnified() resolves semantic icon names (default true). Hosts without
+    /// FontAwesome merged fall back cleanly to procedural vectors with zero tofu boxes.
+    inline IMGUI_API void SetPreferFontAwesomeIcons(bool enable = true) {
+        Detail::GetPreferFontAwesomeIconsStorage() = enable;
+    }
+
+    inline IMGUI_API bool GetPreferFontAwesomeIcons() {
+        return Detail::GetPreferFontAwesomeIconsStorage();
+    }
+#endif // IMGEE_PREFER_FONTAWESOME_ICONS_DEFINED
 
     /// Resolves a registered named memory texture by icon name (exact name first,
     /// then canonical NormalizeIconName() alias if different). Returns (ImTextureID)0
@@ -1066,7 +1172,7 @@ namespace ImGui {
     }
 
     /// Returns true if `name` resolves to a registered named memory texture,
-    /// a merged PUA glyph (e.g. FontAwesome ICON_FA_* in active font),
+    /// a merged PUA glyph (raw ICON_FA_* or semantic FontAwesome lookup when enabled),
     /// OR a built-in procedural vector icon.
     inline bool IsResolvableIcon(const char* name) {
         if (!name || !*name) return false;
@@ -1074,6 +1180,12 @@ namespace ImGui {
         unsigned int pua_cp = 0;
         if (Detail::DecodeSinglePuaUtf8(name, pua_cp)) {
             return Detail::ActiveFontHasPuaGlyph(pua_cp);
+        }
+        if (GetPreferFontAwesomeIcons()) {
+            const unsigned int fa_cp = Detail::LookupSemanticFontAwesomeCodepoint(name);
+            if (fa_cp != 0u && Detail::ActiveFontHasPuaGlyph(fa_cp)) {
+                return true;
+            }
         }
         const std::string norm = NormalizeIconName(name);
         return IsVectorIcon(norm.c_str());
@@ -1135,6 +1247,13 @@ namespace ImGui {
         const ImU32 glyph_col = explicit_tint ? GetColorU32(*explicit_tint) : vector_col;
         if (Detail::DrawPuaIconGlyph(draw_list, pos, size, glyph_col, name, out_rendered_size)) {
             return true;
+        }
+
+        if (GetPreferFontAwesomeIcons()) {
+            const unsigned int fa_cp = Detail::LookupSemanticFontAwesomeCodepoint(name);
+            if (fa_cp != 0u && Detail::DrawPuaCodepointGlyph(draw_list, pos, size, glyph_col, fa_cp, out_rendered_size)) {
+                return true;
+            }
         }
 
         if (DrawVectorIcon(draw_list, pos, size, vector_col, name)) {

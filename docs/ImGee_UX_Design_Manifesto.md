@@ -242,6 +242,10 @@ Exploration encourages mastery. If users fear that adjusting a setting will perm
 * **Destructive Guardrails:**
   * Modal file pickers (`SaveFileDialog`) must provide built-in file overwrite confirmation dialogs.
   * Dangerous actions (e.g. wiping calibration profiles) require two-stage confirmation or long-press actuation.
+* **Click-to-Dismiss & Click-to-Consume Rule of Thumb (MouseUp + Drag Cancellation):**
+  * Any surface whose click dismisses, consumes, or triggers a side effect (such as `ToastManager` cards, `TickerFeed` strips, or action buttons) must **never** activate on `MouseDown`.
+  * Activation must happen strictly on **`MouseUp`** and **only** when the pointer is still released inside the original target -- preserving the classic "chess-piece" escape hatch where pulling the pointer off before releasing cancels the action cleanly.
+  * If pointer travel exceeds the click-vs-drag deadzone (`~5-6 px`) while held -- or if the host begins a move-drag -- the pending click must cancel immediately so repositioning a floating alert or ticker never accidentally consumes or dismisses it.
 
 ---
 
@@ -412,6 +416,7 @@ Before releasing any UI update or downstream plugin, verify the implementation a
 - [ ] **Contrast Verification:** Does the styling engine guarantee legible text across light and dark backgrounds?
 - [ ] **Live Search Ergonomics:** Are search highlights drawn behind text glyphs, does `Esc` release keyboard focus cleanly to the host, and does wheel-down step forward (`+1`) on the match counter?
 - [ ] **Menu Strip Discipline:** Do latched menu strips glide-switch in a single frame without dual-popup overlap, toggle closed on re-clicking the active trigger, and suppress trigger tooltips while any menu is open?
+- [ ] **MouseUp & Click-vs-Drag Safety:** Do click-to-dismiss and click-to-consume surfaces activate strictly on `MouseUp` inside the original target ("chess-piece" cancel), canceling automatically if pointer travel exceeds `~5-6 px` or a move-drag starts?
 
 ---
 

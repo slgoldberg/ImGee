@@ -1427,16 +1427,28 @@ public:
                     ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 }
 
+                // Belt-and-suspenders click-vs-drag rule: strip click fires ONLY on MouseUp,
+                // ONLY when released still inside body_hovered ("chess-piece" cancel), and
+                // cancels immediately if pointer travel exceeds 6px from press_pos while held.
+                static constexpr float kTickerClickDragDeadzonePx = 6.0f;
+                const ImVec2 mouse_pos = ImGui::GetMousePos();
                 if (body_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                     m_strip_press_active = true;
+                    m_strip_press_pos    = mouse_pos;
                 }
-                if (m_strip_press_active && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-                    m_strip_press_active = false;
-                    if (body_hovered) {
-                        m_strip_clicked = true;
+                if (m_strip_press_active) {
+                    const float dx = std::fabs(mouse_pos.x - m_strip_press_pos.x);
+                    const float dy = std::fabs(mouse_pos.y - m_strip_press_pos.y);
+                    if (dx > kTickerClickDragDeadzonePx || dy > kTickerClickDragDeadzonePx) {
+                        m_strip_press_active = false;
+                    } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                        m_strip_press_active = false;
+                        if (body_hovered) {
+                            m_strip_clicked = true;
+                        }
+                    } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                        m_strip_press_active = false;
                     }
-                } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                    m_strip_press_active = false;
                 }
 
                 if (out_hit_rects) {
@@ -1736,6 +1748,7 @@ private:
     bool                    m_hovered_last_frame      = false;
     bool                    m_pause_active_last_frame = false;
     bool                    m_strip_press_active      = false;
+    ImVec2                  m_strip_press_pos         = ImVec2(0.0f, 0.0f);
     bool                    m_strip_clicked           = false;
     double                  m_last_copy_time          = -100.0;
     ImVec4                  m_last_drag_handle_rect   = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);

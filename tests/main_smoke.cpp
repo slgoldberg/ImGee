@@ -2745,6 +2745,286 @@ static void RunSection7zzzcProportionalRadioButtonTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzzd: Semantic FontAwesome Icon Resolution + Toast/Ticker
+// Click-vs-Drag Cancellation (>6px drag & release-outside "chess-piece" cancel)
+// -----------------------------------------------------------------------------
+static void RunSection7zzzdSemanticFaAndClickDragTests(ImGuiIO& io) {
+#if !defined(IMGEE_PREFER_FONTAWESOME_ICONS_DEFINED)
+#error "IMGEE_PREFER_FONTAWESOME_ICONS_DEFINED must be defined by widgets/imgui_icons.h"
+#endif
+
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    const bool savedPreferFa    = ImGui::GetPreferFontAwesomeIcons();
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::SetPreferFontAwesomeIcons(true);
+    ImGui::StyleColorsCharcoal();
+
+    // 1. Global opt-out accessor & canonical semantic FA5/FA6 Free Solid mapping table
+    IMGEE_TEST_CHECK(savedPreferFa == true);
+    ImGui::SetPreferFontAwesomeIcons(false);
+    IMGEE_TEST_CHECK(!ImGui::GetPreferFontAwesomeIcons());
+    ImGui::SetPreferFontAwesomeIcons(true);
+    IMGEE_TEST_CHECK(ImGui::GetPreferFontAwesomeIcons());
+
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("info")          == 0xF05Au);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("check")         == 0xF00Cu);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("success")       == 0xF058u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("check-circle")  == 0xF058u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("warning")       == 0xF071u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("error")         == 0xF057u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("times-circle")  == 0xF057u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("close")         == 0xF00Du);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("times")         == 0xF00Du);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("pause")         == 0xF04Cu);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("pin")           == 0xF08Du);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("thumbtack")     == 0xF08Du);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("search")        == 0xF002u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("gear")          == 0xF013u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("cog")           == 0xF013u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("undo")          == 0xF0E2u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("compass")       == 0xF14Eu);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("copy")          == 0xF0C5u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("external-link") == 0xF35Du);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("star")          == 0xF005u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("folder")        == 0xF07Bu);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("file")          == 0xF15Bu);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("book")          == 0xF02Du);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("help")          == 0xF059u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("question")      == 0xF059u);
+    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("ouroboros")     == 0u);
+
+    // 2. Semantic FA resolution without FA merged (clean vector fallback / 0-vertex non-vector)
+    //    AND with live FA glyphs merged on ImGui v1.92+ (plus SetPreferFontAwesomeIcons(false))
+    {
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 300.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzd_icons", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImU32 white = IM_COL32(255, 255, 255, 255);
+
+            // Without FontAwesome merged in active font:
+            // - Built-in vector icons fall back to DrawVectorIcon (> 4 vertices)
+            // - FA-only names ("folder", "book", "success", "error", "pin", "pause") emit 0 vertices (zero tofu!)
+            IMGEE_TEST_CHECK(!ImGui::IsResolvableIcon("folder"));
+            IMGEE_TEST_CHECK(!ImGui::IsResolvableIcon("success"));
+            IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("info"));
+
+            const int vBeforeFolder = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(!ImGui::DrawIconUnified(dl, ImVec2(40.0f, 40.0f), 16.0f, white, "folder"));
+            IMGEE_TEST_CHECK(dl->VtxBuffer.Size == vBeforeFolder);
+
+            const int vBeforeInfoVec = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(60.0f, 40.0f), 16.0f, white, "info"));
+            const int vtxInfoVector = dl->VtxBuffer.Size - vBeforeInfoVec;
+            IMGEE_TEST_CHECK(vtxInfoVector > 8); // Procedural vector circle + dot + stem
+
+            // Verify all 4 Toast severities + dismiss + hold render cleanly without FA
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(40.0f, 80.0f), 16.0f, white, ImGui::ToastSeverity::Info);
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(64.0f, 80.0f), 16.0f, white, ImGui::ToastSeverity::Success);
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(88.0f, 80.0f), 16.0f, white, ImGui::ToastSeverity::Warning);
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(112.0f, 80.0f), 16.0f, white, ImGui::ToastSeverity::Error);
+            ImGui::ToastDetail::DrawDismissXGlyph(dl, ImVec2(140.0f, 88.0f), 16.0f, white);
+            ImGui::ToastDetail::DrawHoldPauseGlyph(dl, ImVec2(164.0f, 88.0f), 16.0f, white, false);
+            ImGui::ToastDetail::DrawHoldPauseGlyph(dl, ImVec2(188.0f, 88.0f), 16.0f, white, true);
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            // Remap semantic FA PUA codepoints into the live font to exercise merged-FA path
+            ImFont* activeFont = ImGui::GetFont();
+            IMGEE_TEST_CHECK(activeFont != nullptr);
+            activeFont->AddRemapChar(static_cast<ImWchar>(0xF05Au), static_cast<ImWchar>('i')); // info
+            activeFont->AddRemapChar(static_cast<ImWchar>(0xF058u), static_cast<ImWchar>('S')); // success
+            activeFont->AddRemapChar(static_cast<ImWchar>(0xF071u), static_cast<ImWchar>('W')); // warning
+            activeFont->AddRemapChar(static_cast<ImWchar>(0xF057u), static_cast<ImWchar>('E')); // error
+            activeFont->AddRemapChar(static_cast<ImWchar>(0xF00Du), static_cast<ImWchar>('X')); // close
+            activeFont->AddRemapChar(static_cast<ImWchar>(0xF04Cu), static_cast<ImWchar>('P')); // pause
+            activeFont->AddRemapChar(static_cast<ImWchar>(0xF08Du), static_cast<ImWchar>('T')); // pin
+            activeFont->AddRemapChar(static_cast<ImWchar>(0xF07Bu), static_cast<ImWchar>('F')); // folder
+
+            // With PreferFontAwesomeIcons == true: semantic names resolve to 4-vertex glyph quads
+            ImGui::SetPreferFontAwesomeIcons(true);
+            IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("folder"));
+            IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("success"));
+            IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("error"));
+            IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("pause"));
+            IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("pin"));
+
+            const int vFaFolder0 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(40.0f, 120.0f), 16.0f, white, "folder"));
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vFaFolder0) == 4);
+
+            const int vFaInfo0 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(64.0f, 120.0f), 16.0f, white, "info"));
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vFaInfo0) == 4);
+
+            // Toast helpers route through DrawIconUnified() -> single 4-vertex FA glyph quad each
+            const int vToastInfo0 = dl->VtxBuffer.Size;
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(88.0f, 120.0f), 16.0f, white, ImGui::ToastSeverity::Info);
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vToastInfo0) == 4);
+
+            const int vToastOk0 = dl->VtxBuffer.Size;
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(112.0f, 120.0f), 16.0f, white, ImGui::ToastSeverity::Success);
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vToastOk0) == 4);
+
+            const int vToastErr0 = dl->VtxBuffer.Size;
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(136.0f, 120.0f), 16.0f, white, ImGui::ToastSeverity::Error);
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vToastErr0) == 4);
+
+            const int vToastPin0 = dl->VtxBuffer.Size;
+            ImGui::ToastDetail::DrawHoldPauseGlyph(dl, ImVec2(160.0f, 128.0f), 16.0f, white, true);
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vToastPin0) == 4);
+
+            // With SetPreferFontAwesomeIcons(false): semantic names fall back to procedural vector / false,
+            // while explicit raw 3-byte UTF-8 PUA strings still render via DrawPuaIconGlyph!
+            ImGui::SetPreferFontAwesomeIcons(false);
+            IMGEE_TEST_CHECK(!ImGui::IsResolvableIcon("folder"));
+            const int vOptOutFolder0 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(!ImGui::DrawIconUnified(dl, ImVec2(40.0f, 150.0f), 16.0f, white, "folder"));
+            IMGEE_TEST_CHECK(dl->VtxBuffer.Size == vOptOutFolder0);
+
+            const int vOptOutInfo0 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(64.0f, 150.0f), 16.0f, white, "info"));
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vOptOutInfo0) > 8); // Procedural vector again
+
+            const char* kRawFaInfoUtf8 = "\xEF\x81\x9A"; // U+F05A
+            const int vRawPua0 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(88.0f, 150.0f), 16.0f, white, kRawFaInfoUtf8));
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vRawPua0) == 4);
+
+            ImGui::SetPreferFontAwesomeIcons(true);
+#endif
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // 3. ToastManager belt-and-suspenders click-vs-drag cancellation (>6px drag & release-outside)
+    {
+        int consumeCount = 0;
+        ImGui::ToastManager mgr;
+        ImGui::ToastRequest req;
+        req.title        = "Drag Cancel Toast";
+        req.body         = "Drag > 6px or pull outside before releasing to cancel click.";
+        req.duration_sec = 0.0f; // Sticky so timing never interferes
+        req.on_click     = [&]() { ++consumeCount; };
+        mgr.Post(req, 100.0);
+
+        ImGui::ToastConfig tcfg;
+        tcfg.fade_in_sec = 0.0f;
+        tcfg.allow_body_consume = true;
+
+        ImVec2 cardStart(0, 0), cardSz(0, 0);
+        auto stepToast = [&](ImVec2 mpos, bool mdown) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = mdown;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 240.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzd_toast_drag", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                cardStart = ImGui::GetCursorScreenPos();
+                cardSz    = mgr.Render(tcfg, 101.0);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        stepToast(ImVec2(-FLT_MAX, -FLT_MAX), false);
+        IMGEE_TEST_CHECK(cardSz.x >= 200.0f && cardSz.y >= 38.0f);
+        const ImVec2 bodyCenter(cardStart.x + cardSz.x * 0.65f, cardStart.y + cardSz.y * 0.55f);
+
+        // 3a. "Chess-piece" cancel: MouseDown inside body -> pull outside card -> MouseUp
+        stepToast(bodyCenter, false);
+        stepToast(bodyCenter, true);
+        stepToast(ImVec2(cardStart.x + cardSz.x + 20.0f, bodyCenter.y), true);
+        stepToast(ImVec2(cardStart.x + cardSz.x + 20.0f, bodyCenter.y), false);
+        IMGEE_TEST_CHECK(consumeCount == 0 && mgr.HasActive(101.0));
+
+        // 3b. > 6px drag inside body, then drag BACK to bodyCenter and MouseUp -> MUST stay canceled!
+        stepToast(bodyCenter, false);
+        stepToast(bodyCenter, true);
+        stepToast(ImVec2(bodyCenter.x + 12.0f, bodyCenter.y), true); // Exceeds 6px deadzone -> cancels immediately
+        stepToast(bodyCenter, true);                                 // Even returning to exact origin stays canceled
+        stepToast(bodyCenter, false);
+        IMGEE_TEST_CHECK(consumeCount == 0 && mgr.HasActive(101.0));
+
+        // 3c. <= 6px micro-tremor click released inside body -> consumes cleanly!
+        stepToast(bodyCenter, false);
+        stepToast(bodyCenter, true);
+        stepToast(ImVec2(bodyCenter.x + 3.0f, bodyCenter.y + 2.0f), false);
+        IMGEE_TEST_CHECK(consumeCount == 1 && !mgr.HasActive(101.0));
+    }
+
+    // 4. TickerFeed belt-and-suspenders click-vs-drag cancellation (>6px drag & release-outside)
+    {
+        ImGui::TickerFeed feed;
+        ImGui::TickerItem it;
+        it.label   = "Drag Cancel Ticker Chip";
+        it.ttl_sec = 0.0f; // Sticky
+        feed.Push(it, 200.0);
+
+        ImGui::TickerConfig cfg;
+        cfg.layout      = ImGui::TickerLayout::HorizontalQueue;
+        cfg.motion_mode = ImGui::TickerMotionMode::ChipShift;
+        cfg.max_width   = 420.0f;
+
+        ImVec2 stripStart(0, 0), stripSz(0, 0);
+        auto stepTicker = [&](ImVec2 mpos, bool mdown) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = mdown;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 200.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzd_ticker_drag", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                stripStart = ImGui::GetCursorScreenPos();
+                stripSz    = feed.RenderOverlay(cfg, 201.0);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        stepTicker(ImVec2(-FLT_MAX, -FLT_MAX), false);
+        IMGEE_TEST_CHECK(stripSz.x >= 80.0f && stripSz.y >= 18.0f);
+        const ImVec2 stripCenter(stripStart.x + stripSz.x * 0.50f, stripStart.y + stripSz.y * 0.50f);
+
+        // 4a. "Chess-piece" cancel: MouseDown inside strip -> pull outside -> MouseUp
+        stepTicker(stripCenter, false);
+        stepTicker(stripCenter, true);
+        stepTicker(ImVec2(stripStart.x + stripSz.x + 25.0f, stripCenter.y), true);
+        stepTicker(ImVec2(stripStart.x + stripSz.x + 25.0f, stripCenter.y), false);
+        IMGEE_TEST_CHECK(!feed.WasStripClicked());
+
+        // 4b. > 6px drag inside strip, then drag back and release -> MUST stay canceled!
+        stepTicker(stripCenter, false);
+        stepTicker(stripCenter, true);
+        stepTicker(ImVec2(stripCenter.x + 11.0f, stripCenter.y), true);
+        stepTicker(stripCenter, true);
+        stepTicker(stripCenter, false);
+        IMGEE_TEST_CHECK(!feed.WasStripClicked());
+
+        // 4c. <= 6px micro-tremor click released inside strip -> fires WasStripClicked()!
+        stepTicker(stripCenter, false);
+        stepTicker(stripCenter, true);
+        stepTicker(ImVec2(stripCenter.x - 2.0f, stripCenter.y + 3.0f), false);
+        IMGEE_TEST_CHECK(feed.WasStripClicked());
+    }
+
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -18938,6 +19218,9 @@ int main(int argc, char** argv) {
 
     // Section 7zzzc: Proportional RadioButtonLink sizing parity (0.85f default)
     RunSection7zzzcProportionalRadioButtonTests(io);
+
+    // Section 7zzzd: Semantic FontAwesome icon resolution + Toast/Ticker click-vs-drag cancellation
+    RunSection7zzzdSemanticFaAndClickDragTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

@@ -76,6 +76,20 @@
 #endif
 #endif
 
+// Pull in unified ImGee icon resolution when available (respecting IMGEE_DISABLE_WIDGETS / IMGEE_DISABLE_ICONS)
+#if !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS) && \
+    !defined(IMGEE_DISABLE_ICONS) && !defined(CONTRIB_DISABLE_ICONS) && \
+    !defined(IMGUI_CONTRIB_DISABLE_ICONS) && !defined(IMGUI_DISABLE_ICONS) && \
+    !defined(IMGUI_DISABLE_CONTRIB_ICONS)
+#if defined(__has_include)
+    #if __has_include("../../widgets/imgui_icons.h")
+        #include "../../widgets/imgui_icons.h"
+    #endif
+#else
+    #include "../../widgets/imgui_icons.h"
+#endif
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -265,44 +279,83 @@ namespace ToastDetail {
 #endif
     }
 
+    inline void StrokeToastLineCompat(ImDrawList* dl, const ImVec2& p0, const ImVec2& p1, ImU32 col, float thickness) {
+        if (!dl) return;
+        dl->PathClear();
+        dl->PathLineTo(p0);
+        dl->PathLineTo(p1);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+        dl->PathStroke(col, thickness, 0);
+#else
+        dl->PathStroke(col, 0, thickness);
+#endif
+    }
+
+    inline void StrokeToastPolylineCompat(ImDrawList* dl, const ImVec2* pts, int count, ImU32 col, float thickness, bool closed = false) {
+        if (!dl || !pts || count < 2) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+        dl->AddPolyline(pts, count, col, thickness, closed ? ImDrawFlags_Closed : ImDrawFlags_None);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+        dl->AddPolyline(pts, count, col, closed ? ImDrawFlags_Closed : ImDrawFlags_None, thickness);
+#else
+        dl->AddPolyline(pts, count, col, closed, thickness);
+#endif
+    }
+
     inline void DrawSeverityGlyph(ImDrawList* dl, const ImVec2& top_left, float sz,
                                   ImU32 col, ToastSeverity sev) {
         if (!dl || sz <= 2.0f) return;
+#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
+        const char* icon_name = "info";
+        switch (sev) {
+            case ToastSeverity::Success: icon_name = "success"; break;
+            case ToastSeverity::Warning: icon_name = "warning"; break;
+            case ToastSeverity::Error:   icon_name = "error";   break;
+            case ToastSeverity::Info:
+            default:                     icon_name = "info";    break;
+        }
+        if (ImGui::DrawIconUnified(dl, top_left, sz, col, icon_name, nullptr, true, nullptr)) {
+            return;
+        }
+#endif
         const ImVec2 c(top_left.x + sz * 0.5f, top_left.y + sz * 0.5f);
-        const float r = sz * 0.44f;
-        const float sw = (std::max)(1.3f, sz * 0.12f);
+        const float r  = sz * 0.43f;
+        const float sw = (std::max)(1.35f, sz * 0.115f);
 
         switch (sev) {
             case ToastSeverity::Success: {
-                dl->AddCircle(c, r, col, 20, sw);
-                const ImVec2 p0(c.x - r * 0.46f, c.y + r * 0.02f);
-                const ImVec2 p1(c.x - r * 0.10f, c.y + r * 0.38f);
-                const ImVec2 p2(c.x + r * 0.48f, c.y - r * 0.32f);
-                dl->AddLine(p0, p1, col, sw * 1.15f);
-                dl->AddLine(p1, p2, col, sw * 1.15f);
+                dl->AddCircle(c, r, col, 24, sw);
+                const ImVec2 pts[3] = {
+                    ImVec2(c.x - r * 0.44f, c.y + r * 0.04f),
+                    ImVec2(c.x - r * 0.11f, c.y + r * 0.37f),
+                    ImVec2(c.x + r * 0.46f, c.y - r * 0.30f)
+                };
+                StrokeToastPolylineCompat(dl, pts, 3, col, sw * 1.15f, false);
                 break;
             }
             case ToastSeverity::Warning: {
-                const ImVec2 top(c.x, c.y - r * 0.95f);
-                const ImVec2 bl(c.x - r * 0.96f, c.y + r * 0.80f);
-                const ImVec2 br(c.x + r * 0.96f, c.y + r * 0.80f);
-                dl->AddTriangle(top, bl, br, col, sw);
-                dl->AddLine(ImVec2(c.x, c.y - r * 0.32f), ImVec2(c.x, c.y + r * 0.22f), col, sw * 1.1f);
-                dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.50f), (std::max)(1.0f, sw * 0.65f), col, 8);
+                const ImVec2 tri[3] = {
+                    ImVec2(c.x,             c.y - r * 0.92f),
+                    ImVec2(c.x - r * 0.94f, c.y + r * 0.78f),
+                    ImVec2(c.x + r * 0.94f, c.y + r * 0.78f)
+                };
+                StrokeToastPolylineCompat(dl, tri, 3, col, sw, true);
+                StrokeToastLineCompat(dl, ImVec2(c.x, c.y - r * 0.34f), ImVec2(c.x, c.y + r * 0.22f), col, sw * 1.12f);
+                dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.49f), (std::max)(1.05f, sw * 0.62f), col, 12);
                 break;
             }
             case ToastSeverity::Error: {
-                dl->AddCircle(c, r, col, 20, sw);
-                const float d = r * 0.42f;
-                dl->AddLine(ImVec2(c.x - d, c.y - d), ImVec2(c.x + d, c.y + d), col, sw * 1.15f);
-                dl->AddLine(ImVec2(c.x + d, c.y - d), ImVec2(c.x - d, c.y + d), col, sw * 1.15f);
+                dl->AddCircle(c, r, col, 24, sw);
+                const float d = r * 0.40f;
+                StrokeToastLineCompat(dl, ImVec2(c.x - d, c.y - d), ImVec2(c.x + d, c.y + d), col, sw * 1.12f);
+                StrokeToastLineCompat(dl, ImVec2(c.x + d, c.y - d), ImVec2(c.x - d, c.y + d), col, sw * 1.12f);
                 break;
             }
             case ToastSeverity::Info:
             default: {
-                dl->AddCircle(c, r, col, 20, sw);
-                dl->AddCircleFilled(ImVec2(c.x, c.y - r * 0.42f), (std::max)(1.0f, sw * 0.65f), col, 8);
-                dl->AddLine(ImVec2(c.x, c.y - r * 0.12f), ImVec2(c.x, c.y + r * 0.46f), col, sw * 1.15f);
+                dl->AddCircle(c, r, col, 24, sw);
+                dl->AddCircleFilled(ImVec2(c.x, c.y - r * 0.42f), (std::max)(1.05f, sw * 0.62f), col, 12);
+                StrokeToastLineCompat(dl, ImVec2(c.x, c.y - r * 0.12f), ImVec2(c.x, c.y + r * 0.46f), col, sw * 1.12f);
                 break;
             }
         }
@@ -310,14 +363,26 @@ namespace ToastDetail {
 
     inline void DrawDismissXGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
         if (!dl || sz <= 2.0f) return;
-        const float d  = sz * 0.30f;
+#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
+        const ImVec2 tl(std::floor(center.x - sz * 0.5f + 0.5f), std::floor(center.y - sz * 0.5f + 0.5f));
+        if (ImGui::DrawIconUnified(dl, tl, sz, col, "close", nullptr, true, nullptr)) {
+            return;
+        }
+#endif
+        const float d  = sz * 0.28f;
         const float sw = (std::max)(1.3f, sz * 0.12f);
-        dl->AddLine(ImVec2(center.x - d, center.y - d), ImVec2(center.x + d, center.y + d), col, sw);
-        dl->AddLine(ImVec2(center.x + d, center.y - d), ImVec2(center.x - d, center.y + d), col, sw);
+        StrokeToastLineCompat(dl, ImVec2(center.x - d, center.y - d), ImVec2(center.x + d, center.y + d), col, sw);
+        StrokeToastLineCompat(dl, ImVec2(center.x + d, center.y - d), ImVec2(center.x - d, center.y + d), col, sw);
     }
 
     inline void DrawHoldPauseGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col, bool pinned) {
         if (!dl || sz <= 2.0f) return;
+#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
+        const ImVec2 tl(std::floor(center.x - sz * 0.5f + 0.5f), std::floor(center.y - sz * 0.5f + 0.5f));
+        if (ImGui::DrawIconUnified(dl, tl, sz, col, pinned ? "pin" : "pause", nullptr, true, nullptr)) {
+            return;
+        }
+#endif
         const float half_h = sz * 0.31f;
         const float bar_w  = (std::max)(1.5f, sz * (pinned ? 0.17f : 0.14f));
         const float gap_x  = sz * 0.14f;
@@ -591,6 +656,7 @@ public:
                     e.hovered_last_frame      = false;
                     e.stack_paused_last_frame = false;
                     e.body_press_active       = false;
+                    e.body_press_pos          = ImVec2(0.0f, 0.0f);
                     e.vr_extended             = false;
                     e.user_pinned             = false;
                     e.seq                = ++m_next_seq;
@@ -611,6 +677,7 @@ public:
         entry.hovered_last_frame      = false;
         entry.stack_paused_last_frame = false;
         entry.body_press_active       = false;
+        entry.body_press_pos          = ImVec2(0.0f, 0.0f);
         entry.vr_extended             = false;
         entry.user_pinned             = false;
 
@@ -1161,22 +1228,34 @@ public:
 
                 // Exclude [X] Dismiss, [||] Hold/Pin, and top-center drag handle so clicking/dragging
                 // them never triggers Consume() / on_click.
+                // Belt-and-suspenders click-vs-drag rule: Consume() fires ONLY on MouseUp, ONLY
+                // when released still inside body_hovered ("chess-piece" cancel), and cancels
+                // immediately if pointer travel exceeds 6px from press_pos while held.
+                static constexpr float kToastClickDragDeadzonePx = 6.0f;
                 const bool body_hovered = card_hovered && !dismiss_hovered && !hold_hovered && !grip_hovered && !ImGui::IsAnyItemHovered();
                 bool consume_clicked = false;
                 if (cfg.allow_body_consume && !dismiss_clicked && !hold_clicked && !grip_hovered) {
                     if (body_hovered) {
                         ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                     }
+                    const ImVec2 mouse_pos = ImGui::GetMousePos();
                     if (body_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                         entry.body_press_active = true;
+                        entry.body_press_pos    = mouse_pos;
                     }
-                    if (entry.body_press_active && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-                        entry.body_press_active = false;
-                        if (body_hovered) {
-                            consume_clicked = true;
+                    if (entry.body_press_active) {
+                        const float dx = std::fabs(mouse_pos.x - entry.body_press_pos.x);
+                        const float dy = std::fabs(mouse_pos.y - entry.body_press_pos.y);
+                        if (dx > kToastClickDragDeadzonePx || dy > kToastClickDragDeadzonePx) {
+                            entry.body_press_active = false;
+                        } else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                            entry.body_press_active = false;
+                            if (body_hovered) {
+                                consume_clicked = true;
+                            }
+                        } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                            entry.body_press_active = false;
                         }
-                    } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                        entry.body_press_active = false;
                     }
                 } else {
                     entry.body_press_active = false;
@@ -1340,6 +1419,7 @@ private:
         bool         hovered_last_frame      = false;
         bool         stack_paused_last_frame = false;
         bool         body_press_active       = false;
+        ImVec2       body_press_pos          = ImVec2(0.0f, 0.0f);
         bool         vr_extended             = false;
         bool         user_pinned             = false;
     };
