@@ -174,6 +174,7 @@ jobs:
             widgets/imgui_file_dialog.h
             widgets/imgui_confirm_dialog.h
             widgets/imgui_search_filter.h
+            widgets/imgui_imgee_badge.h
             themes/includes.h
             themes/imgui_styles.h
           )
@@ -218,6 +219,12 @@ jobs:
           printf '#include "widgets/imgui_confirm_dialog.h"\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
             -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGEE_DISABLE_MARKDOWN -DIMGEE_DISABLE_TYPOGRAPHY -DIMGEE_DISABLE_TIMED_TOOLTIP -DIMGEE_DISABLE_ICONS -DIMGEE_DISABLE_CLICKABLE_LINKS -I. -isystem "$IMGUI_ABS" -x c++ -
           printf '#define IMGEE_DISABLE_CONFIRM_DIALOG\n#include "imgee.h"\n#ifdef IMGUI_CONFIRM_DIALOG_H\n#error "IMGEE_DISABLE_CONFIRM_DIALOG failed"\n#endif\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
+            -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -I. -isystem "$IMGUI_ABS" -x c++ -
+
+          echo "[Standalone Opt-Out Check] $CXX_BIN -> widgets/imgui_imgee_badge.h (pure imgui.h only + IMGEE_DISABLE_IMGEE_BADGE opt-out)"
+          printf '#include "widgets/imgui_imgee_badge.h"\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
+            -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGEE_DISABLE_MARKDOWN -DIMGEE_DISABLE_TYPOGRAPHY -DIMGEE_DISABLE_TIMED_TOOLTIP -DIMGEE_DISABLE_ICONS -DIMGEE_DISABLE_CLICKABLE_LINKS -I. -isystem "$IMGUI_ABS" -x c++ -
+          printf '#define IMGEE_DISABLE_IMGEE_BADGE\n#include "imgee.h"\n#ifdef IMGUI_IMGEE_BADGE_H\n#error "IMGEE_DISABLE_IMGEE_BADGE failed"\n#endif\n' | "$CXX_BIN" -std=c++17 -fsyntax-only -Wall -Wextra -Wsign-conversion -Werror \
             -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -I. -isystem "$IMGUI_ABS" -x c++ -
 
           echo "[Standalone Opt-Out Check] $CXX_BIN -> imgee_demo.h (-DIMGEE_DISABLE_WIDGETS -DIMGEE_DISABLE_ICONS -DIMGEE_DISABLE_THEMES)"

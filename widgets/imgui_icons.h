@@ -299,6 +299,18 @@ namespace ImGui {
             dl->AddPolyline(pts, count, col, flags, thickness);
 #endif
         }
+
+        inline void StrokeIconRect(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max, ImU32 col, float rounding, float thickness) {
+            dl->PathClear();
+            dl->PathRect(p_min, p_max, rounding);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+            dl->PathStroke(col, thickness, ImDrawFlags_Closed);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+            dl->PathStroke(col, ImDrawFlags_Closed, thickness);
+#else
+            dl->PathStroke(col, true, thickness);
+#endif
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -397,6 +409,7 @@ namespace ImGui {
         if (s == "dot") return "circle";
         if (s == "ouroboros" || s == "dragon" || s == "gee-crest") return "ouroboros";
         if (s == "ouroboros-alt" || s == "dragon-alt") return "ouroboros-alt";
+        if (s == "imgee" || s == "imgee-logo" || s == "imgee-mark" || s == "imgee-icon") return "imgee";
 
         return s;
     }
@@ -412,7 +425,7 @@ namespace ImGui {
                 n == "gear" || n == "info" || n == "lightbulb" || n == "important" ||
                 n == "warning" || n == "caution" || n == "star" ||
                 n == "search" || n == "plane" || n == "compass" || n == "circle" || n == "square" ||
-                n == "ouroboros" || n == "ouroboros-alt");
+                n == "ouroboros" || n == "ouroboros-alt" || n == "imgee");
     }
 
     // -------------------------------------------------------------------------
@@ -873,6 +886,31 @@ namespace ImGui {
             return true;
         }
 
+        if (id == "imgee") {
+            // Crisp minimal ImGee mark: rounded cockpit-window frame enclosing a bold geometric "G"
+            const float frame_inset = size * 0.10f;
+            const float sw_frame    = Detail::IconMax(1.10f, size * 0.085f);
+            const ImVec2 f_min(pos.x + frame_inset, pos.y + frame_inset);
+            const ImVec2 f_max(pos.x + size - frame_inset, pos.y + size - frame_inset);
+            Detail::StrokeIconRect(draw_list, f_min, f_max, col, size * 0.22f, sw_frame);
+
+            const float gr   = size * 0.255f;
+            const float sw_g = Detail::IconMax(1.25f, size * 0.105f);
+            draw_list->PathClear();
+            draw_list->PathArcTo(center, gr, 0.0f, 1.76f * 3.14159265f, 20);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+            draw_list->PathStroke(col, sw_g, 0);
+#else
+            draw_list->PathStroke(col, 0, sw_g);
+#endif
+            Detail::StrokeIconLine(
+                draw_list,
+                ImVec2(center.x - size * 0.01f, center.y),
+                ImVec2(center.x + gr + sw_g * 0.35f, center.y),
+                col, sw_g);
+            return true;
+        }
+
         return false;
     }
 
@@ -918,6 +956,7 @@ namespace ImGui {
         else if (id == "square")        { out_min_frac = 0.200f; out_max_frac = 0.800f; }
         else if (id == "ouroboros")     { out_min_frac = 0.062f; out_max_frac = 0.936f; }
         else if (id == "ouroboros-alt") { out_min_frac = 0.141f; out_max_frac = 0.938f; }
+        else if (id == "imgee")         { out_min_frac = 0.058f; out_max_frac = 0.942f; }
     }
 
     // -------------------------------------------------------------------------

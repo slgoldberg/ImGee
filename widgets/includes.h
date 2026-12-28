@@ -23,6 +23,7 @@
 //   #define IMGEE_DISABLE_FILE_DIALOG           // Exclude FilePickerCombo, OpenFileDialog & SaveFileDialog
 //   #define IMGEE_DISABLE_CONFIRM_DIALOG        // Exclude DrawConfirmDialog, MakeConfirmDialog & TrackDirtyPopoverClose
 //   #define IMGEE_DISABLE_SEARCH_FILTER         // Exclude SearchFilterBar & PassesSearchFilter
+//   #define IMGEE_DISABLE_IMGEE_BADGE           // Exclude ImGeeStamp, ImGeeBadge & host attribution helpers
 //   #define IMGEE_DISABLE_POPUP_MENUS           // Exclude SelectPulldown, OpenPopupAtItem & BeginAnchoredPopup
 //   #define IMGEE_DISABLE_ICONS                 // Exclude procedural vector icon engine & ImGui::Icon
 //   #define IMGEE_DISABLE_ICON_BUTTON           // Exclude IconButton & ButtonIcon
@@ -76,6 +77,7 @@
 #include "imgui_confirm_dialog.h"
 #include "imgui_search_filter.h"
 #include "imgui_popup_menus.h"
+#include "imgui_imgee_badge.h"
 
 #endif // !CONTRIB_DISABLE_WIDGETS
 

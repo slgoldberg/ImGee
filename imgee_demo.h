@@ -2367,6 +2367,34 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 #else
     RenderDisabledBanner("WindowChrome", "IMGEE_DISABLE_WINDOW_CHROME");
 #endif
+
+    // --- Turnkey Attribution ("Made with ImGee" Stamp & Badge, v1.8.0) ---
+    ImGui::Spacing();
+    static const DemoHeaderTag kAttribTags[] = {
+        { DemoTag_Pill, "v1.8.0", 1,
+          "**Turnkey Attribution (`ImGui::ImGeeStamp` & `ImGui::ImGeeBadge`, `v1.8.0`)**\nZero-asset footer link stamp and clickable pill badge with a built-in, zero-file-I/O **About ImGee** `InfoBox` and host version bridge (`SetImGeeHostAttribution`)." }
+    };
+    DemoSectionHeader(st, "Attribution (ImGeeStamp & ImGeeBadge)", kAttribTags, 1);
+#if defined(IMGUI_IMGEE_BADGE_H) && !defined(IMGEE_DISABLE_IMGEE_BADGE) && !defined(CONTRIB_DISABLE_IMGEE_BADGE) && !defined(IMGEE_DISABLE_WIDGETS)
+    {
+        if (ImGui::ImGeeStamp("##demo_imgee_stamp")) {
+            st.last_action_note = "Clicked ImGeeStamp attribution link.";
+        }
+        ImGui::SameLine(0.0f, 14.0f);
+        if (ImGui::ImGeeBadge("##demo_imgee_badge")) {
+            st.last_action_note = "Toggled ImGeeBadge About ImGee InfoBox.";
+        }
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::ImGeeAttributionConfig accent_cfg;
+        accent_cfg.muted = false;
+        accent_cfg.label = "About ImGee";
+        if (ImGui::ImGeeBadge("##demo_imgee_badge_accent", accent_cfg)) {
+            st.last_action_note = "Toggled accented ImGeeBadge About ImGee InfoBox.";
+        }
+    }
+#else
+    RenderDisabledBanner("ImGeeStamp / ImGeeBadge", "IMGEE_DISABLE_IMGEE_BADGE");
+#endif
 }
 
 // ----------------------------------------------------------------------------
@@ -2375,8 +2403,8 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 
 inline void RenderTabVectorIcons(ImGeeDemoState& st) {
     static const DemoHeaderTag kIconTags[] = {
-        { DemoTag_Pill, "29 Built-In Icons -- Click Any Tile to Copy", 1,
-          "**Procedural Vector Icons (`imgui_icons.h`)**\n29 crisp antialiased icons rendered straight to `ImDrawList` -- click any tile to copy its `:shortcode:` for Markdown, `StyledText`, or `ImGui::Icon(...)`." }
+        { DemoTag_Pill, "30 Built-In Icons -- Click Any Tile to Copy", 1,
+          "**Procedural Vector Icons (`imgui_icons.h`)**\n30 crisp antialiased icons rendered straight to `ImDrawList` -- click any tile to copy its `:shortcode:` for Markdown, `StyledText`, or `ImGui::Icon(...)`." }
     };
     DemoSectionHeader(st, "Procedural Vector Icon Browser", kIconTags, 1);
 #if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
@@ -2388,7 +2416,7 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
         "gear", "info", "lightbulb", "important",
         "warning", "caution", "star",
         "search", "plane", "compass", "circle", "square",
-        "ouroboros", "ouroboros-alt"
+        "ouroboros", "ouroboros-alt", "imgee"
     };
     const size_t kIconCount = sizeof(kAllIcons) / sizeof(kAllIcons[0]);
 

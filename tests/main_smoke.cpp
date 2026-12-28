@@ -3730,6 +3730,293 @@ static void RunSection7zzzfToastTickerRegularFontAndEmblemTests(ImGuiIO& io, con
     ImGui::GetStyle() = savedStyle;
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzzg: Turnkey "Made with ImGee" Attribution Widgets
+// (ImGeeStamp, ImGeeBadge, SetImGeeHostAttribution, GetAboutImGeeMarkdown,
+//  and Procedural "imgee" / "imgee_logo" Mark Resolution)
+// -----------------------------------------------------------------------------
+static void RunSection7zzzgImGeeBadgeTests(ImGuiIO& io) {
+#if !defined(IMGUI_IMGEE_BADGE_H) || !defined(IMGEE_ATTRIBUTION_BADGE_DEFINED)
+#error "IMGUI_IMGEE_BADGE_H and IMGEE_ATTRIBUTION_BADGE_DEFINED must be defined"
+#endif
+
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    const bool savedPreferFa    = ImGui::GetPreferFontAwesomeIcons();
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::SetPreferFontAwesomeIcons(true);
+    ImGui::StyleColorsCharcoal();
+
+    // 1. Host attribution bridge (SetImGeeHostAttribution / GetImGeeHostAttribution + deep copy)
+    {
+        const char* hName = "sentinel";
+        const char* hVer  = "sentinel";
+        ImGui::SetImGeeHostAttribution(nullptr, nullptr);
+        IMGEE_TEST_CHECK(!ImGui::GetImGeeHostAttribution(&hName, &hVer));
+        IMGEE_TEST_CHECK(hName == nullptr && hVer == nullptr);
+        IMGEE_TEST_CHECK(ImGui::ImGeeBadgeDetail::FormatHostAttribution().empty());
+
+        char tmpName[32] = "ImgWindow";
+        char tmpVer[32]  = "2.8.0";
+        ImGui::SetImGeeHostAttribution(tmpName, tmpVer);
+        std::strcpy(tmpName, "MUTATED");
+        std::strcpy(tmpVer,  "9.9.9");
+        IMGEE_TEST_CHECK(ImGui::GetImGeeHostAttribution(&hName, &hVer));
+        IMGEE_TEST_CHECK(hName != nullptr && std::strcmp(hName, "ImgWindow") == 0);
+        IMGEE_TEST_CHECK(hVer  != nullptr && std::strcmp(hVer,  "2.8.0") == 0);
+        IMGEE_TEST_CHECK(ImGui::ImGeeBadgeDetail::FormatHostAttribution() == "ImgWindow v2.8.0");
+
+        // Leading 'v' must not double up to "vv"
+        ImGui::SetImGeeHostAttribution("ImgWindow", "v2.8.0");
+        IMGEE_TEST_CHECK(ImGui::ImGeeBadgeDetail::FormatHostAttribution() == "ImgWindow v2.8.0");
+
+        // Name-only registration
+        ImGui::SetImGeeHostAttribution("XPPython3", nullptr);
+        IMGEE_TEST_CHECK(ImGui::GetImGeeHostAttribution(&hName, &hVer));
+        IMGEE_TEST_CHECK(hName != nullptr && std::strcmp(hName, "XPPython3") == 0);
+        IMGEE_TEST_CHECK(hVer  == nullptr);
+        IMGEE_TEST_CHECK(ImGui::ImGeeBadgeDetail::FormatHostAttribution() == "XPPython3");
+
+        ImGui::SetImGeeHostAttribution("ImgWindow", "2.8.0");
+    }
+
+    // 2. Embedded GetAboutImGeeMarkdown() simmer-first copy & punctuation/brand hygiene
+    {
+        const char* md = ImGui::GetAboutImGeeMarkdown();
+        IMGEE_TEST_CHECK(md != nullptr && md[0] != '\0');
+        IMGEE_TEST_CHECK(std::strstr(md, "ImGee") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "Dear ImGui") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "https://slgoldberg.github.io/ImGee/") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "Zoom") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "Themes") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "Glass") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "Pop-Out") != nullptr);
+        // Zero Unicode en-dash / em-dash and zero forbidden shorthand
+        IMGEE_TEST_CHECK(std::strstr(md, "\xE2\x80\x93") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "\xE2\x80\x94") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "PyGee") == nullptr);
+    }
+
+    // 3. Procedural "imgee" / "imgee_logo" icon resolution (Named Texture first -> procedural fallback, never FA)
+    {
+        IMGEE_TEST_CHECK(ImGui::NormalizeIconName("imgee_logo") == "imgee");
+        IMGEE_TEST_CHECK(ImGui::NormalizeIconName("imgee") == "imgee");
+        IMGEE_TEST_CHECK(ImGui::IsVectorIcon("imgee_logo"));
+        IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("imgee_logo"));
+        IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("imgee_logo") == 0u);
+        IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("imgee") == 0u);
+
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(320.0f, 180.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzg_logo_icon", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImU32 white = IM_COL32(255, 255, 255, 255);
+
+            // Without named texture: falls directly to crisp procedural "imgee" vector mark (> 12 vertices)
+            const int vVec0 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(40.0f, 40.0f), 16.0f, white, "imgee_logo"));
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vVec0) > 12);
+
+            // With named texture registered for "imgee_logo": named texture wins (single 4-vertex quad)!
+            auto prevResolver = ImGui::Detail::GetNamedTextureResolver();
+            ImGui::SetNamedTextureResolver([](const char* name, ImVec2* outSz) -> ImTextureID {
+                if (name && std::strcmp(name, "imgee_logo") == 0) {
+                    if (outSz) *outSz = ImVec2(32.0f, 32.0f);
+                    return (ImTextureID)(uintptr_t)909;
+                }
+                return (ImTextureID)0;
+            });
+            const int vTex0 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawIconUnified(dl, ImVec2(72.0f, 40.0f), 16.0f, white, "imgee_logo"));
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vTex0) == 4);
+            ImGui::SetNamedTextureResolver(prevResolver);
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    auto setEsc7zzzg = [&](bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+        io.AddKeyEvent(ImGuiKey_Escape, down);
+#else
+        if (io.KeyMap[ImGuiKey_Escape] < 0) io.KeyMap[ImGuiKey_Escape] = 27;
+        const int idx = io.KeyMap[ImGuiKey_Escape];
+        if (idx >= 0 && idx < 512) io.KeysDown[idx] = down;
+#endif
+    };
+
+    // 4. ImGeeStamp: muted link, Hand cursor + hover underline, custom on_click callback & user_data
+    {
+        struct StampClickCtx {
+            int count = 0;
+            int tag   = 42;
+        } stampCtx;
+
+        ImGui::ImGeeAttributionConfig scfg;
+        scfg.on_click  = [](void* ud) {
+            auto* c = static_cast<StampClickCtx*>(ud);
+            if (c && c->tag == 42) ++c->count;
+        };
+        scfg.user_data = &stampCtx;
+
+        ImVec2 stampMin(0.0f, 0.0f), stampMax(0.0f, 0.0f);
+        ImGuiMouseCursor stampCur = ImGuiMouseCursor_Arrow;
+        int vtxIdle = 0, vtxHover = 0;
+        bool stampClicked = false;
+
+        auto stepStamp = [&](ImVec2 mpos, bool mdown, int* outVtx) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = mdown;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(420.0f, 160.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzg_stamp_win", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                StackSnapshot snap = StackSnapshot::Capture();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const int v0 = dl->VtxBuffer.Size;
+                stampClicked = ImGui::ImGeeStamp("##7zzzg_stamp", scfg);
+                stampMin     = ImGui::GetItemRectMin();
+                stampMax     = ImGui::GetItemRectMax();
+                if (outVtx) *outVtx = dl->VtxBuffer.Size - v0;
+                stampCur     = ImGui::GetMouseCursor();
+                snap.VerifyBalanced("7zzzg_stamp_win");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        stepStamp(ImVec2(-FLT_MAX, -FLT_MAX), false, &vtxIdle);
+        IMGEE_TEST_CHECK(stampMax.x > stampMin.x + 60.0f && stampMax.y > stampMin.y + 8.0f);
+        IMGEE_TEST_CHECK(vtxIdle > 0);
+
+        const ImVec2 stampCtr((stampMin.x + stampMax.x) * 0.5f, (stampMin.y + stampMax.y) * 0.5f);
+        stepStamp(stampCtr, false, &vtxHover);
+        IMGEE_TEST_CHECK(stampCur == ImGuiMouseCursor_Hand);
+        IMGEE_TEST_CHECK(vtxHover > vtxIdle); // Hover adds crisp underline geometry
+
+        // Click fires custom on_click with user_data
+        stepStamp(stampCtr, true,  nullptr);
+        stepStamp(stampCtr, false, nullptr);
+        IMGEE_TEST_CHECK(stampClicked);
+        IMGEE_TEST_CHECK(stampCtx.count == 1);
+    }
+
+    // 5. ImGeeBadge: muted + accent pills across Dark & Light themes, self-managed InfoBox toggle,
+    //    trigger-toggle close, Esc close, outside-click close, and custom on_click bypass
+    {
+        ImGui::ImGeeAttributionConfig bcfg;
+        ImVec2 badgeMin(0.0f, 0.0f), badgeMax(0.0f, 0.0f);
+        ImGuiID capturedBadgeId = 0;
+        ImGuiMouseCursor badgeCur = ImGuiMouseCursor_Arrow;
+        bool badgeClicked = false;
+
+        auto stepBadge = [&](ImVec2 mpos, bool mdown, bool escDown, const ImGui::ImGeeAttributionConfig& cfgRef) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = mdown;
+            setEsc7zzzg(escDown);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(560.0f, 240.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzg_badge_win", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                StackSnapshot snap = StackSnapshot::Capture();
+                capturedBadgeId = ImGui::GetID("##7zzzg_badge");
+                badgeClicked    = ImGui::ImGeeBadge("##7zzzg_badge", cfgRef);
+                badgeMin        = ImGui::GetItemRectMin();
+                badgeMax        = ImGui::GetItemRectMax();
+                badgeCur        = ImGui::GetMouseCursor();
+                snap.VerifyBalanced("7zzzg_badge_win");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        auto isCardOpen = [&]() -> bool {
+            const ImGui::ImGeeBadgeDetail::BadgeStateKey key = { ImGui::GetCurrentContext(), capturedBadgeId };
+            const auto& m = ImGui::ImGeeBadgeDetail::GetBadgeOpenStateMap();
+            auto it = m.find(key);
+            return (it != m.end() && it->second);
+        };
+
+        // Warm-up in Charcoal (dark)
+        stepBadge(ImVec2(-FLT_MAX, -FLT_MAX), false, false, bcfg);
+        IMGEE_TEST_CHECK(badgeMax.x > badgeMin.x + 70.0f && badgeMax.y > badgeMin.y + 12.0f);
+        IMGEE_TEST_CHECK(!isCardOpen());
+
+        const ImVec2 badgeCtr((badgeMin.x + badgeMax.x) * 0.5f, (badgeMin.y + badgeMax.y) * 0.5f);
+
+        // Hover -> Hand cursor
+        stepBadge(badgeCtr, false, false, bcfg);
+        IMGEE_TEST_CHECK(badgeCur == ImGuiMouseCursor_Hand);
+
+        // Click -> opens self-managed About ImGee InfoBox (and survives settle + visible frames)
+        stepBadge(badgeCtr, true,  false, bcfg);
+        stepBadge(badgeCtr, false, false, bcfg);
+        IMGEE_TEST_CHECK(badgeClicked);
+        IMGEE_TEST_CHECK(isCardOpen());
+        stepBadge(badgeCtr, false, false, bcfg);
+        stepBadge(badgeCtr, false, false, bcfg);
+        IMGEE_TEST_CHECK(isCardOpen());
+
+        // Second click on badge -> toggles closed cleanly (zero immediate re-open!)
+        stepBadge(badgeCtr, true,  false, bcfg);
+        stepBadge(badgeCtr, false, false, bcfg);
+        IMGEE_TEST_CHECK(badgeClicked);
+        IMGEE_TEST_CHECK(!isCardOpen());
+
+        // Re-open in Light theme (PaperLight + non-muted accent pill), then dismiss via Escape
+        ImGui::StyleColorsPaperLight();
+        ImGui::ImGeeAttributionConfig accentCfg = bcfg;
+        accentCfg.muted = false;
+        stepBadge(badgeCtr, true,  false, accentCfg);
+        stepBadge(badgeCtr, false, false, accentCfg);
+        IMGEE_TEST_CHECK(isCardOpen());
+        stepBadge(badgeCtr, false, false, accentCfg);
+        stepBadge(badgeCtr, false, true,  accentCfg);
+        setEsc7zzzg(false);
+        IMGEE_TEST_CHECK(!isCardOpen());
+
+        // Re-open, then dismiss via outside click well away from badge and card
+        ImGui::StyleColorsCharcoal();
+        stepBadge(badgeCtr, true,  false, bcfg);
+        stepBadge(badgeCtr, false, false, bcfg);
+        IMGEE_TEST_CHECK(isCardOpen());
+        stepBadge(badgeCtr, false, false, bcfg);
+        stepBadge(ImVec2(900.0f, 700.0f), false, false, bcfg);
+        stepBadge(ImVec2(900.0f, 700.0f), true,  false, bcfg);
+        stepBadge(ImVec2(900.0f, 700.0f), false, false, bcfg);
+        IMGEE_TEST_CHECK(!isCardOpen());
+
+        // Custom on_click override invokes callback and does NOT open built-in InfoBox
+        int customClicks = 0;
+        ImGui::ImGeeAttributionConfig cbCfg = bcfg;
+        cbCfg.on_click  = [](void* ud) { ++(*static_cast<int*>(ud)); };
+        cbCfg.user_data = &customClicks;
+        stepBadge(badgeCtr, false, false, cbCfg);
+        stepBadge(badgeCtr, true,  false, cbCfg);
+        stepBadge(badgeCtr, false, false, cbCfg);
+        IMGEE_TEST_CHECK(badgeClicked);
+        IMGEE_TEST_CHECK(customClicks == 1);
+        IMGEE_TEST_CHECK(!isCardOpen());
+    }
+
+    setEsc7zzzg(false);
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::SetImGeeHostAttribution(nullptr, nullptr);
+    ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -9641,9 +9928,9 @@ int main(int argc, char** argv) {
                     CompleteHeadlessRenderTextures();
                 }
 
-                // 7zd. Geometry-Driven Vector Icon Bounds Self-Verification (All 29 Canonical Icons):
+                // 7zd. Geometry-Driven Vector Icon Bounds Self-Verification (All 30 Canonical Icons):
                 {
-                    static const char* const kAll29Icons[29] = {
+                    static const char* const kAll30Icons[30] = {
                         "undo", "redo", "external-link",
                         "caret-up", "caret-down", "caret-left", "caret-right",
                         "arrow-up", "arrow-down", "arrow-left", "arrow-right",
@@ -9651,7 +9938,7 @@ int main(int argc, char** argv) {
                         "gear", "info", "lightbulb", "important",
                         "warning", "caution", "star",
                         "search", "plane", "compass", "circle", "square",
-                        "ouroboros", "ouroboros-alt"
+                        "ouroboros", "ouroboros-alt", "imgee"
                     };
 
                     // Alias normalization & default fallback check
@@ -9681,8 +9968,8 @@ int main(int argc, char** argv) {
 
                     const float probeSize = 24.0f;
                     const ImVec2 probeOrigin(64.0f, 64.0f);
-                    for (int iconIdx = 0; iconIdx < 29; ++iconIdx) {
-                        const char* iconName = kAll29Icons[iconIdx];
+                    for (int iconIdx = 0; iconIdx < 30; ++iconIdx) {
+                        const char* iconName = kAll30Icons[iconIdx];
                         const int vtxStart = ibDl->VtxBuffer.Size;
                         const bool drawn = ImGui::DrawVectorIcon(ibDl, probeOrigin, probeSize, IM_COL32(255, 255, 255, 255), iconName);
                         IMGEE_TEST_CHECK(drawn);
@@ -19938,6 +20225,10 @@ int main(int argc, char** argv) {
     // Section 7zzzf: ImFontRole::Regular base font resolution in ToastManager & TickerFeed
     // + bold-title-matched Toast severity emblem sizing (1.18x)
     RunSection7zzzfToastTickerRegularFontAndEmblemTests(io, atlasFonts);
+
+    // Section 7zzzg: Turnkey "Made with ImGee" attribution widgets (ImGeeStamp, ImGeeBadge,
+    // SetImGeeHostAttribution, GetAboutImGeeMarkdown & procedural "imgee" mark)
+    RunSection7zzzgImGeeBadgeTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
