@@ -3025,6 +3025,457 @@ static void RunSection7zzzdSemanticFaAndClickDragTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzze: Optical Inked-Bounds Merged FontAwesome Sizing, Core Ticker
+// Early-Dismiss [X] + sdb Codec, and BeginAnchoredPopup 1-Frame Settle & Latch
+// -----------------------------------------------------------------------------
+static void RunSection7zzzeFaOpticalTickerDismissAndPopupSettleTests(ImGuiIO& io) {
+#if !defined(IMGEE_TICKER_DISMISS_BUTTON_DEFINED)
+#error "IMGEE_TICKER_DISMISS_BUTTON_DEFINED must be defined by extensions/Ticker/imgui_ticker.h"
+#endif
+
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const ImVec2 savedDisp      = io.DisplaySize;
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    const bool savedPreferFa    = ImGui::GetPreferFontAwesomeIcons();
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::SetPreferFontAwesomeIcons(true);
+    ImGui::StyleColorsCharcoal();
+
+    // -------------------------------------------------------------------------
+    // 1. Optical Inked-Bounds Sizing & Centering for Merged FontAwesome Glyphs
+    // -------------------------------------------------------------------------
+    {
+        io.DisplaySize  = ImVec2(1280.0f, 800.0f);
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(540.0f, 320.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzze_fa_optical", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImU32 white = IM_COL32(255, 255, 255, 255);
+
+            // Compile + runtime sanity across both ImGui v1.84.2 and v1.92.8
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(40.0f, 40.0f), 20.0f, white, ImGui::ToastSeverity::Info);
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(68.0f, 40.0f), 20.0f, white, ImGui::ToastSeverity::Success);
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(96.0f, 40.0f), 20.0f, white, ImGui::ToastSeverity::Warning);
+            ImGui::ToastDetail::DrawSeverityGlyph(dl, ImVec2(124.0f, 40.0f), 20.0f, white, ImGui::ToastSeverity::Error);
+            ImGui::ToastDetail::DrawDismissXGlyph(dl, ImVec2(160.0f, 50.0f), 16.0f, white);
+            ImGui::TickerDetail::DrawTickerDismissXGlyph(dl, ImVec2(188.0f, 50.0f), 16.0f, white);
+            ImGui::Icon("info", 20.0f);
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            // Remap a small lowercase glyph ('o') to U+F8FD alongside existing semantic FA remaps from 7zzzd
+            ImFont* activeFont = ImGui::GetFont();
+            IMGEE_TEST_CHECK(activeFont != nullptr);
+            activeFont->AddRemapChar(static_cast<ImWchar>(0xF8FDu), static_cast<ImWchar>('o'));
+
+            auto measureQuadOptical = [&](const char* iconName, const ImVec2& pos, float slotSz,
+                                          float minFillRatio, float maxFillRatio) {
+                const int v0 = dl->VtxBuffer.Size;
+                ImVec2 outSz(0.0f, 0.0f);
+                const bool drew = ImGui::DrawIconUnified(dl, pos, slotSz, white, iconName, nullptr, true, &outSz);
+                IMGEE_TEST_CHECK(drew);
+                IMGEE_TEST_CHECK((dl->VtxBuffer.Size - v0) == 4);
+
+                float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+                for (int vi = v0; vi < dl->VtxBuffer.Size; ++vi) {
+                    const ImVec2& p = dl->VtxBuffer[vi].pos;
+                    if (p.x < minX) minX = p.x;
+                    if (p.y < minY) minY = p.y;
+                    if (p.x > maxX) maxX = p.x;
+                    if (p.y > maxY) maxY = p.y;
+                }
+                const float qW   = maxX - minX;
+                const float qH   = maxY - minY;
+                const float qMax = (qW > qH) ? qW : qH;
+                const float midX = (minX + maxX) * 0.5f;
+                const float midY = (minY + maxY) * 0.5f;
+
+                // Optical fill must match ~88% target (scaled UP past unscaled ~61% ProggyClean/merged-FA ink!)
+                IMGEE_TEST_CHECK(qMax >= slotSz * minFillRatio && qMax <= slotSz * maxFillRatio);
+                // Optically centered on inked midpoint within <= 1.25px (not line-box top/bottom biased!)
+                IMGEE_TEST_CHECK(std::fabs(midX - (pos.x + slotSz * 0.5f)) <= 1.25f);
+                IMGEE_TEST_CHECK(std::fabs(midY - (pos.y + slotSz * 0.5f)) <= 1.25f);
+                // out_rendered_size matches inked quad dimensions
+                IMGEE_TEST_CHECK(std::fabs(outSz.x - qW) <= 1.25f);
+                IMGEE_TEST_CHECK(std::fabs(outSz.y - qH) <= 1.25f);
+            };
+
+            // Verify Toast severity + close glyphs scale optically to ~88% of 24px slot & center cleanly
+            measureQuadOptical("info",    ImVec2(40.0f, 100.0f), 24.0f, 0.78f, 0.98f);
+            measureQuadOptical("success", ImVec2(80.0f, 100.0f), 24.0f, 0.78f, 0.98f);
+            measureQuadOptical("warning", ImVec2(120.0f, 100.0f), 24.0f, 0.78f, 0.98f);
+            measureQuadOptical("error",   ImVec2(160.0f, 100.0f), 24.0f, 0.78f, 0.98f);
+            measureQuadOptical("close",   ImVec2(200.0f, 100.0f), 24.0f, 0.78f, 0.98f);
+
+            // Small compact glyph ('o' -> U+F8FD): scales up cleanly up to the 1.65x defensive clamp & stays centered
+            const char* kSmallPuaUtf8 = "\xEF\xA3\xBD"; // U+F8FD
+            measureQuadOptical(kSmallPuaUtf8, ImVec2(240.0f, 100.0f), 24.0f, 0.70f, 1.05f);
+
+            // Ticker [X] helper also routes cleanly through DrawIconUnified("close") -> single 4-vertex quad
+            const int vTickX0 = dl->VtxBuffer.Size;
+            ImGui::TickerDetail::DrawTickerDismissXGlyph(dl, ImVec2(292.0f, 112.0f), 20.0f, white);
+            IMGEE_TEST_CHECK((dl->VtxBuffer.Size - vTickX0) == 4);
+#endif
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Core Ticker Early-Dismiss [X] Button & sdb Persistence Codec
+    // -------------------------------------------------------------------------
+    {
+        // 2a. Default config & sdb serialization/deserialization
+        ImGui::TickerConfig defCfg;
+        IMGEE_TEST_CHECK(defCfg.show_dismiss_button == true);
+        char serBuf[256];
+        const size_t defLen = ImGui::SerializeTickerConfig(defCfg, serBuf, sizeof(serBuf));
+        IMGEE_TEST_CHECK(defLen > 0 && std::strstr(serBuf, "sdb=") == nullptr); // Default omits sdb=
+
+        ImGui::TickerConfig noDismissCfg = defCfg;
+        noDismissCfg.show_dismiss_button = false;
+        const size_t noDLen = ImGui::SerializeTickerConfig(noDismissCfg, serBuf, sizeof(serBuf));
+        IMGEE_TEST_CHECK(noDLen > 0 && std::strstr(serBuf, ";sdb=0") != nullptr);
+
+        ImGui::TickerConfig roundTripCfg;
+        IMGEE_TEST_CHECK(ImGui::DeserializeTickerConfig(serBuf, roundTripCfg));
+        IMGEE_TEST_CHECK(roundTripCfg.show_dismiss_button == false);
+
+        IMGEE_TEST_CHECK(ImGui::DeserializeTickerConfig("lay=0;sdb=1", roundTripCfg));
+        IMGEE_TEST_CHECK(roundTripCfg.show_dismiss_button == true);
+
+        ImGui::TickerConfig legacyCfg;
+        IMGEE_TEST_CHECK(ImGui::DeserializeTickerConfig("lay=1;mot=0;zoom=1.00", legacyCfg));
+        IMGEE_TEST_CHECK(legacyCfg.show_dismiss_button == true); // Missing sdb preserves default true
+
+        // 2b. ChipShift HorizontalQueue: [X] hover Hand cursor, drag-cancel, click clears live & keeps history!
+        {
+            ImGui::TickerFeed feed;
+            ImGui::TickerItem it1;
+            it1.label   = "Heading 270";
+            it1.ttl_sec = 0.0f;
+            ImGui::TickerItem it2;
+            it2.label   = "Altitude 5000";
+            it2.ttl_sec = 0.0f;
+            feed.Push(it1, 500.0);
+            feed.Push(it2, 500.5);
+            IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, 501.0));
+            IMGEE_TEST_CHECK(feed.LiveCount(0xFFFFFFFFu, 501.0) == 2);
+            IMGEE_TEST_CHECK(feed.HistoryCount() == 2);
+
+            ImGui::TickerConfig cfg;
+            cfg.layout              = ImGui::TickerLayout::HorizontalQueue;
+            cfg.motion_mode         = ImGui::TickerMotionMode::ChipShift;
+            cfg.max_width           = 440.0f;
+            cfg.show_drag_handle    = true;
+            cfg.show_dismiss_button = true;
+
+            ImVec2 chipWinPos(0.0f, 0.0f), stripStart(0.0f, 0.0f), stripSz(0.0f, 0.0f);
+            ImGuiMouseCursor observedCursor = ImGuiMouseCursor_Arrow;
+            std::vector<ImVec4> hitRects;
+            int vtxDelta = 0;
+            float measuredLineH = 13.0f;
+
+            auto stepChip = [&](double now, ImVec2 mpos, bool mdown) {
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MousePos     = mpos;
+                io.MouseDown[0] = mdown;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 200.0f), ImGuiCond_Always);
+                if (ImGui::Begin("##7zzze_ticker_chip_x", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    const int v0 = dl->VtxBuffer.Size;
+                    measuredLineH = (std::max)(ImGui::GetFontSize(), ImGui::GetTextLineHeight());
+                    chipWinPos    = ImGui::GetWindowPos();
+                    stripStart    = ImGui::GetCursorScreenPos();
+                    stripSz       = feed.RenderOverlay(cfg, now, &hitRects);
+                    vtxDelta      = dl->VtxBuffer.Size - v0;
+                    observedCursor = ImGui::GetMouseCursor();
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+            };
+
+            // Warm-up frame
+            stepChip(501.0, ImVec2(-FLT_MAX, -FLT_MAX), false);
+            IMGEE_TEST_CHECK(stripSz.x >= 100.0f && stripSz.y >= 18.0f);
+            IMGEE_TEST_CHECK(hitRects.size() == 1);
+            IMGEE_TEST_CHECK(vtxDelta > 0);
+
+            // Compute exact [X] center in ChipShift with show_drag_handle = true (grip_w=14, outer_pad_x=7)
+            const float gripW     = 14.0f;
+            const float outerPadX = 7.0f;
+            const float dismissSz = std::round((std::max)(16.0f, (std::min)(measuredLineH + 2.0f, 20.0f)));
+            const ImVec2 dismissCenter(
+                std::floor(stripStart.x + gripW + outerPadX) + dismissSz * 0.5f,
+                std::floor(stripStart.y + (stripSz.y - dismissSz) * 0.5f) + dismissSz * 0.5f);
+
+            // Verify drag handle sits strictly left of [X] (in exact screen coordinates)
+            const ImVec4 dragRect = feed.GetLastDragHandleRect();
+            IMGEE_TEST_CHECK(dragRect.z > dragRect.x);
+            IMGEE_TEST_CHECK((chipWinPos.x + dragRect.z) <= (stripStart.x + gripW + 0.5f));
+            IMGEE_TEST_CHECK((chipWinPos.x + dragRect.z) < (stripStart.x + gripW + outerPadX));
+
+            // Hover [X] -> Hand cursor
+            stepChip(501.1, dismissCenter, false);
+            IMGEE_TEST_CHECK(observedCursor == ImGuiMouseCursor_Hand);
+
+            // "Chess-piece" drag cancel on [X]: MouseDown on [X], pull away, release -> stays live!
+            stepChip(501.2, dismissCenter, true);
+            stepChip(501.3, ImVec2(dismissCenter.x + 60.0f, dismissCenter.y), true);
+            stepChip(501.4, ImVec2(dismissCenter.x + 60.0f, dismissCenter.y), false);
+            IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, 501.4));
+            IMGEE_TEST_CHECK(feed.LiveCount(0xFFFFFFFFu, 501.4) == 2);
+            IMGEE_TEST_CHECK(!feed.WasStripClicked());
+
+            // Clean click on [X] -> clears live items, preserves full history, returns (0, 0), clears hitRects, !WasStripClicked()
+            stepChip(501.5, dismissCenter, false);
+            stepChip(501.6, dismissCenter, true);
+            stepChip(501.7, dismissCenter, false);
+            IMGEE_TEST_CHECK(!feed.WasStripClicked());
+            IMGEE_TEST_CHECK(!feed.HasLiveItems(0xFFFFFFFFu, 501.7));
+            IMGEE_TEST_CHECK(feed.LiveCount(0xFFFFFFFFu, 501.7) == 0);
+            IMGEE_TEST_CHECK(feed.HistoryCount() == 2);
+            IMGEE_TEST_CHECK(stripSz.x == 0.0f && stripSz.y == 0.0f);
+            IMGEE_TEST_CHECK(hitRects.empty());
+
+            // Next idle frame emits strictly 0 vertices
+            stepChip(501.8, ImVec2(-FLT_MAX, -FLT_MAX), false);
+            IMGEE_TEST_CHECK(vtxDelta == 0);
+            IMGEE_TEST_CHECK(stripSz.x == 0.0f && stripSz.y == 0.0f);
+
+            // New Push() auto-reopens strip cleanly while keeping previous 2 history items (total 3)
+            ImGui::TickerItem it3;
+            it3.label   = "Gear Down";
+            it3.ttl_sec = 0.0f;
+            feed.Push(it3, 502.0);
+            stepChip(502.1, ImVec2(-FLT_MAX, -FLT_MAX), false);
+            IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, 502.1));
+            IMGEE_TEST_CHECK(feed.LiveCount(0xFFFFFFFFu, 502.1) == 1);
+            IMGEE_TEST_CHECK(feed.HistoryCount() == 3);
+            IMGEE_TEST_CHECK(stripSz.x > 60.0f && vtxDelta > 0);
+
+            // Opt-out: show_dismiss_button = false -> clicking left interior fires WasStripClicked() and stays live
+            cfg.show_dismiss_button = false;
+            cfg.show_drag_handle    = false;
+            stepChip(502.2, ImVec2(-FLT_MAX, -FLT_MAX), false);
+            const ImVec2 leftBodyPt(stripStart.x + 14.0f, stripStart.y + stripSz.y * 0.5f);
+            stepChip(502.3, leftBodyPt, false);
+            stepChip(502.4, leftBodyPt, true);
+            stepChip(502.5, leftBodyPt, false);
+            IMGEE_TEST_CHECK(feed.WasStripClicked());
+            IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, 502.5));
+        }
+
+        // 2c. CaptionRoll / VerticalStack: [X] clear of top drag handle, click dismisses cleanly
+        {
+            ImGui::TickerFeed vfeed;
+            ImGui::TickerItem vit;
+            vit.label   = "ATC: Contact Center on 124.85";
+            vit.ttl_sec = 0.0f;
+            vfeed.Push(vit, 600.0);
+
+            ImGui::TickerConfig vcfg;
+            vcfg.layout              = ImGui::TickerLayout::VerticalStack;
+            vcfg.motion_mode         = ImGui::TickerMotionMode::CaptionRoll;
+            vcfg.max_width           = 380.0f;
+            vcfg.show_drag_handle    = true;
+            vcfg.show_dismiss_button = true;
+
+            ImVec2 vertWinPos(0.0f, 0.0f), vStart(0.0f, 0.0f), vSz(0.0f, 0.0f);
+            float vLineH = 13.0f;
+            auto stepVert = [&](double now, ImVec2 mpos, bool mdown) {
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MousePos     = mpos;
+                io.MouseDown[0] = mdown;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 240.0f), ImGuiCond_Always);
+                if (ImGui::Begin("##7zzze_ticker_vert_x", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                    vLineH     = (std::max)(ImGui::GetFontSize(), ImGui::GetTextLineHeight());
+                    vertWinPos = ImGui::GetWindowPos();
+                    vStart     = ImGui::GetCursorScreenPos();
+                    vSz        = vfeed.RenderOverlay(vcfg, now);
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+            };
+
+            stepVert(601.0, ImVec2(-FLT_MAX, -FLT_MAX), false);
+            IMGEE_TEST_CHECK(vSz.x >= 120.0f && vSz.y >= 24.0f);
+
+            const float padX = 10.0f;
+            const float padY = 7.0f;
+            const float gripTopExtra = 6.0f;
+            const float dismissSz = std::round((std::max)(16.0f, (std::min)(vLineH + 2.0f, 20.0f)));
+            const ImVec2 vDismissCtr(
+                std::floor(vStart.x + padX) + dismissSz * 0.5f,
+                std::floor(vStart.y + padY + gripTopExtra) + dismissSz * 0.5f);
+
+            // Top drag handle must stay clear to the right of left-side [X] (exact screen coords)
+            const ImVec4 vDragRect = vfeed.GetLastDragHandleRect();
+            IMGEE_TEST_CHECK(vDragRect.z > vDragRect.x);
+            IMGEE_TEST_CHECK((vertWinPos.x + vDragRect.x) >= (vStart.x + padX + dismissSz));
+
+            // Click [X] in CaptionRoll -> clears live, preserves history, !WasStripClicked()
+            stepVert(601.1, vDismissCtr, false);
+            stepVert(601.2, vDismissCtr, true);
+            stepVert(601.3, vDismissCtr, false);
+            IMGEE_TEST_CHECK(!vfeed.WasStripClicked());
+            IMGEE_TEST_CHECK(!vfeed.HasLiveItems(0xFFFFFFFFu, 601.3));
+            IMGEE_TEST_CHECK(vfeed.HistoryCount() == 1);
+            IMGEE_TEST_CHECK(vSz.x == 0.0f && vSz.y == 0.0f);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. BeginAnchoredPopup 1-Frame TextWrapped Wrong-Side Flip Fix + Side Latch
+    // -------------------------------------------------------------------------
+    {
+        const float gapY7zzze = ImGui::Detail::ResolvePopupAnchorGap(FLT_MAX, ImGui::GetStyle());
+        const char* popWrapId = "##7zzze_wrap_settle";
+
+        auto runWrapPopupFrame = [&](float dispH,
+                                     float btnY,
+                                     bool openNow,
+                                     bool extraTallBlock,
+                                     bool closeAfter,
+                                     ImVec2& outItemMin,
+                                     ImVec2& outItemMax,
+                                     bool& outOpened,
+                                     bool& outHidden,
+                                     ImVec2& outPopPos,
+                                     ImVec2& outPopSize,
+                                     float& outScrollMaxY) {
+            io.DisplaySize  = ImVec2(800.0f, dispH);
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            outOpened       = false;
+            outHidden       = false;
+            outPopPos       = ImVec2(0.0f, 0.0f);
+            outPopSize      = ImVec2(0.0f, 0.0f);
+            outScrollMaxY   = 0.0f;
+
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(800.0f, dispH), ImGuiCond_Always);
+            ImGui::Begin("##7zzze_popup_host", nullptr,
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration |
+                         ImGuiWindowFlags_NoBringToFrontOnFocus);
+            ImGui::SetCursorScreenPos(ImVec2(40.0f, btnY));
+            (void)ImGui::Button("Options##7zzze_btn", ImVec2(110.0f, 22.0f));
+            outItemMin = ImGui::GetItemRectMin();
+            outItemMax = ImGui::GetItemRectMax();
+            if (openNow) {
+                IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem(popWrapId, ImGuiPopupAnchor_BelowItem, ImGuiPopupAlign_Left));
+            }
+            if (ImGui::BeginAnchoredPopup(popWrapId, 0, true, true)) {
+                outOpened     = true;
+                outPopPos     = ImGui::GetWindowPos();
+                outPopSize    = ImGui::GetWindowSize();
+                outScrollMaxY = ImGui::GetScrollMaxY();
+#if defined(IMGEE_POPUP_HAS_IMGUI_INTERNAL) && defined(IMGUI_VERSION)
+                if (ImGuiWindow* pw = ImGui::GetCurrentWindowRead()) {
+                    outHidden = pw->Hidden;
+                }
+#endif
+                // Long TextWrapped that wraps tall (>180px) at Frame-1 narrow 32px seed width,
+                // then settles cleanly to ~3 compact lines once widened by the 320px button below!
+                ImGui::TextWrapped(
+                    "This diagnostic advisory explains the active configuration and wraps tall at "
+                    "ImGui's narrow initial seed width, then settles to a compact height once widened "
+                    "by the action controls directly underneath.");
+                (void)ImGui::Button("Wide Control Anchor Row##7zzze_wide", ImVec2(320.0f, 24.0f));
+                if (extraTallBlock) {
+                    for (int row = 0; row < 8; ++row) {
+                        char rbuf[48];
+                        std::snprintf(rbuf, sizeof(rbuf), "Expanded Detail Row %d##7zzze_%d", row + 1, row);
+                        (void)ImGui::Selectable(rbuf, false);
+                    }
+                }
+                if (closeAfter) {
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        // 3a. Lower-third trigger (dispH=520, btnY=330..352 -> avail_below ~ 160px, avail_above ~ 322px):
+        //     Must NEVER flash on AboveItem on ANY visible frame across Frames 0..5!
+        ImVec2 iMin(0, 0), iMax(0, 0), pPos(0, 0), pSz(0, 0);
+        bool op = false, hidden = false;
+        float sMaxY = 0.0f;
+        int visibleFrames = 0;
+
+        for (int f = 0; f < 6; ++f) {
+            runWrapPopupFrame(520.0f, 330.0f, f == 0, false, false,
+                              iMin, iMax, op, hidden, pPos, pSz, sMaxY);
+            IMGEE_TEST_CHECK(op);
+            const bool isVisibleOnscreen = !hidden && (pPos.x > -5000.0f) && (pPos.y > -5000.0f);
+            if (isVisibleOnscreen) {
+                ++visibleFrames;
+                // Zero 1-frame wrong-side flip: must NEVER appear above the trigger button!
+                IMGEE_TEST_CHECK(pPos.y >= iMax.y - 4.0f);
+            }
+        }
+        IMGEE_TEST_CHECK(visibleFrames >= 3);
+        const float expectedBelowY = iMax.y + gapY7zzze;
+        IMGEE_TEST_CHECK(std::fabs(pPos.y - expectedBelowY) <= 1.5f);
+        IMGEE_TEST_CHECK(pSz.x >= 320.0f);
+        IMGEE_TEST_CHECK(pSz.y <= 155.0f);
+        IMGEE_TEST_CHECK(sMaxY <= 1.0f);
+
+        // 3b. Vertical side latching while open: growing content > avail_below while DisplaySize.y
+        //     is unchanged must stay latched on BelowItem (with scroll) instead of ping-ponging to AboveItem!
+        for (int f = 0; f < 3; ++f) {
+            runWrapPopupFrame(520.0f, 330.0f, false, true, f == 2,
+                              iMin, iMax, op, hidden, pPos, pSz, sMaxY);
+            IMGEE_TEST_CHECK(op);
+            IMGEE_TEST_CHECK(std::fabs(pPos.y - expectedBelowY) <= 1.5f);
+        }
+        IMGEE_TEST_CHECK(sMaxY > 0.0f);
+
+        // Verify close resets latch state cleanly
+        runWrapPopupFrame(520.0f, 330.0f, false, true, false,
+                          iMin, iMax, op, hidden, pPos, pSz, sMaxY);
+        IMGEE_TEST_CHECK(!op);
+
+        // 3c. Re-opening with genuinely tall content flips cleanly to AboveItem on first visible frame!
+        int tallVisibleFrames = 0;
+        for (int f = 0; f < 4; ++f) {
+            runWrapPopupFrame(520.0f, 330.0f, f == 0, true, f == 3,
+                              iMin, iMax, op, hidden, pPos, pSz, sMaxY);
+            IMGEE_TEST_CHECK(op);
+            const bool isVisibleOnscreen = !hidden && (pPos.x > -5000.0f) && (pPos.y > -5000.0f);
+            if (isVisibleOnscreen) {
+                ++tallVisibleFrames;
+                const float expectedAboveY = iMin.y - gapY7zzze;
+                IMGEE_TEST_CHECK(std::fabs((pPos.y + pSz.y) - expectedAboveY) <= 1.5f);
+            }
+        }
+        IMGEE_TEST_CHECK(tallVisibleFrames >= 2);
+    }
+
+    io.DisplaySize  = savedDisp;
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -19221,6 +19672,10 @@ int main(int argc, char** argv) {
 
     // Section 7zzzd: Semantic FontAwesome icon resolution + Toast/Ticker click-vs-drag cancellation
     RunSection7zzzdSemanticFaAndClickDragTests(io);
+
+    // Section 7zzze: Optical inked-bounds merged FontAwesome sizing, core Ticker early-dismiss [X]
+    // + sdb codec, and BeginAnchoredPopup 1-frame TextWrapped settle & vertical side latching
+    RunSection7zzzeFaOpticalTickerDismissAndPopupSettleTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

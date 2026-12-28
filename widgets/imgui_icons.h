@@ -1102,12 +1102,77 @@ namespace ImGui {
                                           unsigned int cp,
                                           ImVec2* out_rendered_size = nullptr) {
             if (!draw_list || size <= 0.0f || cp < 0xE000u || cp > 0xF8FFu) return false;
-            if (!ActiveFontHasPuaGlyph(cp)) return false;
+            if (ImGui::GetCurrentContext() == nullptr) return false;
             ImFont* font = ImGui::GetFont();
             if (!font) return false;
+
+            const ImWchar wc = static_cast<ImWchar>(cp);
+            const ImFontGlyph* g = nullptr;
+            float ref_size = 0.0f;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            if (ImFontBaked* baked = ImGui::GetFontBaked()) {
+                g = baked->FindGlyphNoFallback(wc);
+                ref_size = baked->Size;
+            }
+            if (!g) {
+                if (!font->IsGlyphInFont(wc)) return false;
+                if (ImFontBaked* baked_at = font->GetFontBaked(size)) {
+                    g = baked_at->FindGlyphNoFallback(wc);
+                    ref_size = baked_at->Size;
+                }
+            }
+            if (!g) return false;
+#else
+            g = font->FindGlyphNoFallback(wc);
+            ref_size = font->FontSize;
+            if (!g) return false;
+#endif
+            if (ref_size <= 0.0f) {
+                ref_size = (std::max)(1.0f, ImGui::GetFontSize());
+            }
+
             char utf8[4];
             EncodePuaUtf8(cp, utf8);
             const char* utf8_end = utf8 + 3;
+
+            // Size optically by actual inked glyph bounds so merged FontAwesome glyphs
+            // (often merged at -2px / ~0.80x into Roboto) fill ~88% of `size` and center
+            // on their inked midpoint rather than the host font's ascender/descender box.
+            const float ink_w   = g->X1 - g->X0;
+            const float ink_h   = g->Y1 - g->Y0;
+            const float ink_max = (ink_w > ink_h) ? ink_w : ink_h;
+            if (ink_max > 0.0f) {
+                const float target_ink = size * 0.88f;
+                float glyph_px = ref_size * (target_ink / ink_max);
+                const float min_px = size * 0.50f;
+                const float max_px = size * 1.65f;
+                if (glyph_px < min_px) glyph_px = min_px;
+                if (glyph_px > max_px) glyph_px = max_px;
+
+                const ImFontGlyph* draw_g = g;
+                float scale_ratio = glyph_px / ref_size;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                if (ImFontBaked* target_baked = font->GetFontBaked(glyph_px)) {
+                    if (const ImFontGlyph* tg = target_baked->FindGlyphNoFallback(wc)) {
+                        if (tg->X1 > tg->X0 || tg->Y1 > tg->Y0) {
+                            draw_g      = tg;
+                            scale_ratio = (target_baked->Size > 0.0f) ? (glyph_px / target_baked->Size) : 1.0f;
+                        }
+                    }
+                }
+#endif
+                const float draw_x = std::floor(pos.x + size * 0.5f - (draw_g->X0 + draw_g->X1) * 0.5f * scale_ratio + 0.5f);
+                const float draw_y = std::floor(pos.y + size * 0.5f - (draw_g->Y0 + draw_g->Y1) * 0.5f * scale_ratio + 0.5f);
+                draw_list->AddText(font, glyph_px, ImVec2(draw_x, draw_y), col, utf8, utf8_end);
+                if (out_rendered_size) {
+                    const float rw = (draw_g->X1 > draw_g->X0) ? ((draw_g->X1 - draw_g->X0) * scale_ratio) : size;
+                    const float rh = (draw_g->Y1 > draw_g->Y0) ? ((draw_g->Y1 - draw_g->Y0) * scale_ratio) : size;
+                    *out_rendered_size = ImVec2(rw, rh);
+                }
+                return true;
+            }
+
+            // Fallback when glyph reports degenerate inked bounds (ink_max <= 0)
             float glyph_px = size;
             ImVec2 gsz = font->CalcTextSizeA(glyph_px, FLT_MAX, -1.0f, utf8, utf8_end);
             if (gsz.x > size * 1.05f || gsz.y > size * 1.05f) {
