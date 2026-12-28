@@ -987,17 +987,14 @@ namespace ImGui {
                 const float nat_h = (st->last_content_h > 0.0f) ? st->last_content_h : st->last_size.y;
                 const bool viewport_h_changed = st->side_latched && (std::fabs(display_h - st->latched_display_h) > 1.0f);
 
-                bool would_flip = false;
                 if (st->side_latched && !viewport_h_changed) {
                     // Latch resolved vertical side while open so minor content height edits
                     // never ping-pong the popup across the anchor item mid-display.
                     eff_anchor = st->latched_anchor;
                 } else if (nat_h > 0.0f) {
                     if (eff_anchor == ImGuiPopupAnchor_BelowItem && nat_h > avail_below && avail_above > avail_below) {
-                        would_flip = true;
                         eff_anchor = ImGuiPopupAnchor_AboveItem;
                     } else if (eff_anchor == ImGuiPopupAnchor_AboveItem && nat_h > avail_above && avail_below > avail_above) {
-                        would_flip = true;
                         eff_anchor = ImGuiPopupAnchor_BelowItem;
                     }
                     if (viewport_h_changed) {
@@ -1007,11 +1004,11 @@ namespace ImGui {
                 }
 
                 // When opening an auto-sized popup whose Frame-1 width jumped (> 8px, e.g.
-                // TextWrapped inside a narrow default seed alongside wider controls) AND that
-                // stale narrow height would flip sides, defer onscreen placement by 1 offscreen
-                // settle frame so the very first visible frame opens at settled width, settled
-                // height, and exact final side.
-                if (width_jumped && would_flip && !st->side_latched && !st->did_offscreen_settle) {
+                // TextWrapped inside a narrow default seed alongside wider controls), defer
+                // onscreen placement by 1 offscreen settle frame so the very first visible
+                // frame opens at settled width, settled height, and exact final side
+                // (whether flipping sides or staying BelowItem).
+                if (width_jumped && !st->side_latched && !st->did_offscreen_settle) {
                     offscreen_settle         = true;
                     st->did_offscreen_settle = true;
                     st->anchor               = st->requested_anchor;

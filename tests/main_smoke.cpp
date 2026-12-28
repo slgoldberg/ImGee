@@ -3466,6 +3466,83 @@ static void RunSection7zzzeFaOpticalTickerDismissAndPopupSettleTests(ImGuiIO& io
             }
         }
         IMGEE_TEST_CHECK(tallVisibleFrames >= 2);
+
+        // 3d. Non-flipping BelowItem case with ample room below (dispH=800, btnY=40..62 -> avail_below ~ 730px):
+        //     Brand-new unconstrained TextWrapped popup must still take the 1-frame offscreen settle
+        //     and open onscreen on its VERY FIRST visible frame directly at final settled height (zero ~2x flash)!
+        {
+            const char* popBelowNoFlipId = "##7zzze_wrap_below_noflip";
+            bool sawOffscreenSettle = false;
+            float firstVisibleH     = -1.0f;
+            float finalSettledH     = -1.0f;
+            int   belowVisFrames    = 0;
+
+            for (int f = 0; f < 6; ++f) {
+                io.DisplaySize  = ImVec2(800.0f, 800.0f);
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+                io.MouseDown[0] = false;
+                bool bOp = false, bHidden = false;
+                ImVec2 bIMin(0, 0), bIMax(0, 0), bPos(0, 0), bSz(0, 0);
+
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(800.0f, 800.0f), ImGuiCond_Always);
+                ImGui::Begin("##7zzze_popup_host_below", nullptr,
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration |
+                             ImGuiWindowFlags_NoBringToFrontOnFocus);
+                ImGui::SetCursorScreenPos(ImVec2(40.0f, 40.0f));
+                (void)ImGui::Button("Options##7zzze_btn_below", ImVec2(110.0f, 22.0f));
+                bIMin = ImGui::GetItemRectMin();
+                bIMax = ImGui::GetItemRectMax();
+                (void)bIMin;
+                if (f == 0) {
+                    IMGEE_TEST_CHECK(ImGui::OpenPopupAtItem(popBelowNoFlipId, ImGuiPopupAnchor_BelowItem, ImGuiPopupAlign_Left));
+                }
+                if (ImGui::BeginAnchoredPopup(popBelowNoFlipId, 0, true, true)) {
+                    bOp  = true;
+                    bPos = ImGui::GetWindowPos();
+                    bSz  = ImGui::GetWindowSize();
+#if defined(IMGEE_POPUP_HAS_IMGUI_INTERNAL) && defined(IMGUI_VERSION)
+                    if (ImGuiWindow* pw = ImGui::GetCurrentWindowRead()) {
+                        bHidden = pw->Hidden;
+                    }
+#endif
+                    ImGui::TextWrapped(
+                        "This diagnostic advisory explains the active configuration and wraps tall at "
+                        "ImGui's narrow initial seed width, then settles to a compact height once widened "
+                        "by the action controls directly underneath.");
+                    (void)ImGui::Button("Wide Control Anchor Row##7zzze_wide_below", ImVec2(320.0f, 24.0f));
+                    if (f == 5) {
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+
+                IMGEE_TEST_CHECK(bOp);
+                if (!bHidden && bPos.x <= -5000.0f) {
+                    sawOffscreenSettle = true;
+                }
+                const bool isVis = !bHidden && (bPos.x > -5000.0f) && (bPos.y > -5000.0f);
+                if (isVis) {
+                    ++belowVisFrames;
+                    const float expY = bIMax.y + gapY7zzze;
+                    IMGEE_TEST_CHECK(std::fabs(bPos.y - expY) <= 1.5f);
+                    if (firstVisibleH < 0.0f) {
+                        firstVisibleH = bSz.y;
+                    }
+                    finalSettledH = bSz.y;
+                }
+            }
+            IMGEE_TEST_CHECK(sawOffscreenSettle);
+            IMGEE_TEST_CHECK(belowVisFrames >= 3);
+            IMGEE_TEST_CHECK(firstVisibleH > 0.0f && finalSettledH > 0.0f);
+            // First visible frame MUST already match final settled height (zero ~2x height flash!)
+            IMGEE_TEST_CHECK(std::fabs(firstVisibleH - finalSettledH) <= 1.5f);
+        }
     }
 
     io.DisplaySize  = savedDisp;
@@ -9138,10 +9215,11 @@ int main(int argc, char** argv) {
                             CompleteHeadlessRenderTextures();
                         };
 
-                        // Measure trigger, click to open popup
+                        // Measure trigger, click to open popup (plus 1 offscreen settle frame for brand-new unconstrained popup)
                         runStripWheelFrame(ImVec2(4.0f, 4.0f), false, 0.0f, false, true);
                         runStripWheelFrame(triggerCenter, false, 0.0f, false, false);
                         runStripWheelFrame(triggerCenter, true,  0.0f, false, false);
+                        runStripWheelFrame(triggerCenter, false, 0.0f, false, false);
                         runStripWheelFrame(triggerCenter, false, 0.0f, false, false);
                         runStripWheelFrame(triggerCenter, false, 0.0f, false, false);
                         IMGEE_TEST_CHECK(stripSt.is_latched);
@@ -16411,9 +16489,11 @@ int main(int argc, char** argv) {
                             };
 
                             run7zzcStripFrame(ImVec2(4.0f, 4.0f), false, 0.0f);
-                            // Click rich "Scripts" popover to open
+                            // Click rich "Scripts" popover to open (plus 1 offscreen settle frame for unconstrained popup)
                             run7zzcStripFrame(ptRichTrig, false, 0.0f);
                             run7zzcStripFrame(ptRichTrig, true,  0.0f);
+                            run7zzcStripFrame(ptRichTrig, false, 0.0f);
+                            run7zzcStripFrame(ptRichTrig, false, 0.0f);
                             run7zzcStripFrame(ptRichTrig, false, 0.0f);
                             run7zzcStripFrame(ptRichChkBox, false, 0.0f);
                             IMGEE_TEST_CHECK(richOpen && !linkOpen);
@@ -16434,6 +16514,7 @@ int main(int argc, char** argv) {
                             IMGEE_TEST_CHECK(cursorInsideRich != ImGuiMouseCursor_ResizeNS);
 
                             // Switch to sibling "Actions" (3 MenuItemLink items) and verify wheel-nav still works cleanly
+                            run7zzcStripFrame(ptLinkTrig, false, 0.0f);
                             run7zzcStripFrame(ptLinkTrig, false, 0.0f);
                             run7zzcStripFrame(ptLinkTrig, false, 0.0f);
                             run7zzcStripFrame(ptLinkBody, false, 0.0f);
