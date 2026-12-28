@@ -4581,8 +4581,9 @@ namespace ImGui {
                 if (default_wrap_width > 0.0f) {
                     local_cfg.wrapWidth = default_wrap_width;
                 } else if (!config_override || config_override->wrapWidth == 0.0f) {
-                    if (default_wrap_width < 0.0f && ImGui::GetCurrentWindow() && ImGui::GetCurrentWindow()->DC.TextWrapPos >= 0.0f) {
-                        // Honor active ImGui::PushTextWrapPos() stack just like standard ImGui::Text / TextUnformatted:
+                    if (ImGui::GetCurrentWindow() && ImGui::GetCurrentWindow()->DC.TextWrapPos >= 0.0f) {
+                        // Honor active ImGui::PushTextWrapPos() stack for both MD::Text and MD::TextWrapped
+                        // (falling back to default_wrap_width whenever no wrap pos is pushed):
                         float wp = ImGui::GetCurrentWindow()->DC.TextWrapPos;
                         local_cfg.wrapWidth = (wp == 0.0f) ? 0.0f : ImMax(10.0f, wp - ImGui::GetCursorPos().x);
                     } else {

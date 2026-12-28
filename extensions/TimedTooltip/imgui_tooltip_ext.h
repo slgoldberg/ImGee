@@ -539,6 +539,10 @@ namespace InfoCardDetail {
 
         // Close-only interactive card (no folder-tab header): tuck [X] cleanly in top-right corner
         if (!m.has_tab && !m.has_status && m.has_close) {
+#if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
+            ImGuiWindow* cur_win = ImGui::GetCurrentWindow();
+            const float saved_max_x = cur_win ? cur_win->DC.CursorMaxPos.x : 0.0f;
+#endif
             const ImVec2 btn_pos(std::floor(right_edge_x - m.close_btn_sz), std::floor(content_origin.y));
             ImGui::SetCursorScreenPos(btn_pos);
             close_clicked = ImGui::InvisibleButton("##imgee_ic_close", ImVec2(m.close_btn_sz, m.close_btn_sz));
@@ -561,6 +565,12 @@ namespace InfoCardDetail {
                 DrawCloseXGlyph(dl, ImVec2((b_min.x + b_max.x) * 0.5f, (b_min.y + b_max.y) * 0.5f),
                                 m.close_btn_sz, ImGui::GetColorU32(xcol));
             }
+#if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
+            // Keep right-aligned [X] from feeding previous frame's window width back into AlwaysAutoResize
+            if (cur_win) {
+                cur_win->DC.CursorMaxPos.x = (std::max)(saved_max_x, content_origin.x + m.header_min_inner_w);
+            }
+#endif
             ImGui::SetCursorScreenPos(content_origin);
             return close_clicked;
         }
@@ -649,6 +659,10 @@ namespace InfoCardDetail {
         // 2. Top-right close button (if InfoBox) + status pill & subtext
         float right_cursor_x = right_edge_x;
         if (m.has_close) {
+#if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
+            ImGuiWindow* cur_win = ImGui::GetCurrentWindow();
+            const float saved_max_x = cur_win ? cur_win->DC.CursorMaxPos.x : 0.0f;
+#endif
             const ImVec2 btn_pos(std::floor(right_cursor_x - m.close_btn_sz), std::floor(content_origin.y));
             ImGui::SetCursorScreenPos(btn_pos);
             close_clicked = ImGui::InvisibleButton("##imgee_ic_close", ImVec2(m.close_btn_sz, m.close_btn_sz));
@@ -671,6 +685,12 @@ namespace InfoCardDetail {
                 DrawCloseXGlyph(dl, ImVec2((b_min.x + b_max.x) * 0.5f, (b_min.y + b_max.y) * 0.5f),
                                 m.close_btn_sz, ImGui::GetColorU32(xcol));
             }
+#if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
+            // Keep right-aligned [X] from feeding previous frame's window width back into AlwaysAutoResize
+            if (cur_win) {
+                cur_win->DC.CursorMaxPos.x = (std::max)(saved_max_x, content_origin.x + m.header_min_inner_w);
+            }
+#endif
             right_cursor_x -= (m.close_btn_sz + std::round(8.0f * safe_scale));
         }
 
@@ -708,10 +728,11 @@ namespace InfoCardDetail {
             }
         }
 
-        // 3. Reserve exact width & vertical breathing room below header for body content
+        // 3. Reserve only intrinsic header minimum width & vertical breathing room below header
+        //    (never eff_inner_w, which would feed prior window width back into AlwaysAutoResize)
         const float next_y = content_origin.y + m.advance_y;
         ImGui::SetCursorScreenPos(ImVec2(content_origin.x, next_y));
-        ImGui::Dummy(ImVec2(eff_inner_w, 0.0f));
+        ImGui::Dummy(ImVec2(m.header_min_inner_w, 0.0f));
         ImGui::SetCursorScreenPos(ImVec2(content_origin.x, next_y));
         return close_clicked;
     }
@@ -811,7 +832,17 @@ inline bool BeginInfoCard(const char* window_name,
     if (!window_name || !window_name[0]) return false;
 
     const float scale = (style.font_scale > 0.0f) ? style.font_scale : 1.0f;
-    const ImVec2 scaled_padding(style.padding.x * scale, style.padding.y * scale);
+    // Integer-snap scaled padding/spacing to eliminate fractional-WindowPadding ImTrunc64 drift at non-100% zoom
+    const ImVec2 scaled_padding(
+        (std::max)(0.0f, std::round(style.padding.x * scale)),
+        (std::max)(0.0f, std::round(style.padding.y * scale)));
+    const ImVec2 scaled_item_spacing(
+        (std::max)(0.0f, std::round(style.item_spacing.x * scale)),
+        (std::max)(0.0f, std::round(style.item_spacing.y * scale)));
+    const ImVec2 scaled_frame_padding(
+        (std::max)(0.0f, std::round(style.frame_padding.x * scale)),
+        (std::max)(0.0f, std::round(style.frame_padding.y * scale)));
+    const float scaled_indent_spacing = (std::max)(0.0f, std::round(style.indent_spacing * scale));
     const bool is_dark_on_light = InfoCardDetail::IsColorLight(style.bg_color) &&
                                   !InfoCardDetail::IsColorLight(style.text_color);
     ImFont* target_font = InfoCardDetail::ResolveBaseCardFont(style.font, is_dark_on_light);
@@ -866,9 +897,9 @@ inline bool BeginInfoCard(const char* window_name,
     ImGui::PushStyleColor(ImGuiCol_PopupBg,  card_bg);
     ImGui::PushStyleColor(ImGuiCol_Border,   style.border_color);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, scaled_padding);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,   ImVec2(style.item_spacing.x * scale, style.item_spacing.y * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,  ImVec2(style.frame_padding.x * scale, style.frame_padding.y * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, style.indent_spacing * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,   scaled_item_spacing);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,  scaled_frame_padding);
+    ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, scaled_indent_spacing);
 
     ImGuiWindowFlags win_flags =
         ImGuiWindowFlags_Tooltip |
@@ -939,9 +970,18 @@ inline bool BeginInfoCard(const char* window_name,
         state.font_pushed = false;
     }
 
-    const float card_inner_w = (expected_w > scaled_padding.x * 2.0f)
-        ? (expected_w - scaled_padding.x * 2.0f)
-        : hdr_metrics.header_min_inner_w;
+    // Use current frame's live window width for right-aligned [X] & status-pill placement so
+    // non-premeasured custom BeginInfoBox cards never ping-pong against Frame N-1's last_size.x.
+    const bool has_premeasured = (state.perfect_size.x > 0.0f && state.perfect_size.y > 0.0f);
+    const float live_win_w = ImGui::GetWindowSize().x;
+    float card_inner_w = hdr_metrics.header_min_inner_w;
+    if (has_premeasured || state.is_offscreen_frame) {
+        if (expected_w > scaled_padding.x * 2.0f) {
+            card_inner_w = (std::max)(hdr_metrics.header_min_inner_w, expected_w - scaled_padding.x * 2.0f);
+        }
+    } else if (live_win_w > scaled_padding.x * 2.0f) {
+        card_inner_w = (std::max)(hdr_metrics.header_min_inner_w, live_win_w - scaled_padding.x * 2.0f);
+    }
     state.close_button_clicked =
         InfoCardDetail::DrawInfoCardHeader(style, hdr_metrics, card_inner_w, scale);
     return true;

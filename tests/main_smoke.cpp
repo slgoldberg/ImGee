@@ -4017,6 +4017,150 @@ static void RunSection7zzzgImGeeBadgeTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzzh: InfoBox / InfoCard Horizontal Stability at Non-100% Zoom
+// (Integer-snapped padding, DrawInfoCardHeader feedback-loop break, and
+//  MD::TextWrapped honoring active PushTextWrapPos stack)
+// -----------------------------------------------------------------------------
+static void RunSection7zzzhInfoBoxZoomStabilityTests(ImGuiIO& io) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const ImVec2 savedDisp      = io.DisplaySize;
+    ImGui::StyleColorsCharcoal();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+
+    // 1. MD::TextWrapped must honor an active PushTextWrapPos() inside a wide window
+    {
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 260.0f), ImGuiCond_Always);
+        float wrappedW = 0.0f;
+        float wrappedH = 0.0f;
+        if (ImGui::Begin("##7zzzh_md_wrap_pos", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            const float x0 = ImGui::GetCursorScreenPos().x;
+            const float y0 = ImGui::GetCursorScreenPos().y;
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 180.0f);
+            MD::TextWrapped("Advisory text with **bold emphasis** and multiple words that must wrap inside the active PushTextWrapPos limit rather than expanding across the full 640px window.");
+            ImGui::PopTextWrapPos();
+            wrappedW = ImGui::GetCurrentWindow()->DC.CursorMaxPos.x - x0;
+            wrappedH = ImGui::GetCursorScreenPos().y - y0;
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+
+        IMGEE_TEST_CHECK(wrappedW > 40.0f && wrappedW <= 200.0f);
+        IMGEE_TEST_CHECK(wrappedH >= ImGui::GetTextLineHeight() * 2.5f);
+    }
+
+    // 2. Right-edge-clamped custom BeginInfoBox (with folder-tab header + status pill + [X] + MD::TextWrapped,
+    //    AND close-only variant) across fractional damped zoom scales (explicit AbsoluteOverride 0.9775/1.0375/0.96625
+    //    AND live host SetWindowFontScale 85%/125%/80% with default TooltipFontScale_Damped):
+    //    assert strictly 0.0px oscillation and 0.0px shrink over 10+ consecutive onscreen frames!
+    {
+        struct ZoomCase {
+            float hostZoom;
+            float explicitScale;
+        };
+        static const ZoomCase kZoomCases[6] = {
+            { 1.00f, 0.9775f  }, // 85% damped scale -> 9.775px unrounded padding (classic +-1..2px oscillation)
+            { 1.00f, 1.0375f  }, // 125% damped scale -> 10.375px unrounded padding
+            { 1.00f, 0.96625f }, // 80% damped scale -> 9.6625px unrounded padding (classic 1px/2-frame shrink drift)
+            { 0.85f, 0.0f     }, // Live host window at 85% zoom (TooltipFontScale_Damped -> 0.973x)
+            { 1.25f, 0.0f     }, // Live host window at 125% zoom (TooltipFontScale_Damped -> 1.1375x)
+            { 0.80f, 0.0f     }  // Live host window at 80% zoom (TooltipFontScale_Damped -> 0.964x)
+        };
+
+        for (int withHeader = 0; withHeader < 2; ++withHeader) {
+            for (int si = 0; si < 6; ++si) {
+                char boxId[64];
+                std::snprintf(boxId, sizeof(boxId), "##7zzzh_ib_%d_%d", withHeader, si);
+                bool boxOpen = true;
+
+                ImGui::InfoBoxConfig ibCfg = ImGui::InfoBoxConfig::FromPreset(ImGui::InfoCardPreset::IdeInspector);
+                ibCfg.font_scale_policy  = ImGui::TimedTooltip::TooltipFontScale_Damped;
+                ibCfg.font_scale         = kZoomCases[si].explicitScale;
+                ibCfg.default_wrap_width = 360.0f;
+                ibCfg.min_wrap_width     = 220.0f;
+                ibCfg.max_wrap_width     = 520.0f;
+                ibCfg.show_close_button  = true;
+                ibCfg.interactive        = true;
+                if (withHeader) {
+                    ibCfg.header.badge_text           = "R";
+                    ibCfg.header.icon_name            = "info";
+                    ibCfg.header.title                = "Runway Advisory";
+                    ibCfg.header.right_status_badge   = "ACTIVE";
+                    ibCfg.header.right_status_subtext = "RWY 28R";
+                }
+
+                // Right-edge anchor forces horizontal edge clamping on every frame
+                const ImVec2 anchorMin(1210.0f, 120.0f);
+                const ImVec2 anchorMax(1260.0f, 142.0f);
+
+                float basePosX  = -1.0f;
+                float baseSizeX = -1.0f;
+                int stableOnscreenFrames = 0;
+
+                for (int frame = 0; frame < 13; ++frame) {
+                    io.DeltaTime    = 1.0f / 60.0f;
+                    io.MousePos     = ImVec2(10.0f, 10.0f);
+                    io.MouseDown[0] = false;
+                    ImGui::NewFrame();
+                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(1280.0f, 800.0f), ImGuiCond_Always);
+                    if (ImGui::Begin("##7zzzh_host", nullptr,
+                                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                                     ImGuiWindowFlags_NoBringToFrontOnFocus)) {
+                        ImGui::ImGeeCompat::SetWindowFontScale(kZoomCases[si].hostZoom);
+                        ImGuiID resolvedBoxId = ImGui::GetID(boxId);
+                        if (ImGui::BeginInfoBox(boxId, &boxOpen, anchorMin, anchorMax, ibCfg)) {
+                            MD::TextWrapped(
+                                "**Approaching Runway 28R** -- Ground roll advisory active with "
+                                "distance-remaining callouts enabled across fractional UI zoom scales.");
+                            ImGui::EndInfoBox();
+                        }
+                        const auto& rt = ImGui::InfoBoxDetail::GetInfoBoxStateMap()[resolvedBoxId];
+                        // Skip Frame 0 offscreen measure; check 10+ consecutive visible onscreen frames
+                        if (!rt.card.is_offscreen_frame && rt.card.last_window_pos.x > -5000.0f && frame >= 1) {
+                            ++stableOnscreenFrames;
+                            if (basePosX < 0.0f) {
+                                basePosX  = rt.card.last_window_pos.x;
+                                baseSizeX = rt.card.last_window_size.x;
+                            } else {
+                                IMGEE_TEST_CHECK(std::fabs(rt.card.last_window_pos.x  - basePosX)  <= 0.001f);
+                                IMGEE_TEST_CHECK(std::fabs(rt.card.last_window_size.x - baseSizeX) <= 0.001f);
+                            }
+                        }
+                    }
+                    ImGui::End();
+                    ImGui::Render();
+                    CompleteHeadlessRenderTextures();
+                }
+
+                IMGEE_TEST_CHECK(boxOpen);
+                IMGEE_TEST_CHECK(stableOnscreenFrames >= 10);
+                IMGEE_TEST_CHECK(baseSizeX > 180.0f);
+                // Cleanly close box state
+                boxOpen = false;
+                ImGui::NewFrame();
+                ImGui::Begin("##7zzzh_host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+                ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                (void)ImGui::BeginInfoBox(boxId, &boxOpen, anchorMin, anchorMax, ibCfg);
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+            }
+        }
+    }
+
+    io.DisplaySize  = savedDisp;
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -20229,6 +20373,10 @@ int main(int argc, char** argv) {
     // Section 7zzzg: Turnkey "Made with ImGee" attribution widgets (ImGeeStamp, ImGeeBadge,
     // SetImGeeHostAttribution, GetAboutImGeeMarkdown & procedural "imgee" mark)
     RunSection7zzzgImGeeBadgeTests(io);
+
+    // Section 7zzzh: InfoBox / InfoCard horizontal stability at non-100% zoom (0px oscillation/shrink)
+    // + MD::TextWrapped honoring active PushTextWrapPos stack
+    RunSection7zzzhInfoBoxZoomStabilityTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
