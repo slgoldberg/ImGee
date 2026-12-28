@@ -3759,8 +3759,8 @@ static void RunSection7zzzgImGeeBadgeTests(ImGuiIO& io) {
         char tmpName[32] = "ImgWindow";
         char tmpVer[32]  = "2.8.0";
         ImGui::SetImGeeHostAttribution(tmpName, tmpVer);
-        std::strcpy(tmpName, "MUTATED");
-        std::strcpy(tmpVer,  "9.9.9");
+        std::snprintf(tmpName, sizeof(tmpName), "%s", "MUTATED");
+        std::snprintf(tmpVer,  sizeof(tmpVer),  "%s", "9.9.9");
         IMGEE_TEST_CHECK(ImGui::GetImGeeHostAttribution(&hName, &hVer));
         IMGEE_TEST_CHECK(hName != nullptr && std::strcmp(hName, "ImgWindow") == 0);
         IMGEE_TEST_CHECK(hVer  != nullptr && std::strcmp(hVer,  "2.8.0") == 0);
