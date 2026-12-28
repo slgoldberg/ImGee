@@ -3476,6 +3476,183 @@ static void RunSection7zzzeFaOpticalTickerDismissAndPopupSettleTests(ImGuiIO& io
     ImGui::GetStyle() = savedStyle;
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzzf: ImFontRole::Regular Base Font Resolution in ToastManager &
+// TickerFeed + Bold-Title-Matched Severity Emblem Sizing
+// -----------------------------------------------------------------------------
+static void RunSection7zzzfToastTickerRegularFontAndEmblemTests(ImGuiIO& io, const AtlasFonts& fonts) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedPreferFa    = ImGui::GetPreferFontAwesomeIcons();
+    ImGui::StyleColorsCharcoal();
+    ImGui::SetPreferFontAwesomeIcons(false); // Deterministic procedural emblem bounds across v1.84.2 & v1.92.8
+    ImGui::ClearFontRoles();
+
+    // 1. ToastManager: ImFontRole::Regular (16px) vs ambient Fonts[0] (13px) + Bold-matched severity emblem (1.18x)
+    {
+        auto renderToastSample = [&](ImFont* regRole, ImFont* boldRole,
+                                     ImVec2& outCardSz, float& outEmblemMaxDim,
+                                     ImFont*& outAfterFont) {
+            ImGui::ClearFontRoles();
+            if (regRole)  ImGui::SetFontRole(ImGui::ImFontRole::Regular, regRole);
+            if (boldRole) ImGui::SetFontRole(ImGui::ImFontRole::Bold,    boldRole);
+
+            ImGui::ToastManager tm;
+            ImGui::ToastRequest req;
+            req.severity     = ImGui::ToastSeverity::Info;
+            req.title        = "Altimeter Sync";
+            req.body         = "Plain body text inheriting active regular typography role.";
+            req.action_hint  = "Click to inspect";
+            req.use_markdown = false;
+            req.duration_sec = 0.0f;
+            tm.Post(req, 100.0);
+
+            ImGui::ToastConfig cfg;
+            cfg.fade_in_sec         = 0.0f;
+            cfg.show_dismiss_button = true;
+            cfg.min_width           = 120.0f;
+            cfg.max_width           = 620.0f;
+
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(680.0f, 260.0f), ImGuiCond_Always);
+            outCardSz       = ImVec2(0.0f, 0.0f);
+            outEmblemMaxDim = 0.0f;
+            outAfterFont    = nullptr;
+            if (ImGui::Begin("##7zzzf_toast_reg_font", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                // Simulate a host whose ambient window font is small (12px) while ImFontRole::Regular/Bold are 16px+
+                ImGui::ImGeeCompat::PushFont(fonts.compact12);
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const int v0 = dl->VtxBuffer.Size;
+                const ImVec2 cardStart = ImGui::GetCursorScreenPos();
+                const ImU32 infoAccent = ImGui::GetColorU32(ImGui::ToastDetail::GetSeverityAccent(ImGui::ToastSeverity::Info, false));
+                outCardSz    = tm.Render(cfg, 101.0);
+                outAfterFont = ImGui::GetFont();
+
+                // Measure rendered severity emblem bounds (vertices colored with infoAccent strictly right of the 4px left stripe)
+                float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+                for (int vi = v0; vi < dl->VtxBuffer.Size; ++vi) {
+                    const ImDrawVert& dv = dl->VtxBuffer[vi];
+                    if (dv.col == infoAccent && dv.pos.x > cardStart.x + 12.0f) {
+                        if (dv.pos.x < minX) minX = dv.pos.x;
+                        if (dv.pos.y < minY) minY = dv.pos.y;
+                        if (dv.pos.x > maxX) maxX = dv.pos.x;
+                        if (dv.pos.y > maxY) maxY = dv.pos.y;
+                    }
+                }
+                if (maxX > minX && maxY > minY) {
+                    const float w = maxX - minX;
+                    const float h = maxY - minY;
+                    outEmblemMaxDim = (w > h) ? w : h;
+                }
+                ImGui::PopFont();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        ImVec2 szDefault(0, 0), szReg16(0, 0), szBold24(0, 0);
+        float embDefault = 0.0f, embReg16 = 0.0f, embBold24 = 0.0f;
+        ImFont* afterDef = nullptr;
+        ImFont* afterReg = nullptr;
+        ImFont* afterB24 = nullptr;
+
+        // Baseline: 12px for both Regular & Bold matching the 12px ambient window font
+        renderToastSample(fonts.compact12, fonts.compact12,  szDefault, embDefault, afterDef);
+        // Host pattern (FlyWithLua / LoadStandardFonts): ambient is 12px while Regular/Bold roles are 16px
+        renderToastSample(fonts.regular16, fonts.bold16,     szReg16,   embReg16,   afterReg);
+        // Oversized Bold title (24px): emblem scales proportionally with title_ref_sz (1.18x)
+        renderToastSample(fonts.regular16, fonts.wideBold24, szBold24,  embBold24,  afterB24);
+
+        // Regular=16px must enlarge both card size and severity emblem vs 12px baseline
+        IMGEE_TEST_CHECK(szReg16.x > szDefault.x + 20.0f);
+        IMGEE_TEST_CHECK(szReg16.y > szDefault.y + 4.0f);
+        IMGEE_TEST_CHECK(embDefault > 10.0f);
+        IMGEE_TEST_CHECK(embReg16 > embDefault + 3.0f);
+        // 16px * 1.18 = 19px slot -> procedural "info" circle diameter (~89% of 19px ~= 17px)
+        IMGEE_TEST_CHECK(embReg16 >= 15.0f && embReg16 <= 20.5f);
+        // 24px bold title -> 28px emblem slot -> ~25px circle diameter (strictly larger than 16px!)
+        IMGEE_TEST_CHECK(embBold24 > embReg16 + 5.0f);
+        IMGEE_TEST_CHECK(embBold24 >= 22.0f && embBold24 <= 30.0f);
+        // Ambient window font must remain untouched (zero font-stack leak)
+        IMGEE_TEST_CHECK(afterDef == fonts.compact12);
+        IMGEE_TEST_CHECK(afterReg == fonts.compact12);
+        IMGEE_TEST_CHECK(afterB24 == fonts.compact12);
+    }
+
+    // 2. TickerFeed: ImFontRole::Regular (16px) enlarges ChipShift, CaptionRoll & RenderHistoryLog vs 12px ambient
+    {
+        auto renderTickerSample = [&](ImFont* regRole, ImGui::TickerMotionMode mode,
+                                      ImVec2& outStripSz, float& outHistH, ImFont*& outAfterFont) {
+            ImGui::ClearFontRoles();
+            if (regRole) ImGui::SetFontRole(ImGui::ImFontRole::Regular, regRole);
+
+            ImGui::TickerFeed feed;
+            ImGui::TickerItem it;
+            it.label   = "Heading Bug 270 Selected";
+            it.ttl_sec = 0.0f;
+            feed.Push(it, 200.0);
+
+            ImGui::TickerConfig cfg;
+            cfg.layout      = (mode == ImGui::TickerMotionMode::CaptionRoll)
+                ? ImGui::TickerLayout::VerticalStack
+                : ImGui::TickerLayout::HorizontalQueue;
+            cfg.motion_mode = mode;
+            cfg.max_width   = 560.0f;
+
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 360.0f), ImGuiCond_Always);
+            outStripSz   = ImVec2(0.0f, 0.0f);
+            outHistH     = 0.0f;
+            outAfterFont = nullptr;
+            if (ImGui::Begin("##7zzzf_ticker_reg_font", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::ImGeeCompat::PushFont(fonts.compact12);
+                outStripSz = feed.RenderOverlay(cfg, 201.0);
+                const float h0 = ImGui::GetCursorPosY();
+                feed.RenderHistoryLog(cfg);
+                outHistH     = ImGui::GetCursorPosY() - h0;
+                outAfterFont = ImGui::GetFont();
+                ImGui::PopFont();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        ImVec2 chip12(0, 0), chip16(0, 0), cap12(0, 0), cap16(0, 0);
+        float hist12 = 0.0f, hist16 = 0.0f, capHist12 = 0.0f, capHist16 = 0.0f;
+        ImFont* after12 = nullptr;
+        ImFont* after16 = nullptr;
+        ImFont* afterCap12 = nullptr;
+        ImFont* afterCap16 = nullptr;
+
+        renderTickerSample(fonts.compact12, ImGui::TickerMotionMode::ChipShift,   chip12, hist12,    after12);
+        renderTickerSample(fonts.regular16, ImGui::TickerMotionMode::ChipShift,   chip16, hist16,    after16);
+        renderTickerSample(fonts.compact12, ImGui::TickerMotionMode::CaptionRoll, cap12,  capHist12, afterCap12);
+        renderTickerSample(fonts.regular16, ImGui::TickerMotionMode::CaptionRoll, cap16,  capHist16, afterCap16);
+
+        IMGEE_TEST_CHECK(chip16.x > chip12.x + 16.0f);
+        IMGEE_TEST_CHECK(chip16.y > chip12.y + 1.0f);
+        IMGEE_TEST_CHECK(cap16.y  > cap12.y  + 1.0f);
+        IMGEE_TEST_CHECK(hist16 > 0.0f && hist12 > 0.0f);
+        IMGEE_TEST_CHECK(after12    == fonts.compact12);
+        IMGEE_TEST_CHECK(after16    == fonts.compact12);
+        IMGEE_TEST_CHECK(afterCap12 == fonts.compact12);
+        IMGEE_TEST_CHECK(afterCap16 == fonts.compact12);
+    }
+
+    ImGui::ClearFontRoles();
+    ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -19676,6 +19853,10 @@ int main(int argc, char** argv) {
     // Section 7zzze: Optical inked-bounds merged FontAwesome sizing, core Ticker early-dismiss [X]
     // + sdb codec, and BeginAnchoredPopup 1-frame TextWrapped settle & vertical side latching
     RunSection7zzzeFaOpticalTickerDismissAndPopupSettleTests(io);
+
+    // Section 7zzzf: ImFontRole::Regular base font resolution in ToastManager & TickerFeed
+    // + bold-title-matched Toast severity emblem sizing (1.18x)
+    RunSection7zzzfToastTickerRegularFontAndEmblemTests(io, atlasFonts);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

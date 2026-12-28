@@ -397,6 +397,24 @@ namespace ToastDetail {
             col, r);
     }
 
+    inline ImFont* ResolveToastRegularFont() {
+#if (defined(IMGUI_FONT_ROLES_H) || defined(IMGUI_TYPOGRAPHY_H)) && \
+    !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        if (ImFont* explicit_reg = ImGui::Detail::GetFontRoleSlot(ImGui::ImFontRole::Regular)) {
+            return explicit_reg;
+        }
+        if (ImGui::GetCurrentContext() != nullptr) {
+            ImGuiIO& io = ImGui::GetIO();
+            if (io.FontDefault != nullptr) {
+                return io.FontDefault;
+            }
+        }
+        ImFont* f = ImGui::GetFont(ImGui::ImFontRole::Regular);
+        if (f) return f;
+#endif
+        return nullptr;
+    }
+
     inline ImFont* ResolveToastBoldFont() {
 #if (defined(IMGUI_FONT_ROLES_H) || defined(IMGUI_TYPOGRAPHY_H)) && \
     !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
@@ -416,7 +434,7 @@ namespace ToastDetail {
             ImFont* cur_font = ImGui::GetFont();
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
             ImFont* target = desired_font ? desired_font : cur_font;
-            if (desired_font || std::fabs(eff_scale - 1.0f) > 0.005f) {
+            if ((desired_font && desired_font != cur_font) || std::fabs(eff_scale - 1.0f) > 0.005f) {
                 const ImGuiStyle& st = ImGui::GetStyle();
                 const float base_sz = (target && target->LegacySize > 0.0f)
                     ? target->LegacySize
@@ -916,9 +934,18 @@ public:
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, st.Alpha * card_alpha);
 
             {
-                ToastDetail::ScopedToastFontScale base_font_scope(nullptr, scale);
+                ToastDetail::ScopedToastFontScale base_font_scope(ToastDetail::ResolveToastRegularFont(), scale);
 
                 const float font_sz      = (std::max)(8.0f, ImGui::GetFontSize());
+                ImFont* const bold_font  = ToastDetail::ResolveToastBoldFont();
+                float title_font_sz      = font_sz;
+                float title_line_h       = (std::max)(font_sz, ImGui::GetTextLineHeight());
+                if (bold_font && bold_font != ImGui::GetFont()) {
+                    ToastDetail::ScopedToastFontScale bold_probe(bold_font, scale);
+                    title_font_sz = (std::max)(title_font_sz, ImGui::GetFontSize());
+                    title_line_h  = (std::max)(title_line_h, ImGui::GetTextLineHeight());
+                }
+                const float title_ref_sz = (std::max)(font_sz, title_font_sz);
                 const float stripe_w     = std::round(4.0f * scale);
                 const float pad_x        = std::round(10.0f * scale);
                 const float pad_y        = std::round(8.0f * scale);
@@ -926,7 +953,7 @@ public:
                 const float btn_sz       = std::round((std::max)(18.0f * scale, font_sz * 1.15f));
                 const float btn_gap      = std::round(8.0f * scale);
                 const float hold_btn_gap = std::round(4.0f * scale);
-                const float icon_sz      = std::round(font_sz * 1.02f);
+                const float icon_sz      = std::round(title_ref_sz * 1.18f);
                 const float icon_gap     = std::round(6.0f * scale);
                 const float progress_h   = (cfg.show_progress_bar && entry.req.duration_sec > 0.0f)
                     ? (std::max)(2.0f, std::round(3.0f * scale))
@@ -951,7 +978,7 @@ public:
                 if (!entry.req.title.empty()) {
                     float title_w = 0.0f;
                     {
-                        ToastDetail::ScopedToastFontScale bold_measure(ToastDetail::ResolveToastBoldFont(), scale);
+                        ToastDetail::ScopedToastFontScale bold_measure(bold_font, scale);
                         title_w = ToastDetail::MeasureMaxLineWidth(entry.req.title);
                     }
                     natural_text_w = (std::max)(natural_text_w, icon_sz + icon_gap + title_w);
@@ -1129,15 +1156,15 @@ public:
                 if (!entry.req.title.empty()) {
                     const ImVec2 title_start = ImGui::GetCursorScreenPos();
                     if (dl) {
-                        const float glyph_y = title_start.y + std::round((font_sz - icon_sz) * 0.5f);
+                        const float glyph_y = title_start.y + std::round((title_line_h - icon_sz) * 0.5f);
                         ToastDetail::DrawSeverityGlyph(
                             dl, ImVec2(title_start.x, glyph_y), icon_sz,
                             ImGui::GetColorU32(accent_f), entry.req.severity);
                     }
-                    ImGui::Dummy(ImVec2(icon_sz, font_sz));
+                    ImGui::Dummy(ImVec2(icon_sz, title_line_h));
                     ImGui::SameLine(0.0f, icon_gap);
                     {
-                        ToastDetail::ScopedToastFontScale title_font_scope(ToastDetail::ResolveToastBoldFont(), scale);
+                        ToastDetail::ScopedToastFontScale title_font_scope(bold_font, scale);
                         ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_Text]);
                         ImGui::TextWrapped("%s", entry.req.title.c_str());
                         ImGui::PopStyleColor();

@@ -331,6 +331,24 @@ namespace TickerDetail {
 #endif
     }
 
+    inline ImFont* ResolveTickerRegularFont() {
+#if (defined(IMGUI_FONT_ROLES_H) || defined(IMGUI_TYPOGRAPHY_H)) && \
+    !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        if (ImFont* explicit_reg = ImGui::Detail::GetFontRoleSlot(ImGui::ImFontRole::Regular)) {
+            return explicit_reg;
+        }
+        if (ImGui::GetCurrentContext() != nullptr) {
+            ImGuiIO& io = ImGui::GetIO();
+            if (io.FontDefault != nullptr) {
+                return io.FontDefault;
+            }
+        }
+        ImFont* f = ImGui::GetFont(ImGui::ImFontRole::Regular);
+        if (f) return f;
+#endif
+        return nullptr;
+    }
+
     struct ScopedTickerFontScale {
         bool  pushed_font    = false;
         bool  changed_scale  = false;
@@ -341,7 +359,7 @@ namespace TickerDetail {
             ImFont* cur_font = ImGui::GetFont();
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
             ImFont* target = desired_font ? desired_font : cur_font;
-            if (desired_font || std::fabs(eff_scale - 1.0f) > 0.005f) {
+            if ((desired_font && desired_font != cur_font) || std::fabs(eff_scale - 1.0f) > 0.005f) {
                 const ImGuiStyle& st = ImGui::GetStyle();
                 const float base_sz = (target && target->LegacySize > 0.0f)
                     ? target->LegacySize
@@ -915,7 +933,8 @@ public:
 
         ImGui::PushID(static_cast<const void*>(this));
         {
-            TickerDetail::ScopedTickerFontScale font_scope(nullptr, scale);
+            ImFont* const reg_font = TickerDetail::ResolveTickerRegularFont();
+            TickerDetail::ScopedTickerFontScale font_scope(reg_font, scale);
 
             const float font_sz     = (std::max)(8.0f, ImGui::GetFontSize());
             const float line_h      = (std::max)(font_sz, ImGui::GetTextLineHeight());
@@ -1039,7 +1058,7 @@ public:
                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                         ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs;
                     if (TickerDetail::BeginChildCompat("##tk_sweep_vp", ImVec2(vp_w, vp_h), false, sweep_child_flags)) {
-                        TickerDetail::ScopedTickerFontScale child_font_scope(nullptr, scale);
+                        TickerDetail::ScopedTickerFontScale child_font_scope(reg_font, scale);
                         ImDrawList* cdl    = ImGui::GetWindowDrawList();
                         const float text_y = std::floor(strip_min.y + (strip_h - line_h) * 0.5f);
                         const float dot_cy = strip_min.y + strip_h * 0.5f;
@@ -1606,7 +1625,7 @@ public:
         ImGui::PushID(static_cast<const void*>(this));
         ImGui::PushID("##ticker_history_log");
         {
-            TickerDetail::ScopedTickerFontScale font_scope(nullptr, scale);
+            TickerDetail::ScopedTickerFontScale font_scope(TickerDetail::ResolveTickerRegularFont(), scale);
 
             const uint32_t eff_filter = in_out_category_filter ? *in_out_category_filter : cfg.visible_categories;
             uint32_t active_filter    = eff_filter;
