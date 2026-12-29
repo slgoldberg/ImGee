@@ -50,6 +50,7 @@
 #define IMGEE_TICKER_SERIALIZE_DEFINED          1
 #define IMGEE_TICKER_HOVERLESS_CALLBACK_DEFINED 1
 #define IMGEE_TICKER_DISMISS_BUTTON_DEFINED     1
+#define IMGEE_TICKER_CONFIG_BUTTON_DEFINED      1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -185,6 +186,8 @@ struct TickerConfig {
     bool             show_repeat_badge      = true;
     bool             show_drag_handle       = false;
     bool             show_dismiss_button    = true;
+    bool             show_config_button     = false; // Optional [Gear] quick-config trigger beside [X] (runtime host flag, not persisted)
+    bool             config_open            = false; // Input hint: highlights [Gear] & freezes live TTL + fade-out
     float            vr_duration_multiplier = 1.75f;
     float            zoom_scale             = 1.0f;
 };
@@ -299,6 +302,31 @@ namespace TickerDetail {
         const float sw = (std::max)(1.3f, sz * 0.12f);
         StrokeTickerLineCompat(dl, ImVec2(center.x - d, center.y - d), ImVec2(center.x + d, center.y + d), col, sw);
         StrokeTickerLineCompat(dl, ImVec2(center.x + d, center.y - d), ImVec2(center.x - d, center.y + d), col, sw);
+    }
+
+    inline void DrawTickerConfigGearGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
+        if (!dl || sz <= 2.0f) return;
+#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
+        const ImVec2 tl(std::floor(center.x - sz * 0.5f + 0.5f), std::floor(center.y - sz * 0.5f + 0.5f));
+        if (ImGui::DrawIconUnified(dl, tl, sz, col, "gear", nullptr, true, nullptr)) {
+            return;
+        }
+#endif
+        const float r_ring = sz * 0.25f;
+        const float r_in   = sz * 0.29f;
+        const float r_out  = sz * 0.43f;
+        const float sw     = (std::max)(1.25f, sz * 0.11f);
+        dl->AddCircle(center, r_ring, col, 16, sw);
+        for (int i = 0; i < 8; ++i) {
+            const float ang = static_cast<float>(i) * 0.7853981633974483f;
+            const float ca  = std::cos(ang);
+            const float sa  = std::sin(ang);
+            StrokeTickerLineCompat(
+                dl,
+                ImVec2(center.x + ca * r_in,  center.y + sa * r_in),
+                ImVec2(center.x + ca * r_out, center.y + sa * r_out),
+                col, sw);
+        }
     }
 
     inline void AddRectCompat(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max,
@@ -780,6 +808,7 @@ public:
         m_pause_active_last_frame = false;
         m_strip_press_active      = false;
         m_strip_clicked           = false;
+        m_config_clicked          = false;
         m_last_drag_handle_rect   = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     }
 
@@ -790,6 +819,7 @@ public:
         m_pause_active_last_frame = false;
         m_strip_press_active      = false;
         m_strip_clicked           = false;
+        m_config_clicked          = false;
         m_has_render_time         = false;
         m_last_drag_handle_rect   = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -820,10 +850,16 @@ public:
         return m_last_drag_handle_rect;
     }
 
-    /** Returns true if the user clicked the ticker strip body (clear of the drag handle)
-     *  during the most recent RenderOverlay() call. */
+    /** Returns true if the user clicked the ticker strip body (clear of the drag handle,
+     *  [X] dismiss button, and [Gear] config button) during the most recent RenderOverlay() call. */
     bool WasStripClicked() const {
         return m_strip_clicked;
+    }
+
+    /** Returns true if the user left-clicked the opt-in [Gear] quick-config button
+     *  during the most recent RenderOverlay() call. */
+    bool WasConfigClicked() const {
+        return m_config_clicked;
     }
 
     /** Renders the live ephemeral ticker overlay into the current ImGui window.
@@ -838,6 +874,7 @@ public:
         }
         m_last_drag_handle_rect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
         m_strip_clicked         = false;
+        m_config_clicked        = false;
 
         const double now = TickerDetail::ResolveTickerTime(now_sec);
         const bool is_caption_mode = (cfg.motion_mode == TickerMotionMode::CaptionRoll);
@@ -859,8 +896,9 @@ public:
             }
         }
 
-        // 1. Advance active TTL timers on live items (pausing when hovered and pause_on_hover is true).
-        const bool timer_paused = cfg.pause_on_hover && m_hovered_last_frame;
+        // 1. Advance active TTL timers on live items (pausing when config_open is true or hovered with pause_on_hover).
+        const bool timer_paused = cfg.config_open || (cfg.pause_on_hover && m_hovered_last_frame);
+        m_pause_active_last_frame = timer_paused;
         for (size_t i = 0; i < m_history.size(); ++i) {
             TickerEntry& e = m_history[i];
             if (e.live_cleared || e.sweep_exited) {
@@ -924,11 +962,13 @@ public:
         ImVec2 grip_max(0.0f, 0.0f);
         bool   grip_valid      = false;
         bool   grip_hovered    = false;
-        ImVec2 dismiss_pos(0.0f, 0.0f);
-        float  dismiss_btn_sz  = 0.0f;
-        bool   dismiss_valid   = false;
+        ImVec2 ctrl_origin(0.0f, 0.0f);
+        float  ctrl_btn_sz_out = 0.0f;
+        bool   ctrl_valid      = false;
         bool   dismiss_hovered = false;
         bool   dismiss_clicked = false;
+        bool   config_hovered  = false;
+        bool   config_clicked  = false;
         std::string hovered_detail;
 
         ImGui::PushID(static_cast<const void*>(this));
@@ -936,13 +976,19 @@ public:
             ImFont* const reg_font = TickerDetail::ResolveTickerRegularFont();
             TickerDetail::ScopedTickerFontScale font_scope(reg_font, scale);
 
-            const float font_sz     = (std::max)(8.0f, ImGui::GetFontSize());
-            const float line_h      = (std::max)(font_sz, ImGui::GetTextLineHeight());
-            const float rounding    = std::round(6.0f * scale);
-            const float dismiss_sz  = std::round((std::max)(16.0f * scale, (std::min)(line_h + 2.0f * scale, 20.0f * scale)));
-            const float dismiss_gap = std::round(5.0f * scale);
-            const float dismiss_res = cfg.show_dismiss_button ? (dismiss_sz + dismiss_gap) : 0.0f;
-            const ImVec4 bg_f       = TickerDetail::ResolveBackdropColor(light_theme, cfg.force_opaque_backdrop);
+            const float font_sz       = (std::max)(8.0f, ImGui::GetFontSize());
+            const float line_h        = (std::max)(font_sz, ImGui::GetTextLineHeight());
+            const float rounding      = std::round(6.0f * scale);
+            const float ctrl_btn_sz   = std::round((std::max)(16.0f * scale, (std::min)(line_h + 2.0f * scale, 20.0f * scale)));
+            const float ctrl_inner_gp = std::round(3.0f * scale);
+            const float ctrl_end_gap  = std::round(5.0f * scale);
+            const int   ctrl_count    = (cfg.show_dismiss_button ? 1 : 0) + (cfg.show_config_button ? 1 : 0);
+            const float ctrl_cluster_w = (ctrl_count > 0)
+                ? (static_cast<float>(ctrl_count) * ctrl_btn_sz +
+                   static_cast<float>(ctrl_count - 1) * ctrl_inner_gp)
+                : 0.0f;
+            const float left_ctrl_res = (ctrl_count > 0) ? (ctrl_cluster_w + ctrl_end_gap) : 0.0f;
+            const ImVec4 bg_f         = TickerDetail::ResolveBackdropColor(light_theme, cfg.force_opaque_backdrop);
             const ImVec4 border_col = ImVec4(
                 st.Colors[ImGuiCol_Border].x,
                 st.Colors[ImGuiCol_Border].y,
@@ -962,9 +1008,9 @@ public:
                 const float dot_space   = dot_r * 2.0f + std::round(6.0f * scale);
                 const float pill_gap    = std::round(6.0f * scale);
                 const float pill_h      = std::round(line_h * 0.96f);
-                const float content_h   = std::ceil((std::max)((std::max)(line_h + 4.0f * scale, pill_h + 2.0f * scale), cfg.show_dismiss_button ? dismiss_sz : 0.0f));
+                const float content_h   = std::ceil((std::max)((std::max)(line_h + 4.0f * scale, pill_h + 2.0f * scale), (ctrl_count > 0) ? ctrl_btn_sz : 0.0f));
                 const float strip_h     = std::ceil(pad_y * 2.0f + content_h);
-                const float vp_x0       = strip_min.x + grip_w + pad_x + dismiss_res;
+                const float vp_x0       = strip_min.x + grip_w + pad_x + left_ctrl_res;
                 const float vp_x1       = strip_min.x + strip_w - pad_x;
                 const float vp_w        = (std::max)(24.0f, vp_x1 - vp_x0);
 
@@ -1025,11 +1071,11 @@ public:
                         grip_valid = true;
                         grip_hovered = ImGui::IsMouseHoveringRect(grip_min, grip_max, true);
                     }
-                    if (cfg.show_dismiss_button) {
-                        dismiss_pos    = ImVec2(std::floor(strip_min.x + grip_w + pad_x),
-                                                std::floor(strip_min.y + (strip_h - dismiss_sz) * 0.5f));
-                        dismiss_btn_sz = dismiss_sz;
-                        dismiss_valid  = true;
+                    if (ctrl_count > 0) {
+                        ctrl_origin     = ImVec2(std::floor(strip_min.x + grip_w + pad_x),
+                                                 std::floor(strip_min.y + (strip_h - ctrl_btn_sz) * 0.5f));
+                        ctrl_btn_sz_out = ctrl_btn_sz;
+                        ctrl_valid      = true;
                     }
 
                     if (dl) {
@@ -1136,9 +1182,9 @@ public:
                 const float dot_space   = dot_r * 2.0f + std::round(5.0f * scale);
                 const float pill_gap    = std::round(5.0f * scale);
                 const float pill_h      = std::round(line_h * 0.92f);
-                const float chip_h      = std::ceil((std::max)((std::max)(line_h + chip_pad_y * 2.0f, pill_h + chip_pad_y * 2.0f), cfg.show_dismiss_button ? dismiss_sz : 0.0f));
+                const float chip_h      = std::ceil((std::max)((std::max)(line_h + chip_pad_y * 2.0f, pill_h + chip_pad_y * 2.0f), (ctrl_count > 0) ? ctrl_btn_sz : 0.0f));
                 const float strip_h     = std::ceil(outer_pad_y * 2.0f + chip_h);
-                const float avail_w     = (std::max)(36.0f, max_w - outer_pad_x * 2.0f - grip_w - dismiss_res);
+                const float avail_w     = (std::max)(36.0f, max_w - outer_pad_x * 2.0f - grip_w - left_ctrl_res);
 
                 // Cap candidate slice to newest max_vis live items
                 const size_t cand_start = (live_indices.size() > static_cast<size_t>(max_vis))
@@ -1184,7 +1230,7 @@ public:
                     }
                 }
 
-                const float strip_w = (std::min)(max_w, std::ceil(grip_w + outer_pad_x * 2.0f + dismiss_res + used_w));
+                const float strip_w = (std::min)(max_w, std::ceil(grip_w + outer_pad_x * 2.0f + left_ctrl_res + used_w));
                 strip_max = ImVec2(strip_min.x + strip_w, strip_min.y + strip_h);
                 if (cfg.show_drag_handle) {
                     grip_min     = strip_min;
@@ -1192,11 +1238,11 @@ public:
                     grip_valid   = true;
                     grip_hovered = ImGui::IsMouseHoveringRect(grip_min, grip_max, true);
                 }
-                if (cfg.show_dismiss_button) {
-                    dismiss_pos    = ImVec2(std::floor(strip_min.x + grip_w + outer_pad_x),
-                                            std::floor(strip_min.y + (strip_h - dismiss_sz) * 0.5f));
-                    dismiss_btn_sz = dismiss_sz;
-                    dismiss_valid  = true;
+                if (ctrl_count > 0) {
+                    ctrl_origin     = ImVec2(std::floor(strip_min.x + grip_w + outer_pad_x),
+                                             std::floor(strip_min.y + (strip_h - ctrl_btn_sz) * 0.5f));
+                    ctrl_btn_sz_out = ctrl_btn_sz;
+                    ctrl_valid      = true;
                 }
 
                 TickerDetail::TickerUnderlayScope strip_underlay(dl);
@@ -1213,7 +1259,7 @@ public:
                 }
 
                 // Draw oldest-left -> newest-right
-                float cur_x = strip_min.x + grip_w + outer_pad_x + dismiss_res;
+                float cur_x = strip_min.x + grip_w + outer_pad_x + left_ctrl_res;
                 const float chip_y0 = strip_min.y + outer_pad_y;
                 const float chip_r  = std::round(4.0f * scale);
 
@@ -1324,9 +1370,9 @@ public:
                     if (lw > natural_inner_w) natural_inner_w = lw;
                 }
                 const float box_w = TickerDetail::ClampF(
-                    std::ceil(pad_x * 2.0f + dismiss_res + stripe_w + stripe_gap + natural_inner_w + 4.0f * scale),
+                    std::ceil(pad_x * 2.0f + left_ctrl_res + stripe_w + stripe_gap + natural_inner_w + 4.0f * scale),
                     min_w, max_w);
-                const float stripe_x      = strip_min.x + pad_x + dismiss_res;
+                const float stripe_x      = strip_min.x + pad_x + left_ctrl_res;
                 const float content_x     = stripe_x + stripe_w + stripe_gap;
                 const float content_max_x = strip_min.x + box_w - pad_x;
                 const float wrap_w        = (std::max)(40.0f, content_max_x - content_x);
@@ -1374,11 +1420,11 @@ public:
                     draw_order = selected_rev;
                 }
 
-                // Optional top-center drag handle (mirrors ToastManager geometry, kept clear of left [X])
+                // Optional top-center drag handle (mirrors ToastManager geometry, kept clear of left [X] / [Gear])
                 if (cfg.show_drag_handle) {
                     const float grip_hit_h = std::round(11.0f * scale);
                     const float pill_w     = std::round(36.0f * scale);
-                    const float min_gx     = cfg.show_dismiss_button ? (strip_min.x + pad_x + dismiss_sz + 4.0f * scale) : (strip_min.x + pad_x);
+                    const float min_gx     = (ctrl_count > 0) ? (strip_min.x + pad_x + ctrl_cluster_w + 4.0f * scale) : (strip_min.x + pad_x);
                     const float max_gx     = strip_min.x + box_w - pad_x;
                     if (max_gx > min_gx + 12.0f * scale) {
                         const float avail_gw  = max_gx - min_gx;
@@ -1392,11 +1438,11 @@ public:
                         grip_hovered = ImGui::IsMouseHoveringRect(grip_min, grip_max, true);
                     }
                 }
-                if (cfg.show_dismiss_button) {
-                    dismiss_pos    = ImVec2(std::floor(strip_min.x + pad_x),
-                                            std::floor(strip_min.y + pad_y + grip_top_extra));
-                    dismiss_btn_sz = dismiss_sz;
-                    dismiss_valid  = true;
+                if (ctrl_count > 0) {
+                    ctrl_origin     = ImVec2(std::floor(strip_min.x + pad_x),
+                                             std::floor(strip_min.y + pad_y + grip_top_extra));
+                    ctrl_btn_sz_out = ctrl_btn_sz;
+                    ctrl_valid      = true;
                 }
 
                 TickerDetail::TickerUnderlayScope box_underlay(dl);
@@ -1481,7 +1527,7 @@ public:
                     dl->PopClipRect();
                 }
 
-                const float min_box_h = (std::max)(line_h, cfg.show_dismiss_button ? dismiss_sz : 0.0f) + pad_y * 2.0f + grip_top_extra;
+                const float min_box_h = (std::max)(line_h, (ctrl_count > 0) ? ctrl_btn_sz : 0.0f) + pad_y * 2.0f + grip_top_extra;
                 const float natural_h = std::ceil((cur_y - strip_min.y) + pad_y);
                 const float final_h   = (std::min)(max_h_budget, (std::max)(min_box_h, natural_h));
                 strip_max = ImVec2(strip_min.x + box_w, strip_min.y + final_h);
@@ -1498,33 +1544,92 @@ public:
             const float total_w = (std::max)(0.0f, strip_max.x - strip_min.x);
             const float total_h = (std::max)(0.0f, strip_max.y - strip_min.y);
             if (total_w > 0.0f && total_h > 0.0f) {
-                // Compact left-side early-dismiss [X] button (strictly excluded from WasStripClicked())
-                if (dismiss_valid) {
-                    ImGui::SetCursorScreenPos(dismiss_pos);
-                    dismiss_clicked = ImGui::InvisibleButton("##ticker_dismiss", ImVec2(dismiss_btn_sz, dismiss_btn_sz));
-                    dismiss_hovered = ImGui::IsItemHovered();
-                    const bool dismiss_held = ImGui::IsItemActive();
-                    if (dismiss_hovered) {
-                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
-                    }
-#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
-                    ImGui::TimedTooltip::Text("%s", "Dismiss ticker (history kept)");
-#endif
-                    if (dl) {
-                        const ImVec2 b_min = ImGui::GetItemRectMin();
-                        const ImVec2 b_max = ImGui::GetItemRectMax();
-                        if (dismiss_hovered || dismiss_held) {
-                            ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, dismiss_held ? 0.18f : 0.10f)
-                                                      : ImVec4(1.0f, 1.0f, 1.0f, dismiss_held ? 0.22f : 0.13f);
-                            dl->AddRectFilled(b_min, b_max, ImGui::GetColorU32(hcol), std::round(4.0f * scale));
+                // Compact left-side control cluster: [X] early-dismiss + opt-in [Gear] quick-config
+                // (both strictly excluded from WasStripClicked() and drag handle)
+                if (ctrl_valid) {
+                    float next_ctrl_x = ctrl_origin.x;
+                    if (cfg.show_dismiss_button) {
+                        ImGui::SetCursorScreenPos(ImVec2(next_ctrl_x, ctrl_origin.y));
+                        dismiss_clicked = ImGui::InvisibleButton("##ticker_dismiss", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out));
+                        dismiss_hovered = ImGui::IsItemHovered();
+                        const bool dismiss_held = ImGui::IsItemActive();
+                        if (dismiss_hovered) {
+                            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                         }
-                        ImVec4 xcol = st.Colors[ImGuiCol_Text];
-                        xcol.w *= dismiss_hovered ? 0.98f : 0.72f;
-                        TickerDetail::DrawTickerDismissXGlyph(
-                            dl,
-                            ImVec2((b_min.x + b_max.x) * 0.5f, (b_min.y + b_max.y) * 0.5f),
-                            dismiss_btn_sz * 0.80f,
-                            ImGui::GetColorU32(xcol));
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+                        ImGui::TimedTooltip::Text("%s", "Dismiss ticker (history kept)");
+#endif
+                        if (dl) {
+                            const ImVec2 b_min = ImGui::GetItemRectMin();
+                            const ImVec2 b_max = ImGui::GetItemRectMax();
+                            if (dismiss_hovered || dismiss_held) {
+                                ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, dismiss_held ? 0.18f : 0.10f)
+                                                          : ImVec4(1.0f, 1.0f, 1.0f, dismiss_held ? 0.22f : 0.13f);
+                                dl->AddRectFilled(b_min, b_max, ImGui::GetColorU32(hcol), std::round(4.0f * scale));
+                            }
+                            ImVec4 xcol = st.Colors[ImGuiCol_Text];
+                            xcol.w *= dismiss_hovered ? 0.98f : 0.72f;
+                            TickerDetail::DrawTickerDismissXGlyph(
+                                dl,
+                                ImVec2((b_min.x + b_max.x) * 0.5f, (b_min.y + b_max.y) * 0.5f),
+                                ctrl_btn_sz_out * 0.80f,
+                                ImGui::GetColorU32(xcol));
+                        }
+                        next_ctrl_x += ctrl_btn_sz_out + ctrl_inner_gp;
+                    }
+
+                    if (cfg.show_config_button) {
+                        ImGui::SetCursorScreenPos(ImVec2(next_ctrl_x, ctrl_origin.y));
+                        config_clicked = ImGui::InvisibleButton("##ticker_config", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out));
+                        config_hovered = ImGui::IsItemHovered();
+                        const bool config_held = ImGui::IsItemActive();
+                        if (config_hovered) {
+                            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                        }
+                        if (config_clicked) {
+                            m_config_clicked = true;
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+                            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
+                        }
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+#if defined(IMGUI_TIMED_TOOLTIP_MD_BRIDGE_DEFINED) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                        ImGui::TimedTooltip::TextMD("%s", is_hoverless
+                            ? "Adjust ticker size & options"
+                            : "Adjust ticker size & options\n*Tip: right-click anywhere, or hold Ctrl/Cmd + wheel to zoom*");
+#else
+                        ImGui::TimedTooltip::Text("%s", is_hoverless
+                            ? "Adjust ticker size & options"
+                            : "Adjust ticker size & options\nTip: right-click anywhere, or hold Ctrl/Cmd + wheel to zoom");
+#endif
+#endif
+                        if (dl) {
+                            const ImVec2 cb_min = ImGui::GetItemRectMin();
+                            const ImVec2 cb_max = ImGui::GetItemRectMax();
+                            const float  cb_r   = std::round(4.0f * scale);
+                            const ImVec4 acc_f  = TickerDetail::ResolveThemeAccent(light_theme);
+                            if (cfg.config_open) {
+                                ImVec4 abg = acc_f;
+                                abg.w = config_held ? 0.42f : (config_hovered ? 0.34f : 0.24f);
+                                dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(abg), cb_r);
+                                ImVec4 abd = acc_f;
+                                abd.w = 0.85f;
+                                TickerDetail::AddRectCompat(dl, cb_min, cb_max, ImGui::GetColorU32(abd), cb_r, 1.0f);
+                            } else if (config_hovered || config_held) {
+                                ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, config_held ? 0.18f : 0.10f)
+                                                          : ImVec4(1.0f, 1.0f, 1.0f, config_held ? 0.22f : 0.13f);
+                                dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(hcol), cb_r);
+                            }
+                            ImVec4 gcol = cfg.config_open ? acc_f : st.Colors[ImGuiCol_Text];
+                            if (!cfg.config_open) {
+                                gcol.w *= config_hovered ? 0.98f : 0.65f;
+                            }
+                            TickerDetail::DrawTickerConfigGearGlyph(
+                                dl,
+                                ImVec2((cb_min.x + cb_max.x) * 0.5f, (cb_min.y + cb_max.y) * 0.5f),
+                                ctrl_btn_sz_out * 0.80f,
+                                ImGui::GetColorU32(gcol));
+                        }
                     }
                 }
 
@@ -1544,9 +1649,9 @@ public:
 
                 const bool strip_hovered = ImGui::IsMouseHoveringRect(strip_min, strip_max, true);
                 m_hovered_last_frame      = strip_hovered;
-                m_pause_active_last_frame = (cfg.pause_on_hover && strip_hovered);
+                m_pause_active_last_frame = cfg.config_open || (cfg.pause_on_hover && strip_hovered);
 
-                const bool body_hovered = strip_hovered && !grip_hovered && !dismiss_hovered && !ImGui::IsAnyItemHovered();
+                const bool body_hovered = strip_hovered && !grip_hovered && !dismiss_hovered && !config_hovered && !ImGui::IsAnyItemHovered();
                 if (body_hovered) {
                     ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 }
@@ -1556,7 +1661,7 @@ public:
                 // cancels immediately if pointer travel exceeds 6px from press_pos while held.
                 static constexpr float kTickerClickDragDeadzonePx = 6.0f;
                 const ImVec2 mouse_pos = ImGui::GetMousePos();
-                if (dismiss_clicked || dismiss_hovered || grip_hovered) {
+                if (dismiss_clicked || dismiss_hovered || config_clicked || config_hovered || grip_hovered) {
                     m_strip_press_active = false;
                 } else {
                     if (body_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -1887,6 +1992,7 @@ private:
     bool                    m_strip_press_active      = false;
     ImVec2                  m_strip_press_pos         = ImVec2(0.0f, 0.0f);
     bool                    m_strip_clicked           = false;
+    bool                    m_config_clicked          = false;
     double                  m_last_copy_time          = -100.0;
     ImVec4                  m_last_drag_handle_rect   = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
 };

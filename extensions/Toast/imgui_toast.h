@@ -46,6 +46,7 @@
 #define IMGEE_TOAST_DRAG_HANDLE_DEFINED        1
 #define IMGEE_TOAST_SERIALIZE_DEFINED          1
 #define IMGEE_TOAST_HOVERLESS_CALLBACK_DEFINED 1
+#define IMGEE_TOAST_CONFIG_BUTTON_DEFINED      1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -170,6 +171,8 @@ struct ToastConfig {
     bool  pause_all_on_hover    = true;   // Hovering any visible stacked toast pauses TTL & fade on all visible toasts
     float vr_duration_multiplier = 1.75f; // Clamped >= 1.0f; applied ONLY when hoverless VR pointer is active
     bool  show_vr_hold_button    = true;  // Renders compact [||] Hold/Pin toggle beside [X] ONLY when hoverless
+    bool  show_config_button     = false; // Optional compact [Gear] quick-config trigger beside [X] (runtime host flag, not persisted)
+    bool  config_open            = false; // Input hint: highlights [Gear] & freezes TTL + fade-out across all visible toasts
 };
 
 // Host Hoverless-Pointer Query Hook (true strictly in VR laser-wand mode; false in 2D & 3D VR Mouse).
@@ -395,6 +398,31 @@ namespace ToastDetail {
             ImVec2(center.x + gap_x,         center.y - half_h),
             ImVec2(center.x + gap_x + bar_w, center.y + half_h),
             col, r);
+    }
+
+    inline void DrawConfigGearGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
+        if (!dl || sz <= 2.0f) return;
+#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
+        const ImVec2 tl(std::floor(center.x - sz * 0.5f + 0.5f), std::floor(center.y - sz * 0.5f + 0.5f));
+        if (ImGui::DrawIconUnified(dl, tl, sz, col, "gear", nullptr, true, nullptr)) {
+            return;
+        }
+#endif
+        const float r_ring  = sz * 0.25f;
+        const float r_in    = sz * 0.29f;
+        const float r_out   = sz * 0.43f;
+        const float sw      = (std::max)(1.25f, sz * 0.11f);
+        dl->AddCircle(center, r_ring, col, 16, sw);
+        for (int i = 0; i < 8; ++i) {
+            const float ang = static_cast<float>(i) * 0.7853981633974483f;
+            const float ca  = std::cos(ang);
+            const float sa  = std::sin(ang);
+            StrokeToastLineCompat(
+                dl,
+                ImVec2(center.x + ca * r_in,  center.y + sa * r_in),
+                ImVec2(center.x + ca * r_out, center.y + sa * r_out),
+                col, sw);
+        }
     }
 
     inline ImFont* ResolveToastRegularFont() {
@@ -790,7 +818,9 @@ public:
     /** Clears all active and queued toasts without invoking any on_click callbacks. */
     void DismissAll() {
         m_entries.clear();
-        m_last_drag_handle_rect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        m_last_drag_handle_rect  = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        m_config_clicked         = false;
+        m_config_open_last_frame = false;
     }
 
     /** Returns the local window coordinates (x0, y0, x1, y1) of the top-center drag handle
@@ -798,6 +828,12 @@ public:
      *  or no active toast was rendered. */
     ImVec4 GetLastDragHandleRect() const {
         return m_last_drag_handle_rect;
+    }
+
+    /** Returns true if the user left-clicked the opt-in [Gear] quick-config button
+     *  on any visible card during the most recent Render() call. */
+    bool WasConfigClicked() const {
+        return m_config_clicked;
     }
 
     /** Removes all toasts whose wall-clock TTL has elapsed at now_sec. */
@@ -825,7 +861,9 @@ public:
         if (out_hit_rects) {
             out_hit_rects->clear();
         }
-        m_last_drag_handle_rect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        m_last_drag_handle_rect  = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        m_config_clicked         = false;
+        m_config_open_last_frame = cfg.config_open;
         const double now = ToastDetail::ResolveToastTime(now_sec);
         m_last_fade_out_sec = (cfg.fade_out_sec > 0.0f) ? cfg.fade_out_sec : 0.0f;
 
@@ -863,7 +901,8 @@ public:
             e.stack_paused_last_frame  = is_stack_paused;
             if (e.req.duration_sec > 0.0f) {
                 const double dt = (now > e.last_tick_at) ? (now - e.last_tick_at) : 0.0;
-                const bool is_timer_paused = e.user_pinned || (e.req.pause_on_hover && (e.hovered_last_frame || is_stack_paused));
+                const bool is_timer_paused = cfg.config_open || e.user_pinned ||
+                    (e.req.pause_on_hover && (e.hovered_last_frame || is_stack_paused));
                 if (!is_timer_paused) {
                     e.elapsed_active += dt;
                 }
@@ -873,6 +912,7 @@ public:
         PruneExpired(now);
 
         if (m_entries.empty()) {
+            m_config_open_last_frame = false;
             return ImVec2(0.0f, 0.0f);
         }
 
@@ -921,7 +961,7 @@ public:
             float a_out = 1.0f;
             const bool is_hover_paused = entry.req.pause_on_hover &&
                 (entry.hovered_last_frame || stack_hover_paused);
-            const bool is_timer_paused = entry.user_pinned || is_hover_paused;
+            const bool is_timer_paused = cfg.config_open || entry.user_pinned || is_hover_paused;
             if (entry.req.duration_sec > 0.0f && !is_timer_paused && cfg.fade_out_sec > 0.001f) {
                 const double rem = static_cast<double>(entry.req.duration_sec) - entry.elapsed_active;
                 if (rem < static_cast<double>(cfg.fade_out_sec)) {
@@ -959,14 +999,16 @@ public:
                     ? (std::max)(2.0f, std::round(3.0f * scale))
                     : 0.0f;
 
-                // Hoverless-only [||] Hold/Pin toggle button (zero extra pixels in 2D / 3D VR Mouse or sticky alerts)
-                const bool show_hold_btn = is_hoverless && cfg.show_vr_hold_button && (entry.req.duration_sec > 0.0f);
-                float left_btns_w = 0.0f;
-                if (cfg.show_dismiss_button && show_hold_btn) {
-                    left_btns_w = btn_sz + hold_btn_gap + btn_sz;
-                } else if (cfg.show_dismiss_button || show_hold_btn) {
-                    left_btns_w = btn_sz;
-                }
+                // Hoverless-only [||] Hold/Pin toggle + opt-in [Gear] Quick-Config button (primary card di == 0)
+                const bool show_hold_btn  = is_hoverless && cfg.show_vr_hold_button && (entry.req.duration_sec > 0.0f);
+                const bool show_cfg_btn   = cfg.show_config_button && (di == 0);
+                const int  left_btn_count = (cfg.show_dismiss_button ? 1 : 0) +
+                                            (show_hold_btn ? 1 : 0) +
+                                            (show_cfg_btn ? 1 : 0);
+                const float left_btns_w   = (left_btn_count > 0)
+                    ? (static_cast<float>(left_btn_count) * btn_sz +
+                       static_cast<float>(left_btn_count - 1) * hold_btn_gap)
+                    : 0.0f;
                 const float left_chrome_w = stripe_w + pad_x + ((left_btns_w > 0.0f) ? (left_btns_w + btn_gap) : 0.0f);
                 const float right_pad_w   = pad_x;
 
@@ -1064,11 +1106,12 @@ public:
                 }
 
                 // A. Left-side [X] Dismiss button (never invokes on_click)
+                float next_left_btn_x = card_min.x + stripe_w + pad_x;
                 bool dismiss_hovered = false;
                 bool dismiss_clicked = false;
                 float dismiss_bot_y  = content_top_y;
                 if (cfg.show_dismiss_button) {
-                    const ImVec2 btn_pos(card_min.x + stripe_w + pad_x, content_top_y);
+                    const ImVec2 btn_pos(next_left_btn_x, content_top_y);
                     ImGui::SetCursorScreenPos(btn_pos);
                     dismiss_clicked = ImGui::InvisibleButton("##toast_dismiss", ImVec2(btn_sz, btn_sz));
                     dismiss_hovered = ImGui::IsItemHovered();
@@ -1093,6 +1136,7 @@ public:
                             ImGui::GetColorU32(xcol));
                     }
                     dismiss_bot_y = btn_pos.y + btn_sz;
+                    next_left_btn_x += btn_sz + hold_btn_gap;
                 }
 
                 // A2. Hoverless-only [||] Hold / Pin toggle button (right beside [X], excluded from Consume())
@@ -1100,8 +1144,7 @@ public:
                 bool hold_clicked = false;
                 float hold_bot_y  = content_top_y;
                 if (show_hold_btn) {
-                    const float hold_x = card_min.x + stripe_w + pad_x + (cfg.show_dismiss_button ? (btn_sz + hold_btn_gap) : 0.0f);
-                    const ImVec2 hbtn_pos(hold_x, content_top_y);
+                    const ImVec2 hbtn_pos(next_left_btn_x, content_top_y);
                     ImGui::SetCursorScreenPos(hbtn_pos);
                     hold_clicked = ImGui::InvisibleButton("##toast_hold", ImVec2(btn_sz, btn_sz));
                     hold_hovered = ImGui::IsItemHovered();
@@ -1146,6 +1189,66 @@ public:
                             entry.user_pinned);
                     }
                     hold_bot_y = hbtn_pos.y + btn_sz;
+                    next_left_btn_x += btn_sz + hold_btn_gap;
+                }
+
+                // A3. Opt-in [Gear] Quick-Config trigger (primary visible card only; left-click only; excluded from Consume())
+                bool cfg_hovered = false;
+                bool cfg_clicked = false;
+                float cfg_bot_y  = content_top_y;
+                if (show_cfg_btn) {
+                    const ImVec2 cbtn_pos(next_left_btn_x, content_top_y);
+                    ImGui::SetCursorScreenPos(cbtn_pos);
+                    cfg_clicked = ImGui::InvisibleButton("##toast_config", ImVec2(btn_sz, btn_sz));
+                    cfg_hovered = ImGui::IsItemHovered();
+                    const bool cfg_held = ImGui::IsItemActive();
+                    if (cfg_hovered) {
+                        ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                    }
+                    if (cfg_clicked) {
+                        m_config_clicked = true;
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+                        ImGui::TimedTooltip::MarkItemInteracted();
+#endif
+                    }
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+#if defined(IMGUI_TIMED_TOOLTIP_MD_BRIDGE_DEFINED) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                    ImGui::TimedTooltip::TextMD("%s", is_hoverless
+                        ? "Adjust alert size & options"
+                        : "Adjust alert size & options\n*Tip: right-click anywhere, or hold Ctrl/Cmd + wheel to zoom*");
+#else
+                    ImGui::TimedTooltip::Text("%s", is_hoverless
+                        ? "Adjust alert size & options"
+                        : "Adjust alert size & options\nTip: right-click anywhere, or hold Ctrl/Cmd + wheel to zoom");
+#endif
+#endif
+                    if (dl) {
+                        const ImVec2 cb_min = ImGui::GetItemRectMin();
+                        const ImVec2 cb_max = ImGui::GetItemRectMax();
+                        const float  cb_r   = std::round(4.0f * scale);
+                        if (cfg.config_open) {
+                            ImVec4 abg = accent_f;
+                            abg.w = cfg_held ? 0.42f : (cfg_hovered ? 0.34f : 0.24f);
+                            dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(abg), cb_r);
+                            ImVec4 abd = accent_f;
+                            abd.w = 0.85f;
+                            ToastDetail::AddRectCompat(dl, cb_min, cb_max, ImGui::GetColorU32(abd), cb_r, 1.0f);
+                        } else if (cfg_hovered || cfg_held) {
+                            ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, cfg_held ? 0.18f : 0.10f)
+                                                      : ImVec4(1.0f, 1.0f, 1.0f, cfg_held ? 0.22f : 0.13f);
+                            dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(hcol), cb_r);
+                        }
+                        ImVec4 gcol = cfg.config_open ? accent_f : st.Colors[ImGuiCol_Text];
+                        if (!cfg.config_open) {
+                            gcol.w *= cfg_hovered ? 0.98f : 0.65f;
+                        }
+                        ToastDetail::DrawConfigGearGlyph(
+                            dl,
+                            ImVec2((cb_min.x + cb_max.x) * 0.5f, (cb_min.y + cb_max.y) * 0.5f),
+                            btn_sz * 0.85f,
+                            ImGui::GetColorU32(gcol));
+                    }
+                    cfg_bot_y = cbtn_pos.y + btn_sz;
                 }
 
                 // B. Right content column (severity glyph + title, body, optional action_hint)
@@ -1241,7 +1344,8 @@ public:
 
                 const ImVec2 content_rect_max = ImGui::GetItemRectMax();
                 const float  min_card_h       = std::round(38.0f * scale);
-                const float  content_bot_y    = (std::max)(content_rect_max.y, (std::max)(dismiss_bot_y, hold_bot_y));
+                const float  left_ctrl_bot_y  = (std::max)(dismiss_bot_y, (std::max)(hold_bot_y, cfg_bot_y));
+                const float  content_bot_y    = (std::max)(content_rect_max.y, left_ctrl_bot_y);
                 const float  card_h           = std::ceil((std::max)(min_card_h, (content_bot_y - card_min.y) + pad_y + progress_h));
                 const ImVec2 card_max(card_min.x + card_w, card_min.y + card_h);
 
@@ -1253,15 +1357,15 @@ public:
                 const bool card_hovered = ImGui::IsMouseHoveringRect(card_min, card_max, true);
                 entry.hovered_last_frame = card_hovered;
 
-                // Exclude [X] Dismiss, [||] Hold/Pin, and top-center drag handle so clicking/dragging
-                // them never triggers Consume() / on_click.
+                // Exclude [X] Dismiss, [||] Hold/Pin, [Gear] Config, and top-center drag handle so
+                // clicking/dragging them never triggers Consume() / on_click.
                 // Belt-and-suspenders click-vs-drag rule: Consume() fires ONLY on MouseUp, ONLY
                 // when released still inside body_hovered ("chess-piece" cancel), and cancels
                 // immediately if pointer travel exceeds 6px from press_pos while held.
                 static constexpr float kToastClickDragDeadzonePx = 6.0f;
-                const bool body_hovered = card_hovered && !dismiss_hovered && !hold_hovered && !grip_hovered && !ImGui::IsAnyItemHovered();
+                const bool body_hovered = card_hovered && !dismiss_hovered && !hold_hovered && !cfg_hovered && !grip_hovered && !ImGui::IsAnyItemHovered();
                 bool consume_clicked = false;
-                if (cfg.allow_body_consume && !dismiss_clicked && !hold_clicked && !grip_hovered) {
+                if (cfg.allow_body_consume && !dismiss_clicked && !hold_clicked && !cfg_clicked && !grip_hovered) {
                     if (body_hovered) {
                         ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                     }
@@ -1368,7 +1472,7 @@ public:
                             }
                         } else if (bar_w > 0.5f) {
                             ImVec4 bar_col = accent_f;
-                            bar_col.w *= (is_hover_paused ? 0.45f : 0.78f);
+                            bar_col.w *= ((is_hover_paused || cfg.config_open) ? 0.45f : 0.78f);
                             ToastDetail::AddRectFilledBottomRoundedCompat(
                                 dl,
                                 ImVec2(bar_x0, card_max.y - progress_h),
@@ -1455,7 +1559,8 @@ private:
         if (e.req.duration_sec <= 0.0f) {
             return 0.0;
         }
-        const bool paused = e.user_pinned || (e.req.pause_on_hover && (e.hovered_last_frame || e.stack_paused_last_frame));
+        const bool paused = m_config_open_last_frame || e.user_pinned ||
+            (e.req.pause_on_hover && (e.hovered_last_frame || e.stack_paused_last_frame));
         const double dt = (now > e.last_tick_at && !paused)
             ? (now - e.last_tick_at)
             : 0.0;
@@ -1470,7 +1575,7 @@ private:
     }
 
     bool IsFadingOutAt(const ToastEntry& e, double now) const {
-        if (e.req.duration_sec <= 0.0f || e.user_pinned) {
+        if (e.req.duration_sec <= 0.0f || e.user_pinned || m_config_open_last_frame) {
             return false;
         }
         if (e.req.pause_on_hover && (e.hovered_last_frame || e.stack_paused_last_frame)) {
@@ -1491,10 +1596,12 @@ private:
     }
 
     std::vector<ToastEntry> m_entries;
-    uint64_t                m_next_id               = 0;
-    uint64_t                m_next_seq              = 0;
-    float                   m_last_fade_out_sec     = 0.25f;
-    ImVec4                  m_last_drag_handle_rect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    uint64_t                m_next_id                = 0;
+    uint64_t                m_next_seq               = 0;
+    float                   m_last_fade_out_sec      = 0.25f;
+    ImVec4                  m_last_drag_handle_rect  = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    bool                    m_config_clicked         = false;
+    bool                    m_config_open_last_frame = false;
 };
 
 // ============================================================================

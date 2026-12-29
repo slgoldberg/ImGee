@@ -4161,6 +4161,353 @@ static void RunSection7zzzhInfoBoxZoomStabilityTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// -----------------------------------------------------------------------------
+// Section 7zzzi: Opt-In [Gear] Quick-Config Button & config_open TTL Pause
+// on ToastManager (IMGEE_TOAST_CONFIG_BUTTON_DEFINED) and TickerFeed
+// (IMGEE_TICKER_CONFIG_BUTTON_DEFINED)
+// -----------------------------------------------------------------------------
+static void RunSection7zzziToastTickerConfigButtonTests(ImGuiIO& io) {
+#if !defined(IMGEE_TOAST_CONFIG_BUTTON_DEFINED)
+#error "IMGEE_TOAST_CONFIG_BUTTON_DEFINED must be defined"
+#endif
+#if !defined(IMGEE_TICKER_CONFIG_BUTTON_DEFINED)
+#error "IMGEE_TICKER_CONFIG_BUTTON_DEFINED must be defined"
+#endif
+
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    const auto savedToastVrCb   = ImGui::GetToastHostHoverlessPointerCallback();
+    const auto savedTickerVrCb  = ImGui::GetTickerHostHoverlessPointerCallback();
+    ImGui::StyleColorsCharcoal();
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::SetToastHostHoverlessPointerCallback(nullptr);
+    ImGui::SetTickerHostHoverlessPointerCallback(nullptr);
+
+    // -------------------------------------------------------------------------
+    // 1. ToastManager: default layout preservation, [Gear] left-click vs right-click
+    //    vs Consume() isolation, stacked primary-only gear, VR [X][||][Gear],
+    //    config_open TTL + fade-out freeze (including off-frame HasActive),
+    //    and non-persistence in SerializeToastConfig
+    // -------------------------------------------------------------------------
+    {
+        // Serialization must NOT emit or mutate runtime show_config_button / config_open
+        ImGui::ToastConfig serDef;
+        ImGui::ToastConfig serMod;
+        serMod.show_config_button = true;
+        serMod.config_open        = true;
+        char bufDef[160] = {};
+        char bufMod[160] = {};
+        const size_t nDef = ImGui::SerializeToastConfig(serDef, bufDef, sizeof(bufDef));
+        const size_t nMod = ImGui::SerializeToastConfig(serMod, bufMod, sizeof(bufMod));
+        IMGEE_TEST_CHECK(nDef > 0 && nDef == nMod);
+        IMGEE_TEST_CHECK(std::strcmp(bufDef, bufMod) == 0);
+
+        ImGui::ToastManager mgr;
+        int consumeCount = 0;
+
+        ImGui::ToastRequest req;
+        req.title          = "Runway 28R";
+        req.body           = "Approaching runway 28R.";
+        req.severity       = ImGui::ToastSeverity::Warning;
+        req.duration_sec   = 3.0f;
+        req.pause_on_hover = false; // Explicitly false to prove config_open freezes TTL unconditionally!
+        req.on_click       = [&]() { ++consumeCount; };
+        const uint64_t tid = mgr.Post(req, 100.0);
+        IMGEE_TEST_CHECK(tid != 0);
+
+        ImGui::ToastConfig cfg;
+        cfg.min_width           = 160.0f;
+        cfg.max_width           = 440.0f;
+        cfg.fade_in_sec         = 0.0f;
+        cfg.fade_out_sec        = 0.50f;
+        cfg.show_dismiss_button = true;
+        cfg.allow_body_consume  = true;
+        cfg.show_config_button  = false;
+        cfg.config_open         = false;
+
+        float fontSzObserved = 14.0f;
+        ImVec2 cardStart(0.0f, 0.0f);
+        ImGuiMouseCursor obsCur = ImGuiMouseCursor_Arrow;
+        int vtxDelta = 0;
+
+        auto stepToast = [&](const ImGui::ToastConfig& c, double nowSec, ImVec2 mpos, bool lmb, bool rmb) -> ImVec2 {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = lmb;
+            io.MouseDown[1] = rmb;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(520.0f, 280.0f), ImGuiCond_Always);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+            ImVec2 sz(0.0f, 0.0f);
+            if (ImGui::Begin("##7zzzi_toast_win", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                StackSnapshot snap = StackSnapshot::Capture();
+                fontSzObserved = (std::max)(8.0f, ImGui::GetFontSize());
+                cardStart      = ImGui::GetCursorScreenPos();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const int v0   = dl->VtxBuffer.Size;
+                sz             = mgr.Render(c, nowSec, nullptr);
+                vtxDelta       = dl->VtxBuffer.Size - v0;
+                obsCur         = ImGui::GetMouseCursor();
+                snap.VerifyBalanced("7zzzi_toast_win");
+            }
+            ImGui::End();
+            ImGui::PopStyleVar();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return sz;
+        };
+
+        // 1a. Default show_config_button = false keeps exact baseline width
+        const ImVec2 szOff = stepToast(cfg, 100.1, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        IMGEE_TEST_CHECK(szOff.x >= 160.0f && szOff.y >= 38.0f);
+        IMGEE_TEST_CHECK(!mgr.WasConfigClicked());
+
+        // 1b. Enabling show_config_button = true adds exactly one button + gap on the primary card
+        cfg.show_config_button = true;
+        const ImVec2 szOn = stepToast(cfg, 100.2, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        const float btnSz = std::round((std::max)(18.0f, fontSzObserved * 1.15f));
+        const float expectedDeltaW = btnSz + 4.0f;
+        IMGEE_TEST_CHECK(std::fabs((szOn.x - szOff.x) - expectedDeltaW) <= 1.5f);
+        IMGEE_TEST_CHECK(!mgr.WasConfigClicked());
+
+        // Compute [Gear] center (right beside [X])
+        const ImVec2 gearCtr(
+            std::floor(cardStart.x) + 4.0f + 10.0f + btnSz + 4.0f + btnSz * 0.5f,
+            std::floor(cardStart.y) + 8.0f + btnSz * 0.5f);
+
+        // Hovering [Gear] shows Hand cursor
+        (void)stepToast(cfg, 100.3, gearCtr, false, false);
+        IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_Hand);
+        IMGEE_TEST_CHECK(!mgr.WasConfigClicked());
+
+        // Right-clicking [Gear] must NEVER fire WasConfigClicked() or Consume()
+        (void)stepToast(cfg, 100.35, gearCtr, false, true);
+        (void)stepToast(cfg, 100.40, gearCtr, false, false);
+        IMGEE_TEST_CHECK(!mgr.WasConfigClicked());
+        IMGEE_TEST_CHECK(consumeCount == 0);
+        IMGEE_TEST_CHECK(mgr.HasActive(100.40));
+
+        // Left-clicking [Gear] fires WasConfigClicked() == true WITHOUT firing Consume() / on_click
+        (void)stepToast(cfg, 100.45, gearCtr, true,  false);
+        (void)stepToast(cfg, 100.50, gearCtr, false, false);
+        IMGEE_TEST_CHECK(mgr.WasConfigClicked());
+        IMGEE_TEST_CHECK(consumeCount == 0);
+        IMGEE_TEST_CHECK(mgr.HasActive(100.50));
+
+        // Next frame without click resets WasConfigClicked() back to false
+        (void)stepToast(cfg, 100.55, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        IMGEE_TEST_CHECK(!mgr.WasConfigClicked());
+
+        // 1c. config_open = true freezes TTL & fade-out across long wall-clock elapsed time
+        //     (even with pause_on_hover == false and pointer completely off-card!)
+        // Advance close to fade-out tail (elapsed = 2.70s / 3.0s -> 0.30s remaining, inside 0.50s fade_out_sec)
+        (void)stepToast(cfg, 102.70, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        IMGEE_TEST_CHECK(mgr.HasActive(102.70));
+
+        cfg.config_open = true;
+        const ImVec2 szCfgOpen = stepToast(cfg, 102.75, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        IMGEE_TEST_CHECK(szCfgOpen.x > 0.0f && szCfgOpen.y > 0.0f);
+        // Active accent highlight + border adds extra draw vertices compared to closed idle
+        const int vtxCfgOpen = vtxDelta;
+        IMGEE_TEST_CHECK(vtxCfgOpen > 0);
+        // Off-frame HasActive() far past original TTL MUST stay true while config_open was active!
+        IMGEE_TEST_CHECK(mgr.HasActive(120.0));
+        // Rendering 17 seconds later with config_open = true MUST remain alive and un-expired!
+        const ImVec2 szStillAlive = stepToast(cfg, 120.0, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        IMGEE_TEST_CHECK(szStillAlive.x > 0.0f && szStillAlive.y > 0.0f);
+        IMGEE_TEST_CHECK(mgr.HasActive(120.0));
+
+        // Closing config_open resumes cleanly from ~0.30s remaining without jumping past TTL
+        cfg.config_open = false;
+        const ImVec2 szResumed = stepToast(cfg, 120.10, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        IMGEE_TEST_CHECK(szResumed.x > 0.0f && szResumed.y > 0.0f);
+        IMGEE_TEST_CHECK(mgr.HasActive(120.10));
+        // 0.60s later (> 0.30s remaining), toast expires cleanly
+        const ImVec2 szExpired = stepToast(cfg, 120.80, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        IMGEE_TEST_CHECK(szExpired.x == 0.0f && szExpired.y == 0.0f);
+        IMGEE_TEST_CHECK(!mgr.HasActive(120.80));
+
+        // 1d. Hoverless VR mode: [X] + [||] + [Gear] renders all 3 cleanly & [Gear] clicks cleanly
+        ImGui::SetToastHostHoverlessPointerCallback([]() -> bool { return true; });
+        ImGui::ToastRequest vrReq;
+        vrReq.title        = "VR Alert";
+        vrReq.body         = "Laser wand check.";
+        vrReq.duration_sec = 4.0f;
+        vrReq.on_click     = [&]() { ++consumeCount; };
+        mgr.Post(vrReq, 200.0);
+        cfg.show_vr_hold_button = true;
+        cfg.show_config_button  = true;
+        cfg.config_open         = false;
+        (void)stepToast(cfg, 200.1, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        const ImVec2 vrGearCtr(
+            std::floor(cardStart.x) + 4.0f + 10.0f + 2.0f * (btnSz + 4.0f) + btnSz * 0.5f,
+            std::floor(cardStart.y) + 8.0f + btnSz * 0.5f);
+        (void)stepToast(cfg, 200.2, vrGearCtr, false, false);
+        IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_Hand);
+        (void)stepToast(cfg, 200.3, vrGearCtr, true,  false);
+        (void)stepToast(cfg, 200.4, vrGearCtr, false, false);
+        IMGEE_TEST_CHECK(mgr.WasConfigClicked());
+        IMGEE_TEST_CHECK(consumeCount == 0);
+        ImGui::SetToastHostHoverlessPointerCallback(nullptr);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. TickerFeed: default layout preservation, [Gear] left-click vs right-click
+    //    vs WasStripClicked() isolation across all 4 modes (ChipShift, SmoothSweep,
+    //    CaptionRoll, VerticalStack), config_open TTL + sweep + fade-out freeze,
+    //    and non-persistence in SerializeTickerConfig
+    // -------------------------------------------------------------------------
+    {
+        // Serialization must NOT emit or mutate runtime show_config_button / config_open
+        ImGui::TickerConfig serDef;
+        ImGui::TickerConfig serMod;
+        serMod.show_config_button = true;
+        serMod.config_open        = true;
+        char bufDef[160] = {};
+        char bufMod[160] = {};
+        const size_t nDef = ImGui::SerializeTickerConfig(serDef, bufDef, sizeof(bufDef));
+        const size_t nMod = ImGui::SerializeTickerConfig(serMod, bufMod, sizeof(bufMod));
+        IMGEE_TEST_CHECK(nDef > 0 && nDef == nMod);
+        IMGEE_TEST_CHECK(std::strcmp(bufDef, bufMod) == 0);
+
+        ImGui::TickerFeed feed;
+        float lineHObserved = 14.0f;
+        ImVec2 stripStart(0.0f, 0.0f);
+        ImGuiMouseCursor obsCur = ImGuiMouseCursor_Arrow;
+
+        auto stepTicker = [&](const ImGui::TickerConfig& c, double nowSec, ImVec2 mpos, bool lmb, bool rmb) -> ImVec2 {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = lmb;
+            io.MouseDown[1] = rmb;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(760.0f, 280.0f), ImGuiCond_Always);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+            ImVec2 sz(0.0f, 0.0f);
+            if (ImGui::Begin("##7zzzi_ticker_win", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                StackSnapshot snap = StackSnapshot::Capture();
+                const float fsz = (std::max)(8.0f, ImGui::GetFontSize());
+                lineHObserved   = (std::max)(fsz, ImGui::GetTextLineHeight());
+                stripStart      = ImGui::GetCursorScreenPos();
+                sz              = feed.RenderOverlay(c, nowSec, nullptr);
+                obsCur          = ImGui::GetMouseCursor();
+                snap.VerifyBalanced("7zzzi_ticker_win");
+            }
+            ImGui::End();
+            ImGui::PopStyleVar();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return sz;
+        };
+
+        struct TickerModeCase {
+            ImGui::TickerLayout     layout;
+            ImGui::TickerMotionMode motion;
+            float                   padX;
+            bool                    centerY;
+        };
+        static const TickerModeCase kModes[4] = {
+            { ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::ChipShift,   7.0f,  true  },
+            { ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::SmoothSweep, 8.0f,  true  },
+            { ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::CaptionRoll, 10.0f, false },
+            { ImGui::TickerLayout::VerticalStack,   ImGui::TickerMotionMode::ChipShift,   10.0f, false }
+        };
+
+        for (int mi = 0; mi < 4; ++mi) {
+            feed.ClearHistory();
+            ImGui::TickerItem it;
+            it.label   = "Flaps 15";
+            it.ttl_sec = 2.5f;
+            const double t0 = 300.0 + static_cast<double>(mi) * 50.0;
+            feed.Push(it, t0);
+
+            ImGui::TickerConfig tcfg;
+            tcfg.layout              = kModes[mi].layout;
+            tcfg.motion_mode         = kModes[mi].motion;
+            tcfg.max_width           = 460.0f;
+            tcfg.max_height          = 180.0f;
+            tcfg.fade_out_sec        = 0.50f;
+            tcfg.pause_on_hover      = false; // Prove config_open pauses unconditionally!
+            tcfg.show_dismiss_button = true;
+            tcfg.show_drag_handle    = false;
+            tcfg.show_config_button  = false;
+            tcfg.config_open         = false;
+
+            // Default show_config_button = false keeps exact baseline width
+            const ImVec2 szOff = stepTicker(tcfg, t0 + 0.05, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+            IMGEE_TEST_CHECK(szOff.x > 60.0f && szOff.y > 16.0f);
+            IMGEE_TEST_CHECK(!feed.WasConfigClicked());
+
+            tcfg.show_config_button = true;
+            const ImVec2 szOn = stepTicker(tcfg, t0 + 0.10, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+            const float ctrlSz = std::round((std::max)(16.0f, (std::min)(lineHObserved + 2.0f, 20.0f)));
+            // ChipShift grows by exactly ctrlSz + 3px (unclamped); other modes fit cleanly within max_width
+            if (mi == 0) {
+                IMGEE_TEST_CHECK(std::fabs((szOn.x - szOff.x) - (ctrlSz + 3.0f)) <= 1.5f);
+            } else {
+                IMGEE_TEST_CHECK(szOn.x >= szOff.x - 0.5f && szOn.y >= szOff.y - 0.5f);
+            }
+
+            const float gearX = std::floor(stripStart.x) + kModes[mi].padX + ctrlSz + 3.0f + ctrlSz * 0.5f;
+            const float gearY = kModes[mi].centerY
+                ? (std::floor(stripStart.y) + std::floor((szOn.y - ctrlSz) * 0.5f) + ctrlSz * 0.5f)
+                : (std::floor(stripStart.y) + 7.0f + ctrlSz * 0.5f);
+            const ImVec2 gearCtr(gearX, gearY);
+
+            // Hover -> Hand cursor
+            (void)stepTicker(tcfg, t0 + 0.15, gearCtr, false, false);
+            IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_Hand);
+            IMGEE_TEST_CHECK(!feed.WasConfigClicked());
+            IMGEE_TEST_CHECK(!feed.WasStripClicked());
+
+            // Right-click on [Gear] must NEVER trigger WasConfigClicked() or WasStripClicked()
+            (void)stepTicker(tcfg, t0 + 0.20, gearCtr, false, true);
+            (void)stepTicker(tcfg, t0 + 0.25, gearCtr, false, false);
+            IMGEE_TEST_CHECK(!feed.WasConfigClicked());
+            IMGEE_TEST_CHECK(!feed.WasStripClicked());
+
+            // Left-click on [Gear] fires WasConfigClicked() WITHOUT firing WasStripClicked() or clearing live items
+            (void)stepTicker(tcfg, t0 + 0.30, gearCtr, true,  false);
+            (void)stepTicker(tcfg, t0 + 0.35, gearCtr, false, false);
+            IMGEE_TEST_CHECK(feed.WasConfigClicked());
+            IMGEE_TEST_CHECK(!feed.WasStripClicked());
+            IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, t0 + 0.35));
+
+            // Next frame clears WasConfigClicked()
+            (void)stepTicker(tcfg, t0 + 0.40, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+            IMGEE_TEST_CHECK(!feed.WasConfigClicked());
+
+            // config_open = true freezes live TTL (and SmoothSweep motion) far beyond original 2.5s TTL
+            tcfg.config_open = true;
+            (void)stepTicker(tcfg, t0 + 0.45, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+            IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, t0 + 25.0));
+            const ImVec2 szFrozen = stepTicker(tcfg, t0 + 25.0, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+            IMGEE_TEST_CHECK(szFrozen.x > 0.0f && szFrozen.y > 0.0f);
+            IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, t0 + 25.0));
+
+            // Closing config_open resumes TTL cleanly (non-sweep modes expire ~2.5s later)
+            tcfg.config_open = false;
+            (void)stepTicker(tcfg, t0 + 25.10, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+            IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, t0 + 25.10));
+            if (kModes[mi].motion != ImGui::TickerMotionMode::SmoothSweep) {
+                const ImVec2 szGone = stepTicker(tcfg, t0 + 28.50, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+                IMGEE_TEST_CHECK(szGone.x == 0.0f && szGone.y == 0.0f);
+                IMGEE_TEST_CHECK(!feed.HasLiveItems(0xFFFFFFFFu, t0 + 28.50));
+            }
+        }
+    }
+
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    io.MouseDown[1] = false;
+    ImGui::SetToastHostHoverlessPointerCallback(savedToastVrCb);
+    ImGui::SetTickerHostHoverlessPointerCallback(savedTickerVrCb);
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -20377,6 +20724,9 @@ int main(int argc, char** argv) {
     // Section 7zzzh: InfoBox / InfoCard horizontal stability at non-100% zoom (0px oscillation/shrink)
     // + MD::TextWrapped honoring active PushTextWrapPos stack
     RunSection7zzzhInfoBoxZoomStabilityTests(io);
+
+    // Section 7zzzi: Opt-in [Gear] Quick-Config button & config_open TTL pause on ToastManager & TickerFeed
+    RunSection7zzziToastTickerConfigButtonTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
