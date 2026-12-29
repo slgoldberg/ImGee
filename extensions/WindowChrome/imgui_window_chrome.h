@@ -45,8 +45,9 @@
 
 #ifndef IMGUI_WINDOW_CHROME_H
 #define IMGUI_WINDOW_CHROME_H
-#define IMGEE_WINDOW_CHROME_DOCK_DEFINED      1
-#define IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED 1
+#define IMGEE_WINDOW_CHROME_DOCK_DEFINED         1
+#define IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED    1
+#define IMGEE_WINDOW_CHROME_DRAG_TOOLTIP_DEFINED 1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -219,27 +220,31 @@ struct WindowChromeConfig {
     bool                    enable_dock_button     = false;   // Adds [Dock]/[Unpin] button in Row 1, [Gear], & Strip Flipside
     const char*             dock_tab_icon          = nullptr; // Optional icon name for collapsed edge tab (defaults to inward chevron)
     const char*             dock_tab_label         = nullptr; // Optional short label for collapsed edge tab (falls back to title)
+
+    // --- Optional Row-1 Drag-Bar Tooltip Override (nullptr = built-in default) ---
+    const char*             drag_bar_tooltip       = nullptr; // Custom Markdown (or plain text) tooltip for Row-1 drag track
 };
 
 struct WindowChromeHost {
-    bool  supports_transparency = true;  // False when popped-out OS window or host lacks alpha blending
-    bool  is_self_decorated     = true;  // True for in-sim SelfDecorated / SelfDecoratedResizable windows
-    bool  is_popped_out         = false; // True when hosted in a native OS window
-    bool  is_in_vr              = false; // True when displayed inside VR headset
-    bool  is_in_front           = true;  // False when another window/desktop took focus
-    bool  is_moving             = false; // True while host window is actively being dragged
-    bool  is_resizable          = true;  // False for fixed-aspect widgets (hides [Fit])
-    bool  scale_on_zoom         = true;  // False for reflowing prose manuals (hides [Fit])
-    bool  can_fit               = true;  // True when [Fit] is actionable (dimmed when false && !has_fit_undo)
-    bool  has_fit_undo          = false; // True when clicking [Fit] restores the pre-Fit snapshot
-    float top_right_inset       = 0.0f;  // Extra right-side inset to avoid host-drawn corner controls
-    bool  debounce_zoom_resize  = false; // True when host wants debounced zoom commits (e.g. VR / anchor mismatch)
-    bool  is_dockable           = false; // True when host window supports monitor-edge docking
-    bool  is_docked             = false; // True when collapsed to edge tab / auto-hide sensor strip
-    bool  is_peek_expanded      = false; // True when temporarily bloomed out from a docked edge
-    int   dock_edge             = 0;     // 0=None, 1=Left, 2=Right, 3=Top, 4=Bottom
-    int   dock_visibility       = 0;     // 0=AlwaysShowTab, 1=AutoHideUntilHover
-    int   dock_expand_mode      = 2;     // 0=ClickToRestoreFloating, 1=EdgeDrawerClickToggle, 2=EdgeDrawerHoverPeek
+    bool  supports_transparency    = true;  // False when popped-out OS window or host lacks alpha blending
+    bool  is_self_decorated        = true;  // True for in-sim SelfDecorated / SelfDecoratedResizable windows
+    bool  is_popped_out            = false; // True when hosted in a native OS window
+    bool  is_in_vr                 = false; // True when displayed inside VR headset
+    bool  is_in_front              = true;  // False when another window/desktop took focus
+    bool  is_moving                = false; // True while host window is actively being dragged
+    bool  is_resizable             = true;  // False for fixed-aspect widgets (hides [Fit])
+    bool  scale_on_zoom            = true;  // False for reflowing prose manuals (hides [Fit])
+    bool  can_fit                  = true;  // True when [Fit] is actionable (dimmed when false && !has_fit_undo)
+    bool  has_fit_undo             = false; // True when clicking [Fit] restores the pre-Fit snapshot
+    float top_right_inset          = 0.0f;  // Extra right-side inset to avoid host-drawn corner controls
+    bool  debounce_zoom_resize     = false; // True when host wants debounced zoom commits (e.g. VR / anchor mismatch)
+    bool  is_dockable              = false; // True when host window supports monitor-edge docking
+    bool  is_docked                = false; // True when collapsed to edge tab / auto-hide sensor strip
+    bool  is_peek_expanded         = false; // True when temporarily bloomed out from a docked edge
+    int   dock_edge                = 0;     // 0=None, 1=Left, 2=Right, 3=Top, 4=Bottom
+    int   dock_visibility          = 0;     // 0=AlwaysShowTab, 1=AutoHideUntilHover
+    int   dock_expand_mode         = 2;     // 0=ClickToRestoreFloating, 1=EdgeDrawerClickToggle, 2=EdgeDrawerHoverPeek
+    bool  supports_right_drag_move = false; // True when host supports right-dragging anywhere inside the window to move it
 };
 
 struct WindowChromeState {
@@ -663,6 +668,22 @@ namespace WindowChromeDetail {
         (void)item_id;
         (void)hovered;
 #endif
+    }
+
+    inline const char* ResolveDragBarTooltipText(const WindowChromeConfig& cfg,
+                                                 const WindowChromeHost& host,
+                                                 bool markdown) {
+        if (cfg.drag_bar_tooltip && cfg.drag_bar_tooltip[0] != '\0') {
+            return cfg.drag_bar_tooltip;
+        }
+        if (markdown) {
+            return host.supports_right_drag_move
+                ? "### Window Drag Bar\nLeft-drag anywhere along this top bar (or right-drag anywhere inside the window) to move it."
+                : "### Window Drag Bar\nLeft-drag anywhere along this top bar to move the window.";
+        }
+        return host.supports_right_drag_move
+            ? "Window Drag Bar\n\nLeft-drag anywhere along this top bar (or right-drag anywhere inside the window) to move it."
+            : "Window Drag Bar\n\nLeft-drag anywhere along this top bar to move the window.";
     }
 
     inline const char* const* GetDefaultThemeNames(int& out_count) {
@@ -1796,12 +1817,14 @@ inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
         ImGui::TimedTooltip::TextMDProxy(
             ImGui::GetID("##wc_row1_drag_bar"),
             drag_hovered,
-            "**Window Drag Bar**\n\nLeft-drag anywhere along this top bar to move the window.");
+            "%s",
+            WindowChromeDetail::ResolveDragBarTooltipText(cfg, host, true));
 #else
         ImGui::TimedTooltip::TextProxy(
             ImGui::GetID("##wc_row1_drag_bar"),
             drag_hovered,
-            "Window Drag Bar\n\nLeft-drag anywhere along this top bar to move the window.");
+            "%s",
+            WindowChromeDetail::ResolveDragBarTooltipText(cfg, host, false));
 #endif
 #endif
     }

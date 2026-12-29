@@ -3780,16 +3780,21 @@ static void RunSection7zzzgImGeeBadgeTests(ImGuiIO& io) {
         ImGui::SetImGeeHostAttribution("ImgWindow", "2.8.0");
     }
 
-    // 2. Embedded GetAboutImGeeMarkdown() simmer-first copy & punctuation/brand hygiene
+    // 2. Embedded GetAboutImGeeMarkdown() domain-neutral copy & punctuation/brand hygiene
     {
         const char* md = ImGui::GetAboutImGeeMarkdown();
         IMGEE_TEST_CHECK(md != nullptr && md[0] != '\0');
         IMGEE_TEST_CHECK(std::strstr(md, "ImGee") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Dear ImGui") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "applications and plugins") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "cockpit-friendly") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "<icon gear />") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "`[Gear]`") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "https://slgoldberg.github.io/ImGee/") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Zoom") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Themes") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Glass") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "High-DPI") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Pop-Out") != nullptr);
         // Zero Unicode en-dash / em-dash and zero forbidden shorthand
         IMGEE_TEST_CHECK(std::strstr(md, "\xE2\x80\x93") == nullptr);
@@ -4497,6 +4502,66 @@ static void RunSection7zzziToastTickerConfigButtonTests(ImGuiIO& io) {
                 IMGEE_TEST_CHECK(!feed.HasLiveItems(0xFFFFFFFFu, t0 + 28.50));
             }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. WindowChrome Row-1 Drag-Bar Tooltip Resolution (IMGEE_WINDOW_CHROME_DRAG_TOOLTIP_DEFINED):
+    //    - H3 heading (`### Window Drag Bar`) by default
+    //    - Standalone default (`supports_right_drag_move = false`) omits right-drag claim
+    //    - Host opt-in (`supports_right_drag_move = true`) appends right-drag hint
+    //    - Caller override (`drag_bar_tooltip`) wins cleanly in both Markdown & plain modes
+    // -------------------------------------------------------------------------
+    {
+#if !defined(IMGEE_WINDOW_CHROME_DRAG_TOOLTIP_DEFINED)
+#error "IMGEE_WINDOW_CHROME_DRAG_TOOLTIP_DEFINED must be defined"
+#endif
+        ImGui::WindowChromeConfig wcfg;
+        ImGui::WindowChromeHost   whost;
+        IMGEE_TEST_CHECK(wcfg.drag_bar_tooltip == nullptr);
+        IMGEE_TEST_CHECK(!whost.supports_right_drag_move);
+
+        const char* mdNoRight = ImGui::WindowChromeDetail::ResolveDragBarTooltipText(wcfg, whost, true);
+        IMGEE_TEST_CHECK(std::strstr(mdNoRight, "### Window Drag Bar") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(mdNoRight, "right-drag") == nullptr);
+
+        const char* plNoRight = ImGui::WindowChromeDetail::ResolveDragBarTooltipText(wcfg, whost, false);
+        IMGEE_TEST_CHECK(std::strstr(plNoRight, "Window Drag Bar") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(plNoRight, "###") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(plNoRight, "right-drag") == nullptr);
+
+        whost.supports_right_drag_move = true;
+        const char* mdRight = ImGui::WindowChromeDetail::ResolveDragBarTooltipText(wcfg, whost, true);
+        IMGEE_TEST_CHECK(std::strstr(mdRight, "### Window Drag Bar") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(mdRight, "right-drag anywhere inside the window") != nullptr);
+
+        const char* plRight = ImGui::WindowChromeDetail::ResolveDragBarTooltipText(wcfg, whost, false);
+        IMGEE_TEST_CHECK(std::strstr(plRight, "right-drag anywhere inside the window") != nullptr);
+
+        wcfg.drag_bar_tooltip = "### Custom Drag Tip\nDrag anywhere.";
+        IMGEE_TEST_CHECK(std::strcmp(ImGui::WindowChromeDetail::ResolveDragBarTooltipText(wcfg, whost, true),
+                                     "### Custom Drag Tip\nDrag anywhere.") == 0);
+        IMGEE_TEST_CHECK(std::strcmp(ImGui::WindowChromeDetail::ResolveDragBarTooltipText(wcfg, whost, false),
+                                     "### Custom Drag Tip\nDrag anywhere.") == 0);
+
+        // Smoke-render DrawWindowChromeBar with supports_right_drag_move = true and custom override
+        ImGui::WindowChromeState wstate;
+        wcfg.title = "Drag Tip Smoke";
+        wcfg.drag_bar_tooltip = nullptr;
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(140.0f, 34.0f);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 180.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzi_wc_drag_tip", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            StackSnapshot snap = StackSnapshot::Capture();
+            ImGui::WindowChromeActions wact = ImGui::DrawWindowChromeBar(wcfg, whost, wstate);
+            IMGEE_TEST_CHECK(wact.drag_rect_max.x > wact.drag_rect_min.x);
+            snap.VerifyBalanced("7zzzi_wc_drag_tip");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
     }
 
     io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
