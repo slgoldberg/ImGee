@@ -410,6 +410,7 @@ namespace ImGui {
         if (s == "ouroboros" || s == "dragon" || s == "gee-crest") return "ouroboros";
         if (s == "ouroboros-alt" || s == "dragon-alt") return "ouroboros-alt";
         if (s == "imgee" || s == "imgee-logo" || s == "imgee-mark" || s == "imgee-icon") return "imgee";
+        if (s == "vr-follow" || s == "follow") return "magnet";
 
         return s;
     }
@@ -425,7 +426,7 @@ namespace ImGui {
                 n == "gear" || n == "info" || n == "lightbulb" || n == "important" ||
                 n == "warning" || n == "caution" || n == "star" ||
                 n == "search" || n == "plane" || n == "compass" || n == "circle" || n == "square" ||
-                n == "ouroboros" || n == "ouroboros-alt" || n == "imgee");
+                n == "ouroboros" || n == "ouroboros-alt" || n == "imgee" || n == "magnet");
     }
 
     // -------------------------------------------------------------------------
@@ -910,6 +911,33 @@ namespace ImGui {
                 col, sw_g);
             return true;
         }
+        if (id == "magnet") {
+            // Crisp zero-bias symmetric U-magnet: two flat top pole-tip accents + smooth bottom U-arch
+            const float mr        = size * 0.28f;
+            const float sw        = Detail::IconMax(1.4f, size * 0.155f);
+            const float cap_hw    = sw * 0.58f;
+            const float top_y     = pos.y + size * 0.13f;
+            const float tip_bot_y = pos.y + size * 0.24f;
+            const float body_y    = pos.y + size * 0.33f;
+            const float arch_cy   = pos.y + size * 0.54f;
+
+            draw_list->AddRectFilled(ImVec2(center.x - mr - cap_hw, top_y),
+                                     ImVec2(center.x - mr + cap_hw, tip_bot_y), col);
+            draw_list->AddRectFilled(ImVec2(center.x + mr - cap_hw, top_y),
+                                     ImVec2(center.x + mr + cap_hw, tip_bot_y), col);
+
+            draw_list->PathClear();
+            draw_list->PathLineTo(ImVec2(center.x - mr, body_y));
+            draw_list->PathLineTo(ImVec2(center.x - mr, arch_cy));
+            draw_list->PathArcTo(ImVec2(center.x, arch_cy), mr, kPI, 0.0f, 18);
+            draw_list->PathLineTo(ImVec2(center.x + mr, body_y));
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+            draw_list->PathStroke(col, sw, 0);
+#else
+            draw_list->PathStroke(col, 0, sw);
+#endif
+            return true;
+        }
 
         return false;
     }
@@ -957,6 +985,7 @@ namespace ImGui {
         else if (id == "ouroboros")     { out_min_frac = 0.062f; out_max_frac = 0.936f; }
         else if (id == "ouroboros-alt") { out_min_frac = 0.141f; out_max_frac = 0.938f; }
         else if (id == "imgee")         { out_min_frac = 0.058f; out_max_frac = 0.942f; }
+        else if (id == "magnet")        { out_min_frac = 0.130f; out_max_frac = 0.870f; }
     }
 
     // -------------------------------------------------------------------------
@@ -1132,6 +1161,7 @@ namespace ImGui {
             if (id == "sliders")                                      return 0xF1DEu; // fa-sliders-h
             if (id == "eye")                                          return 0xF06Eu; // fa-eye
             if (id == "eye-slash")                                    return 0xF070u; // fa-eye-slash
+            if (id == "magnet")                                       return 0xF076u; // fa-magnet
             return 0u;
         }
 

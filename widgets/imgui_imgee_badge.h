@@ -53,6 +53,7 @@
 #define IMGUI_IMGEE_BADGE_H
 #define IMGEE_ATTRIBUTION_BADGE_DEFINED   1
 #define IMGEE_USER_GUIDE_LAUNCHER_DEFINED 1
+#define IMGEE_USER_GUIDE_BRANDING_DEFINED 1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -111,6 +112,13 @@ namespace ImGui {
 
 typedef void (*ImGeeOpenGuideCallback)(const char* markdown_text, const char* title, void* user_data);
 
+struct ImGeeUserGuideBranding {
+    const char* display_brand     = nullptr; // e.g. "LuiGee" (defaults to "ImGee") for UI-facing prose
+    const char* product_name      = nullptr; // e.g. "FlyWithLua", "BetterPushback", "X-RAAS2"
+    const char* custom_section_md = nullptr; // Optional host-owned Markdown section injected cleanly
+    const char* guide_title       = nullptr; // Window/button title override (e.g. "LuiGee User Guide")
+};
+
 struct ImGeeAttributionConfig {
     const char*            label            = nullptr;       // Default: "UI powered by ImGee" (Stamp) / "Made with ImGee" (Badge)
     const char*            url              = "https://slgoldberg.github.io/ImGee/";
@@ -145,6 +153,88 @@ namespace ImGeeBadgeDetail {
     inline UserGuideLauncherStorage& GetUserGuideLauncherStorage() {
         static UserGuideLauncherStorage s_Launcher;
         return s_Launcher;
+    }
+
+    struct UserGuideBrandingStorage {
+        std::string display_brand;
+        std::string product_name;
+        std::string custom_section_md;
+        std::string guide_title;
+        bool        dirty = true;
+        std::string cached_title;
+        std::string cached_button_label;
+        std::string cached_tooltip;
+        std::string cached_markdown;
+    };
+
+    inline UserGuideBrandingStorage& GetUserGuideBrandingStorage() {
+        static UserGuideBrandingStorage s_Branding;
+        return s_Branding;
+    }
+
+    inline std::string TrimBlankLines(const std::string& s) {
+        size_t start = 0;
+        while (start < s.size() && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n')) {
+            ++start;
+        }
+        size_t end = s.size();
+        while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n')) {
+            --end;
+        }
+        return s.substr(start, end - start);
+    }
+
+    inline std::string ReplaceAllCopy(const std::string& input,
+                                      const char* needle,
+                                      const std::string& replacement) {
+        if (!needle || !needle[0]) return input;
+        const size_t nlen = std::strlen(needle);
+        std::string out;
+        out.reserve(input.size() + 64);
+        size_t pos = 0;
+        for (;;) {
+            const size_t hit = input.find(needle, pos);
+            if (hit == std::string::npos) {
+                out.append(input, pos, std::string::npos);
+                break;
+            }
+            out.append(input, pos, hit - pos);
+            out.append(replacement);
+            pos = hit + nlen;
+        }
+        return out;
+    }
+
+    inline void EnsureUserGuideBrandingCache() {
+        UserGuideBrandingStorage& b = GetUserGuideBrandingStorage();
+        if (!b.dirty) return;
+
+        const std::string eff_brand = b.display_brand.empty() ? std::string("ImGee") : b.display_brand;
+        const std::string eff_title = !b.guide_title.empty()
+            ? b.guide_title
+            : (eff_brand + " User Guide");
+
+        b.cached_title        = eff_title;
+        b.cached_button_label = std::string("Open ") + eff_title;
+        b.cached_tooltip      = std::string("Open the built-in searchable **") + eff_title +
+                                "** inside this window (no browser required).";
+        b.cached_markdown.clear();
+        b.dirty = false;
+    }
+
+    inline const std::string& GetResolvedUserGuideTitle() {
+        EnsureUserGuideBrandingCache();
+        return GetUserGuideBrandingStorage().cached_title;
+    }
+
+    inline const std::string& GetResolvedUserGuideButtonLabel() {
+        EnsureUserGuideBrandingCache();
+        return GetUserGuideBrandingStorage().cached_button_label;
+    }
+
+    inline const std::string& GetResolvedUserGuideTooltip() {
+        EnsureUserGuideBrandingCache();
+        return GetUserGuideBrandingStorage().cached_tooltip;
     }
 
     struct BadgeStateKey {
@@ -409,7 +499,8 @@ namespace ImGeeBadgeDetail {
     }
 
     inline bool DrawOpenUserGuideButton(bool is_light) {
-        const char* btn_label = "Open ImGee User Guide";
+        const std::string& btn_label_str = GetResolvedUserGuideButtonLabel();
+        const char* btn_label = btn_label_str.c_str();
         const ImGuiStyle& st  = ImGui::GetStyle();
         const ImVec2 txt_sz   = ImGui::CalcTextSize(btn_label, nullptr, true);
         const float pad_x     = std::round((std::max)(10.0f, st.FramePadding.x * 2.0f));
@@ -456,8 +547,7 @@ namespace ImGeeBadgeDetail {
             dl->AddText(tx_pos, ImGui::GetColorU32(tx_col), btn_label);
         }
 
-        AttachAttributionTooltipMD(
-            "Open the built-in searchable **ImGee User Guide** inside this window (no browser required).");
+        AttachAttributionTooltipMD(GetResolvedUserGuideTooltip());
         return clicked;
     }
 
@@ -504,6 +594,26 @@ inline IMGUI_API ImGeeOpenGuideCallback GetImGeeUserGuideLauncher(void** out_use
     return s.fn;
 }
 
+inline IMGUI_API void SetImGeeUserGuideBranding(const ImGeeUserGuideBranding& branding) {
+    ImGeeBadgeDetail::UserGuideBrandingStorage& b = ImGeeBadgeDetail::GetUserGuideBrandingStorage();
+    b.display_brand     = (branding.display_brand     && branding.display_brand[0])     ? branding.display_brand     : "";
+    b.product_name      = (branding.product_name      && branding.product_name[0])      ? branding.product_name      : "";
+    b.custom_section_md = (branding.custom_section_md && branding.custom_section_md[0]) ? branding.custom_section_md : "";
+    b.guide_title       = (branding.guide_title       && branding.guide_title[0])       ? branding.guide_title       : "";
+    b.dirty             = true;
+    b.cached_markdown.clear();
+}
+
+inline IMGUI_API void ClearImGeeUserGuideBranding() {
+    ImGeeBadgeDetail::UserGuideBrandingStorage& b = ImGeeBadgeDetail::GetUserGuideBrandingStorage();
+    b.display_brand.clear();
+    b.product_name.clear();
+    b.custom_section_md.clear();
+    b.guide_title.clear();
+    b.dirty = true;
+    b.cached_markdown.clear();
+}
+
 inline IMGUI_API const char* GetAboutImGeeMarkdown() {
     return
         "This interface is built with **ImGee**, a shared open-source toolkit on top of "
@@ -527,176 +637,230 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
 #if defined(IMGEE_DISABLE_EMBEDDED_USER_GUIDE) || defined(CONTRIB_DISABLE_EMBEDDED_USER_GUIDE)
     return GetAboutImGeeMarkdown();
 #else
+    ImGeeBadgeDetail::EnsureUserGuideBrandingCache();
+    ImGeeBadgeDetail::UserGuideBrandingStorage& b = ImGeeBadgeDetail::GetUserGuideBrandingStorage();
+    if (!b.cached_markdown.empty()) {
+        return b.cached_markdown.c_str();
+    }
+
+    const std::string eff_brand = b.display_brand.empty() ? std::string("ImGee") : b.display_brand;
+    const bool custom_brand     = (!b.display_brand.empty() && b.display_brand != "ImGee");
+
+    std::string welcome_lead;
+    if (custom_brand) {
+        welcome_lead = "**" + eff_brand + "** is powered by the open-source **ImGee** toolkit on top of "
+                       "[Dear ImGui](https://github.com/ocornut/imgui). ";
+    } else {
+        welcome_lead = "This window is powered by **ImGee**, a shared open-source user-interface toolkit built on top of "
+                       "[Dear ImGui](https://github.com/ocornut/imgui). ";
+    }
+    if (!b.product_name.empty()) {
+        welcome_lead += "Inside **" + b.product_name + "**, **" + eff_brand + "** ";
+    } else {
+        welcome_lead += "Instead of every tool or plugin inventing its own sliders, zoom keys, tooltips, and themes, **" + eff_brand + "** ";
+    }
+    welcome_lead += "gives windows a familiar set of controls that look clean and respond the same way everywhere you see them.\n\n";
+
     // Chunked into <= 3.5 KB string literals to stay well below MSVC's 16,380-byte C2026 limit.
-    static const std::string s_guide =
-        std::string(
-            "# ImGee User Guide\n\n"
-            "## Welcome to ImGee\n\n"
-            "This window is powered by **ImGee**, a shared open-source user-interface toolkit built on top of "
-            "[Dear ImGui](https://github.com/ocornut/imgui). Instead of every application, tool, or plugin inventing "
-            "its own sliders, zoom shortcuts, tooltips, and themes, ImGee gives them a common set of controls that "
-            "look familiar and respond consistently everywhere you encounter them.\n\n"
-            "Once you learn a gesture in one ImGee window -- scrolling a wheel over a slider, clicking a label to "
-            "toggle a setting, or adjusting window zoom and Glass transparency -- those same habits carry straight "
-            "over to every other ImGee-powered window.\n\n"
-            "> [!TIP]\n"
-            "> Use the **Find** bar at the top of this viewer (`Ctrl+F` / `Cmd+F`) or open the collapsible "
-            "**Contents** panel to jump straight to any topic below.\n\n"
-            "---\n\n"
-            "## Window Bar & <icon gear /> Menu\n\n"
-            "Most ImGee windows include a unified top bar -- either a full two-row **Panel** bar or a compact "
-            "single-row **Widget** bar with a <icon gear /> settings button. Compact **Strip** toolbars tuck those "
-            "same controls onto an inline flipside panel so your workspace stays uncluttered.\n\n"
-            "### Zoom & `[Fit]`\n\n"
-            "- **Scale smoothly:** Use the `-` / `+` buttons, drag or scroll over the zoom slider, or press "
-            "**`Ctrl + Wheel`** (**`Cmd + Wheel`** on macOS) anywhere inside the window to step zoom by `5%`.\n"
-            "- **Reset Zoom:** Click the reset icon beside the zoom readout (or double-click a resettable zoom "
-            "control) to snap back to `100%` immediately.\n"
-            "- **`[Fit]` button:** If you resize a window manually and later want its clean default proportions "
-            "back, click **`[Fit]`**. Click **`[Fit]`** a second time right away to undo back to your previous size.\n\n"
-            "### Dark & Light Themes\n\n"
-            "Switch themes anytime from the theme selector in the window bar or <icon gear /> menu:\n\n"
-            "| Theme | Look & Best Use |\n"
-            "| :--- | :--- |\n"
-            "| **Charcoal** | Low-glare dark slate studio default for dim environments |\n"
-            "| **Rusty** | Warm bronze-accented dark palette |\n"
-            "| **ImGui Dark** | Classic high-contrast dark ImGui palette |\n"
-            "| **ImGui Classic** | Traditional cool blue-slate ImGui styling |\n"
-            "| **Paper Light** | Crisp high-contrast light surface for bright daytime lighting |\n\n"
-            "### Translucent Glass Mode (Opacity & Tint)\n\n"
-            "- **Glass toggle:** Switches the window backdrop between translucent **Glass** (letting the scene "
-            "behind the window stay visible) and solid **Opaque** mode.\n"
-            "- **Opacity slider (Glass ON):** Adjusts translucency in `2%` steps -- or hold **`Alt + Wheel`** "
-            "(**`Option + Wheel`** on macOS) anywhere over the window while Glass is enabled.\n"
-            "- **Tint / Saturation slider (Glass OFF):** Controls how much of the active theme's color blends into "
-            "the solid opaque backdrop.\n"
-            "- **Always legible popups:** Menus, tooltips, info cards, and dialogs automatically stay 100% opaque "
-            "even when opened over a translucent Glass window.\n\n"
-        ) +
-        std::string(
-            "### Dynamic Cursors, Pop-Out & Monitor-Edge Docking\n\n"
-            "- **Dynamic Cursors:** Interactive controls change the pointer automatically -- a **Hand** cursor on "
-            "clickable buttons, links, and toggles; a horizontal resize arrow on sliders; a vertical resize arrow "
-            "on scroll-wheel dropdowns; and a four-way move arrow on drag bars. If you prefer your OS default "
-            "pointer (or notice cursor lag under heavy GPU load), toggle Dynamic Cursors off in the window bar "
-            "or <icon gear /> menu.\n"
-            "- **Pop-Out / Pop-In:** On hosts that support multi-window desktop mode, click the pop-out button "
-            "in the top-right corner to move a floating window into a native OS window on any monitor, and click "
-            "Pop-In to bring it back.\n"
-            "- **Monitor-Edge Docking:** Windows that opt into edge docking show a dock/pin control (or snap when "
-            "dragged to an outer monitor edge), collapsing into a slim edge tab or hover-to-peek drawer so they "
-            "stay one click away without blocking your main view.\n\n"
-            "---\n\n"
-            "## Mouse-Wheel, Keyboard & Click Ergonomics\n\n"
-            "ImGee is designed so you rarely have to fight tiny drag handles or cramped scrollbars.\n\n"
-            "### Mouse-Wheel Control Stepping\n\n"
-            "Hover any ImGee slider, drag box, toggle switch, checkbox, rotary knob, or pulldown menu and roll the "
-            "mouse wheel to change its value directly:\n\n"
-            "- **Fine adjustment (`0.25x` step):** Hold **`Shift`** or **`Alt`** (**`Option`**) while scrolling.\n"
-            "- **Coarse adjustment (`4x` step):** Hold **`Ctrl`** (**`Cmd`**) while scrolling.\n"
-            "- **Scroll-safe inside long panels:** Whenever a window or pane is vertically scrollable, bare mouse "
-            "wheel events scroll the page instead of accidentally bumping controls as they pass under your cursor. "
-            "Closed pulldown menus also pass scroll events safely through to their parent panel.\n"
-            "- **Natural list direction:** Rolling the wheel downward always steps forward down a list or menu.\n"
-            "- **Reset button:** Many sliders, drags, knobs, and dropdowns include an attached reset button to "
-            "restore their default value -- click it again to undo and restore your previous value.\n\n"
-            "### Labels, Tooltips & Window Movement\n\n"
-            "- **Click labels directly:** You do not have to aim exclusively for a tiny checkbox box or toggle "
-            "pill -- clicking the text label next to a toggle or checkbox activates it too.\n"
-            "- **Delayed, non-distracting tooltips:** Tooltips wait for a brief hover pause before appearing so "
-            "sweeping your pointer across a busy panel never triggers distracting pop-up flicker. Once you click, "
-            "drag, wheel-scroll, or type into a control, its tooltip stays quietly out of your way.\n"
-            "- **Click to pin passive tips:** Clicking a read-only readout or info label toggles its tooltip open "
-            "immediately so you can read longer descriptions comfortably.\n"
-            "- **Moving windows:** Left-drag along the top title drag bar to reposition a window. In hosts that "
-            "enable right-drag movement, you can also right-drag anywhere inside the window body.\n"
-            "- **Keyboard dismissal:** Press **`Esc`** to close open popups, menus, confirmation modals, or "
-            "info cards without losing your place.\n\n"
-            "---\n\n"
-        ) +
-        std::string(
-            "## Toast Alerts & Ephemeral Tickers\n\n"
-            "Applications and plugins can surface non-blocking notifications and live activity feeds using ImGee's "
-            "**Toast** and **Ticker** overlays.\n\n"
-            "### Toast Alerts (\"Growl\" Notifications)\n\n"
-            "- **Hover to pause:** Resting your pointer over an alert pauses its countdown timer and fade-out "
-            "(and pauses the whole visible stack when multiple alerts are stacked) so an important message never "
-            "disappears mid-read.\n"
-            "- **Dismiss vs. Action vs. Drag:** Click **`[X]`** on the left to dismiss an alert silently without "
-            "running its action. Click the alert body to trigger its action (when clickable). Dragging more than "
-            "`6px` moves the alert without accidentally firing its click action.\n"
-            "- **Quick-Config strip:** Click the <icon gear /> icon beside **`[X]`** -- or right-click anywhere on "
-            "a floating toast in 2D -- to open the inline Quick-Config strip (size/zoom, options, and placement). "
-            "All active alert timers freeze automatically while Quick-Config is open.\n"
-            "- **Quick zoom:** Hold **`Ctrl + Wheel`** (**`Cmd + Wheel`**) while hovering to scale alert size.\n\n"
-            "### Ephemeral Tickers & Closed Captions\n\n"
-            "Tickers display brief real-time events, command echoes, or spoken captions in four layouts:\n\n"
-            "| Mode | Behavior |\n"
-            "| :--- | :--- |\n"
-            "| **Chip Shift** | Discrete horizontal chips flowing oldest-left to newest-right |\n"
-            "| **Smooth Sweep** | Continuous right-to-left marquee stream (pauses on hover) |\n"
-            "| **Caption Roll** | Static wrapped caption lines (`1` to `N` lines) rolling smoothly upward |\n"
-            "| **Vertical Stack** | Compact stacked event rows anchored cleanly to top or bottom |\n\n"
-            "- **Consecutive repeat coalescing:** Rapid repeated events fold cleanly into a compact count (`x 3`) "
-            "or hold-duration badge (`1.4s`) without cluttering the strip.\n"
-            "- **Early dismiss & History log:** Clicking **`[X]`** clears the live strip immediately while keeping "
-            "every entry in the scrollable **History** log, where you can filter by category or click **Copy All**.\n"
-            "- **Quick-Config:** Click <icon gear /> beside **`[X]`** (or right-click the strip in 2D) to switch "
-            "modes or adjust zoom; live ticker timers and marquee motion pause automatically while open.\n\n"
-            "---\n\n"
-            "## Built-In Document Viewer\n\n"
-            "Long manuals and guides -- including the one you are reading right now -- run inside ImGee's "
-            "virtualized **Document Viewer**:\n\n"
-            "- **Live Search (`Ctrl+F` / `Cmd+F`):** Highlight matches across the entire document, jump between "
-            "hits with **Prev** / **Next** (`Shift+Enter` / `Enter`), and toggle case sensitivity (**`Aa`**).\n"
-            "- **Collapsible Table of Contents:** Jump directly to any heading, or click `#section` cross-reference "
-            "links inside the prose.\n"
-            "- **Reading-spot anchoring:** Changing zoom level or resizing the window keeps you anchored to the "
-            "heading and paragraph you were reading instead of jumping pages away.\n"
-            "- **Interactive code blocks & tables:** Sortable tables, formatted GFM callouts, and one-click "
-            "**Copy** buttons on code snippets.\n\n"
-            "---\n\n"
-        ) +
-        std::string(
-            "## High-DPI, Pop-Out & VR\n\n"
-            "ImGee automatically adapts typography, icons, and input timing across display environments:\n\n"
-            "- **High-DPI & Retina displays:** Procedural vector icons, crisp borders, and scaled font sizes "
-            "remain razor-sharp at any zoom factor (`75%` to `200%+`).\n"
-            "- **Popped-out OS windows:** When a window pops out into a native OS frame where per-pixel window "
-            "transparency is unavailable, Glass controls automatically switch cleanly to solid backdrop saturation "
-            "so settings stay meaningful and legible.\n"
-            "- **VR 3D mouse & laser-wand mode:** In hoverless VR laser-wand mode, alert and ticker display "
-            "durations automatically stretch for comfortable reading, Toast alerts add a compact **`[||]`** "
-            "Hold/Pin button beside **`[X]`**, click-pinned tooltips stay open across pointer release (with a "
-            "bounded safety timeout), and discrete pickers apply a smooth wheel cadence ratchet so triggers and "
-            "thumbsticks never skip multiple items at once.\n\n"
-            "---\n\n"
-            "## For Developers\n\n"
-            "ImGee is part of a modular, BSD 3-Clause open-source ecosystem designed to stay lean, standalone, and "
-            "zero-bloat:\n\n"
-            "- **ImGee (C++17 header-only):** Pure-ImGui widgets, extensions, themes, Markdown, Document Viewer, "
-            "WindowChrome, OverlayCanvas, ToastManager, TickerFeed, InfoBox, and ConfirmDialog -- zero XPLM or "
-            "platform coupling. Also available for Lua scripting via **LuiGee** (in FlyWithLua) and as a native "
-            "Python port via **`imgee` for Python / XPPython3**.\n"
-            "- **ImgWindow:** Optional X-Plane host layer handling 2D/Pop-Out/VR windows, Panel Graphics, "
-            "turnkey standard typography packs with merged FontAwesome icons, monitor-edge docking, and atomic "
-            "window-state persistence.\n"
-            "- **DynaXPLM:** Optional header-only dynamic XPLM symbol loader so plugins target older and newer "
-            "X-Plane SDKs cleanly from a single binary.\n\n"
-            "A few lines of idiomatic ImGee C++ give you mouse-wheel stepping, delayed Markdown tooltips, active "
-            "cursors, and this attribution badge out of the box:\n\n"
-            "```cpp\n"
-            "ImGui::MouseWheelSliderFloat(\"Gain\", &gain, 0.0f, 1.0f, \"%.2f\");\n"
-            "ImGui::TimedTooltip::TextMD(\"Scroll the wheel to adjust **Gain** (hold `Shift` for fine steps).\");\n"
-            "ImGui::ToggleButton(\"Live Preview\", &preview_on);\n"
-            "ImGui::ImGeeBadge();\n"
-            "```\n\n"
-            "**Online (opens in browser):** "
-            "[Visual Dashboard](https://slgoldberg.github.io/ImGee/) | "
-            "[WASM Playground](https://slgoldberg.github.io/ImGee/playground/) | "
-            "[GitHub Repository](https://github.com/slgoldberg/ImGee)\n"
-        );
-    return s_guide.c_str();
+    std::string raw_guide;
+    raw_guide.reserve(15500);
+    raw_guide += "# {{GUIDE_TITLE}}\n\n";
+    raw_guide += "## Welcome to {{BRAND}}\n\n";
+    raw_guide += welcome_lead;
+    raw_guide +=
+        "Once you pick up a habit in one {{BRAND}} window -- rolling your mouse wheel over a slider, clicking a "
+        "label to flip a switch, or adjusting zoom and Glass translucency -- those exact same habits work in every "
+        "other window built on the platform.\n\n"
+        "> [!TIP]\n"
+        "> Use the **Find** bar at the top of this viewer (`Ctrl+F` / `Cmd+F`) or open the collapsible **Contents** "
+        "panel to jump straight to any section below.\n\n"
+        "### One Familiar UI Across C++, Lua & Python\n\n"
+        "You may encounter this same look and feel across different tools and add-ons: native C++ plugins using "
+        "**ImGee**, Lua scripts using **LuiGee** (in FlyWithLua), and Python plugins using **ImGee in XPPython3** "
+        "(the `imgee` module). The controls, gestures, and shortcuts work the same way across all three.\n\n"
+        "---\n\n"
+        "## Window Top Bar & <icon gear /> Menu\n\n"
+        "{{BRAND}} windows come in three clean top-bar layouts so simple tools stay compact while richer windows "
+        "keep controls right at hand:\n\n"
+        "- **Full Top Bar** *(Panel):* A title drag bar on top with an inline row of Zoom, Theme, Glass, and "
+        "cursor controls directly underneath.\n"
+        "- **Compact <icon gear /> Bar** *(Widget):* A slim single-row title bar where clicking the <icon gear /> "
+        "button opens those same settings in a neat pop-over panel.\n"
+        "- **Slim Tool Strip** *(Strip):* A minimal one-line bar whose <icon gear /> button flips the strip "
+        "in-place into an inline settings bar, then flips right back when you click **Done** or press **`Esc`**.\n\n"
+        "### What You Control Per Window vs. What the App Controls\n\n"
+        "- **Your per-window preferences:** Every window lets you set its own **Zoom** & **`[Fit]`**, **Theme**, "
+        "**Glass** mode & opacity/tint, **Dynamic Cursors**, and (in VR) **<icon magnet /> Follow on Teleport**. "
+        "Most hosts remember these choices automatically between sessions.\n"
+        "- **App or plugin choices:** Each application or plugin decides which windows are resizable, whether "
+        "pop-out desktop windows or monitor-edge docking are offered, and where Pop-Up Alerts or Live Status Strips "
+        "sit by default.\n\n";
+
+    raw_guide +=
+        "### Zoom & `[Fit]`\n\n"
+        "- **Scale smoothly:** Click `-` / `+`, drag or roll the mouse wheel over the zoom slider, or hold "
+        "**`Ctrl + Wheel`** (**`Cmd + Wheel`** on macOS) anywhere inside the window to step zoom by `5%`.\n"
+        "- **Snap back to `100%`:** Click the reset icon beside the zoom readout (or double-click a resettable zoom "
+        "control) to return to `100%` right away; click reset again to jump back to your custom zoom.\n"
+        "- **`[Fit]` button:** After resizing a window by hand, click **`[Fit]`** to snap it back to its clean "
+        "natural proportions. Click **`[Fit]`** again immediately to undo back to your previous size.\n\n"
+        "### Dark & Light Themes\n\n"
+        "Pick whichever palette fits your lighting from the top bar or <icon gear /> menu:\n\n"
+        "| Theme | Look & Best Use |\n"
+        "| :--- | :--- |\n"
+        "| **Charcoal** | Low-glare dark slate default for dim rooms and cockpits |\n"
+        "| **Rusty** | Warm bronze-accented dark palette |\n"
+        "| **ImGui Dark** | Classic high-contrast dark ImGui palette |\n"
+        "| **ImGui Classic** | Traditional cool blue-slate styling |\n"
+        "| **Paper Light** | Crisp high-contrast light surface for bright daytime lighting |\n\n"
+        "### Translucent Glass Mode (Opacity & Tint)\n\n"
+        "- **Glass switch:** Toggles between translucent **Glass** (so you can still see what is behind the window) "
+        "and a solid **Opaque** background.\n"
+        "- **Opacity slider (Glass ON):** Fine-tunes translucency in `2%` steps -- or hold **`Alt + Wheel`** "
+        "(**`Option + Wheel`** on macOS) anywhere over the window while Glass is enabled.\n"
+        "- **Tint slider (Glass OFF):** Blends more or less of your chosen theme color into the solid backdrop.\n"
+        "- **Always readable overlays:** Dropdown menus, tooltips, Quick Info Cards, and confirmation prompts "
+        "automatically stay 100% solid even when opened over a translucent Glass window.\n\n";
+
+    raw_guide +=
+        "### Dynamic Cursors, Pop-Out & Edge Docking\n\n"
+        "- **Dynamic Cursors:** Hovering interactive controls changes your pointer to show what you can do -- a "
+        "**Hand** on clickable buttons, links, and toggles; a horizontal arrow on sliders; a vertical arrow on "
+        "scroll-wheel menus; and a four-way move arrow on drag bars. Prefer your OS pointer (or notice cursor lag "
+        "under heavy GPU load)? Turn Dynamic Cursors off anytime in the top bar or <icon gear /> menu.\n"
+        "- **Pop-Out / Pop-In:** On hosts that support multi-monitor desktop mode, click the top-right pop-out "
+        "button to move a window into its own OS window on any monitor, and click Pop-In to bring it back.\n"
+        "- **Monitor-Edge Docking:** Windows that opt into edge docking show a dock/unpin button (or snap gently "
+        "when dragged to an outer monitor edge), tucking away into a slim edge tab or hover-to-peek drawer so they "
+        "stay one click away without blocking your view.\n\n"
+        "---\n\n"
+        "## Mouse-Wheel, Keyboard & Click Ergonomics\n\n"
+        "{{BRAND}} controls are built so you rarely have to fight tiny drag handles or cramped scrollbars.\n\n"
+        "### Mouse-Wheel Control Stepping\n\n"
+        "Rest your pointer over any slider, number drag box, toggle switch, checkbox, rotary knob, or dropdown menu "
+        "and roll the mouse wheel to adjust it directly:\n\n"
+        "- **Fine steps (`0.25x`):** Hold **`Shift`** or **`Alt`** (**`Option`**) while scrolling.\n"
+        "- **Coarse steps (`4x`):** Hold **`Ctrl`** (**`Cmd`**) while scrolling.\n"
+        "- **Safe inside scrolling pages:** Whenever a window or panel can scroll vertically, bare wheel ticks "
+        "scroll the page instead of bumping sliders as they pass under your pointer. Closed dropdowns also pass "
+        "scroll ticks straight through to the panel behind them.\n"
+        "- **Natural list direction:** Rolling the wheel downward always steps forward down a list or menu.\n"
+        "- **One-click Reset & Undo:** Controls with an attached reset icon return to their default in one click -- "
+        "and clicking reset a second time restores the value you just had.\n\n"
+        "### Labels, Tooltips & Quick Info Cards\n\n"
+        "- **Click labels directly:** Clicking the text label beside a checkbox or toggle switch flips it too -- "
+        "no need to aim strictly at a tiny box.\n"
+        "- **Quiet, delayed tooltips:** Tooltips pause briefly before appearing so sweeping across a busy panel "
+        "never causes distracting flicker. As soon as you click, drag, scroll, or type in a control, its tooltip "
+        "stays out of your way.\n"
+        "- **Pin passive tips & Quick Info Cards:** Click a read-only readout or info label to toggle its tooltip "
+        "open right away. Larger **Quick Info Cards** *(InfoBoxes)* stay open so you can read tables, click links, "
+        "or press **`[X]`** / **`Esc`** when finished.\n"
+        "- **Moving windows:** Drag along the top title bar to move a window. When supported by the host, you can "
+        "also right-drag anywhere inside the window body.\n\n"
+        "---\n\n";
+
+    raw_guide +=
+        "## Pop-Up Alerts & Live Status Strips\n\n"
+        "Tools and plugins can show brief non-blocking notices without interrupting what you are doing.\n\n"
+        "### Pop-Up Alerts *(Toasts)*\n\n"
+        "- **Hover to pause:** Moving your pointer over a Pop-Up Alert pauses its countdown timer and fade-out "
+        "(and holds the whole stack when several alerts are stacked) so nothing disappears mid-read.\n"
+        "- **Dismiss vs. Action vs. Move:** Click **`[X]`** on the left to dismiss an alert quietly. Click the "
+        "alert body to run its action (when clickable). Dragging more than `6px` repositions the alert without "
+        "accidentally firing its click action.\n"
+        "- **Quick-Config bar:** Click <icon gear /> beside **`[X]`** -- or right-click anywhere on an alert in "
+        "2D -- to adjust alert size, options, or placement. Active timers pause automatically while Quick-Config "
+        "is open.\n"
+        "- **Quick zoom:** Hold **`Ctrl + Wheel`** (**`Cmd + Wheel`**) while hovering to scale alert size.\n\n"
+        "### Live Status Strips *(Tickers & Captions)*\n\n"
+        "A Live Status Strip shows short real-time callouts, command feedback, or spoken captions in four styles:\n\n"
+        "| Style | How It Looks |\n"
+        "| :--- | :--- |\n"
+        "| **Chip Shift** | Compact horizontal chips flowing oldest-left to newest-right |\n"
+        "| **Smooth Sweep** | Continuous right-to-left scrolling marquee (pauses on hover) |\n"
+        "| **Caption Roll** | Static wrapped caption lines (`1` to `N` lines) rolling gently upward |\n"
+        "| **Vertical Stack** | Compact stacked rows anchored cleanly to top or bottom |\n\n"
+        "- **Repeated events fold cleanly:** Rapid repeats collapse into a compact counter (`x 3`) or hold timer "
+        "(`1.4s`) instead of flooding the strip.\n"
+        "- **Clear & History log:** Clicking **`[X]`** clears the live strip right away while keeping every item "
+        "in the scrollable **History** log (with category filters and **Copy All**).\n"
+        "- **Quick-Config:** Click <icon gear /> beside **`[X]`** (or right-click the strip in 2D) to switch "
+        "styles or adjust zoom; timers and marquee motion pause while open.\n\n"
+        "---\n\n"
+        "## Built-In Document Viewer\n\n"
+        "Guides and manuals -- including this one -- open in {{BRAND}}'s searchable **Document Viewer**:\n\n"
+        "- **Live Find (`Ctrl+F` / `Cmd+F`):** Highlight matches across the whole document, step with **Prev** / "
+        "**Next** (`Shift+Enter` / `Enter`), and toggle case sensitivity (**`Aa`**).\n"
+        "- **Collapsible Contents:** Jump straight to any heading, or click `#section` links inside the text.\n"
+        "- **Steady reading spot:** Zooming or resizing keeps you on the same heading and paragraph instead of "
+        "losing your place.\n"
+        "- **Helpful tables & code cards:** Sortable tables, callout boxes, and one-click **Copy** buttons.\n\n"
+        "---\n\n";
+
+    raw_guide +=
+        "## High-DPI, Pop-Out & VR\n\n"
+        "{{BRAND}} adapts icons, sizing, and input timing automatically across displays and headsets:\n\n"
+        "- **High-DPI & Retina displays:** Vector icons, crisp borders, and scaled fonts stay sharp at every zoom "
+        "level (`75%` to `200%+`).\n"
+        "- **Popped-out OS windows:** When a window pops out into a native OS window where see-through Glass "
+        "blending is unavailable, the opacity slider switches cleanly to solid backdrop tint.\n"
+        "- **VR <icon magnet /> Follow on Teleport:** In VR, the top-right corner of the title bar shows a compact "
+        "<icon magnet /> button. Turn it **ON** to have that window travel with you across VR seat-hops and "
+        "external walkarounds, or leave it **OFF** to keep the window parked in 3D space.\n"
+        "- **VR laser-wand ergonomics:** In hoverless VR wand mode, Pop-Up Alerts and Live Status Strips stay "
+        "visible longer for comfortable reading, Pop-Up Alerts show a **`[||]`** Hold button beside **`[X]`**, "
+        "click-pinned tooltips stay open across pointer release (with a safety timeout), and dropdown pickers "
+        "apply a steady wheel ratchet so thumbsticks never overshoot.\n\n"
+        "---\n\n"
+        "## Quick-Reference Gesture Glossary\n\n"
+        "| Goal | Gesture / Shortcut |\n"
+        "| :--- | :--- |\n"
+        "| Adjust slider, knob, toggle, or menu | Hover control + **Mouse Wheel** |\n"
+        "| Fine / Coarse wheel adjustment | **`Shift`** or **`Alt`** (`0.25x`) / **`Ctrl`** or **`Cmd`** (`4x`) + Wheel |\n"
+        "| Zoom window, Pop-Up Alert, or Status Strip | **`Ctrl + Wheel`** (**`Cmd + Wheel`** on macOS) |\n"
+        "| Adjust Glass opacity (while Glass is ON) | **`Alt + Wheel`** (**`Option + Wheel`** on macOS) |\n"
+        "| Toggle checkbox / switch or pin passive tip | **Click the text label** directly |\n"
+        "| Move a floating window | Drag top **title drag bar** (or **right-drag** body when supported) |\n"
+        "| Open Pop-Up Alert / Status Strip Quick-Config | Click <icon gear /> beside **`[X]`**, or **right-click** in 2D |\n"
+        "| Reposition alert without firing click action | Drag more than **`6px`** (or use the top grab pill) |\n"
+        "| Follow / park a window in VR | Click top-right <icon magnet /> (**Follow on Teleport**) |\n"
+        "| Hold a VR Pop-Up Alert open indefinitely | Click **`[||]`** beside **`[X]`** (VR laser-wand mode) |\n"
+        "| Search inside this User Guide | **`Ctrl+F`** / **`Cmd+F`** (`Enter` / `Shift+Enter` to step) |\n"
+        "| Dismiss open popup, card, or modal | Press **`Esc`** |\n\n";
+
+    if (!b.custom_section_md.empty()) {
+        const std::string trimmed_custom = ImGeeBadgeDetail::TrimBlankLines(b.custom_section_md);
+        if (!trimmed_custom.empty()) {
+            raw_guide += "---\n\n";
+            raw_guide += trimmed_custom;
+            raw_guide += "\n\n";
+        }
+    }
+
+    raw_guide +=
+        "---\n\n"
+        "## For Developers\n\n"
+        "**ImGee** is a modular, BSD 3-Clause open-source UI toolkit on top of "
+        "[Dear ImGui](https://github.com/ocornut/imgui) with zero platform lock-in. The same shared design powers "
+        "C++ (**ImGee**), Lua (**LuiGee** in FlyWithLua), and Python (**ImGee in XPPython3**, `imgee` module), "
+        "paired optionally with **ImgWindow** (2D/Pop-Out/VR windowing, typography packs, and edge docking) and "
+        "**DynaXPLM** (version-safe X-Plane SDK loading).\n\n"
+        "```cpp\n"
+        "ImGui::MouseWheelSliderFloat(\"Gain\", &gain, 0.0f, 1.0f, \"%.2f\");\n"
+        "ImGui::TimedTooltip::TextMD(\"Scroll the wheel to adjust **Gain** (hold `Shift` for fine steps).\");\n"
+        "ImGui::ToggleButton(\"Live Preview\", &preview_on);\n"
+        "ImGui::ImGeeBadge();\n"
+        "```\n\n"
+        "**Online (opens in browser):** "
+        "[Visual Dashboard](https://slgoldberg.github.io/ImGee/) | "
+        "[WASM Playground](https://slgoldberg.github.io/ImGee/playground/) | "
+        "[GitHub Repository](https://github.com/slgoldberg/ImGee)\n";
+
+    raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{GUIDE_TITLE}}", b.cached_title);
+    raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{BRAND}}", eff_brand);
+    b.cached_markdown.swap(raw_guide);
+    return b.cached_markdown.c_str();
 #endif
 }
 
@@ -1020,7 +1184,9 @@ inline IMGUI_API bool ImGeeBadge(const char* str_id = "##imgee_badge",
         }
 #endif
         if (launch_guide && active_guide_fn != nullptr) {
-            active_guide_fn(ImGui::GetImGeeUserGuideMarkdown(), "ImGee User Guide", active_guide_ud);
+            active_guide_fn(ImGui::GetImGeeUserGuideMarkdown(),
+                            ImGeeBadgeDetail::GetResolvedUserGuideTitle().c_str(),
+                            active_guide_ud);
         }
     }
 

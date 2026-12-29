@@ -48,6 +48,7 @@
 #define IMGEE_WINDOW_CHROME_DOCK_DEFINED         1
 #define IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED    1
 #define IMGEE_WINDOW_CHROME_DRAG_TOOLTIP_DEFINED 1
+#define IMGEE_WINDOW_CHROME_VR_FOLLOW_DEFINED    1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -168,7 +169,8 @@ enum WindowChromeGlyph {
     WindowChromeGlyph_Reset,
     WindowChromeGlyph_Dock,
     WindowChromeGlyph_Undock,
-    WindowChromeGlyph_Back
+    WindowChromeGlyph_Back,
+    WindowChromeGlyph_VrFollow
 };
 
 struct WindowChromeConfig {
@@ -223,6 +225,9 @@ struct WindowChromeConfig {
 
     // --- Optional Row-1 Drag-Bar Tooltip Override (nullptr = built-in default) ---
     const char*             drag_bar_tooltip       = nullptr; // Custom Markdown (or plain text) tooltip for Row-1 drag track
+
+    // --- VR-Only Row-1 "Follow on Teleport" Toggle (zero pixels in 2D / Pop-Out) ---
+    bool                    enable_vr_follow_button = true;   // Renders strictly when host.is_in_vr == true
 };
 
 struct WindowChromeHost {
@@ -245,6 +250,7 @@ struct WindowChromeHost {
     int   dock_visibility          = 0;     // 0=AlwaysShowTab, 1=AutoHideUntilHover
     int   dock_expand_mode         = 2;     // 0=ClickToRestoreFloating, 1=EdgeDrawerClickToggle, 2=EdgeDrawerHoverPeek
     bool  supports_right_drag_move = false; // True when host supports right-dragging anywhere inside the window to move it
+    bool  vr_follow_on_teleport    = false; // True when VR window follows the user on VR seat-hops & external walkarounds
 };
 
 struct WindowChromeState {
@@ -363,6 +369,8 @@ struct WindowChromeActions {
     int    new_dock_visibility   = 0;     // 0=AlwaysShowTab, 1=AutoHideUntilHover
     int    new_dock_expand_mode  = 2;     // 0=ClickToRestoreFloating, 1=EdgeDrawerClickToggle, 2=EdgeDrawerHoverPeek
     bool   want_transient_canvas = false; // True when an open chrome popup overflows host available height
+    bool   vr_follow_toggled     = false; // User clicked VR-only Row-1 [Magnet] Follow on Teleport toggle
+    bool   want_vr_follow        = false; // Requested next vr_follow_on_teleport state (host applies cleanly)
 };
 
 // ============================================================================
@@ -1016,6 +1024,33 @@ inline void DrawWindowChromeGlyph(ImDrawList* dl,
             WindowChromeDetail::StrokePoints(dl, chev, 3, col, sw * 1.1f);
             break;
         }
+        case WindowChromeGlyph_VrFollow: {
+#if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_ICONS) && !defined(CONTRIB_DISABLE_ICONS) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS)
+            if (ImGui::DrawIconUnified(dl, ImVec2(center.x - r, center.y - r), glyph_sz, col, "magnet", nullptr, true, nullptr)) {
+                break;
+            }
+#endif
+            // Crisp zero-bias procedural U-magnet fallback when icons are disabled
+            static constexpr float kPi = 3.14159265f;
+            const float mr        = r * 0.56f;
+            const float u_sw      = (std::max)(1.4f, glyph_sz * 0.155f);
+            const float cap_hw    = u_sw * 0.58f;
+            const float top_y     = center.y - r * 0.74f;
+            const float tip_bot_y = center.y - r * 0.52f;
+            const float body_y    = center.y - r * 0.34f;
+            const float arch_cy   = center.y + r * 0.12f;
+            dl->AddRectFilled(ImVec2(center.x - mr - cap_hw, top_y),
+                              ImVec2(center.x - mr + cap_hw, tip_bot_y), col);
+            dl->AddRectFilled(ImVec2(center.x + mr - cap_hw, top_y),
+                              ImVec2(center.x + mr + cap_hw, tip_bot_y), col);
+            dl->PathClear();
+            dl->PathLineTo(ImVec2(center.x - mr, body_y));
+            dl->PathLineTo(ImVec2(center.x - mr, arch_cy));
+            dl->PathArcTo(ImVec2(center.x, arch_cy), mr, kPi, 0.0f, 16);
+            dl->PathLineTo(ImVec2(center.x + mr, body_y));
+            WindowChromeDetail::PathStrokeCompat(dl, col, u_sw, false);
+            break;
+        }
         default:
             break;
     }
@@ -1053,6 +1088,84 @@ namespace WindowChromeDetail {
         const ImU32 col = ImGui::GetColorU32(was_muted ? ImGuiCol_TextDisabled : ImGuiCol_Text);
         DrawWindowChromeGlyph(ImGui::GetWindowDrawList(), center, glyph_sz, col, glyph);
         ShowChromeTooltip(item_id, hovered, tooltip_text);
+        return clicked;
+    }
+
+    inline bool ShouldShowVrFollowRow1Button(const WindowChromeConfig& cfg,
+                                             const WindowChromeHost& host) {
+        return cfg.enable_vr_follow_button && host.is_in_vr;
+    }
+
+    // VR-only Row-1 "Follow on Teleport" [Magnet] toggle button:
+    // Active state renders with accent-tinted fill, subtle accent border, and crisp full-contrast glyph;
+    // inactive state renders with a subtle muted glyph. Emits stateful delayed TimedTooltip & Hand cursor.
+    inline bool ChromeVrFollowButton(const char* id,
+                                     bool active,
+                                     const WindowChromeState& state,
+                                     const ImVec2& size_arg = ImVec2(0.0f, 0.0f)) {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float fh       = ImGui::GetFrameHeight();
+        const ImVec2 sz(size_arg.x > 0.0f ? size_arg.x : fh,
+                        size_arg.y > 0.0f ? size_arg.y : fh);
+
+        ImVec4 accent = st.Colors[ImGuiCol_CheckMark];
+        if (accent.w < 0.35f) {
+            accent = st.Colors[ImGuiCol_ButtonActive];
+        }
+        if (active) {
+            ImVec4 bg_n(accent.x, accent.y, accent.z, 0.28f);
+            ImVec4 bg_h(accent.x, accent.y, accent.z, 0.38f);
+            ImVec4 bg_a(accent.x, accent.y, accent.z, 0.48f);
+            ImGui::PushStyleColor(ImGuiCol_Button,        bg_n);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bg_h);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  bg_a);
+        } else {
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, st.Alpha * 0.72f);
+        }
+
+        const bool clicked    = ImGui::Button(id, sz);
+        const ImVec2 rmin     = ImGui::GetItemRectMin();
+        const ImVec2 rmax     = ImGui::GetItemRectMax();
+        const bool hovered    = ImGui::IsItemHovered();
+        const ImGuiID item_id = ImGui::GetID(id);
+
+        if (active) {
+            ImGui::PopStyleColor(3);
+        } else {
+            ImGui::PopStyleVar();
+        }
+
+        if (clicked) {
+#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
+        }
+        if (hovered) {
+            SetChromeCursor(state, ImGuiMouseCursor_Hand);
+        }
+
+        if (ImDrawList* dl = ImGui::GetWindowDrawList()) {
+            if (active) {
+                ImVec4 bd = accent;
+                bd.w = (hovered ? 0.95f : 0.78f) * st.Alpha;
+                StrokeRect(dl, rmin, rmax, ImGui::GetColorU32(bd), st.FrameRounding, 1.0f);
+            }
+            const ImVec2 center(std::floor((rmin.x + rmax.x) * 0.5f + 0.5f),
+                                std::floor((rmin.y + rmax.y) * 0.5f + 0.5f));
+            const float glyph_sz = (std::max)(10.0f, (std::min)(sz.x, sz.y) * 0.62f);
+            ImVec4 glyph_f = active ? st.Colors[ImGuiCol_Text] : st.Colors[ImGuiCol_TextDisabled];
+            if (!active && glyph_f.w < 0.40f) {
+                glyph_f = st.Colors[ImGuiCol_Text];
+                glyph_f.w *= 0.62f;
+            }
+            glyph_f.w *= st.Alpha;
+            DrawWindowChromeGlyph(dl, center, glyph_sz, ImGui::GetColorU32(glyph_f), WindowChromeGlyph_VrFollow);
+        }
+
+        const char* tip = active
+            ? "VR Follow on Teleport: ON\nThis window follows you after VR seat-hops and external walkarounds.\nClick to leave it parked in place."
+            : "VR Follow on Teleport: OFF\nThis window stays parked in 3D space.\nClick to follow you on VR seat-hops and external walkarounds.";
+        ShowChromeTooltip(item_id, hovered, tip);
         return clicked;
     }
 
@@ -1185,14 +1298,19 @@ namespace WindowChromeDetail {
             if (w > 0.0f) w += isp;
             w += fh;
         }
-        const bool show_dock   = host && ShouldShowDockRow1Button(cfg, *host);
-        const bool show_popout = cfg.enable_popout_button && (!host || !host->is_in_vr);
+        const bool show_dock      = host && ShouldShowDockRow1Button(cfg, *host);
+        const bool show_popout    = cfg.enable_popout_button && (!host || !host->is_in_vr);
+        const bool show_vr_follow = host && ShouldShowVrFollowRow1Button(cfg, *host);
         if (show_dock) {
             if (w > 0.0f) w += sp;
             w += fh;
         }
         if (show_popout) {
             if (w > 0.0f) w += (show_dock ? isp : sp);
+            w += fh;
+        }
+        if (show_vr_follow) {
+            if (w > 0.0f) w += ((show_dock || show_popout) ? isp : sp);
             w += fh;
         }
         if (host && host->top_right_inset > 0.0f) {
@@ -1763,15 +1881,20 @@ inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
         }
     }
 
-    // Reserve right-side button width (Dock & Pop-Out / Pop-In are strictly hidden when host.is_in_vr)
-    const bool show_dock   = WindowChromeDetail::ShouldShowDockRow1Button(cfg, host);
-    const bool show_popout = cfg.enable_popout_button && !host.is_in_vr;
+    // Reserve right-side button width (Dock & Pop-Out / Pop-In are strictly hidden in VR;
+    // VR Follow on Teleport occupies that right-side slot strictly when host.is_in_vr == true)
+    const bool show_dock      = WindowChromeDetail::ShouldShowDockRow1Button(cfg, host);
+    const bool show_popout    = cfg.enable_popout_button && !host.is_in_vr;
+    const bool show_vr_follow = WindowChromeDetail::ShouldShowVrFollowRow1Button(cfg, host);
     float right_reserved_w = (host.top_right_inset > 0.0f) ? host.top_right_inset : 0.0f;
-    if (show_popout) {
+    if (show_vr_follow) {
         right_reserved_w += fh + (right_reserved_w > 0.0f ? sp : 0.0f);
     }
+    if (show_popout) {
+        right_reserved_w += fh + (show_vr_follow ? isp : (right_reserved_w > 0.0f ? sp : 0.0f));
+    }
     if (show_dock) {
-        right_reserved_w += fh + (show_popout ? isp : (right_reserved_w > 0.0f ? sp : 0.0f));
+        right_reserved_w += fh + ((show_popout || show_vr_follow) ? isp : (right_reserved_w > 0.0f ? sp : 0.0f));
     }
     const float drag_max_x = (std::max)(drag_min_x, content_right_x - right_reserved_w - (right_reserved_w > 0.0f ? sp : 0.0f));
 
@@ -1861,11 +1984,12 @@ inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
         placed_left = true;
     }
 
-    // 4. Right-aligned [Dock / Unpin] + [Pop-Out / Pop-In] buttons (strictly hidden in VR)
-    if (show_dock || show_popout) {
+    // 4. Right-aligned [Dock / Unpin] + [Pop-Out / Pop-In] (2D only) OR [VR Follow] (VR only)
+    if (show_dock || show_popout || show_vr_follow) {
         float right_x = content_right_x - ((host.top_right_inset > 0.0f) ? (host.top_right_inset + sp) : 0.0f);
-        if (show_popout) right_x -= fh;
-        if (show_dock)   right_x -= (fh + (show_popout ? isp : 0.0f));
+        if (show_vr_follow) right_x -= fh;
+        if (show_popout)    right_x -= (fh + (show_vr_follow ? isp : 0.0f));
+        if (show_dock)      right_x -= (fh + ((show_popout || show_vr_follow) ? isp : 0.0f));
 
         if (placed_left) {
             ImGui::SameLine(0.0f, 0.0f);
@@ -1885,7 +2009,7 @@ inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
                 actions.dock_toggled = true;
                 actions.want_dock    = !is_edge_attached;
             }
-            if (show_popout) {
+            if (show_popout || show_vr_follow) {
                 ImGui::SameLine(0.0f, isp);
             }
         }
@@ -1895,6 +2019,16 @@ inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
             if (WindowChromeDetail::ChromeGlyphButton("##wc_row1_popout", pop_glyph, state, pop_tip, ImVec2(fh, fh))) {
                 actions.popout_toggled = true;
                 actions.want_popout    = !host.is_popped_out;
+            }
+            if (show_vr_follow) {
+                ImGui::SameLine(0.0f, isp);
+            }
+        }
+        if (show_vr_follow) {
+            if (WindowChromeDetail::ChromeVrFollowButton(
+                    "##wc_row1_vr_follow", host.vr_follow_on_teleport, state, ImVec2(fh, fh))) {
+                actions.vr_follow_toggled = true;
+                actions.want_vr_follow    = !host.vr_follow_on_teleport;
             }
         }
         placed_left = true;
@@ -2484,14 +2618,18 @@ namespace WindowChromeDetail {
             placed_left = true;
         }
 
-        const bool show_dock   = ShouldShowDockRow1Button(cfg, host);
-        const bool show_popout = cfg.enable_popout_button && !host.is_in_vr;
+        const bool show_dock      = ShouldShowDockRow1Button(cfg, host);
+        const bool show_popout    = cfg.enable_popout_button && !host.is_in_vr;
+        const bool show_vr_follow = ShouldShowVrFollowRow1Button(cfg, host);
         float right_reserved_w = (host.top_right_inset > 0.0f) ? host.top_right_inset : 0.0f;
-        if (show_popout) {
+        if (show_vr_follow) {
             right_reserved_w += fh + (right_reserved_w > 0.0f ? sp : 0.0f);
         }
+        if (show_popout) {
+            right_reserved_w += fh + (show_vr_follow ? isp : (right_reserved_w > 0.0f ? sp : 0.0f));
+        }
         if (show_dock) {
-            right_reserved_w += fh + (show_popout ? isp : (right_reserved_w > 0.0f ? sp : 0.0f));
+            right_reserved_w += fh + ((show_popout || show_vr_follow) ? isp : (right_reserved_w > 0.0f ? sp : 0.0f));
         }
         const float drag_max_x = (std::max)(drag_min_x, content_right_x - right_reserved_w - (right_reserved_w > 0.0f ? sp : 0.0f));
 
@@ -2557,10 +2695,11 @@ namespace WindowChromeDetail {
             placed_left = true;
         }
 
-        if (show_dock || show_popout) {
+        if (show_dock || show_popout || show_vr_follow) {
             float right_x = content_right_x - ((host.top_right_inset > 0.0f) ? (host.top_right_inset + sp) : 0.0f);
-            if (show_popout) right_x -= fh;
-            if (show_dock)   right_x -= (fh + (show_popout ? isp : 0.0f));
+            if (show_vr_follow) right_x -= fh;
+            if (show_popout)    right_x -= (fh + (show_vr_follow ? isp : 0.0f));
+            if (show_dock)      right_x -= (fh + ((show_popout || show_vr_follow) ? isp : 0.0f));
             if (placed_left) ImGui::SameLine(0.0f, 0.0f);
             const float cur_local_x = ImGui::GetCursorScreenPos().x - win_pos.x;
             if (right_x > cur_local_x) {
@@ -2577,7 +2716,7 @@ namespace WindowChromeDetail {
                     actions.dock_toggled = true;
                     actions.want_dock    = !is_edge_attached;
                 }
-                if (show_popout) ImGui::SameLine(0.0f, isp);
+                if (show_popout || show_vr_follow) ImGui::SameLine(0.0f, isp);
             }
             if (show_popout) {
                 const WindowChromeGlyph pop_glyph = host.is_popped_out ? WindowChromeGlyph_PopIn : WindowChromeGlyph_PopOut;
@@ -2585,6 +2724,13 @@ namespace WindowChromeDetail {
                 if (ChromeGlyphButton("##wc_strip_popout", pop_glyph, state, pop_tip, ImVec2(fh, fh))) {
                     actions.popout_toggled = true;
                     actions.want_popout    = !host.is_popped_out;
+                }
+                if (show_vr_follow) ImGui::SameLine(0.0f, isp);
+            }
+            if (show_vr_follow) {
+                if (ChromeVrFollowButton("##wc_strip_vr_follow", host.vr_follow_on_teleport, state, ImVec2(fh, fh))) {
+                    actions.vr_follow_toggled = true;
+                    actions.want_vr_follow    = !host.vr_follow_on_teleport;
                 }
             }
             placed_left = true;

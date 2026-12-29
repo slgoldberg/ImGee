@@ -4608,11 +4608,12 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         const size_t guideLen = std::strlen(guide);
         IMGEE_TEST_CHECK(guideLen > 8000 && guideLen < 24000);
         IMGEE_TEST_CHECK(std::strstr(guide, "## Welcome to ImGee") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "## Window Bar & <icon gear /> Menu") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## Window Top Bar & <icon gear /> Menu") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## Mouse-Wheel, Keyboard & Click Ergonomics") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "## Toast Alerts & Ephemeral Tickers") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## Pop-Up Alerts & Live Status Strips") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## Built-In Document Viewer") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## High-DPI, Pop-Out & VR") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## Quick-Reference Gesture Glossary") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## For Developers") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "Online (opens in browser):") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "images/") == nullptr);
@@ -5201,6 +5202,424 @@ static void RunSection7zzzkToastTickerZoomScaleTests(ImGuiIO& io, const AtlasFon
     io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
     io.MouseDown[0] = false;
     ImGui::ClearFontRoles();
+    ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
+    ImGui::GetStyle() = savedStyle;
+}
+
+// -----------------------------------------------------------------------------
+// Section 7zzzl: Built-In "magnet" Icon, WindowChrome VR-Only Row-1 Follow on
+// Teleport Toggle (Panel/Widget/Strip), and Brandable Plain-English User Guide
+// -----------------------------------------------------------------------------
+static void RunSection7zzzlVrFollowAndUserGuideBrandingTests(ImGuiIO& io) {
+#if !defined(IMGEE_WINDOW_CHROME_VR_FOLLOW_DEFINED)
+#error "IMGEE_WINDOW_CHROME_VR_FOLLOW_DEFINED must be defined"
+#endif
+#if !defined(IMGEE_USER_GUIDE_BRANDING_DEFINED)
+#error "IMGEE_USER_GUIDE_BRANDING_DEFINED must be defined"
+#endif
+
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    const bool savedPreferFa    = ImGui::GetPreferFontAwesomeIcons();
+    void* savedLauncherUd       = nullptr;
+    const auto savedLauncherFn  = ImGui::GetImGeeUserGuideLauncher(&savedLauncherUd);
+    ImGui::StyleColorsCharcoal();
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::SetPreferFontAwesomeIcons(false);
+
+    // -------------------------------------------------------------------------
+    // 1. Built-In "magnet" Icon Normalization, FA Mapping, Symmetry & Glyph
+    // -------------------------------------------------------------------------
+    {
+        IMGEE_TEST_CHECK(ImGui::NormalizeIconName("magnet") == "magnet");
+        IMGEE_TEST_CHECK(ImGui::NormalizeIconName("vr-follow") == "magnet");
+        IMGEE_TEST_CHECK(ImGui::NormalizeIconName("follow") == "magnet");
+        IMGEE_TEST_CHECK(ImGui::NormalizeIconName("fa-magnet") == "magnet");
+        IMGEE_TEST_CHECK(ImGui::NormalizeIconName("ICON_FA_MAGNET") == "magnet");
+        IMGEE_TEST_CHECK(ImGui::IsVectorIcon("magnet"));
+        IMGEE_TEST_CHECK(ImGui::IsVectorIcon("vr-follow"));
+        IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("magnet"));
+        IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("magnet") == 0xF076u);
+        IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("vr-follow") == 0xF076u);
+
+        float bMin = 0.0f, bMax = 0.0f;
+        ImGui::GetVectorIconHorizontalBounds("magnet", bMin, bMax);
+        IMGEE_TEST_CHECK(std::fabs((bMin + bMax) - 1.0f) < 0.005f);
+
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(320.0f, 180.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzl_magnet_icon", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImDrawListFlags savedFlags = dl->Flags;
+            dl->Flags &= ~(ImDrawListFlags_AntiAliasedLines | ImDrawListFlags_AntiAliasedFill);
+
+            const ImVec2 origin(48.0f, 48.0f);
+            const float  sz = 24.0f;
+            const int v0 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK(ImGui::DrawVectorIcon(dl, origin, sz, IM_COL32(255, 255, 255, 255), "magnet"));
+            const int v1 = dl->VtxBuffer.Size;
+            IMGEE_TEST_CHECK((v1 - v0) >= 16);
+
+            float minX = FLT_MAX, maxX = -FLT_MAX;
+            for (int i = v0; i < v1; ++i) {
+                if ((dl->VtxBuffer[i].col >> 24) == 0) continue;
+                if (dl->VtxBuffer[i].pos.x < minX) minX = dl->VtxBuffer[i].pos.x;
+                if (dl->VtxBuffer[i].pos.x > maxX) maxX = dl->VtxBuffer[i].pos.x;
+            }
+            const float minF = (minX - origin.x) / sz;
+            const float maxF = (maxX - origin.x) / sz;
+            IMGEE_TEST_CHECK(std::fabs((minF + maxF) - 1.0f) < 0.02f);
+            IMGEE_TEST_CHECK(std::fabs(minF - bMin) < 0.025f);
+            IMGEE_TEST_CHECK(std::fabs(maxF - bMax) < 0.025f);
+
+            const int gv0 = dl->VtxBuffer.Size;
+            ImGui::DrawWindowChromeGlyph(dl, ImVec2(110.0f, 60.0f), 14.0f,
+                                         IM_COL32(255, 255, 255, 255), ImGui::WindowChromeGlyph_VrFollow);
+            IMGEE_TEST_CHECK(dl->VtxBuffer.Size > gv0);
+
+            dl->Flags = savedFlags;
+        }
+        ImGui::End();
+        ImGui::Render();
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. WindowChrome VR-Only Row-1 "Follow on Teleport" Toggle (Panel/Widget/Strip)
+    //    Strictly 0 pixels in 2D & Pop-Out; clickable & toggling in VR across all 3 tiers
+    // -------------------------------------------------------------------------
+    {
+        const ImGui::WindowChromeTier kTiers[3] = {
+            ImGui::WindowChromeTier::Panel,
+            ImGui::WindowChromeTier::Widget,
+            ImGui::WindowChromeTier::Strip
+        };
+        const char* const kWinNames[3] = {
+            "##7zzzl_vr_panel",
+            "##7zzzl_vr_widget",
+            "##7zzzl_vr_strip"
+        };
+
+        for (int ti = 0; ti < 3; ++ti) {
+            ImGui::WindowChromeConfig cfg;
+            cfg.tier                    = kTiers[ti];
+            cfg.title                   = "VR Deck";
+            cfg.enable_vr_follow_button = true;
+            cfg.enable_popout_button    = true;
+            cfg.enable_close_button     = true;
+            cfg.show_separator          = false;
+
+            auto runChromeFrame = [&](const ImGui::WindowChromeConfig& c,
+                                      const ImGui::WindowChromeHost& h,
+                                      ImGui::WindowChromeState& st,
+                                      ImVec2 mpos, bool lmb,
+                                      ImGui::WindowChromeActions& outAct,
+                                      int& outVtxCount,
+                                      float& outMinW,
+                                      ImVec2& outWinPos,
+                                      float& outContentRightX,
+                                      float& outRowTopY,
+                                      float& outFh,
+                                      ImGuiMouseCursor& outCursor,
+                                      ImGuiID& outTipId) {
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MousePos     = mpos;
+                io.MouseDown[0] = lmb;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(560.0f, 220.0f), ImGuiCond_Always);
+                if (ImGui::Begin(kWinNames[ti], nullptr,
+                                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                    outWinPos        = ImGui::GetWindowPos();
+                    outFh            = ImGui::GetFrameHeight();
+                    outRowTopY       = ImGui::GetCursorScreenPos().y;
+                    outContentRightX = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+                    outMinW          = ImGui::CalcChromeMinWidth(c, &h);
+                    ImDrawList* dl   = ImGui::GetWindowDrawList();
+                    const int vStart = dl->VtxBuffer.Size;
+                    outAct           = ImGui::DrawWindowChromeBar(c, h, st);
+                    outVtxCount      = dl->VtxBuffer.Size - vStart;
+                    outCursor        = ImGui::GetMouseCursor();
+                    outTipId         = ImGui::TimedTooltip::GetActiveTooltipID();
+                }
+                ImGui::End();
+                ImGui::Render();
+            };
+
+            // 2a. 2D in-sim: enable_vr_follow_button true vs false MUST produce 0px / 0-vertex delta
+            {
+                ImGui::WindowChromeHost h2d;
+                h2d.is_self_decorated     = true;
+                h2d.is_in_vr              = false;
+                h2d.is_popped_out         = false;
+                h2d.vr_follow_on_teleport = true;
+
+                ImGui::WindowChromeConfig cfgOff = cfg;
+                cfgOff.enable_vr_follow_button   = false;
+
+                ImGui::WindowChromeState stA, stB;
+                ImGui::WindowChromeActions actA, actB;
+                int vA = 0, vB = 0;
+                float mwA = 0.0f, mwB = 0.0f, rX = 0.0f, rY = 0.0f, fh = 0.0f;
+                ImVec2 wp(0.0f, 0.0f);
+                ImGuiMouseCursor cur = ImGuiMouseCursor_Arrow;
+                ImGuiID tid = 0;
+
+                runChromeFrame(cfg,    h2d, stA, ImVec2(-FLT_MAX, -FLT_MAX), false, actA, vA, mwA, wp, rX, rY, fh, cur, tid);
+                runChromeFrame(cfgOff, h2d, stB, ImVec2(-FLT_MAX, -FLT_MAX), false, actB, vB, mwB, wp, rX, rY, fh, cur, tid);
+                IMGEE_TEST_CHECK(vA == vB);
+                IMGEE_TEST_CHECK(std::fabs(mwA - mwB) < 0.01f);
+                IMGEE_TEST_CHECK(!actA.vr_follow_toggled);
+            }
+
+            // 2b. Popped-out 2D OS window: strictly 0px / 0-vertex delta
+            {
+                ImGui::WindowChromeHost hPop;
+                hPop.is_self_decorated     = false;
+                hPop.is_in_vr              = false;
+                hPop.is_popped_out         = true;
+                hPop.vr_follow_on_teleport = true;
+
+                ImGui::WindowChromeConfig cfgOff = cfg;
+                cfgOff.enable_vr_follow_button   = false;
+
+                ImGui::WindowChromeState stA, stB;
+                ImGui::WindowChromeActions actA, actB;
+                int vA = 0, vB = 0;
+                float mwA = 0.0f, mwB = 0.0f, rX = 0.0f, rY = 0.0f, fh = 0.0f;
+                ImVec2 wp(0.0f, 0.0f);
+                ImGuiMouseCursor cur = ImGuiMouseCursor_Arrow;
+                ImGuiID tid = 0;
+
+                runChromeFrame(cfg,    hPop, stA, ImVec2(-FLT_MAX, -FLT_MAX), false, actA, vA, mwA, wp, rX, rY, fh, cur, tid);
+                runChromeFrame(cfgOff, hPop, stB, ImVec2(-FLT_MAX, -FLT_MAX), false, actB, vB, mwB, wp, rX, rY, fh, cur, tid);
+                IMGEE_TEST_CHECK(vA == vB);
+                IMGEE_TEST_CHECK(std::fabs(mwA - mwB) < 0.01f);
+                IMGEE_TEST_CHECK(!actA.vr_follow_toggled);
+            }
+
+            // 2c. VR mode: renders right-side [Magnet] button, Hand cursor, tooltip, and click toggles ON/OFF cleanly
+            {
+                ImGui::WindowChromeHost hVr;
+                hVr.is_self_decorated     = true;
+                hVr.is_in_vr              = true;
+                hVr.is_popped_out         = false;
+                hVr.vr_follow_on_teleport = false;
+
+                ImGui::WindowChromeConfig cfgOff = cfg;
+                cfgOff.enable_vr_follow_button   = false;
+
+                ImGui::WindowChromeState stVr, stOff;
+                ImGui::WindowChromeActions actVr, actOff;
+                int vOnBtn = 0, vNoBtn = 0;
+                float mwOnBtn = 0.0f, mwNoBtn = 0.0f, rX = 0.0f, rY = 0.0f, fh = 0.0f;
+                ImVec2 wp(0.0f, 0.0f);
+                ImGuiMouseCursor cur = ImGuiMouseCursor_Arrow;
+                ImGuiID tid = 0;
+
+                runChromeFrame(cfgOff, hVr, stOff, ImVec2(-FLT_MAX, -FLT_MAX), false, actOff, vNoBtn, mwNoBtn, wp, rX, rY, fh, cur, tid);
+                runChromeFrame(cfg,    hVr, stVr,  ImVec2(-FLT_MAX, -FLT_MAX), false, actVr,  vOnBtn, mwOnBtn, wp, rX, rY, fh, cur, tid);
+                IMGEE_TEST_CHECK(vOnBtn > vNoBtn);
+                if (kTiers[ti] != ImGui::WindowChromeTier::Panel) {
+                    // For Widget & Strip, Row 1 drives min width directly
+                    IMGEE_TEST_CHECK(mwOnBtn > mwNoBtn);
+                }
+
+                // Hover the top-right VR Follow button: Hand cursor + delayed TimedTooltip
+                const ImVec2 btnCtr(rX - fh * 0.5f, rY + fh * 0.5f);
+                ImGuiID hoveredTip = 0;
+                ImGuiMouseCursor hoveredCur = ImGuiMouseCursor_Arrow;
+                for (int f = 0; f < 30; ++f) {
+                    runChromeFrame(cfg, hVr, stVr, btnCtr, false, actVr, vOnBtn, mwOnBtn, wp, rX, rY, fh, cur, tid);
+                    if (f == 1) hoveredCur = cur;
+                    if (tid != 0) {
+                        hoveredTip = tid;
+                        break;
+                    }
+                }
+                IMGEE_TEST_CHECK(hoveredCur == ImGuiMouseCursor_Hand);
+                IMGEE_TEST_CHECK(hoveredTip != 0);
+
+                // Click when OFF -> emits vr_follow_toggled = true, want_vr_follow = true (without mutating host!)
+                runChromeFrame(cfg, hVr, stVr, btnCtr, true,  actVr, vOnBtn, mwOnBtn, wp, rX, rY, fh, cur, tid);
+                runChromeFrame(cfg, hVr, stVr, btnCtr, false, actVr, vOnBtn, mwOnBtn, wp, rX, rY, fh, cur, tid);
+                IMGEE_TEST_CHECK(actVr.vr_follow_toggled && actVr.want_vr_follow);
+                IMGEE_TEST_CHECK(hVr.vr_follow_on_teleport == false);
+
+                // Now simulate host applying ON state -> click again emits vr_follow_toggled = true, want_vr_follow = false
+                hVr.vr_follow_on_teleport = true;
+                int vActive = 0;
+                runChromeFrame(cfg, hVr, stVr, ImVec2(-FLT_MAX, -FLT_MAX), false, actVr, vActive, mwOnBtn, wp, rX, rY, fh, cur, tid);
+                // Active state adds crisp accent border stroke over the OFF state
+                IMGEE_TEST_CHECK(vActive > vOnBtn);
+                runChromeFrame(cfg, hVr, stVr, btnCtr, false, actVr, vActive, mwOnBtn, wp, rX, rY, fh, cur, tid);
+                runChromeFrame(cfg, hVr, stVr, btnCtr, true,  actVr, vActive, mwOnBtn, wp, rX, rY, fh, cur, tid);
+                runChromeFrame(cfg, hVr, stVr, btnCtr, false, actVr, vActive, mwOnBtn, wp, rX, rY, fh, cur, tid);
+                IMGEE_TEST_CHECK(actVr.vr_follow_toggled && !actVr.want_vr_follow);
+                IMGEE_TEST_CHECK(hVr.vr_follow_on_teleport == true);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Brandable Plain-English End-User Guide (SetImGeeUserGuideBranding /
+    //    ClearImGeeUserGuideBranding, deep-copy safety, {{BRAND}} substitution,
+    //    custom_section_md injection, and branded guide_title on launcher)
+    // -------------------------------------------------------------------------
+    {
+        ImGui::ClearImGeeUserGuideBranding();
+        const char* defGuide1 = ImGui::GetImGeeUserGuideMarkdown();
+        const char* defGuide2 = ImGui::GetImGeeUserGuideMarkdown();
+        IMGEE_TEST_CHECK(defGuide1 != nullptr && defGuide1 == defGuide2); // Cached pointer (zero per-frame alloc)
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "# ImGee User Guide") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "## Welcome to ImGee") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "Pop-Up Alerts") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "Live Status Strips") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "Quick Info Cards") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "Full Top Bar") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "Slim Tool Strip") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "## Quick-Reference Gesture Glossary") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "ImGee in XPPython3") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "<icon magnet />") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "{{BRAND}}") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "{{GUIDE_TITLE}}") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "\xE2\x80\x93") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "\xE2\x80\x94") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "PyGee") == nullptr);
+
+        // Deep-copy safety: populate from stack-local std::strings that are mutated and destroyed
+        {
+            std::string tmpBrand  = "LuiGee";
+            std::string tmpProd   = "FlyWithLua";
+            std::string tmpCustom = "\n## FlyWithLua Script Tips\n\nReload Lua scripts safely anytime.\n";
+            std::string tmpTitle  = "LuiGee User Guide";
+            ImGui::ImGeeUserGuideBranding br;
+            br.display_brand     = tmpBrand.c_str();
+            br.product_name      = tmpProd.c_str();
+            br.custom_section_md = tmpCustom.c_str();
+            br.guide_title       = tmpTitle.c_str();
+            ImGui::SetImGeeUserGuideBranding(br);
+            tmpBrand  = "POISON_BRAND";
+            tmpProd   = "POISON_PROD";
+            tmpCustom = "POISON_CUSTOM";
+            tmpTitle  = "POISON_TITLE";
+        }
+
+        const char* branded1 = ImGui::GetImGeeUserGuideMarkdown();
+        const char* branded2 = ImGui::GetImGeeUserGuideMarkdown();
+        IMGEE_TEST_CHECK(branded1 != nullptr && branded1 == branded2);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "# LuiGee User Guide") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "## Welcome to LuiGee") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "**LuiGee** is powered by the open-source **ImGee** toolkit") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "Inside **FlyWithLua**") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "LuiGee windows") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "LuiGee controls") != nullptr);
+        const char* customPos = std::strstr(branded1, "## FlyWithLua Script Tips");
+        const char* devPos    = std::strstr(branded1, "## For Developers");
+        IMGEE_TEST_CHECK(customPos != nullptr && devPos != nullptr && customPos < devPos);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "Reload Lua scripts safely anytime.") != nullptr);
+        // Honest underlying ImGee attribution preserved in For Developers
+        IMGEE_TEST_CHECK(std::strstr(devPos, "**ImGee** is a modular") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "{{BRAND}}") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "{{GUIDE_TITLE}}") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "POISON_") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(branded1, "PyGee") == nullptr);
+
+        // Verify ImGeeBadge's InfoBox button passes branded guide_title ("LuiGee User Guide") to launcher!
+        struct BrandedLaunchCap {
+            int         calls = 0;
+            const char* md    = nullptr;
+            std::string title;
+        } cap;
+        ImGui::SetImGeeUserGuideLauncher(
+            [](const char* md, const char* title, void* ud) {
+                auto* c = static_cast<BrandedLaunchCap*>(ud);
+                ++c->calls;
+                c->md    = md;
+                c->title = title ? title : "";
+            },
+            &cap);
+
+        ImVec2 badgeMin(0.0f, 0.0f), badgeMax(0.0f, 0.0f);
+        ImGuiID boxImId = 0;
+        auto stepBrandedBadge = [&](ImVec2 mpos, bool lmb) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = lmb;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(560.0f, 440.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzl_branded_badge_win", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoBringToFrontOnFocus)) {
+                const ImGuiID bid = ImGui::GetID("##7zzzl_branded_badge");
+                char boxWinName[48];
+                std::snprintf(boxWinName, sizeof(boxWinName), "##imgee_about_%08X", static_cast<unsigned int>(bid));
+                boxImId = ImGui::GetID(boxWinName);
+                (void)ImGui::ImGeeBadge("##7zzzl_branded_badge");
+                badgeMin = ImGui::GetItemRectMin();
+                badgeMax = ImGui::GetItemRectMax();
+            }
+            ImGui::End();
+            ImGui::Render();
+        };
+
+        stepBrandedBadge(ImVec2(-FLT_MAX, -FLT_MAX), false);
+        const ImVec2 bCtr((badgeMin.x + badgeMax.x) * 0.5f, (badgeMin.y + badgeMax.y) * 0.5f);
+        stepBrandedBadge(bCtr, true);
+        stepBrandedBadge(bCtr, false);
+        stepBrandedBadge(ImVec2(-FLT_MAX, -FLT_MAX), false);
+        stepBrandedBadge(ImVec2(-FLT_MAX, -FLT_MAX), false);
+
+        ImGuiWindow* ibWin = nullptr;
+        if (ImGuiContext* c = ImGui::GetCurrentContext()) {
+            for (int wi = 0; wi < c->Windows.Size; ++wi) {
+                ImGuiWindow* w = c->Windows[wi];
+                if (w && w->WasActive && std::strstr(w->Name, "##IB_") != nullptr) {
+                    ibWin = w;
+                    break;
+                }
+            }
+        }
+        (void)boxImId;
+        IMGEE_TEST_CHECK(ibWin != nullptr);
+        const ImVec2 openBtnPos(ibWin->Pos.x + 60.0f, ibWin->Pos.y + ibWin->Size.y - 24.0f);
+        stepBrandedBadge(openBtnPos, false);
+        stepBrandedBadge(openBtnPos, true);
+        stepBrandedBadge(openBtnPos, false);
+        IMGEE_TEST_CHECK(cap.calls == 1);
+        IMGEE_TEST_CHECK(cap.title == "LuiGee User Guide");
+        IMGEE_TEST_CHECK(cap.md == ImGui::GetImGeeUserGuideMarkdown());
+
+        // display_brand without explicit guide_title synthesizes "<display_brand> User Guide"
+        {
+            ImGui::ImGeeUserGuideBranding br2;
+            br2.display_brand = "AcmeUI";
+            ImGui::SetImGeeUserGuideBranding(br2);
+            const char* acmeGuide = ImGui::GetImGeeUserGuideMarkdown();
+            IMGEE_TEST_CHECK(std::strstr(acmeGuide, "# AcmeUI User Guide") != nullptr);
+            IMGEE_TEST_CHECK(std::strstr(acmeGuide, "## Welcome to AcmeUI") != nullptr);
+            IMGEE_TEST_CHECK(std::strstr(acmeGuide, "## FlyWithLua Script Tips") == nullptr);
+        }
+
+        // ClearImGeeUserGuideBranding() restores default ImGee branding cleanly
+        ImGui::ClearImGeeUserGuideBranding();
+        const char* resetGuide = ImGui::GetImGeeUserGuideMarkdown();
+        IMGEE_TEST_CHECK(std::strstr(resetGuide, "# ImGee User Guide") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(resetGuide, "## Welcome to ImGee") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(resetGuide, "AcmeUI") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(resetGuide, "FlyWithLua Script Tips") == nullptr);
+    }
+
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::ClearImGeeUserGuideBranding();
+    ImGui::SetImGeeUserGuideLauncher(savedLauncherFn, savedLauncherUd);
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
     ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
     ImGui::GetStyle() = savedStyle;
 }
@@ -11116,9 +11535,9 @@ int main(int argc, char** argv) {
                     CompleteHeadlessRenderTextures();
                 }
 
-                // 7zd. Geometry-Driven Vector Icon Bounds Self-Verification (All 30 Canonical Icons):
+                // 7zd. Geometry-Driven Vector Icon Bounds Self-Verification (All 31 Canonical Icons):
                 {
-                    static const char* const kAll30Icons[30] = {
+                    static const char* const kAll31Icons[31] = {
                         "undo", "redo", "external-link",
                         "caret-up", "caret-down", "caret-left", "caret-right",
                         "arrow-up", "arrow-down", "arrow-left", "arrow-right",
@@ -11126,7 +11545,7 @@ int main(int argc, char** argv) {
                         "gear", "info", "lightbulb", "important",
                         "warning", "caution", "star",
                         "search", "plane", "compass", "circle", "square",
-                        "ouroboros", "ouroboros-alt", "imgee"
+                        "ouroboros", "ouroboros-alt", "imgee", "magnet"
                     };
 
                     // Alias normalization & default fallback check
@@ -11156,8 +11575,8 @@ int main(int argc, char** argv) {
 
                     const float probeSize = 24.0f;
                     const ImVec2 probeOrigin(64.0f, 64.0f);
-                    for (int iconIdx = 0; iconIdx < 30; ++iconIdx) {
-                        const char* iconName = kAll30Icons[iconIdx];
+                    for (int iconIdx = 0; iconIdx < 31; ++iconIdx) {
+                        const char* iconName = kAll31Icons[iconIdx];
                         const int vtxStart = ibDl->VtxBuffer.Size;
                         const bool drawn = ImGui::DrawVectorIcon(ibDl, probeOrigin, probeSize, IM_COL32(255, 255, 255, 255), iconName);
                         IMGEE_TEST_CHECK(drawn);
@@ -17841,7 +18260,8 @@ int main(int argc, char** argv) {
                                 ImGui::WindowChromeConfig wc;
                                 wc.title = title;
                                 wc.show_drag_bar = showDragBar;
-                                wc.enable_popout_button = false; // Keep button count constant across inVr/poppedOut
+                                wc.enable_popout_button    = false; // Keep button count constant across inVr/poppedOut
+                                wc.enable_vr_follow_button = false;
                                 ImGui::WindowChromeHost host;
                                 host.is_popped_out = poppedOut;
                                 host.is_in_vr      = inVr;
@@ -21430,6 +21850,10 @@ int main(int argc, char** argv) {
 
     // Section 7zzzk: Toast & Ticker Markdown / StyledText zoom_scale parity on ImGui v1.92+
     RunSection7zzzkToastTickerZoomScaleTests(io, atlasFonts);
+
+    // Section 7zzzl: Built-in "magnet" icon, WindowChrome VR-only Row-1 Follow on Teleport toggle,
+    // and brandable plain-English End-User Guide (SetImGeeUserGuideBranding / ClearImGeeUserGuideBranding)
+    RunSection7zzzlVrFollowAndUserGuideBrandingTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

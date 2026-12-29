@@ -122,9 +122,19 @@ int main() {
     }
     IMGEE_TEST_CHECK(ImGui::FindWindowByName("##Tooltip_00") == nullptr);
 
-    // 4. IMGEE_DISABLE_EMBEDDED_USER_GUIDE opt-out + ImGeeBadge pure-imgui.h BeginPopup fallback
+    // 4. IMGEE_DISABLE_EMBEDDED_USER_GUIDE opt-out + Branding API + ImGeeBadge pure-imgui.h BeginPopup fallback
+#if !defined(IMGEE_USER_GUIDE_BRANDING_DEFINED)
+#error "IMGEE_USER_GUIDE_BRANDING_DEFINED must be defined even when IMGEE_DISABLE_EMBEDDED_USER_GUIDE is set"
+#endif
     IMGEE_TEST_CHECK(std::strcmp(ImGui::GetImGeeUserGuideMarkdown(), ImGui::GetAboutImGeeMarkdown()) == 0);
     {
+        ImGui::ImGeeUserGuideBranding br;
+        br.display_brand = "LuiGee";
+        br.guide_title   = "LuiGee User Guide";
+        ImGui::SetImGeeUserGuideBranding(br);
+        IMGEE_TEST_CHECK(std::strcmp(ImGui::GetImGeeUserGuideMarkdown(), ImGui::GetAboutImGeeMarkdown()) == 0);
+        ImGui::ClearImGeeUserGuideBranding();
+
         ImGui::SetImGeeUserGuideLauncher([](const char*, const char*, void*) {}, nullptr);
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
