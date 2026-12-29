@@ -4903,6 +4903,308 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// Section 7zzzk: Toast & Ticker Markdown / StyledText zoom_scale parity on ImGui v1.92+
+// (verifies FontScaleMain propagation, CalcWordWrapPositionCompat live GetFontSize,
+// zero double-scaling in SmoothSweep BeginChild, and host-scale TimedTooltip immunity)
+static void RunSection7zzzkToastTickerZoomScaleTests(ImGuiIO& io, const AtlasFonts& fonts) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedPreferFa    = ImGui::GetPreferFontAwesomeIcons();
+    ImGui::StyleColorsCharcoal();
+    ImGui::SetPreferFontAwesomeIcons(false);
+    ImGui::ClearFontRoles();
+    ImGui::SetFontRole(ImGui::ImFontRole::Regular,   fonts.regular16);
+    ImGui::SetFontRole(ImGui::ImFontRole::Bold,      fonts.bold16);
+    ImGui::SetFontRole(ImGui::ImFontRole::Monospace, fonts.baseline14);
+
+    auto measureTextGlyphQuads = [](const ImDrawList* dl, float minY, float maxY, float& outMaxH, int& outCount) {
+        outMaxH  = 0.0f;
+        outCount = 0;
+        if (!dl) return;
+        const int idxCount = dl->IdxBuffer.Size;
+        const int vtxCount = dl->VtxBuffer.Size;
+        for (int k = 0; k + 5 < idxCount; ) {
+            const ImDrawIdx i0 = dl->IdxBuffer[k + 0];
+            const ImDrawIdx i1 = dl->IdxBuffer[k + 1];
+            const ImDrawIdx i2 = dl->IdxBuffer[k + 2];
+            const ImDrawIdx i3 = dl->IdxBuffer[k + 3];
+            const ImDrawIdx i4 = dl->IdxBuffer[k + 4];
+            const ImDrawIdx i5 = dl->IdxBuffer[k + 5];
+            if (i0 == i3 && i2 == i4 &&
+                static_cast<int>(i0) < vtxCount && static_cast<int>(i1) < vtxCount &&
+                static_cast<int>(i2) < vtxCount && static_cast<int>(i5) < vtxCount) {
+                const ImDrawVert& v0 = dl->VtxBuffer[i0];
+                const ImDrawVert& v1 = dl->VtxBuffer[i1];
+                const ImDrawVert& v2 = dl->VtxBuffer[i2];
+                const ImDrawVert& v3 = dl->VtxBuffer[i5];
+                if (std::fabs(v2.uv.x - v0.uv.x) > 1e-4f && std::fabs(v2.uv.y - v0.uv.y) > 1e-4f) {
+                    const float qMinY = (std::min)((std::min)(v0.pos.y, v1.pos.y), (std::min)(v2.pos.y, v3.pos.y));
+                    const float qMaxY = (std::max)((std::max)(v0.pos.y, v1.pos.y), (std::max)(v2.pos.y, v3.pos.y));
+                    const float qH    = qMaxY - qMinY;
+                    const float qCy   = 0.5f * (qMinY + qMaxY);
+                    if (qH >= 3.0f && qCy >= minY && qCy <= maxY) {
+                        if (qH > outMaxH) outMaxH = qH;
+                        ++outCount;
+                    }
+                }
+                k += 6;
+            } else {
+                k += 3;
+            }
+        }
+    };
+
+    // 1. ToastManager with rich Markdown body (**bold**, `code`, <green>) + Markdown action_hint
+    //    rendered at zoom_scale = 1.00f, 0.75f, and 1.25f.
+    {
+        auto renderToastAtZoom = [&](float zoom, ImVec2& outCardSz, float& outBodyGlyphMaxH, int& outBodyGlyphCount) {
+            ImGui::ToastManager tm;
+            ImGui::ToastRequest req;
+            req.severity     = ImGui::ToastSeverity::Warning;
+            req.title        = "Runway Advisory";
+            req.body         = "Approaching **RWY 28R** -- verify `flaps_15` and <green>autobrake</green> armed.";
+            req.action_hint  = "*Click alert* to acknowledge `raas/ack_28r`";
+            req.use_markdown = true;
+            req.duration_sec = 0.0f;
+            tm.Post(req, 100.0);
+
+            ImGui::ToastConfig cfg;
+            cfg.fade_in_sec         = 0.0f;
+            cfg.show_dismiss_button = true;
+            cfg.min_width           = 160.0f;
+            cfg.max_width           = 360.0f;
+            cfg.zoom_scale          = zoom;
+
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(720.0f, 420.0f), ImGuiCond_Always);
+            ImGui::Begin("Section7zzzk_ToastZoom", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            outCardSz = tm.Render(cfg, 100.5);
+            const float titleCutY = origin.y + std::round(8.0f * zoom) + std::round(16.0f * zoom) + 2.0f * zoom;
+            measureTextGlyphQuads(ImGui::GetWindowDrawList(), titleCutY, origin.y + outCardSz.y,
+                                  outBodyGlyphMaxH, outBodyGlyphCount);
+            ImGui::End();
+            ImGui::Render();
+        };
+
+        ImVec2 sz100(0.0f, 0.0f), sz075(0.0f, 0.0f), sz125(0.0f, 0.0f);
+        float  gh100 = 0.0f, gh075 = 0.0f, gh125 = 0.0f;
+        int    gc100 = 0,    gc075 = 0,    gc125 = 0;
+
+        renderToastAtZoom(1.00f, sz100, gh100, gc100);
+        renderToastAtZoom(0.75f, sz075, gh075, gc075);
+        renderToastAtZoom(1.25f, sz125, gh125, gc125);
+
+        IMGEE_TEST_CHECK(gc100 >= 20 && gc075 >= 20 && gc125 >= 20);
+        IMGEE_TEST_CHECK(gh100 > 5.0f && gh075 > 3.0f && gh125 > gh100);
+        // Rendered Markdown body/hint glyphs must scale proportionally (~0.75x), NOT stay stuck at 1.0x
+        IMGEE_TEST_CHECK(gh075 <= gh100 * 0.86f && gh075 >= gh100 * 0.58f);
+        IMGEE_TEST_CHECK(gh125 >= gh100 * 1.12f);
+        // Card height & width must shrink at 0.75x (never overflow/wrap taller into a deformed box!)
+        IMGEE_TEST_CHECK(sz075.y < sz100.y - 4.0f);
+        IMGEE_TEST_CHECK(sz075.x < sz100.x - 10.0f);
+        IMGEE_TEST_CHECK(sz125.y > sz100.y + 4.0f);
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+        // Verify non-default host Style.FontScaleMain composes and restores cleanly
+        ImGui::GetStyle().FontScaleMain = 1.15f;
+        ImVec2 szHost(0.0f, 0.0f);
+        float  ghHost = 0.0f;
+        int    gcHost = 0;
+        renderToastAtZoom(0.75f, szHost, ghHost, gcHost);
+        IMGEE_TEST_CHECK(std::fabs(ImGui::GetStyle().FontScaleMain - 1.15f) < 0.0001f);
+        ImGui::GetStyle().FontScaleMain = savedStyle.FontScaleMain;
+#endif
+    }
+
+    // 2. TickerFeed (ChipShift, CaptionRoll, and SmoothSweep nested BeginChild) with StyledText markup
+    //    rendered at zoom_scale = 1.00f vs 0.75f (verifying scaling & zero SmoothSweep double-scaling).
+    {
+        auto renderTickerAtZoom = [&](ImGui::TickerMotionMode mode, float zoom,
+                                      ImVec2& outStripSz, float& outGlyphMaxH, int& outGlyphCount) {
+            ImGui::TickerFeed feed;
+            ImGui::TickerItem it;
+            it.label   = "<b>Flaps</b> <mono>15</mono> <badge>SET</badge> check";
+            it.ttl_sec = 0.0f;
+            feed.Push(it, 100.0);
+
+            ImGui::TickerConfig cfg;
+            cfg.layout              = (mode == ImGui::TickerMotionMode::CaptionRoll)
+                ? ImGui::TickerLayout::VerticalStack
+                : ImGui::TickerLayout::HorizontalQueue;
+            cfg.motion_mode         = mode;
+            cfg.zoom_scale          = zoom;
+            cfg.max_width           = 420.0f;
+            cfg.fade_out_sec        = 0.0f;
+            cfg.show_dismiss_button = true;
+
+            const int nFrames = (mode == ImGui::TickerMotionMode::SmoothSweep) ? 20 : 1;
+            for (int f = 0; f < nFrames; ++f) {
+                io.DeltaTime    = (mode == ImGui::TickerMotionMode::SmoothSweep) ? 0.05f : (1.0f / 60.0f);
+                io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+                io.MouseDown[0] = false;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(720.0f, 240.0f), ImGuiCond_Always);
+                ImGui::Begin("Section7zzzk_TickerZoom", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+                const ImVec2 origin = ImGui::GetCursorScreenPos();
+                outStripSz = feed.RenderOverlay(cfg, 100.5 + static_cast<double>(f) * 0.05);
+                if (f == nFrames - 1) {
+                    outGlyphMaxH  = 0.0f;
+                    outGlyphCount = 0;
+                    if (mode == ImGui::TickerMotionMode::SmoothSweep) {
+                        // SmoothSweep renders labels inside its clipped child window DrawList
+                        ImGuiContext* ctx = ImGui::GetCurrentContext();
+                        if (ctx) {
+                            for (int wi = 0; wi < ctx->Windows.Size; ++wi) {
+                                ImGuiWindow* w = ctx->Windows[wi];
+                                if (w && (w->Active || w->WasActive) && std::strstr(w->Name, "##tk_sweep_vp") != nullptr) {
+                                    measureTextGlyphQuads(w->DrawList, origin.y, origin.y + outStripSz.y,
+                                                          outGlyphMaxH, outGlyphCount);
+                                }
+                            }
+                        }
+                    } else {
+                        measureTextGlyphQuads(ImGui::GetWindowDrawList(), origin.y, origin.y + outStripSz.y,
+                                              outGlyphMaxH, outGlyphCount);
+                    }
+                }
+                ImGui::End();
+                ImGui::Render();
+            }
+        };
+
+        ImVec2 chip100(0.0f, 0.0f), chip075(0.0f, 0.0f);
+        float  chipGh100 = 0.0f, chipGh075 = 0.0f;
+        int    chipGc100 = 0,    chipGc075 = 0;
+        renderTickerAtZoom(ImGui::TickerMotionMode::ChipShift, 1.00f, chip100, chipGh100, chipGc100);
+        renderTickerAtZoom(ImGui::TickerMotionMode::ChipShift, 0.75f, chip075, chipGh075, chipGc075);
+        IMGEE_TEST_CHECK(chipGc100 >= 8 && chipGc075 >= 8);
+        IMGEE_TEST_CHECK(chipGh075 <= chipGh100 * 0.86f && chipGh075 >= chipGh100 * 0.58f);
+        IMGEE_TEST_CHECK(chip075.x < chip100.x - 4.0f && chip075.y < chip100.y - 2.0f);
+
+        ImVec2 cap100(0.0f, 0.0f), cap075(0.0f, 0.0f);
+        float  capGh100 = 0.0f, capGh075 = 0.0f;
+        int    capGc100 = 0,    capGc075 = 0;
+        renderTickerAtZoom(ImGui::TickerMotionMode::CaptionRoll, 1.00f, cap100, capGh100, capGc100);
+        renderTickerAtZoom(ImGui::TickerMotionMode::CaptionRoll, 0.75f, cap075, capGh075, capGc075);
+        IMGEE_TEST_CHECK(capGc100 >= 8 && capGc075 >= 8);
+        IMGEE_TEST_CHECK(capGh075 <= capGh100 * 0.86f && capGh075 >= capGh100 * 0.58f);
+        IMGEE_TEST_CHECK(cap075.y < cap100.y - 2.0f);
+
+        ImVec2 swp100(0.0f, 0.0f), swp075(0.0f, 0.0f);
+        float  swpGh100 = 0.0f, swpGh075 = 0.0f;
+        int    swpGc100 = 0,    swpGc075 = 0;
+        renderTickerAtZoom(ImGui::TickerMotionMode::SmoothSweep, 1.00f, swp100, swpGh100, swpGc100);
+        renderTickerAtZoom(ImGui::TickerMotionMode::SmoothSweep, 0.75f, swp075, swpGh075, swpGc075);
+        IMGEE_TEST_CHECK(swpGc100 >= 4 && swpGc075 >= 4);
+        // Must scale once (~0.75x), never double-multiply (0.5625x) inside SmoothSweep's child window
+        IMGEE_TEST_CHECK(swpGh075 <= swpGh100 * 0.86f && swpGh075 >= swpGh100 * 0.62f);
+    }
+
+    // 3. [Gear] TimedTooltip sizing immunity: zooming Toast down to 0.75f must NOT squash
+    //    the [Gear] TimedTooltip below crisp host scale!
+    {
+        auto measureGearTooltipGlyphH = [&](float zoom, float& outTipGlyphH, ImGuiID& outTipId) {
+            outTipGlyphH = 0.0f;
+            outTipId     = 0;
+
+            ImGui::ToastManager tm;
+            ImGui::ToastRequest req;
+            req.severity     = ImGui::ToastSeverity::Info;
+            req.title        = "Config Tip Probe";
+            req.body         = "Body text";
+            req.use_markdown = true;
+            req.duration_sec = 0.0f;
+            tm.Post(req, 100.0);
+
+            ImGui::ToastConfig cfg;
+            cfg.fade_in_sec         = 0.0f;
+            cfg.show_dismiss_button = true;
+            cfg.show_config_button  = true;
+            cfg.zoom_scale          = zoom;
+
+            // Compute [Gear] button center matching ToastManager layout (right beside [X])
+            const float font_sz_est  = std::round(16.0f * zoom);
+            const float stripe_w     = std::round(4.0f * zoom);
+            const float pad_x        = std::round(10.0f * zoom);
+            const float pad_y        = std::round(8.0f * zoom);
+            const float btn_sz       = std::round((std::max)(18.0f * zoom, font_sz_est * 1.15f));
+            const float hold_btn_gap = std::round(4.0f * zoom);
+
+            ImVec2 origin(0.0f, 0.0f);
+            for (int f = 0; f < 30; ++f) {
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MouseDown[0] = false;
+                if (f == 0) {
+                    io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+                } else {
+                    const float gear_x = origin.x + stripe_w + pad_x + btn_sz + hold_btn_gap + btn_sz * 0.5f;
+                    const float gear_y = origin.y + pad_y + btn_sz * 0.5f;
+                    io.MousePos = ImVec2(gear_x, gear_y);
+                }
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 240.0f), ImGuiCond_Always);
+                ImGui::Begin("Section7zzzk_GearTip", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+                origin = ImGui::GetCursorScreenPos();
+                tm.Render(cfg, 100.5 + static_cast<double>(f) * (1.0 / 60.0));
+                outTipId = ImGui::TimedTooltip::GetActiveTooltipID();
+                ImGui::End();
+                ImGui::Render();
+
+                if (outTipId != 0) {
+                    ImGuiContext* ctx = ImGui::GetCurrentContext();
+                    if (ctx) {
+                        for (int wi = 0; wi < ctx->Windows.Size; ++wi) {
+                            ImGuiWindow* w = ctx->Windows[wi];
+                            if (w && w->WasActive && std::strstr(w->Name, "##TT_") != nullptr) {
+                                int cnt = 0;
+                                measureTextGlyphQuads(w->DrawList, -10000.0f, 10000.0f, outTipGlyphH, cnt);
+                                if (cnt > 0 && outTipGlyphH > 0.0f) break;
+                            }
+                        }
+                    }
+                    if (outTipGlyphH > 0.0f) break;
+                }
+            }
+
+            // Dismiss tooltip cleanly before next run
+            io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 240.0f), ImGuiCond_Always);
+            ImGui::Begin("Section7zzzk_GearTip", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            tm.Render(cfg, 102.0);
+            ImGui::End();
+            ImGui::Render();
+        };
+
+        float   tipH100 = 0.0f, tipH075 = 0.0f;
+        ImGuiID tipId100 = 0,   tipId075 = 0;
+        measureGearTooltipGlyphH(1.00f, tipH100, tipId100);
+        measureGearTooltipGlyphH(0.75f, tipH075, tipId075);
+        IMGEE_TEST_CHECK(tipId100 != 0 && tipId075 != 0);
+        IMGEE_TEST_CHECK(tipH100 > 5.0f && tipH075 > 5.0f);
+        // On v1.92+, ScopedToastTooltipHostScale preserves crisp 1.0x host scale (not 0.75x);
+        // on pre-1.92, TimedTooltip's damped curve keeps >= 0.90x legibility floor.
+        IMGEE_TEST_CHECK(tipH075 >= tipH100 * 0.88f && tipH075 <= tipH100 * 1.12f);
+    }
+
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::ClearFontRoles();
+    ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -21125,6 +21427,9 @@ int main(int argc, char** argv) {
 
     // Section 7zzzj: Built-In User Guide launcher & embedded guide + GitHub Issues #4 (UTF-8 slugs) & #5 (InputText tooltips)
     RunSection7zzzjUserGuideAndExternalIssuesTests(io);
+
+    // Section 7zzzk: Toast & Ticker Markdown / StyledText zoom_scale parity on ImGui v1.92+
+    RunSection7zzzkToastTickerZoomScaleTests(io, atlasFonts);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

@@ -228,8 +228,18 @@ namespace MarkdownDetail {
 
     inline const char* CalcWordWrapPositionCompat(ImFont* font, float scale, const char* text, const char* text_end, float wrap_width) {
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
-        float font_size = (font && font->LegacySize > 0.0f) ? font->LegacySize : ImGui::GetFontSize();
-        return font->CalcWordWrapPosition(font_size * scale, text, text_end, wrap_width);
+        // On ImGui v1.92+, ImGui::GetFontSize() already incorporates dynamic PushFont() sizing
+        // (headings, <big>/<small>, Toast/Ticker zoom), Style.FontScaleMain, Style.FontScaleDpi,
+        // and window->FontWindowScale * FontWindowScaleParents.
+        float font_size = 0.0f;
+        if (font && ImGui::GetCurrentContext() != nullptr && font == ImGui::GetFont()) {
+            font_size = ImGui::GetFontSize();
+        }
+        if (font_size <= 0.0f) {
+            const float base_sz = (font && font->LegacySize > 0.0f) ? font->LegacySize : ImGui::GetFontSize();
+            font_size = base_sz * ((scale > 0.0f) ? scale : 1.0f);
+        }
+        return font->CalcWordWrapPosition(font_size, text, text_end, wrap_width);
 #else
         return font->CalcWordWrapPositionA(scale, text, text_end, wrap_width);
 #endif

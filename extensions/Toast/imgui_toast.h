@@ -453,31 +453,43 @@ namespace ToastDetail {
     }
 
     struct ScopedToastFontScale {
-        bool  pushed_font    = false;
-        bool  changed_scale  = false;
-        float prev_win_scale = 1.0f;
+        bool  pushed_font        = false;
+        bool  changed_scale      = false;
+        bool  changed_scale_main = false;
+        float prev_win_scale     = 1.0f;
+        float prev_scale_main    = 1.0f;
 
-        explicit ScopedToastFontScale(ImFont* desired_font, float zoom_scale) {
+        explicit ScopedToastFontScale(ImFont* desired_font, float zoom_scale, bool apply_zoom = true) {
             const float eff_scale = ClampF(zoom_scale, 0.50f, 3.0f);
             ImFont* cur_font = ImGui::GetFont();
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            ImGuiStyle& st = ImGui::GetStyle();
+            prev_scale_main = st.FontScaleMain;
+            if (apply_zoom && std::fabs(eff_scale - 1.0f) > 0.005f) {
+                st.FontScaleMain   = prev_scale_main * eff_scale;
+                changed_scale_main = true;
+            }
             ImFont* target = desired_font ? desired_font : cur_font;
-            if ((desired_font && desired_font != cur_font) || std::fabs(eff_scale - 1.0f) > 0.005f) {
-                const ImGuiStyle& st = ImGui::GetStyle();
+            if (changed_scale_main || (desired_font && desired_font != cur_font)) {
                 const float base_sz = (target && target->LegacySize > 0.0f)
                     ? target->LegacySize
                     : ((st.FontSizeBase > 0.0f) ? st.FontSizeBase : 14.0f);
-                ImGui::PushFont(target, base_sz * eff_scale);
+                // Keep base_sz unscaled: st.FontScaleMain applies eff_scale uniformly across
+                // plain text, MarkdownExt (PushMarkdownFont / headings / size tags), StyledText,
+                // badges, icons, and MeasureMarkdownLineWidth without snapping back to 1.0x.
+                ImGui::PushFont(target, base_sz);
                 pushed_font = true;
             }
 #else
-            const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.05f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
-            if (cur_font && cur_font->FontSize > 0.0f && ImGui::GetFontSize() > 0.0f) {
-                const float observed = ImGui::GetFontSize() / (cur_font->FontSize * global_scale);
-                if (observed > 0.05f && std::fabs(observed - eff_scale) > 0.005f) {
-                    prev_win_scale = observed;
-                    ImGui::SetWindowFontScale(eff_scale);
-                    changed_scale = true;
+            if (apply_zoom) {
+                const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.05f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
+                if (cur_font && cur_font->FontSize > 0.0f && ImGui::GetFontSize() > 0.0f) {
+                    const float observed = ImGui::GetFontSize() / (cur_font->FontSize * global_scale);
+                    if (observed > 0.05f && std::fabs(observed - eff_scale) > 0.005f) {
+                        prev_win_scale = observed;
+                        ImGui::SetWindowFontScale(eff_scale);
+                        changed_scale = true;
+                    }
                 }
             }
             if (desired_font && desired_font != cur_font) {
@@ -488,15 +500,51 @@ namespace ToastDetail {
         }
 
         ~ScopedToastFontScale() {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            if (changed_scale_main) {
+                ImGui::GetStyle().FontScaleMain = prev_scale_main;
+            }
             if (pushed_font) {
                 ImGui::PopFont();
             }
-#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 19200)
+#else
+            if (pushed_font) {
+                ImGui::PopFont();
+            }
             if (changed_scale) {
                 ImGui::SetWindowFontScale(prev_win_scale);
             }
 #endif
         }
+    };
+
+    // Temporarily restores host Style.FontScaleMain around TimedTooltip calls inside
+    // a zoomed Toast card so [||]/[Gear] tooltips stay crisp at host scale rather than
+    // shrinking at 0.5x-0.75x zoom or inflating at 2x+ zoom.
+    struct ScopedToastTooltipHostScale {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+        bool  restored         = false;
+        float toast_scale_main = 1.0f;
+
+        explicit ScopedToastTooltipHostScale(const ScopedToastFontScale& scope) {
+            if (scope.changed_scale_main) {
+                ImGuiStyle& st   = ImGui::GetStyle();
+                toast_scale_main = st.FontScaleMain;
+                st.FontScaleMain = scope.prev_scale_main;
+                ImGui::PushFont(nullptr, 0.0f);
+                restored = true;
+            }
+        }
+
+        ~ScopedToastTooltipHostScale() {
+            if (restored) {
+                ImGui::GetStyle().FontScaleMain = toast_scale_main;
+                ImGui::PopFont();
+            }
+        }
+#else
+        explicit ScopedToastTooltipHostScale(const ScopedToastFontScale&) {}
+#endif
     };
 
     inline bool HasStyledHintMarkup(const std::string& s) {
@@ -981,7 +1029,7 @@ public:
                 float title_font_sz      = font_sz;
                 float title_line_h       = (std::max)(font_sz, ImGui::GetTextLineHeight());
                 if (bold_font && bold_font != ImGui::GetFont()) {
-                    ToastDetail::ScopedToastFontScale bold_probe(bold_font, scale);
+                    ToastDetail::ScopedToastFontScale bold_probe(bold_font, 1.0f, false);
                     title_font_sz = (std::max)(title_font_sz, ImGui::GetFontSize());
                     title_line_h  = (std::max)(title_line_h, ImGui::GetTextLineHeight());
                 }
@@ -1020,7 +1068,7 @@ public:
                 if (!entry.req.title.empty()) {
                     float title_w = 0.0f;
                     {
-                        ToastDetail::ScopedToastFontScale bold_measure(bold_font, scale);
+                        ToastDetail::ScopedToastFontScale bold_measure(bold_font, 1.0f, false);
                         title_w = ToastDetail::MeasureMaxLineWidth(entry.req.title);
                     }
                     natural_text_w = (std::max)(natural_text_w, icon_sz + icon_gap + title_w);
@@ -1159,7 +1207,10 @@ public:
 #endif
                     }
 #if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
-                    ImGui::TimedTooltip::Text("%s", entry.user_pinned ? "Resume countdown" : "Hold alert open");
+                    {
+                        ToastDetail::ScopedToastTooltipHostScale tt_scale_guard(base_font_scope);
+                        ImGui::TimedTooltip::Text("%s", entry.user_pinned ? "Resume countdown" : "Hold alert open");
+                    }
 #endif
                     if (dl) {
                         const ImVec2 hb_min = ImGui::GetItemRectMin();
@@ -1212,15 +1263,18 @@ public:
 #endif
                     }
 #if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+                    {
+                        ToastDetail::ScopedToastTooltipHostScale tt_scale_guard(base_font_scope);
 #if defined(IMGUI_TIMED_TOOLTIP_MD_BRIDGE_DEFINED) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
-                    ImGui::TimedTooltip::TextMD("%s", is_hoverless
-                        ? "Adjust alert size & options"
-                        : "Adjust alert size & options\n*Tip: right-click anywhere, or hold Ctrl/Cmd + wheel to zoom*");
+                        ImGui::TimedTooltip::TextMD("%s", is_hoverless
+                            ? "Adjust alert size & options"
+                            : "Adjust alert size & options\n*Tip: right-click anywhere, or hold Ctrl/Cmd + wheel to zoom*");
 #else
-                    ImGui::TimedTooltip::Text("%s", is_hoverless
-                        ? "Adjust alert size & options"
-                        : "Adjust alert size & options\nTip: right-click anywhere, or hold Ctrl/Cmd + wheel to zoom");
+                        ImGui::TimedTooltip::Text("%s", is_hoverless
+                            ? "Adjust alert size & options"
+                            : "Adjust alert size & options\nTip: right-click anywhere, or hold Ctrl/Cmd + wheel to zoom");
 #endif
+                    }
 #endif
                     if (dl) {
                         const ImVec2 cb_min = ImGui::GetItemRectMin();
@@ -1267,7 +1321,7 @@ public:
                     ImGui::Dummy(ImVec2(icon_sz, title_line_h));
                     ImGui::SameLine(0.0f, icon_gap);
                     {
-                        ToastDetail::ScopedToastFontScale title_font_scope(bold_font, scale);
+                        ToastDetail::ScopedToastFontScale title_font_scope(bold_font, 1.0f, false);
                         ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_Text]);
                         ImGui::TextWrapped("%s", entry.req.title.c_str());
                         ImGui::PopStyleColor();
