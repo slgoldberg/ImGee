@@ -8,6 +8,7 @@
 #include "imgui_internal.h"
 #include "imgee_test_common.h"
 
+#include <clocale>
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -3790,6 +3791,7 @@ static void RunSection7zzzgImGeeBadgeTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(md, "cockpit-friendly") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "<icon gear />") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "`[Gear]`") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "Online (opens in browser):") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "https://slgoldberg.github.io/ImGee/") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Zoom") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Themes") != nullptr);
@@ -3800,6 +3802,8 @@ static void RunSection7zzzgImGeeBadgeTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(md, "\xE2\x80\x93") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "\xE2\x80\x94") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "PyGee") == nullptr);
+        // Semantic FA lookup for "book-open" used by Open ImGee User Guide button
+        IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("book-open") == 0xF518u);
     }
 
     // 3. Procedural "imgee" / "imgee_logo" icon resolution (Named Texture first -> procedural fallback, never FA)
@@ -4569,6 +4573,319 @@ static void RunSection7zzziToastTickerConfigButtonTests(ImGuiIO& io) {
     io.MouseDown[1] = false;
     ImGui::SetToastHostHoverlessPointerCallback(savedToastVrCb);
     ImGui::SetTickerHostHoverlessPointerCallback(savedTickerVrCb);
+    ImGui::SetDynamicCursorsEnabled(savedDynCursors);
+    ImGui::GetStyle() = savedStyle;
+}
+
+// -----------------------------------------------------------------------------
+// Section 7zzzj: Built-In User Guide Launcher + Embedded Guide + External Issues #4 & #5
+// -----------------------------------------------------------------------------
+static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
+#if !defined(IMGEE_USER_GUIDE_LAUNCHER_DEFINED)
+#error "IMGEE_USER_GUIDE_LAUNCHER_DEFINED must be defined"
+#endif
+
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool savedDynCursors  = ImGui::GetDynamicCursorsEnabled();
+    void* savedLauncherUd       = nullptr;
+    const auto savedLauncherFn  = ImGui::GetImGeeUserGuideLauncher(&savedLauncherUd);
+    ImGui::StyleColorsCharcoal();
+    ImGui::SetDynamicCursorsEnabled(true);
+
+    // -------------------------------------------------------------------------
+    // 1. User Guide Launcher API, Embedded User Guide Content & "Open ImGee User Guide"
+    //    Button inside ImGeeBadge() InfoBox (global launcher + per-badge override)
+    // -------------------------------------------------------------------------
+    {
+        ImGui::SetImGeeUserGuideLauncher(nullptr, nullptr);
+        void* checkUd = reinterpret_cast<void*>(static_cast<uintptr_t>(0x1234));
+        IMGEE_TEST_CHECK(ImGui::GetImGeeUserGuideLauncher(&checkUd) == nullptr);
+        IMGEE_TEST_CHECK(checkUd == nullptr);
+
+        // Validate embedded User Guide content, headings, TOC parse, & copy hygiene
+        const char* guide = ImGui::GetImGeeUserGuideMarkdown();
+        IMGEE_TEST_CHECK(guide != nullptr);
+        const size_t guideLen = std::strlen(guide);
+        IMGEE_TEST_CHECK(guideLen > 8000 && guideLen < 24000);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## Welcome to ImGee") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## Window Bar & <icon gear /> Menu") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## Mouse-Wheel, Keyboard & Click Ergonomics") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## Toast Alerts & Ephemeral Tickers") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## Built-In Document Viewer") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## High-DPI, Pop-Out & VR") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## For Developers") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "Online (opens in browser):") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "images/") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "\xE2\x80\x93") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "\xE2\x80\x94") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "PyGee") == nullptr);
+
+        std::vector<ImGui::DocumentTocEntry> toc;
+        std::string firstH1;
+        ImGui::ParseMarkdownToc(guide, guideLen, toc, 3, &firstH1);
+        IMGEE_TEST_CHECK(firstH1 == "ImGee User Guide");
+        IMGEE_TEST_CHECK(toc.size() >= 10);
+
+        struct GuideLaunchCapture {
+            int         calls   = 0;
+            const char* mdPtr   = nullptr;
+            std::string title;
+            int         tag     = 0;
+        };
+
+        GuideLaunchCapture globalCap;
+        globalCap.tag = 77;
+        ImGui::SetImGeeUserGuideLauncher(
+            [](const char* mdText, const char* title, void* ud) {
+                auto* c = static_cast<GuideLaunchCapture*>(ud);
+                ++c->calls;
+                c->mdPtr = mdText;
+                c->title = title ? title : "";
+            },
+            &globalCap);
+        void* gotUd = nullptr;
+        IMGEE_TEST_CHECK(ImGui::GetImGeeUserGuideLauncher(&gotUd) != nullptr);
+        IMGEE_TEST_CHECK(gotUd == &globalCap);
+
+        ImVec2 badgeMin(0.0f, 0.0f), badgeMax(0.0f, 0.0f);
+        ImGuiID badgeId = 0;
+        ImGuiID boxImId = 0;
+        ImGuiMouseCursor obsCur = ImGuiMouseCursor_Arrow;
+
+        auto stepBadgeWin = [&](ImVec2 mpos, bool lmb, const ImGui::ImGeeAttributionConfig& cfgRef) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = lmb;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(560.0f, 440.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzj_badge_win", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoBringToFrontOnFocus)) {
+                StackSnapshot snap = StackSnapshot::Capture();
+                badgeId = ImGui::GetID("##7zzzj_guide_badge");
+                char boxWinName[48];
+                std::snprintf(boxWinName, sizeof(boxWinName), "##imgee_about_%08X", static_cast<unsigned int>(badgeId));
+                boxImId = ImGui::GetID(boxWinName);
+                (void)ImGui::ImGeeBadge("##7zzzj_guide_badge", cfgRef);
+                badgeMin = ImGui::GetItemRectMin();
+                badgeMax = ImGui::GetItemRectMax();
+                obsCur   = ImGui::GetMouseCursor();
+                snap.VerifyBalanced("7zzzj_badge_win");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        auto isCardOpen = [&]() -> bool {
+            const ImGui::ImGeeBadgeDetail::BadgeStateKey key = { ImGui::GetCurrentContext(), badgeId };
+            auto& m = ImGui::ImGeeBadgeDetail::GetBadgeOpenStateMap();
+            auto it = m.find(key);
+            return (it != m.end() && it->second);
+        };
+
+        // 1a. Global launcher: open badge InfoBox, hover & click "Open ImGee User Guide" button
+        ImGui::ImGeeAttributionConfig bcfg;
+        stepBadgeWin(ImVec2(-FLT_MAX, -FLT_MAX), false, bcfg);
+        const ImVec2 badgeCtr((badgeMin.x + badgeMax.x) * 0.5f, (badgeMin.y + badgeMax.y) * 0.5f);
+        stepBadgeWin(badgeCtr, true,  bcfg);
+        stepBadgeWin(badgeCtr, false, bcfg);
+        IMGEE_TEST_CHECK(isCardOpen());
+        // Settle Frame 0 offscreen measure -> Frame 1 onscreen
+        stepBadgeWin(ImVec2(-FLT_MAX, -FLT_MAX), false, bcfg);
+        stepBadgeWin(ImVec2(-FLT_MAX, -FLT_MAX), false, bcfg);
+        IMGEE_TEST_CHECK(isCardOpen());
+
+        const auto& ibRt = ImGui::InfoBoxDetail::GetInfoBoxStateMap()[boxImId];
+        IMGEE_TEST_CHECK(ibRt.card.last_window_size.x > 200.0f && ibRt.card.last_window_size.y > 100.0f);
+        const ImVec2 guideBtnPt(
+            ibRt.card.last_window_pos.x + 56.0f,
+            ibRt.card.last_window_pos.y + ibRt.card.last_window_size.y - 18.0f);
+
+        stepBadgeWin(guideBtnPt, false, bcfg);
+        stepBadgeWin(guideBtnPt, false, bcfg);
+        IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_Hand);
+        stepBadgeWin(guideBtnPt, true,  bcfg);
+        stepBadgeWin(guideBtnPt, false, bcfg);
+        IMGEE_TEST_CHECK(!isCardOpen());
+        IMGEE_TEST_CHECK(globalCap.calls == 1);
+        IMGEE_TEST_CHECK(globalCap.mdPtr == ImGui::GetImGeeUserGuideMarkdown());
+        IMGEE_TEST_CHECK(globalCap.title == "ImGee User Guide");
+
+        // 1b. Per-badge on_open_guide override takes precedence over global launcher & passes cfg.user_data
+        GuideLaunchCapture localCap;
+        localCap.tag = 99;
+        ImGui::ImGeeAttributionConfig ovCfg;
+        ovCfg.on_open_guide = [](const char* mdText, const char* title, void* ud) {
+            auto* c = static_cast<GuideLaunchCapture*>(ud);
+            ++c->calls;
+            c->mdPtr = mdText;
+            c->title = title ? title : "";
+        };
+        ovCfg.user_data = &localCap;
+
+        stepBadgeWin(badgeCtr, true,  ovCfg);
+        stepBadgeWin(badgeCtr, false, ovCfg);
+        stepBadgeWin(ImVec2(-FLT_MAX, -FLT_MAX), false, ovCfg);
+        stepBadgeWin(ImVec2(-FLT_MAX, -FLT_MAX), false, ovCfg);
+        IMGEE_TEST_CHECK(isCardOpen());
+
+        const auto& ibRt2 = ImGui::InfoBoxDetail::GetInfoBoxStateMap()[boxImId];
+        const ImVec2 guideBtnPt2(
+            ibRt2.card.last_window_pos.x + 56.0f,
+            ibRt2.card.last_window_pos.y + ibRt2.card.last_window_size.y - 18.0f);
+        stepBadgeWin(guideBtnPt2, false, ovCfg);
+        stepBadgeWin(guideBtnPt2, false, ovCfg);
+        IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_Hand);
+        stepBadgeWin(guideBtnPt2, true,  ovCfg);
+        stepBadgeWin(guideBtnPt2, false, ovCfg);
+        IMGEE_TEST_CHECK(!isCardOpen());
+        IMGEE_TEST_CHECK(localCap.calls == 1);
+        IMGEE_TEST_CHECK(globalCap.calls == 1); // Global was NOT called
+        IMGEE_TEST_CHECK(localCap.title == "ImGee User Guide");
+
+        ImGui::SetImGeeUserGuideLauncher(nullptr, nullptr);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Issue #4 (pbuckner): MakeMarkdownHeadingSlug() & JumpToDocumentAnchor()
+    //    must preserve exact UTF-8 byte sequences regardless of LC_CTYPE locale
+    // -------------------------------------------------------------------------
+    {
+        const char* prevLocale = std::setlocale(LC_CTYPE, nullptr);
+        std::string savedLocale = prevLocale ? prevLocale : "C";
+
+        auto verifyUtf8Slugs = []() {
+            // "École" = C3 89 63 6F 6C 65 (must NOT mutate 0xC3 -> 0xE3!)
+            const std::string ecole = "\xC3\x89""cole";
+            const std::string ecoleSlug = ImGui::MakeMarkdownHeadingSlug(ecole);
+            IMGEE_TEST_CHECK(ecoleSlug == ecole);
+            IMGEE_TEST_CHECK(static_cast<unsigned char>(ecoleSlug[0]) == 0xC3u);
+            IMGEE_TEST_CHECK(static_cast<unsigned char>(ecoleSlug[1]) == 0x89u);
+
+            // "Größe" = 47 72 C3 B6 C3 9F 65 -> ASCII 'G' lowercases to 'g', UTF-8 bytes untouched
+            const std::string grosse = "Gr\xC3\xB6\xC3\x9F""e";
+            const std::string grosseExpected = "gr\xC3\xB6\xC3\x9F""e";
+            const std::string grosseSlug = ImGui::MakeMarkdownHeadingSlug(grosse);
+            IMGEE_TEST_CHECK(grosseSlug == grosseExpected);
+
+            const std::string doc =
+                "# \xC3\x89""cole\n\nBody 1\n\n"
+                "## Gr\xC3\xB6\xC3\x9F""e\n\nBody 2\n";
+            ImGui::DocumentViewerState dvState;
+            ImGui::ParseMarkdownToc(doc.c_str(), doc.size(), dvState.toc, 3);
+            IMGEE_TEST_CHECK(dvState.toc.size() == 2);
+            IMGEE_TEST_CHECK(dvState.toc[0].slug == ecole);
+            IMGEE_TEST_CHECK(dvState.toc[1].slug == grosseExpected);
+            IMGEE_TEST_CHECK(ImGui::JumpToDocumentAnchor(dvState, ("#" + ecole).c_str()));
+            IMGEE_TEST_CHECK(dvState.active_toc_index == 0);
+            IMGEE_TEST_CHECK(ImGui::JumpToDocumentAnchor(dvState, ("#" + grosse).c_str()));
+            IMGEE_TEST_CHECK(dvState.active_toc_index == 1);
+        };
+
+        verifyUtf8Slugs();
+        if (std::setlocale(LC_CTYPE, "en_US.UTF-8") != nullptr ||
+            std::setlocale(LC_CTYPE, "C.UTF-8") != nullptr ||
+            std::setlocale(LC_CTYPE, ".UTF-8") != nullptr) {
+            verifyUtf8Slugs();
+        }
+        std::setlocale(LC_CTYPE, savedLocale.c_str());
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Issue #5 (pbuckner): TimedTooltip must open & stay visible on other
+    //    buttons while an InputText holds idle keyboard focus (ActiveIdAllowOverlap),
+    //    and dismiss cleanly when the user types into that focused InputText
+    //    (tested in BOTH widget orders: InputText-first AND Button-first!)
+    // -------------------------------------------------------------------------
+    {
+        for (int order = 0; order < 2; ++order) {
+            char findBuf[64] = "search";
+            ImVec2 inputCtr(0.0f, 0.0f);
+            ImVec2 btnCtr(0.0f, 0.0f);
+            ImGuiID btnId     = 0;
+            ImGuiID activeTip = 0;
+
+            ImGui::TimedTooltip::TooltipConfig ttCfg;
+            ttCfg.hover_delay_cycles = 8;
+            ttCfg.max_display_cycles = 500;
+
+            auto stepFindWin = [&](ImVec2 mpos, bool lmb, unsigned int typedChar) {
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MousePos     = mpos;
+                io.MouseDown[0] = lmb;
+                if (typedChar != 0) {
+                    io.AddInputCharacter(typedChar);
+                }
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(480.0f, 160.0f), ImGuiCond_Always);
+                char winName[40];
+                std::snprintf(winName, sizeof(winName), "##7zzzj_find_order_%d", order);
+                if (ImGui::Begin(winName, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                    auto drawInput = [&]() {
+                        ImGui::SetNextItemWidth(160.0f);
+                        ImGui::InputText("##find_box", findBuf, sizeof(findBuf));
+                        const ImVec2 mn = ImGui::GetItemRectMin();
+                        const ImVec2 mx = ImGui::GetItemRectMax();
+                        inputCtr = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                    };
+                    auto drawAaBtn = [&]() {
+                        ImGui::Button("Aa##case_btn");
+                        btnId = ImGui::GetItemID();
+                        const ImVec2 mn = ImGui::GetItemRectMin();
+                        const ImVec2 mx = ImGui::GetItemRectMax();
+                        btnCtr = ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+                        ImGui::TimedTooltip::Text(&ttCfg, "Match case");
+                    };
+                    if (order == 0) {
+                        drawInput();
+                        ImGui::SameLine();
+                        drawAaBtn();
+                    } else {
+                        drawAaBtn();
+                        ImGui::SameLine();
+                        drawInput();
+                    }
+                    activeTip = ImGui::TimedTooltip::GetActiveTooltipID();
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+            };
+
+            // Measure geometry, then click into InputText to give it keyboard focus
+            stepFindWin(ImVec2(-FLT_MAX, -FLT_MAX), false, 0);
+            stepFindWin(inputCtr, true,  0);
+            stepFindWin(inputCtr, false, 0);
+            IMGEE_TEST_CHECK(ImGui::GetCurrentContext()->ActiveId != 0);
+            IMGEE_TEST_CHECK(ImGui::GetCurrentContext()->ActiveIdAllowOverlap);
+
+            // Hover "Aa" button across 20 frames while InputText holds idle keyboard focus
+            for (int f = 0; f < 20; ++f) {
+                stepFindWin(btnCtr, false, 0);
+            }
+            IMGEE_TEST_CHECK(activeTip == btnId);
+            // Stays open across additional frames (not killed on the frame after opening!)
+            for (int f = 0; f < 10; ++f) {
+                stepFindWin(btnCtr, false, 0);
+                IMGEE_TEST_CHECK(activeTip == btnId);
+            }
+
+            // Typing a character into the focused InputText while cursor stays on "Aa" dismisses the tooltip!
+            stepFindWin(btnCtr, false, static_cast<unsigned int>('z'));
+            IMGEE_TEST_CHECK(activeTip == 0);
+
+            // Clear focus cleanly before next order
+            ImGui::ClearActiveID();
+            stepFindWin(ImVec2(-FLT_MAX, -FLT_MAX), false, 0);
+        }
+    }
+
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::SetImGeeUserGuideLauncher(savedLauncherFn, savedLauncherUd);
     ImGui::SetDynamicCursorsEnabled(savedDynCursors);
     ImGui::GetStyle() = savedStyle;
 }
@@ -20792,6 +21109,9 @@ int main(int argc, char** argv) {
 
     // Section 7zzzi: Opt-in [Gear] Quick-Config button & config_open TTL pause on ToastManager & TickerFeed
     RunSection7zzziToastTickerConfigButtonTests(io);
+
+    // Section 7zzzj: Built-In User Guide launcher & embedded guide + GitHub Issues #4 (UTF-8 slugs) & #5 (InputText tooltips)
+    RunSection7zzzjUserGuideAndExternalIssuesTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

@@ -1336,6 +1336,8 @@ namespace TimedTooltip {
         double last_interaction_time = -1e9;  // ImGui::GetTime() of most recent active interaction / click-dismiss
         int last_interacted_frame = -1;       // Frame count of most recent MarkItemInteracted / click / interaction latch
         ImGuiID suppressed_text_hash = 0;     // Text hash latched at interaction/dismiss; changing text bypasses dismiss_cooldown_sec
+        ImGuiID last_input_active_id = 0;     // Tracks focused InputText ID for typing-dismissal detection
+        float last_input_cursor_anim = 0.0f;  // Tracks InputTextState.CursorAnim to detect CursorAnimReset() after InputText consumes chars
         bool font_pushed = false;
         int card_pushed_colors_inner = 0;
         bool did_offscreen_measure = false; // One-shot guard for Frame-1 offscreen sizing of custom BeginStationaryTooltip cards
@@ -1729,12 +1731,25 @@ namespace TimedTooltip {
             const bool is_typing_in_target     = Detail::IsActiveItemTypingText(hash_id);
             const bool is_active_widget        = (hash_id != 0 && cur_ctx && cur_ctx->ActiveId == hash_id &&
                                                   !state.manual_trigger && !ignore_opening_lmb_drag);
+            const bool has_other_input_state   = (cur_ctx != nullptr && cur_ctx->ActiveId != 0 &&
+                                                  cur_ctx->ActiveId != hash_id &&
+                                                  cur_ctx->InputTextState.ID == cur_ctx->ActiveId);
+            const float cur_input_cursor_anim  = has_other_input_state ? cur_ctx->InputTextState.CursorAnim : 0.0f;
+            const bool other_input_typed       = (io.WantTextInput && io.InputQueueCharacters.Size > 0) ||
+                                                 (has_other_input_state &&
+                                                  state.last_input_active_id == cur_ctx->ActiveId &&
+                                                  cur_input_cursor_anim < state.last_input_cursor_anim - 0.01f);
+            if (!already_ticked_this_frame) {
+                state.last_input_active_id   = has_other_input_state ? cur_ctx->ActiveId : 0;
+                state.last_input_cursor_anim = cur_input_cursor_anim;
+            }
             const bool other_widget_active     = state.is_displayed &&
                                                  (cur_frame > state.opened_frame) &&
                                                  !state.opening_click_held &&
                                                  cur_ctx &&
                                                  (cur_ctx->ActiveId != 0) &&
-                                                 (cur_ctx->ActiveId != hash_id);
+                                                 (cur_ctx->ActiveId != hash_id) &&
+                                                 (!cur_ctx->ActiveIdAllowOverlap || other_input_typed);
             const bool is_widget_interacting   = is_typing_in_target || is_active_widget ||
                                                  (is_hovered && (is_mouse_wheel_active || is_mouse_dragging));
             const bool is_input_suppressing    = is_mouse_wheel_active || is_mouse_dragging ||

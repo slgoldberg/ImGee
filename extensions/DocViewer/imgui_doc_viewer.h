@@ -458,10 +458,22 @@ namespace DocViewerDetail {
         return h;
     }
 
+    inline bool IsAsciiAlnum(unsigned char uc) {
+        return (uc >= 'a' && uc <= 'z') || (uc >= 'A' && uc <= 'Z') || (uc >= '0' && uc <= '9');
+    }
+
+    inline bool IsAsciiHexDigit(unsigned char uc) {
+        return (uc >= '0' && uc <= '9') || (uc >= 'a' && uc <= 'f') || (uc >= 'A' && uc <= 'F');
+    }
+
+    inline unsigned char AsciiToLower(unsigned char uc) {
+        return (uc >= 'A' && uc <= 'Z') ? static_cast<unsigned char>(uc + ('a' - 'A')) : uc;
+    }
+
     inline bool StrCaseEqPrefix(const char* s, size_t avail, const char* lit, size_t lit_len) {
         if (avail < lit_len) return false;
         for (size_t i = 0; i < lit_len; ++i) {
-            if (std::tolower(static_cast<unsigned char>(s[i])) != static_cast<unsigned char>(lit[i])) {
+            if (AsciiToLower(static_cast<unsigned char>(s[i])) != static_cast<unsigned char>(lit[i])) {
                 return false;
             }
         }
@@ -1146,8 +1158,8 @@ namespace DocViewerDetail {
         out.reserve(len);
         for (size_t i = 0; i < len; ++i) {
             if (s[i] == '%' && i + 2 < len &&
-                std::isxdigit(static_cast<unsigned char>(s[i + 1])) &&
-                std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
+                IsAsciiHexDigit(static_cast<unsigned char>(s[i + 1])) &&
+                IsAsciiHexDigit(static_cast<unsigned char>(s[i + 2]))) {
                 auto hexVal = [](char c) -> int {
                     if (c >= '0' && c <= '9') return c - '0';
                     if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
@@ -1226,14 +1238,14 @@ inline std::string MakeMarkdownHeadingSlug(const char* text, size_t len) {
 
     for (size_t i = 0; i < clean.size(); ++i) {
         unsigned char uc = static_cast<unsigned char>(clean[i]);
-        if (std::isalnum(uc)) {
-            slug.push_back(static_cast<char>(std::tolower(uc)));
+        if (DocViewerDetail::IsAsciiAlnum(uc)) {
+            slug.push_back(static_cast<char>(DocViewerDetail::AsciiToLower(uc)));
         } else if (uc == '-' || uc == '_') {
             slug.push_back(static_cast<char>(uc));
         } else if (uc == ' ' || uc == '\t') {
             slug.push_back('-');
         } else if (uc >= 0x80) {
-            // Preserve UTF-8 multibyte bytes so non-ASCII headings stay addressable
+            // Preserve UTF-8 multibyte bytes intact regardless of process LC_CTYPE locale
             slug.push_back(static_cast<char>(uc));
         }
     }
@@ -1497,7 +1509,7 @@ inline bool JumpToDocumentAnchor(DocumentViewerState& state, const char* anchor_
     std::string target_slug = MakeMarkdownHeadingSlug(decoded);
     std::string raw_lower = decoded;
     for (size_t i = 0; i < raw_lower.size(); ++i) {
-        raw_lower[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(raw_lower[i])));
+        raw_lower[i] = static_cast<char>(DocViewerDetail::AsciiToLower(static_cast<unsigned char>(raw_lower[i])));
     }
 
     // Pass 1: exact GFM slug match
