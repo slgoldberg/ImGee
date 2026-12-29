@@ -1103,6 +1103,7 @@ namespace ImGui {
             if (id == "folder")                                       return 0xF07Bu; // fa-folder
             if (id == "file")                                         return 0xF15Bu; // fa-file
             if (id == "book")                                         return 0xF02Du; // fa-book
+            if (id == "book-open" || id == "open-book" || id == "guide") return 0xF518u; // fa-book-open
             if (id == "help" || id == "question" || id == "question-circle") return 0xF059u; // fa-question-circle
             if (id == "plus")                                         return 0xF067u; // fa-plus
             if (id == "minus")                                        return 0xF068u; // fa-minus

@@ -16,8 +16,12 @@
 //   - ImGui::SetImGeeHostAttribution() / GetImGeeHostAttribution() -- zero-
 //                            coupling host version bridge (auto-wired by
 //                            ImgWindow/contrib/imgee.h or Python/Lua hosts).
-//   - ImGui::GetAboutImGeeMarkdown() -- embedded simmer-first + developer-link
-//                            Markdown copy with zero file I/O.
+//   - ImGui::SetImGeeUserGuideLauncher() / GetImGeeUserGuideLauncher() --
+//                            zero-coupling launcher hook so host layers (such
+//                            as ImgWindow/contrib/ImgDocWindow.h) open the
+//                            built-in searchable ImGee User Guide in-app.
+//   - ImGui::GetAboutImGeeMarkdown() & GetImGeeUserGuideMarkdown() -- embedded
+//                            domain-neutral Markdown copy with zero file I/O.
 //
 // Dependencies:
 //   - Public imgui.h ONLY (zero imgui_internal.h, zero XPLM/ImgWindow coupling).
@@ -26,8 +30,9 @@
 //     fallbacks if any sibling is omitted or disabled.
 //
 // Opt-Out Configuration:
-//   #define IMGEE_DISABLE_IMGEE_BADGE   // Exclude ImGeeStamp & ImGeeBadge
-//   #define IMGEE_DISABLE_WIDGETS       // Exclude all ImGee widgets
+//   #define IMGEE_DISABLE_IMGEE_BADGE          // Exclude ImGeeStamp & ImGeeBadge
+//   #define IMGEE_DISABLE_EMBEDDED_USER_GUIDE  // Omit full embedded User Guide text
+//   #define IMGEE_DISABLE_WIDGETS              // Exclude all ImGee widgets
 // ============================================================================
 
 #pragma once
@@ -46,7 +51,8 @@
 
 #ifndef IMGUI_IMGEE_BADGE_H
 #define IMGUI_IMGEE_BADGE_H
-#define IMGEE_ATTRIBUTION_BADGE_DEFINED 1
+#define IMGEE_ATTRIBUTION_BADGE_DEFINED   1
+#define IMGEE_USER_GUIDE_LAUNCHER_DEFINED 1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -100,20 +106,23 @@ namespace ImGui {
 namespace ImGui {
 
 // ============================================================================
-// 1. Public Configuration & Host Attribution Bridge
+// 1. Public Configuration, Host Attribution & User Guide Launcher Bridge
 // ============================================================================
 
+typedef void (*ImGeeOpenGuideCallback)(const char* markdown_text, const char* title, void* user_data);
+
 struct ImGeeAttributionConfig {
-    const char* label            = nullptr;       // Default: "UI powered by ImGee" (Stamp) / "Made with ImGee" (Badge)
-    const char* url              = "https://slgoldberg.github.io/ImGee/";
-    const char* icon_name        = "imgee_logo";  // Named texture -> procedural "imgee" mark fallback
-    bool        show_icon        = true;          // Leading logo mark (Badge) / trailing external-link icon (Stamp)
-    bool        muted            = true;          // Subtle styling so host plugin branding stays primary
-    bool        show_version     = true;          // Include IMGEE_VERSION (+ registered host version) in tooltip & card
-    float       font_scale       = 0.88f;         // Compact footer scale (<= 0.0f inherits 1.0x)
-    bool        interactive_card = true;          // Default Badge InfoBox is interactive (clickable links, [X], Esc)
-    void      (*on_click)(void* user_data) = nullptr; // Optional click override (e.g., launch ImgDocWindow)
-    void*       user_data        = nullptr;
+    const char*            label            = nullptr;       // Default: "UI powered by ImGee" (Stamp) / "Made with ImGee" (Badge)
+    const char*            url              = "https://slgoldberg.github.io/ImGee/";
+    const char*            icon_name        = "imgee_logo";  // Named texture -> procedural "imgee" mark fallback
+    bool                   show_icon        = true;          // Leading logo mark (Badge) / trailing external-link icon (Stamp)
+    bool                   muted            = true;          // Subtle styling so host branding stays primary
+    bool                   show_version     = true;          // Include IMGEE_VERSION (+ registered host version) in tooltip & card
+    float                  font_scale       = 0.88f;         // Compact footer scale (<= 0.0f inherits 1.0x)
+    bool                   interactive_card = true;          // Default Badge InfoBox is interactive (clickable links, [X], Esc)
+    void                 (*on_click)(void* user_data) = nullptr; // Optional pill/stamp click override
+    void*                  user_data        = nullptr;
+    ImGeeOpenGuideCallback on_open_guide    = nullptr;       // Optional per-badge User Guide launcher override (takes precedence over global launcher)
 };
 
 namespace ImGeeBadgeDetail {
@@ -126,6 +135,16 @@ namespace ImGeeBadgeDetail {
     inline HostAttributionStorage& GetHostAttributionStorage() {
         static HostAttributionStorage s_Host;
         return s_Host;
+    }
+
+    struct UserGuideLauncherStorage {
+        ImGeeOpenGuideCallback fn        = nullptr;
+        void*                  user_data = nullptr;
+    };
+
+    inline UserGuideLauncherStorage& GetUserGuideLauncherStorage() {
+        static UserGuideLauncherStorage s_Launcher;
+        return s_Launcher;
     }
 
     struct BadgeStateKey {
@@ -273,6 +292,38 @@ namespace ImGeeBadgeDetail {
         DrawFallbackExternalLinkMark(dl, pos, size, col);
     }
 
+    inline void DrawFallbackBookOpenMark(ImDrawList* dl, const ImVec2& pos, float size, ImU32 col) {
+        if (!dl || size <= 2.0f) return;
+        const float sw = (std::max)(1.10f, size * 0.095f);
+        const float x0 = pos.x + size * 0.10f;
+        const float xm = pos.x + size * 0.50f;
+        const float x1 = pos.x + size * 0.90f;
+        const float yt = pos.y + size * 0.22f;
+        const float ym = pos.y + size * 0.30f;
+        const float yb = pos.y + size * 0.78f;
+        const float ymb = pos.y + size * 0.84f;
+        // Center spine
+        StrokeLineCompat(dl, ImVec2(xm, ym), ImVec2(xm, ymb), col, sw);
+        // Left open page
+        StrokeLineCompat(dl, ImVec2(x0, yt), ImVec2(xm, ym), col, sw);
+        StrokeLineCompat(dl, ImVec2(x0, yt), ImVec2(x0, yb), col, sw);
+        StrokeLineCompat(dl, ImVec2(x0, yb), ImVec2(xm, ymb), col, sw);
+        // Right open page
+        StrokeLineCompat(dl, ImVec2(x1, yt), ImVec2(xm, ym), col, sw);
+        StrokeLineCompat(dl, ImVec2(x1, yt), ImVec2(x1, yb), col, sw);
+        StrokeLineCompat(dl, ImVec2(x1, yb), ImVec2(xm, ymb), col, sw);
+    }
+
+    inline void DrawBookOpenIcon(ImDrawList* dl, const ImVec2& pos, float size, ImU32 col) {
+        if (!dl || size <= 2.0f) return;
+#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
+        if (ImGui::DrawIconUnified(dl, pos, size, col, "book-open", nullptr, true, nullptr)) {
+            return;
+        }
+#endif
+        DrawFallbackBookOpenMark(dl, pos, size, col);
+    }
+
     inline void OpenAttributionUrl(const char* url) {
         if (!url || !url[0]) return;
 #if defined(__EMSCRIPTEN__)
@@ -357,10 +408,63 @@ namespace ImGeeBadgeDetail {
 #endif
     }
 
+    inline bool DrawOpenUserGuideButton(bool is_light) {
+        const char* btn_label = "Open ImGee User Guide";
+        const ImGuiStyle& st  = ImGui::GetStyle();
+        const ImVec2 txt_sz   = ImGui::CalcTextSize(btn_label, nullptr, true);
+        const float pad_x     = std::round((std::max)(10.0f, st.FramePadding.x * 2.0f));
+        const float pad_y     = std::round((std::max)(4.0f,  st.FramePadding.y * 1.4f));
+        const float icon_sz   = std::round((std::max)(11.0f, txt_sz.y * 0.96f));
+        const float icon_gap  = std::round((std::max)(6.0f,  txt_sz.y * 0.42f));
+        const float btn_w     = std::ceil(pad_x * 2.0f + icon_sz + icon_gap + txt_sz.x);
+        const float btn_h     = std::ceil(pad_y * 2.0f + (std::max)(txt_sz.y, icon_sz));
+        const float rounding  = std::round((std::max)(4.0f, st.FrameRounding));
+
+        const bool clicked = ImGui::InvisibleButton("##imgee_open_guide_btn", ImVec2(btn_w, btn_h));
+        const bool hovered = ImGui::IsItemHovered();
+        const bool held    = ImGui::IsItemActive();
+        if (hovered) {
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+        }
+
+        if (ImDrawList* dl = ImGui::GetWindowDrawList()) {
+            const ImVec2 r_min = ImGui::GetItemRectMin();
+            const ImVec2 r_max = ImGui::GetItemRectMax();
+            const ImVec4 acc   = is_light
+                ? ImVec4(0.14f, 0.43f, 0.84f, 1.0f)
+                : ImVec4(0.32f, 0.64f, 0.98f, 1.0f);
+            ImVec4 bg_col(acc.x, acc.y, acc.z, held ? 0.34f : (hovered ? 0.25f : 0.16f));
+            ImVec4 bd_col(acc.x, acc.y, acc.z, hovered ? 0.90f : 0.60f);
+            ImVec4 tx_col = st.Colors[ImGuiCol_Text];
+            bg_col.w *= st.Alpha;
+            bd_col.w *= st.Alpha;
+            tx_col.w *= st.Alpha;
+            ImVec4 ic_col = acc;
+            ic_col.w *= st.Alpha;
+
+            dl->AddRectFilled(r_min, r_max, ImGui::GetColorU32(bg_col), rounding);
+            AddRectCompat(dl, r_min, r_max, ImGui::GetColorU32(bd_col), rounding, 1.0f);
+
+            const ImVec2 ic_pos(
+                std::floor(r_min.x + pad_x),
+                std::floor(r_min.y + ((r_max.y - r_min.y) - icon_sz) * 0.5f));
+            DrawBookOpenIcon(dl, ic_pos, icon_sz, ImGui::GetColorU32(ic_col));
+
+            const ImVec2 tx_pos(
+                std::floor(r_min.x + pad_x + icon_sz + icon_gap),
+                std::floor(r_min.y + ((r_max.y - r_min.y) - txt_sz.y) * 0.5f));
+            dl->AddText(tx_pos, ImGui::GetColorU32(tx_col), btn_label);
+        }
+
+        AttachAttributionTooltipMD(
+            "Open the built-in searchable **ImGee User Guide** inside this window (no browser required).");
+        return clicked;
+    }
+
 } // namespace ImGeeBadgeDetail
 
 // ============================================================================
-// 2. Host Attribution Registration & Embedded "About ImGee" Copy
+// 2. Host Attribution, User Guide Launcher & Embedded Markdown Copy
 // ============================================================================
 
 inline IMGUI_API void SetImGeeHostAttribution(const char* host_name, const char* host_version = nullptr) {
@@ -386,6 +490,20 @@ inline IMGUI_API bool GetImGeeHostAttribution(const char** out_name, const char*
     return has_host;
 }
 
+inline IMGUI_API void SetImGeeUserGuideLauncher(ImGeeOpenGuideCallback fn, void* user_data = nullptr) {
+    ImGeeBadgeDetail::UserGuideLauncherStorage& s = ImGeeBadgeDetail::GetUserGuideLauncherStorage();
+    s.fn        = fn;
+    s.user_data = (fn != nullptr) ? user_data : nullptr;
+}
+
+inline IMGUI_API ImGeeOpenGuideCallback GetImGeeUserGuideLauncher(void** out_user_data = nullptr) {
+    const ImGeeBadgeDetail::UserGuideLauncherStorage& s = ImGeeBadgeDetail::GetUserGuideLauncherStorage();
+    if (out_user_data) {
+        *out_user_data = (s.fn != nullptr) ? s.user_data : nullptr;
+    }
+    return s.fn;
+}
+
 inline IMGUI_API const char* GetAboutImGeeMarkdown() {
     return
         "This interface is built with **ImGee**, a shared open-source toolkit on top of "
@@ -399,10 +517,187 @@ inline IMGUI_API const char* GetAboutImGeeMarkdown() {
         "and menus instead of tedious click-and-drag; click labels to toggle controls or pin tooltips.\n"
         "- **High-DPI, Pop-Out & VR** -- Windows, tooltips, and alerts adapt cleanly across "
         "high-DPI displays, popped-out OS windows, and VR.\n\n"
-        "**For developers:** "
+        "**Online (opens in browser):** "
         "[Visual Dashboard](https://slgoldberg.github.io/ImGee/) | "
         "[WASM Playground](https://slgoldberg.github.io/ImGee/playground/) | "
         "[GitHub](https://github.com/slgoldberg/ImGee)";
+}
+
+inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
+#if defined(IMGEE_DISABLE_EMBEDDED_USER_GUIDE) || defined(CONTRIB_DISABLE_EMBEDDED_USER_GUIDE)
+    return GetAboutImGeeMarkdown();
+#else
+    // Chunked into <= 3.5 KB string literals to stay well below MSVC's 16,380-byte C2026 limit.
+    static const std::string s_guide =
+        std::string(
+            "# ImGee User Guide\n\n"
+            "## Welcome to ImGee\n\n"
+            "This window is powered by **ImGee**, a shared open-source user-interface toolkit built on top of "
+            "[Dear ImGui](https://github.com/ocornut/imgui). Instead of every application, tool, or plugin inventing "
+            "its own sliders, zoom shortcuts, tooltips, and themes, ImGee gives them a common set of controls that "
+            "look familiar and respond consistently everywhere you encounter them.\n\n"
+            "Once you learn a gesture in one ImGee window -- scrolling a wheel over a slider, clicking a label to "
+            "toggle a setting, or adjusting window zoom and Glass transparency -- those same habits carry straight "
+            "over to every other ImGee-powered window.\n\n"
+            "> [!TIP]\n"
+            "> Use the **Find** bar at the top of this viewer (`Ctrl+F` / `Cmd+F`) or open the collapsible "
+            "**Contents** panel to jump straight to any topic below.\n\n"
+            "---\n\n"
+            "## Window Bar & <icon gear /> Menu\n\n"
+            "Most ImGee windows include a unified top bar -- either a full two-row **Panel** bar or a compact "
+            "single-row **Widget** bar with a <icon gear /> settings button. Compact **Strip** toolbars tuck those "
+            "same controls onto an inline flipside panel so your workspace stays uncluttered.\n\n"
+            "### Zoom & `[Fit]`\n\n"
+            "- **Scale smoothly:** Use the `-` / `+` buttons, drag or scroll over the zoom slider, or press "
+            "**`Ctrl + Wheel`** (**`Cmd + Wheel`** on macOS) anywhere inside the window to step zoom by `5%`.\n"
+            "- **Reset Zoom:** Click the reset icon beside the zoom readout (or double-click a resettable zoom "
+            "control) to snap back to `100%` immediately.\n"
+            "- **`[Fit]` button:** If you resize a window manually and later want its clean default proportions "
+            "back, click **`[Fit]`**. Click **`[Fit]`** a second time right away to undo back to your previous size.\n\n"
+            "### Dark & Light Themes\n\n"
+            "Switch themes anytime from the theme selector in the window bar or <icon gear /> menu:\n\n"
+            "| Theme | Look & Best Use |\n"
+            "| :--- | :--- |\n"
+            "| **Charcoal** | Low-glare dark slate studio default for dim environments |\n"
+            "| **Rusty** | Warm bronze-accented dark palette |\n"
+            "| **ImGui Dark** | Classic high-contrast dark ImGui palette |\n"
+            "| **ImGui Classic** | Traditional cool blue-slate ImGui styling |\n"
+            "| **Paper Light** | Crisp high-contrast light surface for bright daytime lighting |\n\n"
+            "### Translucent Glass Mode (Opacity & Tint)\n\n"
+            "- **Glass toggle:** Switches the window backdrop between translucent **Glass** (letting the scene "
+            "behind the window stay visible) and solid **Opaque** mode.\n"
+            "- **Opacity slider (Glass ON):** Adjusts translucency in `2%` steps -- or hold **`Alt + Wheel`** "
+            "(**`Option + Wheel`** on macOS) anywhere over the window while Glass is enabled.\n"
+            "- **Tint / Saturation slider (Glass OFF):** Controls how much of the active theme's color blends into "
+            "the solid opaque backdrop.\n"
+            "- **Always legible popups:** Menus, tooltips, info cards, and dialogs automatically stay 100% opaque "
+            "even when opened over a translucent Glass window.\n\n"
+        ) +
+        std::string(
+            "### Dynamic Cursors, Pop-Out & Monitor-Edge Docking\n\n"
+            "- **Dynamic Cursors:** Interactive controls change the pointer automatically -- a **Hand** cursor on "
+            "clickable buttons, links, and toggles; a horizontal resize arrow on sliders; a vertical resize arrow "
+            "on scroll-wheel dropdowns; and a four-way move arrow on drag bars. If you prefer your OS default "
+            "pointer (or notice cursor lag under heavy GPU load), toggle Dynamic Cursors off in the window bar "
+            "or <icon gear /> menu.\n"
+            "- **Pop-Out / Pop-In:** On hosts that support multi-window desktop mode, click the pop-out button "
+            "in the top-right corner to move a floating window into a native OS window on any monitor, and click "
+            "Pop-In to bring it back.\n"
+            "- **Monitor-Edge Docking:** Windows that opt into edge docking show a dock/pin control (or snap when "
+            "dragged to an outer monitor edge), collapsing into a slim edge tab or hover-to-peek drawer so they "
+            "stay one click away without blocking your main view.\n\n"
+            "---\n\n"
+            "## Mouse-Wheel, Keyboard & Click Ergonomics\n\n"
+            "ImGee is designed so you rarely have to fight tiny drag handles or cramped scrollbars.\n\n"
+            "### Mouse-Wheel Control Stepping\n\n"
+            "Hover any ImGee slider, drag box, toggle switch, checkbox, rotary knob, or pulldown menu and roll the "
+            "mouse wheel to change its value directly:\n\n"
+            "- **Fine adjustment (`0.25x` step):** Hold **`Shift`** or **`Alt`** (**`Option`**) while scrolling.\n"
+            "- **Coarse adjustment (`4x` step):** Hold **`Ctrl`** (**`Cmd`**) while scrolling.\n"
+            "- **Scroll-safe inside long panels:** Whenever a window or pane is vertically scrollable, bare mouse "
+            "wheel events scroll the page instead of accidentally bumping controls as they pass under your cursor. "
+            "Closed pulldown menus also pass scroll events safely through to their parent panel.\n"
+            "- **Natural list direction:** Rolling the wheel downward always steps forward down a list or menu.\n"
+            "- **Reset button:** Many sliders, drags, knobs, and dropdowns include an attached reset button to "
+            "restore their default value -- click it again to undo and restore your previous value.\n\n"
+            "### Labels, Tooltips & Window Movement\n\n"
+            "- **Click labels directly:** You do not have to aim exclusively for a tiny checkbox box or toggle "
+            "pill -- clicking the text label next to a toggle or checkbox activates it too.\n"
+            "- **Delayed, non-distracting tooltips:** Tooltips wait for a brief hover pause before appearing so "
+            "sweeping your pointer across a busy panel never triggers distracting pop-up flicker. Once you click, "
+            "drag, wheel-scroll, or type into a control, its tooltip stays quietly out of your way.\n"
+            "- **Click to pin passive tips:** Clicking a read-only readout or info label toggles its tooltip open "
+            "immediately so you can read longer descriptions comfortably.\n"
+            "- **Moving windows:** Left-drag along the top title drag bar to reposition a window. In hosts that "
+            "enable right-drag movement, you can also right-drag anywhere inside the window body.\n"
+            "- **Keyboard dismissal:** Press **`Esc`** to close open popups, menus, confirmation modals, or "
+            "info cards without losing your place.\n\n"
+            "---\n\n"
+        ) +
+        std::string(
+            "## Toast Alerts & Ephemeral Tickers\n\n"
+            "Applications and plugins can surface non-blocking notifications and live activity feeds using ImGee's "
+            "**Toast** and **Ticker** overlays.\n\n"
+            "### Toast Alerts (\"Growl\" Notifications)\n\n"
+            "- **Hover to pause:** Resting your pointer over an alert pauses its countdown timer and fade-out "
+            "(and pauses the whole visible stack when multiple alerts are stacked) so an important message never "
+            "disappears mid-read.\n"
+            "- **Dismiss vs. Action vs. Drag:** Click **`[X]`** on the left to dismiss an alert silently without "
+            "running its action. Click the alert body to trigger its action (when clickable). Dragging more than "
+            "`6px` moves the alert without accidentally firing its click action.\n"
+            "- **Quick-Config strip:** Click the <icon gear /> icon beside **`[X]`** -- or right-click anywhere on "
+            "a floating toast in 2D -- to open the inline Quick-Config strip (size/zoom, options, and placement). "
+            "All active alert timers freeze automatically while Quick-Config is open.\n"
+            "- **Quick zoom:** Hold **`Ctrl + Wheel`** (**`Cmd + Wheel`**) while hovering to scale alert size.\n\n"
+            "### Ephemeral Tickers & Closed Captions\n\n"
+            "Tickers display brief real-time events, command echoes, or spoken captions in four layouts:\n\n"
+            "| Mode | Behavior |\n"
+            "| :--- | :--- |\n"
+            "| **Chip Shift** | Discrete horizontal chips flowing oldest-left to newest-right |\n"
+            "| **Smooth Sweep** | Continuous right-to-left marquee stream (pauses on hover) |\n"
+            "| **Caption Roll** | Static wrapped caption lines (`1` to `N` lines) rolling smoothly upward |\n"
+            "| **Vertical Stack** | Compact stacked event rows anchored cleanly to top or bottom |\n\n"
+            "- **Consecutive repeat coalescing:** Rapid repeated events fold cleanly into a compact count (`x 3`) "
+            "or hold-duration badge (`1.4s`) without cluttering the strip.\n"
+            "- **Early dismiss & History log:** Clicking **`[X]`** clears the live strip immediately while keeping "
+            "every entry in the scrollable **History** log, where you can filter by category or click **Copy All**.\n"
+            "- **Quick-Config:** Click <icon gear /> beside **`[X]`** (or right-click the strip in 2D) to switch "
+            "modes or adjust zoom; live ticker timers and marquee motion pause automatically while open.\n\n"
+            "---\n\n"
+            "## Built-In Document Viewer\n\n"
+            "Long manuals and guides -- including the one you are reading right now -- run inside ImGee's "
+            "virtualized **Document Viewer**:\n\n"
+            "- **Live Search (`Ctrl+F` / `Cmd+F`):** Highlight matches across the entire document, jump between "
+            "hits with **Prev** / **Next** (`Shift+Enter` / `Enter`), and toggle case sensitivity (**`Aa`**).\n"
+            "- **Collapsible Table of Contents:** Jump directly to any heading, or click `#section` cross-reference "
+            "links inside the prose.\n"
+            "- **Reading-spot anchoring:** Changing zoom level or resizing the window keeps you anchored to the "
+            "heading and paragraph you were reading instead of jumping pages away.\n"
+            "- **Interactive code blocks & tables:** Sortable tables, formatted GFM callouts, and one-click "
+            "**Copy** buttons on code snippets.\n\n"
+            "---\n\n"
+        ) +
+        std::string(
+            "## High-DPI, Pop-Out & VR\n\n"
+            "ImGee automatically adapts typography, icons, and input timing across display environments:\n\n"
+            "- **High-DPI & Retina displays:** Procedural vector icons, crisp borders, and scaled font sizes "
+            "remain razor-sharp at any zoom factor (`75%` to `200%+`).\n"
+            "- **Popped-out OS windows:** When a window pops out into a native OS frame where per-pixel window "
+            "transparency is unavailable, Glass controls automatically switch cleanly to solid backdrop saturation "
+            "so settings stay meaningful and legible.\n"
+            "- **VR 3D mouse & laser-wand mode:** In hoverless VR laser-wand mode, alert and ticker display "
+            "durations automatically stretch for comfortable reading, Toast alerts add a compact **`[||]`** "
+            "Hold/Pin button beside **`[X]`**, click-pinned tooltips stay open across pointer release (with a "
+            "bounded safety timeout), and discrete pickers apply a smooth wheel cadence ratchet so triggers and "
+            "thumbsticks never skip multiple items at once.\n\n"
+            "---\n\n"
+            "## For Developers\n\n"
+            "ImGee is part of a modular, BSD 3-Clause open-source ecosystem designed to stay lean, standalone, and "
+            "zero-bloat:\n\n"
+            "- **ImGee (C++17 header-only):** Pure-ImGui widgets, extensions, themes, Markdown, Document Viewer, "
+            "WindowChrome, OverlayCanvas, ToastManager, TickerFeed, InfoBox, and ConfirmDialog -- zero XPLM or "
+            "platform coupling. Also available for Lua scripting via **LuiGee** (in FlyWithLua) and as a native "
+            "Python port via **`imgee` for Python / XPPython3**.\n"
+            "- **ImgWindow:** Optional X-Plane host layer handling 2D/Pop-Out/VR windows, Panel Graphics, "
+            "turnkey standard typography packs with merged FontAwesome icons, monitor-edge docking, and atomic "
+            "window-state persistence.\n"
+            "- **DynaXPLM:** Optional header-only dynamic XPLM symbol loader so plugins target older and newer "
+            "X-Plane SDKs cleanly from a single binary.\n\n"
+            "A few lines of idiomatic ImGee C++ give you mouse-wheel stepping, delayed Markdown tooltips, active "
+            "cursors, and this attribution badge out of the box:\n\n"
+            "```cpp\n"
+            "ImGui::MouseWheelSliderFloat(\"Gain\", &gain, 0.0f, 1.0f, \"%.2f\");\n"
+            "ImGui::TimedTooltip::TextMD(\"Scroll the wheel to adjust **Gain** (hold `Shift` for fine steps).\");\n"
+            "ImGui::ToggleButton(\"Live Preview\", &preview_on);\n"
+            "ImGui::ImGeeBadge();\n"
+            "```\n\n"
+            "**Online (opens in browser):** "
+            "[Visual Dashboard](https://slgoldberg.github.io/ImGee/) | "
+            "[WASM Playground](https://slgoldberg.github.io/ImGee/playground/) | "
+            "[GitHub Repository](https://github.com/slgoldberg/ImGee)\n"
+        );
+    return s_guide.c_str();
+#endif
 }
 
 // ============================================================================
@@ -491,10 +786,22 @@ inline IMGUI_API bool ImGeeStamp(const char* str_id = "##imgee_stamp",
         } else {
             tip = "**ImGee UI Toolkit**";
         }
-        tip += "\nShared controls: Zoom, Themes, Glass, mouse-wheel stepping, and Pop-Out / VR.";
-        tip += (cfg.on_click != nullptr)
-            ? "\nClick for details."
-            : "\nClick to open documentation.";
+        tip += "\nShared controls: Zoom, Themes, Glass, mouse-wheel stepping, and High-DPI / Pop-Out / VR.";
+        if (cfg.on_click != nullptr) {
+            tip += "\nClick for details.";
+        } else {
+            const char* disp_url = (cfg.url && cfg.url[0]) ? cfg.url : "https://slgoldberg.github.io/ImGee/";
+            if (std::strncmp(disp_url, "https://", 8) == 0) {
+                disp_url += 8;
+            } else if (std::strncmp(disp_url, "http://", 7) == 0) {
+                disp_url += 7;
+            }
+            std::string host_disp(disp_url);
+            while (!host_disp.empty() && host_disp.back() == '/') {
+                host_disp.pop_back();
+            }
+            tip += "\n*Opens external website in your browser (" + host_disp + ").*";
+        }
         ImGeeBadgeDetail::AttachAttributionTooltipMD(tip);
     }
 
@@ -633,6 +940,12 @@ inline IMGUI_API bool ImGeeBadge(const char* str_id = "##imgee_badge",
     }
 
     if (cfg.on_click == nullptr) {
+        void* global_guide_ud = nullptr;
+        const ImGeeOpenGuideCallback global_guide_fn = ImGui::GetImGeeUserGuideLauncher(&global_guide_ud);
+        const ImGeeOpenGuideCallback active_guide_fn = (cfg.on_open_guide != nullptr) ? cfg.on_open_guide : global_guide_fn;
+        void* const active_guide_ud = (cfg.on_open_guide != nullptr) ? cfg.user_data : global_guide_ud;
+        bool launch_guide = false;
+
         char box_id[48];
         std::snprintf(box_id, sizeof(box_id), "##imgee_about_%08X", static_cast<unsigned int>(badge_id));
 #if defined(IMGEE_INFOBOX_DEFINED) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
@@ -652,7 +965,31 @@ inline IMGUI_API bool ImGeeBadge(const char* str_id = "##imgee_badge",
                 ib_cfg.header.right_status_subtext = host_str;
             }
         }
-        (void)ImGui::ShowInfoBoxMD(box_id, &card_open, badge_min, badge_max, ImGui::GetAboutImGeeMarkdown(), ib_cfg);
+        if (ImGui::BeginInfoBox(box_id, &card_open, badge_min, badge_max, ib_cfg)) {
+#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+            ImGui::MarkdownConfig md_cfg;
+            if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
+                md_cfg = *def_md;
+            }
+            md_cfg.wrapWidth          = 0.0f; // Honor BeginInfoBox's active PushTextWrapPos stack cleanly
+            md_cfg.showCodeCopyButton = false;
+            ImGui::Markdown::TextWrapped(ImGui::GetAboutImGeeMarkdown(), &md_cfg);
+#else
+            ImGui::TextWrapped("%s", ImGui::GetAboutImGeeMarkdown());
+#endif
+            if (active_guide_fn != nullptr) {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+                if (ImGeeBadgeDetail::DrawOpenUserGuideButton(is_light)) {
+                    card_open    = false;
+                    launch_guide = true;
+                    ImGui::TimedTooltip::MarkItemInteracted();
+                    ImGui::TimedTooltip::ClearActiveTooltip();
+                }
+            }
+            ImGui::EndInfoBox();
+        }
 #else
         // Pure-imgui.h fallback when TimedTooltip / InfoBox is disabled
         if (clicked && card_open) {
@@ -662,6 +999,16 @@ inline IMGUI_API bool ImGeeBadge(const char* str_id = "##imgee_badge",
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
             ImGui::TextUnformatted(ImGui::GetAboutImGeeMarkdown());
             ImGui::PopTextWrapPos();
+            if (active_guide_fn != nullptr) {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+                if (ImGeeBadgeDetail::DrawOpenUserGuideButton(is_light)) {
+                    card_open    = false;
+                    launch_guide = true;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
             ImGui::Spacing();
             if (ImGui::Button("Close")) {
                 card_open = false;
@@ -672,6 +1019,9 @@ inline IMGUI_API bool ImGeeBadge(const char* str_id = "##imgee_badge",
             card_open = false;
         }
 #endif
+        if (launch_guide && active_guide_fn != nullptr) {
+            active_guide_fn(ImGui::GetImGeeUserGuideMarkdown(), "ImGee User Guide", active_guide_ud);
+        }
     }
 
     return clicked;

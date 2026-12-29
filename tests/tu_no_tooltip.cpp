@@ -6,11 +6,13 @@
 // ============================================================================
 
 #define IMGEE_DISABLE_TIMED_TOOLTIP
+#define IMGEE_DISABLE_EMBEDDED_USER_GUIDE
 #include "imgee.h"
 #include "imgui_internal.h"
 #include "imgee_test_common.h"
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 #if defined(IMGUI_TOOLTIP_EXT_H)
@@ -119,6 +121,21 @@ int main() {
         ImGui::EndFrame();
     }
     IMGEE_TEST_CHECK(ImGui::FindWindowByName("##Tooltip_00") == nullptr);
+
+    // 4. IMGEE_DISABLE_EMBEDDED_USER_GUIDE opt-out + ImGeeBadge pure-imgui.h BeginPopup fallback
+    IMGEE_TEST_CHECK(std::strcmp(ImGui::GetImGeeUserGuideMarkdown(), ImGui::GetAboutImGeeMarkdown()) == 0);
+    {
+        ImGui::SetImGeeUserGuideLauncher([](const char*, const char*, void*) {}, nullptr);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f), ImGuiCond_Always);
+        ImGui::Begin("FallbackBadgeWin", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
+        (void)ImGui::ImGeeBadge("##no_tt_badge");
+        ImGui::End();
+        ImGui::EndFrame();
+        IMGEE_TEST_CHECK(ImGui::FindWindowByName("##Tooltip_00") == nullptr);
+        ImGui::SetImGeeUserGuideLauncher(nullptr, nullptr);
+    }
 
     ImGui::DestroyContext(ctx);
     std::printf("[PASS] IMGEE_DISABLE_TIMED_TOOLTIP silent-fallback test succeeded.\n");

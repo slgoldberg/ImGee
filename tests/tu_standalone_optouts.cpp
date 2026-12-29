@@ -47,6 +47,10 @@
 #error "IMGEE_DISABLE_IMGEE_BADGE failed to exclude imgui_imgee_badge.h"
 #endif
 
+#if defined(IMGEE_USER_GUIDE_LAUNCHER_DEFINED)
+#error "IMGEE_DISABLE_IMGEE_BADGE failed to exclude IMGEE_USER_GUIDE_LAUNCHER_DEFINED"
+#endif
+
 #if !defined(IMGUI_TOOLTIP_EXT_H)
 #error "TimedTooltip should remain enabled when only Markdown and Knobs are disabled"
 #endif
