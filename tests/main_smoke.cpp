@@ -4873,9 +4873,22 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
                 IMGEE_TEST_CHECK(activeTip == btnId);
             }
 
-            // Typing a character into the focused InputText while cursor stays on "Aa" dismisses the tooltip!
+            // Typing a character into the focused InputText while cursor stays on "Aa" dismisses the tooltip
+            // AND latches dismissed_until_unhover so continuing to hover does NOT blink it back!
             stepFindWin(btnCtr, false, static_cast<unsigned int>('z'));
             IMGEE_TEST_CHECK(activeTip == 0);
+            for (int f = 0; f < 40; ++f) {
+                stepFindWin(btnCtr, false, 0);
+                IMGEE_TEST_CHECK(activeTip == 0);
+            }
+
+            // Unhovering and immediately re-hovering re-opens the tooltip cleanly (zero 5s cooldown!)
+            stepFindWin(ImVec2(400.0f, 120.0f), false, 0);
+            IMGEE_TEST_CHECK(activeTip == 0);
+            for (int f = 0; f < 20; ++f) {
+                stepFindWin(btnCtr, false, 0);
+            }
+            IMGEE_TEST_CHECK(activeTip == btnId);
 
             // Clear focus cleanly before next order
             ImGui::ClearActiveID();

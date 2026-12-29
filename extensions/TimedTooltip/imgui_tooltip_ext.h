@@ -1778,6 +1778,10 @@ namespace TimedTooltip {
                 return false;
             }
 
+            if (other_input_typed && is_hovered && config->suppress_after_interaction) {
+                state.dismissed_until_unhover = true;
+            }
+
             const double now = ImGui::GetTime();
             if (is_widget_interacting && config->suppress_after_interaction) {
                 // Refresh on EVERY active interaction frame so cooldown counts from release / end of interaction.
