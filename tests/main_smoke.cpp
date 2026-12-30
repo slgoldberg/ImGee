@@ -3792,8 +3792,10 @@ static void RunSection7zzzgImGeeBadgeTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(md, "cockpit-friendly") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "<icon gear />") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "`[Gear]`") == nullptr);
-        IMGEE_TEST_CHECK(std::strstr(md, "Online (opens in browser):") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(md, "https://slgoldberg.github.io/ImGee/") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "On the web:") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "[Dashboard](https://slgoldberg.github.io/ImGee/)") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "[Playground](https://slgoldberg.github.io/ImGee/playground/)") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(md, "[GitHub](https://github.com/slgoldberg/ImGee)") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Zoom") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Themes") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(md, "Glass") != nullptr);
@@ -4702,9 +4704,12 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
 
         const auto& ibRt = ImGui::InfoBoxDetail::GetInfoBoxStateMap()[boxImId];
         IMGEE_TEST_CHECK(ibRt.card.last_window_size.x > 200.0f && ibRt.card.last_window_size.y > 100.0f);
+        const auto& cardGeom1 = ImGui::ImGeeBadgeDetail::GetLastCardGeometry();
+        IMGEE_TEST_CHECK(cardGeom1.guide_btn_max.x > cardGeom1.guide_btn_min.x);
+        IMGEE_TEST_CHECK(cardGeom1.guide_btn_max.y < cardGeom1.footer_min.y);
         const ImVec2 guideBtnPt(
-            ibRt.card.last_window_pos.x + 56.0f,
-            ibRt.card.last_window_pos.y + ibRt.card.last_window_size.y - 18.0f);
+            (cardGeom1.guide_btn_min.x + cardGeom1.guide_btn_max.x) * 0.5f,
+            (cardGeom1.guide_btn_min.y + cardGeom1.guide_btn_max.y) * 0.5f);
 
         stepBadgeWin(guideBtnPt, false, bcfg);
         stepBadgeWin(guideBtnPt, false, bcfg);
@@ -4734,10 +4739,11 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         stepBadgeWin(ImVec2(-FLT_MAX, -FLT_MAX), false, ovCfg);
         IMGEE_TEST_CHECK(isCardOpen());
 
-        const auto& ibRt2 = ImGui::InfoBoxDetail::GetInfoBoxStateMap()[boxImId];
+        const auto& cardGeom2 = ImGui::ImGeeBadgeDetail::GetLastCardGeometry();
+        IMGEE_TEST_CHECK(cardGeom2.guide_btn_max.x > cardGeom2.guide_btn_min.x);
         const ImVec2 guideBtnPt2(
-            ibRt2.card.last_window_pos.x + 56.0f,
-            ibRt2.card.last_window_pos.y + ibRt2.card.last_window_size.y - 18.0f);
+            (cardGeom2.guide_btn_min.x + cardGeom2.guide_btn_max.x) * 0.5f,
+            (cardGeom2.guide_btn_min.y + cardGeom2.guide_btn_max.y) * 0.5f);
         stepBadgeWin(guideBtnPt2, false, ovCfg);
         stepBadgeWin(guideBtnPt2, false, ovCfg);
         IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_Hand);
@@ -5590,7 +5596,11 @@ static void RunSection7zzzlVrFollowAndUserGuideBrandingTests(ImGuiIO& io) {
         }
         (void)boxImId;
         IMGEE_TEST_CHECK(ibWin != nullptr);
-        const ImVec2 openBtnPos(ibWin->Pos.x + 60.0f, ibWin->Pos.y + ibWin->Size.y - 24.0f);
+        const auto& brandedGeom = ImGui::ImGeeBadgeDetail::GetLastCardGeometry();
+        IMGEE_TEST_CHECK(brandedGeom.guide_btn_max.x > brandedGeom.guide_btn_min.x);
+        const ImVec2 openBtnPos(
+            (brandedGeom.guide_btn_min.x + brandedGeom.guide_btn_max.x) * 0.5f,
+            (brandedGeom.guide_btn_min.y + brandedGeom.guide_btn_max.y) * 0.5f);
         stepBrandedBadge(openBtnPos, false);
         stepBrandedBadge(openBtnPos, true);
         stepBrandedBadge(openBtnPos, false);
@@ -6765,6 +6775,324 @@ static void RunSection7zzznZoomSquaredStackAndIconCenterTests(ImGuiIO& io, const
     io.MouseDown[0]            = false;
     ImGui::SetDynamicCursorsEnabled(savedDyn);
     ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
+    ImGui::GetStyle() = savedStyle;
+}
+
+// ============================================================================
+// Section 7zzzo: Ticker Single-Row Vertical Centering & ImGeeBadge Hero CTA Order
+//   1. Single-row CaptionRoll / VerticalStack vertical midline parity (stripe,
+//      text, repeat pill vs [X]/[Gear] controls <= 1.0px) + tall single wrapped
+//      row control centering + ChipShift / SmoothSweep midline check
+//   2. Made with ImGee InfoBox horizontally centered hero User Guide button
+//      strictly above compact single-line web footer (zero wrap at 410px)
+// ============================================================================
+static void RunSection7zzzoTickerCenterAndBadgeHeroTests(ImGuiIO& io, const AtlasFonts& fonts) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const ImVec2     savedDisp  = io.DisplaySize;
+    const bool       savedDyn   = ImGui::GetDynamicCursorsEnabled();
+    void*            savedUd    = nullptr;
+    const auto       savedFn    = ImGui::GetImGeeUserGuideLauncher(&savedUd);
+
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::StyleColorsCharcoal();
+
+    // -------------------------------------------------------------------------
+    // 1. Ticker Single-Row Vertical Centering (CaptionRoll & VerticalStack)
+    // -------------------------------------------------------------------------
+    {
+        // Inspect stripe and repeat-pill Y-bounds emitted by RenderOverlay()
+        struct TickerSingleRowMetrics {
+            float ctrlMidY   = 0.0f;
+            float stripeMidY = 0.0f;
+            float pillMidY   = 0.0f;
+            bool  foundStripe = false;
+            bool  foundPill   = false;
+        };
+
+        auto fontBaseSz = [](ImFont* f) -> float {
+            if (!f) return 13.0f;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            return (f->LegacySize > 0.0f) ? f->LegacySize : 13.0f;
+#else
+            return (f->FontSize > 0.0f) ? f->FontSize : 13.0f;
+#endif
+        };
+
+        auto measureSingleRow = [&](ImGui::TickerLayout lay, ImGui::TickerMotionMode mot,
+                                    ImFont* regFont, bool showGrip) -> TickerSingleRowMetrics {
+            ImGui::ClearFontRoles();
+            ImGui::SetFontRole(ImGui::ImFontRole::Regular, regFont);
+
+            ImGui::TickerFeed feed;
+            ImGui::TickerItem it;
+            it.label        = "<key>F</key> Flaps Notch +1";
+            it.coalesce_key = "flaps";
+            it.ttl_sec      = 10.0f;
+            it.accent_color = ImVec4(0.25f, 0.72f, 1.0f, 1.0f);
+            for (int r = 0; r < 4; ++r) {
+                feed.Push(it, 700.0 + 0.1 * static_cast<double>(r));
+            }
+
+            ImGui::TickerConfig cfg;
+            cfg.layout              = lay;
+            cfg.motion_mode         = mot;
+            cfg.max_width           = 380.0f;
+            cfg.show_drag_handle    = showGrip;
+            cfg.show_dismiss_button = true;
+            cfg.show_config_button  = true;
+            cfg.show_repeat_badge   = true;
+
+            TickerSingleRowMetrics m;
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 240.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzo_tk_center", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImVec2 startPos = ImGui::GetCursorScreenPos();
+                const ImVec2 stripMin(std::floor(startPos.x), std::floor(startPos.y));
+                const int cmdStart = dl->CmdBuffer.Size;
+                const ImVec2 outSz = feed.RenderOverlay(cfg, 700.5);
+                IMGEE_TEST_CHECK(outSz.x > 160.0f && outSz.y >= 24.0f);
+
+                // Compute exact ctrl_mid_y matching Mode C/D control layout
+                const float lineH      = fontBaseSz(regFont);
+                const float ctrlBtnSz  = std::round((std::max)(16.0f, (std::min)(lineH + 2.0f, 20.0f)));
+                const float padX       = 10.0f;
+                const float padY       = 7.0f;
+                const float gripExtra  = showGrip ? 6.0f : 0.0f;
+                const float ctrlOriginY = std::floor(stripMin.y + padY + gripExtra);
+                m.ctrlMidY = ctrlOriginY + ctrlBtnSz * 0.5f;
+
+                const float ctrlClusterW = ctrlBtnSz * 2.0f + 3.0f;
+                const float leftCtrlRes  = ctrlClusterW + 5.0f;
+                const float stripeX      = stripMin.x + padX + leftCtrlRes;
+
+                // Scan filled accent-colored vertices in the stripe X band and right-edge pill X band
+                float sMinY = 1e9f, sMaxY = -1e9f;
+                float pMinY = 1e9f, pMaxY = -1e9f;
+                const float pillMinX = stripMin.x + outSz.x - padX - 48.0f;
+                const float pillMaxX = stripMin.x + outSz.x - padX + 1.0f;
+
+                int idxOff = 0;
+                for (int ci = 0; ci < dl->CmdBuffer.Size; ++ci) {
+                    const ImDrawCmd& cmd = dl->CmdBuffer[ci];
+                    if (ci >= cmdStart && cmd.ElemCount > 0) {
+                        for (unsigned int k = 0; k < cmd.ElemCount; ++k) {
+                            const ImDrawVert& v = dl->VtxBuffer[dl->IdxBuffer[idxOff + static_cast<int>(k)]];
+                            // Identify accent-tinted geometry (blue-cyan accent: B > 200, G > 140, R < 110)
+                            const unsigned int vr = (v.col >> IM_COL32_R_SHIFT) & 0xFFu;
+                            const unsigned int vg = (v.col >> IM_COL32_G_SHIFT) & 0xFFu;
+                            const unsigned int vb = (v.col >> IM_COL32_B_SHIFT) & 0xFFu;
+                            const unsigned int va = (v.col >> IM_COL32_A_SHIFT) & 0xFFu;
+                            const bool isAccent = (vb >= 200u && vg >= 140u && vr <= 110u && va >= 40u);
+                            if (!isAccent) continue;
+
+                            if (v.pos.x >= stripeX - 1.5f && v.pos.x <= stripeX + 4.5f &&
+                                v.pos.y >= stripMin.y + padY && v.pos.y <= stripMin.y + outSz.y - padY + 1.0f) {
+                                if (v.pos.y < sMinY) sMinY = v.pos.y;
+                                if (v.pos.y > sMaxY) sMaxY = v.pos.y;
+                                m.foundStripe = true;
+                            }
+                            if (v.pos.x >= pillMinX && v.pos.x <= pillMaxX &&
+                                v.pos.y >= stripMin.y + padY && v.pos.y <= stripMin.y + outSz.y - padY + 1.0f) {
+                                if (v.pos.y < pMinY) pMinY = v.pos.y;
+                                if (v.pos.y > pMaxY) pMaxY = v.pos.y;
+                                m.foundPill = true;
+                            }
+                        }
+                    }
+                    idxOff += static_cast<int>(cmd.ElemCount);
+                }
+                if (m.foundStripe) m.stripeMidY = (sMinY + sMaxY) * 0.5f;
+                if (m.foundPill)   m.pillMidY   = (pMinY + pMaxY) * 0.5f;
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return m;
+        };
+
+        // Test both CaptionRoll and VerticalStack across 12px (ctrlBtnSz 16 vs lineH 12 -> 4px delta!)
+        // and 16px (ctrlBtnSz 18 vs lineH 16 -> 2px delta), with and without top drag handle.
+        ImFont* testFonts[2] = { fonts.compact12, fonts.regular16 };
+        for (int fi = 0; fi < 2; ++fi) {
+            for (int gi = 0; gi < 2; ++gi) {
+                const bool grip = (gi == 1);
+                const TickerSingleRowMetrics capM = measureSingleRow(
+                    ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::CaptionRoll, testFonts[fi], grip);
+                IMGEE_TEST_CHECK(capM.foundStripe && capM.foundPill);
+                IMGEE_TEST_CHECK(std::fabs(capM.stripeMidY - capM.ctrlMidY) <= 1.0f);
+                IMGEE_TEST_CHECK(std::fabs(capM.pillMidY   - capM.ctrlMidY) <= 1.0f);
+
+                const TickerSingleRowMetrics vertM = measureSingleRow(
+                    ImGui::TickerLayout::VerticalStack, ImGui::TickerMotionMode::ChipShift, testFonts[fi], grip);
+                IMGEE_TEST_CHECK(vertM.foundStripe && vertM.foundPill);
+                IMGEE_TEST_CHECK(std::fabs(vertM.stripeMidY - vertM.ctrlMidY) <= 1.0f);
+                IMGEE_TEST_CHECK(std::fabs(vertM.pillMidY   - vertM.ctrlMidY) <= 1.0f);
+            }
+        }
+
+        // Wrapped single row (2+ lines > ctrl_btn_sz): [X] centers vertically on the tall row
+        {
+            ImGui::ClearFontRoles();
+            ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+            ImGui::TickerFeed wfeed;
+            ImGui::TickerItem wit;
+            wit.label   = "ATC Clearance: Cleared to destination via radar vectors climb and maintain flight level three five zero";
+            wit.ttl_sec = 0.0f;
+            wfeed.Push(wit, 710.0);
+
+            ImGui::TickerConfig wcfg;
+            wcfg.layout              = ImGui::TickerLayout::HorizontalQueue;
+            wcfg.motion_mode         = ImGui::TickerMotionMode::CaptionRoll;
+            wcfg.max_width           = 240.0f;
+            wcfg.caption_max_lines   = 4;
+            wcfg.show_drag_handle    = false;
+            wcfg.show_dismiss_button = true;
+            wcfg.show_config_button  = false;
+
+            ImVec2 wStart(0.0f, 0.0f), wSz(0.0f, 0.0f);
+            auto stepWrapped = [&](ImVec2 mpos, bool lmb, double nowSec) {
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MousePos     = mpos;
+                io.MouseDown[0] = lmb;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(500.0f, 260.0f), ImGuiCond_Always);
+                if (ImGui::Begin("##7zzzo_tk_wrap_ctr", nullptr,
+                                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                    wStart = ImGui::GetCursorScreenPos();
+                    wSz    = wfeed.RenderOverlay(wcfg, nowSec);
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+            };
+
+            stepWrapped(ImVec2(-FLT_MAX, -FLT_MAX), false, 710.1);
+            IMGEE_TEST_CHECK(wSz.y > 54.0f); // Genuinely wrapped onto multiple lines
+            // Click vertically centered [X] at strip midline (strip_min.y + wSz.y * 0.5f)
+            const float ctrlBtnSz = std::round((std::max)(16.0f, (std::min)(16.0f + 2.0f, 20.0f)));
+            const ImVec2 centeredX(
+                std::floor(wStart.x + 10.0f) + ctrlBtnSz * 0.5f,
+                std::floor(wStart.y) + wSz.y * 0.5f);
+            stepWrapped(centeredX, false, 710.2);
+            stepWrapped(centeredX, true,  710.3);
+            stepWrapped(centeredX, false, 710.4);
+            IMGEE_TEST_CHECK(!wfeed.HasLiveItems(0xFFFFFFFFu, 710.4));
+            IMGEE_TEST_CHECK(!wfeed.WasStripClicked());
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Made with ImGee InfoBox: Centered Hero User Guide Button Above
+    //    Single-Line Web Footer (Zero Wrap at 410px, Dark & Light, 13px & 16px)
+    // -------------------------------------------------------------------------
+    {
+        ImGui::ClearImGeeUserGuideBranding();
+        ImGui::SetImGeeUserGuideLauncher(
+            [](const char*, const char*, void*) {}, nullptr);
+
+        // Standalone GetAboutImGeeMarkdown() includes body + compact web links
+        const char* standaloneMd = ImGui::GetAboutImGeeMarkdown();
+        IMGEE_TEST_CHECK(standaloneMd != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(standaloneMd, "On the web:") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(standaloneMd, "[Dashboard](") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(standaloneMd, "[Playground](") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(standaloneMd, "[GitHub](") != nullptr);
+
+        for (int pass = 0; pass < 2; ++pass) {
+            ImGui::ClearFontRoles();
+            if (pass == 0) {
+                ImGui::StyleColorsCharcoal();
+                ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+                ImGui::SetFontRole(ImGui::ImFontRole::Bold,    fonts.regular16);
+            } else {
+                ImGui::StyleColorsPaperLight();
+                ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+                ImGui::SetFontRole(ImGui::ImFontRole::Medium,  fonts.regular16);
+                ImGui::SetFontRole(ImGui::ImFontRole::Bold,    fonts.regular16);
+            }
+
+            const char* bId = (pass == 0) ? "##7zzzo_badge_dark" : "##7zzzo_badge_light";
+            ImVec2 bMin(0.0f, 0.0f), bMax(0.0f, 0.0f);
+            ImGuiID boxImId = 0;
+            auto stepCard = [&](ImVec2 mpos, bool lmb) {
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MousePos     = mpos;
+                io.MouseDown[0] = lmb;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+                if (ImGui::Begin("##7zzzo_badge_host", nullptr,
+                                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                                 ImGuiWindowFlags_NoBringToFrontOnFocus)) {
+                    const ImGuiID bid = ImGui::GetID(bId);
+                    char boxWinName[48];
+                    std::snprintf(boxWinName, sizeof(boxWinName), "##imgee_about_%08X", static_cast<unsigned int>(bid));
+                    boxImId = ImGui::GetID(boxWinName);
+                    (void)ImGui::ImGeeBadge(bId);
+                    bMin = ImGui::GetItemRectMin();
+                    bMax = ImGui::GetItemRectMax();
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+            };
+
+            stepCard(ImVec2(-FLT_MAX, -FLT_MAX), false);
+            const ImVec2 bCtr((bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f);
+            stepCard(bCtr, true);
+            stepCard(bCtr, false);
+            // Settle Frame 0 offscreen -> Frame 1 onscreen -> verify 5 frames of stability
+            stepCard(ImVec2(-FLT_MAX, -FLT_MAX), false);
+            stepCard(ImVec2(-FLT_MAX, -FLT_MAX), false);
+
+            const auto& ibRt = ImGui::InfoBoxDetail::GetInfoBoxStateMap()[boxImId];
+            const float settledW = ibRt.card.last_window_size.x;
+            const float settledX = ibRt.card.last_window_pos.x;
+            IMGEE_TEST_CHECK(settledW >= 320.0f && settledW <= 560.0f);
+
+            for (int sf = 0; sf < 5; ++sf) {
+                stepCard(ImVec2(-FLT_MAX, -FLT_MAX), false);
+                IMGEE_TEST_CHECK(std::fabs(ibRt.card.last_window_size.x - settledW) < 0.01f);
+                IMGEE_TEST_CHECK(std::fabs(ibRt.card.last_window_pos.x  - settledX) < 0.01f);
+            }
+
+            const auto& geom = ImGui::ImGeeBadgeDetail::GetLastCardGeometry();
+            const float cardMidX = ibRt.card.last_window_pos.x + ibRt.card.last_window_size.x * 0.5f;
+            const float btnMidX  = (geom.guide_btn_min.x + geom.guide_btn_max.x) * 0.5f;
+            // Hero button horizontally centered inside the InfoBox card
+            IMGEE_TEST_CHECK(geom.guide_btn_max.x > geom.guide_btn_min.x);
+            IMGEE_TEST_CHECK(std::fabs(btnMidX - cardMidX) <= 1.5f);
+            // Hero button strictly above the single-line web footer
+            IMGEE_TEST_CHECK(geom.guide_btn_max.y + 4.0f < geom.footer_min.y);
+            // Web footer fits cleanly on a single line (zero wrap at 410px default wrap width)
+            const float footerH = geom.footer_max.y - geom.footer_min.y;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            const float refLineH = (fonts.regular16->LegacySize > 0.0f) ? fonts.regular16->LegacySize : 16.0f;
+#else
+            const float refLineH = (fonts.regular16->FontSize > 0.0f) ? fonts.regular16->FontSize : 16.0f;
+#endif
+            IMGEE_TEST_CHECK(footerH > 6.0f && footerH <= refLineH * 1.45f);
+
+            // Toggle badge closed cleanly
+            stepCard(bCtr, true);
+            stepCard(bCtr, false);
+        }
+    }
+
+    ImGui::ClearFontRoles();
+    ImGui::SetImGeeUserGuideLauncher(savedFn, savedUd);
+    io.DisplaySize  = savedDisp;
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
     ImGui::GetStyle() = savedStyle;
 }
 
@@ -23007,6 +23335,9 @@ int main(int argc, char** argv) {
     // Section 7zzzn: Combined polish & bug-fix pass (PushFont zoom^2 fix in ImGeeBadge & ConfirmDialog,
     // uniform Toast stack width + [Gear] on every card + tight card_gap, symmetric FA icon quad centering)
     RunSection7zzznZoomSquaredStackAndIconCenterTests(io, atlasFonts);
+
+    // Section 7zzzo: Ticker single-row vertical centering & ImGeeBadge centered hero User Guide button above single-line web footer
+    RunSection7zzzoTickerCenterAndBadgeHeroTests(io, atlasFonts);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

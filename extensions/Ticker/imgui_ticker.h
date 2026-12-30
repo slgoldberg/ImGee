@@ -1515,7 +1515,25 @@ public:
                     dl->PushClipRect(strip_min, ImVec2(strip_min.x + box_w, clip_bot_y), true);
                 }
 
-                float cur_y = strip_min.y + pad_y + grip_top_extra;
+                const float content_top_y = strip_min.y + pad_y + grip_top_extra;
+                float single_row_y_offset = 0.0f;
+                if (draw_order.size() == 1 && ctrl_count > 0 && ctrl_btn_sz > line_h) {
+                    const TickerEntry& e0 = m_history[draw_order[0]];
+                    char bbuf0[32];
+                    const bool hb0 = cfg.show_repeat_badge &&
+                        TickerDetail::FormatRepeatBadgeText(e0.item, bbuf0, sizeof(bbuf0));
+                    const float bres0 = hb0
+                        ? (pill_gap + TickerDetail::MeasureRepeatPillWidth(bbuf0, scale))
+                        : 0.0f;
+                    const float row0_wrap_w = (std::max)(32.0f, (content_max_x - bres0) - content_x);
+                    if (TickerDetail::EstimateWrappedLines(e0.item.label, row0_wrap_w, scale) <= 1) {
+                        single_row_y_offset = std::floor((ctrl_btn_sz - line_h) * 0.5f);
+                    }
+                }
+
+                float cur_y        = content_top_y + single_row_y_offset;
+                float first_row_y0 = std::floor(cur_y);
+                float first_row_y1 = first_row_y0 + line_h;
                 for (size_t di = 0; di < draw_order.size(); ++di) {
                     const TickerEntry& e = m_history[draw_order[di]];
                     const float item_alpha = ComputeItemAlpha(e, cfg, timer_paused);
@@ -1545,6 +1563,10 @@ public:
 
                     const ImVec2 row_rect_max = ImGui::GetItemRectMax();
                     const float row_y1 = (std::max)(row_y0 + line_h, std::ceil(row_rect_max.y));
+                    if (di == 0) {
+                        first_row_y0 = row_y0;
+                        first_row_y1 = row_y1;
+                    }
 
                     if (dl) {
                         // Crisp left accent bar per utterance/row
@@ -1559,7 +1581,7 @@ public:
                         if (has_badge) {
                             const float bw = TickerDetail::MeasureRepeatPillWidth(badge_buf, scale);
                             const float bx = content_max_x - bw;
-                            const float by = std::floor(row_y0 + ((std::min)(line_h, row_y1 - row_y0) - pill_h) * 0.5f);
+                            const float by = std::round(row_y0 + ((std::min)(line_h, row_y1 - row_y0) - pill_h) * 0.5f);
                             TickerDetail::DrawRepeatPillInline(
                                 dl, ImVec2(bx, by), pill_h, badge_buf, acc, light_theme, scale, item_alpha);
                         }
@@ -1581,6 +1603,15 @@ public:
                 const float natural_h = std::ceil((cur_y - strip_min.y) + pad_y);
                 const float final_h   = (std::min)(max_h_budget, (std::max)(min_box_h, natural_h));
                 strip_max = ImVec2(strip_min.x + box_w, strip_min.y + final_h);
+
+                // If a single wrapped row grew taller than ctrl_btn_sz, center [X]/[Gear] on it cleanly
+                if (draw_order.size() == 1 && ctrl_valid) {
+                    const float vis_row_y1 = (std::min)(first_row_y1, strip_max.y - pad_y);
+                    const float vis_row_h  = vis_row_y1 - first_row_y0;
+                    if (vis_row_h > ctrl_btn_sz) {
+                        ctrl_origin.y = std::floor(first_row_y0 + (vis_row_h - ctrl_btn_sz) * 0.5f);
+                    }
+                }
 
                 if (dl) {
                     box_underlay.BeginBackground();

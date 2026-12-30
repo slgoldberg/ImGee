@@ -527,20 +527,71 @@ namespace ImGeeBadgeDetail {
 #endif
     }
 
-    inline bool DrawOpenUserGuideButton(bool is_light) {
+    struct LastCardGeometry {
+        ImVec2 guide_btn_min = ImVec2(0.0f, 0.0f);
+        ImVec2 guide_btn_max = ImVec2(0.0f, 0.0f);
+        ImVec2 footer_min    = ImVec2(0.0f, 0.0f);
+        ImVec2 footer_max    = ImVec2(0.0f, 0.0f);
+    };
+
+    inline LastCardGeometry& GetLastCardGeometry() {
+        static LastCardGeometry s_geom;
+        return s_geom;
+    }
+
+#define IMGEE_ABOUT_BODY_MD_LITERAL \
+    "This interface uses **ImGee**, a shared UI toolkit (built on Dear ImGui) that gives " \
+    "applications and plugins smooth zooming, effortless mouse-wheel controls, crisp readable " \
+    "typography, and consistent themes, Glass mode, and VR ergonomics.\n\n" \
+    "- **Zoom & `[Fit]`** -- Scale windows smoothly with the zoom bar or <icon gear /> menu, " \
+    "and click **`[Fit]`** anytime to snap a window back to its natural size.\n" \
+    "- **Themes & Glass** -- Switch between dark and light palettes or toggle translucent " \
+    "**Glass** mode with adjustable opacity and tint.\n" \
+    "- **Mouse-Wheel & Click Ergonomics** -- Scroll the wheel over sliders, toggles, knobs, " \
+    "and menus instead of tedious click-and-drag; click labels to toggle controls or pin tooltips.\n" \
+    "- **High-DPI, Pop-Out & VR** -- Windows, tooltips, and alerts adapt cleanly across " \
+    "high-DPI displays, popped-out OS windows, and VR."
+
+#define IMGEE_ABOUT_WEB_LINKS_MD_LITERAL \
+    "**On the web:** " \
+    "[Dashboard](https://slgoldberg.github.io/ImGee/) | " \
+    "[Playground](https://slgoldberg.github.io/ImGee/playground/) | " \
+    "[GitHub](https://github.com/slgoldberg/ImGee)"
+
+    inline const char* GetAboutImGeeBodyMarkdown() {
+        return IMGEE_ABOUT_BODY_MD_LITERAL;
+    }
+
+    inline const char* GetAboutImGeeWebLinksMarkdown() {
+        return IMGEE_ABOUT_WEB_LINKS_MD_LITERAL;
+    }
+
+    inline bool DrawOpenUserGuideButton(bool is_light, bool center_horizontally = true, float min_center_width = 0.0f) {
         const std::string& btn_label_str = GetResolvedUserGuideButtonLabel();
         const char* btn_label = btn_label_str.c_str();
         const ImGuiStyle& st  = ImGui::GetStyle();
         const ImVec2 txt_sz   = ImGui::CalcTextSize(btn_label, nullptr, true);
-        const float pad_x     = std::round((std::max)(10.0f, st.FramePadding.x * 2.0f));
-        const float pad_y     = std::round((std::max)(4.0f,  st.FramePadding.y * 1.4f));
-        const float icon_sz   = std::round((std::max)(11.0f, txt_sz.y * 0.96f));
-        const float icon_gap  = std::round((std::max)(6.0f,  txt_sz.y * 0.42f));
+        const float pad_x     = std::round((std::max)(14.0f, st.FramePadding.x * 2.4f));
+        const float pad_y     = std::round((std::max)(5.0f,  st.FramePadding.y * 1.6f));
+        const float icon_sz   = std::round((std::max)(12.0f, txt_sz.y * 1.00f));
+        const float icon_gap  = std::round((std::max)(7.0f,  txt_sz.y * 0.45f));
         const float btn_w     = std::ceil(pad_x * 2.0f + icon_sz + icon_gap + txt_sz.x);
         const float btn_h     = std::ceil(pad_y * 2.0f + (std::max)(txt_sz.y, icon_sz));
-        const float rounding  = std::round((std::max)(4.0f, st.FrameRounding));
+        const float rounding  = std::round((std::max)(5.0f, st.FrameRounding));
+
+        if (center_horizontally) {
+            const float avail_w = (std::max)(ImGui::GetContentRegionAvail().x, min_center_width);
+            if (avail_w > btn_w + 1.0f) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::floor((avail_w - btn_w) * 0.5f));
+            }
+        }
 
         const bool clicked = ImGui::InvisibleButton("##imgee_open_guide_btn", ImVec2(btn_w, btn_h));
+        const ImVec2 btn_min = ImGui::GetItemRectMin();
+        const ImVec2 btn_max = ImGui::GetItemRectMax();
+        LastCardGeometry& geom = GetLastCardGeometry();
+        geom.guide_btn_min = btn_min;
+        geom.guide_btn_max = btn_max;
         const bool hovered = ImGui::IsItemHovered();
         const bool held    = ImGui::IsItemActive();
         if (hovered) {
@@ -548,13 +599,15 @@ namespace ImGeeBadgeDetail {
         }
 
         if (ImDrawList* dl = ImGui::GetWindowDrawList()) {
-            const ImVec2 r_min = ImGui::GetItemRectMin();
-            const ImVec2 r_max = ImGui::GetItemRectMax();
+            const ImVec2 r_min = btn_min;
+            const ImVec2 r_max = btn_max;
             const ImVec4 acc   = is_light
                 ? ImVec4(0.14f, 0.43f, 0.84f, 1.0f)
                 : ImVec4(0.32f, 0.64f, 0.98f, 1.0f);
-            ImVec4 bg_col(acc.x, acc.y, acc.z, held ? 0.34f : (hovered ? 0.25f : 0.16f));
-            ImVec4 bd_col(acc.x, acc.y, acc.z, hovered ? 0.90f : 0.60f);
+            ImVec4 bg_col(acc.x, acc.y, acc.z,
+                is_light ? (held ? 0.28f : (hovered ? 0.21f : 0.14f))
+                         : (held ? 0.38f : (hovered ? 0.29f : 0.21f)));
+            ImVec4 bd_col(acc.x, acc.y, acc.z, hovered ? 0.95f : 0.72f);
             ImVec4 tx_col = st.Colors[ImGuiCol_Text];
             bg_col.w *= st.Alpha;
             bd_col.w *= st.Alpha;
@@ -563,11 +616,11 @@ namespace ImGeeBadgeDetail {
             ic_col.w *= st.Alpha;
 
             dl->AddRectFilled(r_min, r_max, ImGui::GetColorU32(bg_col), rounding);
-            AddRectCompat(dl, r_min, r_max, ImGui::GetColorU32(bd_col), rounding, 1.0f);
+            AddRectCompat(dl, r_min, r_max, ImGui::GetColorU32(bd_col), rounding, 1.25f);
 
             const ImVec2 ic_pos(
-                std::floor(r_min.x + pad_x),
-                std::floor(r_min.y + ((r_max.y - r_min.y) - icon_sz) * 0.5f));
+                r_min.x + pad_x,
+                r_min.y + ((r_max.y - r_min.y) - icon_sz) * 0.5f);
             DrawBookOpenIcon(dl, ic_pos, icon_sz, ImGui::GetColorU32(ic_col));
 
             const ImVec2 tx_pos(
@@ -644,23 +697,11 @@ inline IMGUI_API void ClearImGeeUserGuideBranding() {
 }
 
 inline IMGUI_API const char* GetAboutImGeeMarkdown() {
-    return
-        "This interface uses **ImGee**, a shared UI toolkit (built on Dear ImGui) that gives "
-        "applications and plugins smooth zooming, effortless mouse-wheel controls, crisp readable "
-        "typography, and consistent themes, Glass mode, and VR ergonomics.\n\n"
-        "- **Zoom & `[Fit]`** -- Scale windows smoothly with the zoom bar or <icon gear /> menu, "
-        "and click **`[Fit]`** anytime to snap a window back to its natural size.\n"
-        "- **Themes & Glass** -- Switch between dark and light palettes or toggle translucent "
-        "**Glass** mode with adjustable opacity and tint.\n"
-        "- **Mouse-Wheel & Click Ergonomics** -- Scroll the wheel over sliders, toggles, knobs, "
-        "and menus instead of tedious click-and-drag; click labels to toggle controls or pin tooltips.\n"
-        "- **High-DPI, Pop-Out & VR** -- Windows, tooltips, and alerts adapt cleanly across "
-        "high-DPI displays, popped-out OS windows, and VR.\n\n"
-        "**Online (opens in browser):** "
-        "[Visual Dashboard](https://slgoldberg.github.io/ImGee/) | "
-        "[WASM Playground](https://slgoldberg.github.io/ImGee/playground/) | "
-        "[GitHub](https://github.com/slgoldberg/ImGee)";
+    return IMGEE_ABOUT_BODY_MD_LITERAL "\n\n" IMGEE_ABOUT_WEB_LINKS_MD_LITERAL;
 }
+
+#undef IMGEE_ABOUT_BODY_MD_LITERAL
+#undef IMGEE_ABOUT_WEB_LINKS_MD_LITERAL
 
 inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
 #if defined(IMGEE_DISABLE_EMBEDDED_USER_GUIDE) || defined(CONTRIB_DISABLE_EMBEDDED_USER_GUIDE)
@@ -1166,20 +1207,47 @@ inline IMGUI_API bool ImGeeBadge(const char* str_id = "##imgee_badge",
             }
             md_cfg.wrapWidth          = 0.0f; // Honor BeginInfoBox's active PushTextWrapPos stack cleanly
             md_cfg.showCodeCopyButton = false;
-            ImGui::Markdown::TextWrapped(ImGui::GetAboutImGeeMarkdown(), &md_cfg);
+            ImGui::Markdown::TextWrapped(ImGeeBadgeDetail::GetAboutImGeeBodyMarkdown(), &md_cfg);
 #else
-            ImGui::TextWrapped("%s", ImGui::GetAboutImGeeMarkdown());
+            ImGui::TextWrapped("%s", ImGeeBadgeDetail::GetAboutImGeeBodyMarkdown());
 #endif
+            ImGeeBadgeDetail::LastCardGeometry& geom = ImGeeBadgeDetail::GetLastCardGeometry();
+            geom.guide_btn_min = ImVec2(0.0f, 0.0f);
+            geom.guide_btn_max = ImVec2(0.0f, 0.0f);
             if (active_guide_fn != nullptr) {
                 ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
-                if (ImGeeBadgeDetail::DrawOpenUserGuideButton(is_light)) {
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                if (ImGeeBadgeDetail::DrawOpenUserGuideButton(is_light, true)) {
                     card_open    = false;
                     launch_guide = true;
                     ImGui::TimedTooltip::MarkItemInteracted();
                     ImGui::TimedTooltip::ClearActiveTooltip();
                 }
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            }
+            ImGui::Spacing();
+            {
+                ImVec4 sep_col = ib_cfg.border_color;
+                sep_col.w *= 0.45f;
+                ImGui::PushStyleColor(ImGuiCol_Separator, sep_col);
+                ImGui::Separator();
+                ImGui::PopStyleColor();
+            }
+            ImGui::Spacing();
+            {
+                ImVec4 muted_tx = ImGui::GetStyle().Colors[ImGuiCol_Text];
+                muted_tx.w *= 0.72f;
+                ImGui::PushStyleColor(ImGuiCol_Text, muted_tx);
+                ImGui::BeginGroup();
+#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                ImGui::Markdown::TextWrapped(ImGeeBadgeDetail::GetAboutImGeeWebLinksMarkdown(), &md_cfg);
+#else
+                ImGui::TextWrapped("%s", ImGeeBadgeDetail::GetAboutImGeeWebLinksMarkdown());
+#endif
+                ImGui::EndGroup();
+                geom.footer_min = ImGui::GetItemRectMin();
+                geom.footer_max = ImGui::GetItemRectMax();
+                ImGui::PopStyleColor();
             }
             ImGui::EndInfoBox();
         }
@@ -1189,18 +1257,38 @@ inline IMGUI_API bool ImGeeBadge(const char* str_id = "##imgee_badge",
             ImGui::OpenPopup(box_id);
         }
         if (ImGui::BeginPopup(box_id)) {
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
-            ImGui::TextUnformatted(ImGui::GetAboutImGeeMarkdown());
+            const float wrap_w = 380.0f;
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
+            ImGui::TextUnformatted(ImGeeBadgeDetail::GetAboutImGeeBodyMarkdown());
             ImGui::PopTextWrapPos();
+            ImGeeBadgeDetail::LastCardGeometry& geom = ImGeeBadgeDetail::GetLastCardGeometry();
+            geom.guide_btn_min = ImVec2(0.0f, 0.0f);
+            geom.guide_btn_max = ImVec2(0.0f, 0.0f);
             if (active_guide_fn != nullptr) {
                 ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
-                if (ImGeeBadgeDetail::DrawOpenUserGuideButton(is_light)) {
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                if (ImGeeBadgeDetail::DrawOpenUserGuideButton(is_light, true, wrap_w)) {
                     card_open    = false;
                     launch_guide = true;
                     ImGui::CloseCurrentPopup();
                 }
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            }
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            {
+                ImVec4 muted_tx = ImGui::GetStyle().Colors[ImGuiCol_Text];
+                muted_tx.w *= 0.72f;
+                ImGui::PushStyleColor(ImGuiCol_Text, muted_tx);
+                ImGui::BeginGroup();
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
+                ImGui::TextUnformatted(ImGeeBadgeDetail::GetAboutImGeeWebLinksMarkdown());
+                ImGui::PopTextWrapPos();
+                ImGui::EndGroup();
+                geom.footer_min = ImGui::GetItemRectMin();
+                geom.footer_max = ImGui::GetItemRectMax();
+                ImGui::PopStyleColor();
             }
             ImGui::Spacing();
             if (ImGui::Button("Close")) {
