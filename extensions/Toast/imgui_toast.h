@@ -1068,8 +1068,6 @@ public:
             for (size_t pi = 0; pi < vis_count; ++pi) {
                 const size_t pidx = cfg.grow_upward ? (vis_count - 1 - pi) : pi;
                 const ToastEntry& pe = m_entries[pidx];
-                const bool p_layout_b  = (pe.req.severity == ToastSeverity::Warning ||
-                                          pe.req.severity == ToastSeverity::Error);
                 const bool p_hold_btn  = is_hoverless && cfg.show_vr_hold_button && (pe.req.duration_sec > 0.0f);
                 const bool p_cfg_btn   = cfg.show_config_button;
                 const int  p_btn_count = (cfg.show_dismiss_button ? 1 : 0) +
@@ -1079,19 +1077,15 @@ public:
                     ? (static_cast<float>(p_btn_count) * btn_sz +
                        static_cast<float>(p_btn_count - 1) * hold_btn_gap)
                     : 0.0f;
-                const float p_emblem_w = p_layout_b
-                    ? (std::max)(icon_sz + std::round(6.0f * scale), btn_sz + std::round(4.0f * scale))
-                    : icon_sz;
                 float p_title_w = 0.0f;
                 if (!pe.req.title.empty()) {
                     ToastDetail::ScopedToastFontScale bold_measure(bold_font, 1.0f, false, kTitleRelScale);
                     p_title_w = ToastDetail::MeasureMaxLineWidth(pe.req.title);
                 }
-                const float p_top_w = p_layout_b
-                    ? (((p_btns_w > 0.0f) ? (p_btns_w + btn_gap) : 0.0f) +
-                       p_title_w + ((p_title_w > 0.0f) ? btn_gap : 0.0f) + p_emblem_w)
-                    : (icon_sz + ((p_title_w > 0.0f) ? (icon_gap + p_title_w) : 0.0f) +
-                       ((p_btns_w > 0.0f) ? (btn_gap + p_btns_w) : 0.0f));
+                const float p_top_w =
+                    icon_sz +
+                    ((p_title_w > 0.0f) ? (icon_gap + p_title_w) : 0.0f) +
+                    ((p_btns_w > 0.0f) ? (btn_gap + p_btns_w) : 0.0f);
                 float p_inner_w = p_top_w;
                 if (!pe.req.body.empty()) {
                     p_inner_w = (std::max)(p_inner_w,
@@ -1138,12 +1132,10 @@ public:
                         ? (std::max)(2.0f, std::round(3.0f * scale))
                         : 0.0f;
 
-                    // Live A/B structured slot layout across severities:
-                    // - Layout A (Info & Success): Top row = Left Severity Emblem + Bold Title + Top-Right [||]/[Gear]/[X]
-                    // - Layout B (Warning & Error): Top row = Top-Left [X]/[||]/[Gear] + Bold Title + Top-Right Severity Badge
-                    // Show [Gear] (and VR [||]) consistently on every card in the stack.
-                    const bool use_layout_b   = (entry.req.severity == ToastSeverity::Warning ||
-                                                 entry.req.severity == ToastSeverity::Error);
+                    // Unified structured slot layout across all 4 severities:
+                    // Row 1: Left Severity Emblem + Bold 1.08x Title | Top-Right [||] (VR) [Gear] [X]
+                    // Row 2: Full-width Body (1.0x)
+                    // Row 3: Full-width muted action_hint (0.88x, when non-empty)
                     const bool show_hold_btn  = is_hoverless && cfg.show_vr_hold_button && (entry.req.duration_sec > 0.0f);
                     const bool show_cfg_btn   = cfg.show_config_button;
                     const int  util_btn_count = (cfg.show_dismiss_button ? 1 : 0) +
@@ -1153,9 +1145,6 @@ public:
                         ? (static_cast<float>(util_btn_count) * btn_sz +
                            static_cast<float>(util_btn_count - 1) * hold_btn_gap)
                         : 0.0f;
-                    const float emblem_slot_sz = use_layout_b
-                        ? (std::max)(icon_sz + std::round(6.0f * scale), btn_sz + std::round(4.0f * scale))
-                        : icon_sz;
 
                     const bool hint_is_rich = !entry.req.action_hint.empty() &&
                                               (entry.req.use_markdown || ToastDetail::HasStyledHintMarkup(entry.req.action_hint));
@@ -1172,7 +1161,7 @@ public:
                 (void)body_wrap_w;
 
                 // Compute top-center drag handle hit zone (sits cleanly above content_top_y,
-                // clear of top-row utility buttons in both Layout A and Layout B)
+                // well clear of top-row utility buttons)
                 ImVec2 grip_min(0.0f, 0.0f);
                 ImVec2 grip_max(0.0f, 0.0f);
                 bool   grip_valid   = false;
@@ -1229,8 +1218,7 @@ public:
                     }
                 }
 
-                // Utility button emitters shared across Layout A (top-right: [||] [Gear] [X])
-                // and Layout B (top-left: [X] [||] [Gear]).
+                // Top-right utility button emitters: [||] (VR-only), [Gear], [X]
                 bool dismiss_hovered = false;
                 bool dismiss_clicked = false;
                 bool hold_hovered    = false;
@@ -1366,111 +1354,53 @@ public:
                 };
 
                 // ============================================================
-                // Row 1 (Header): Layout A (Info/Success) vs Layout B (Warning/Error)
+                // Row 1 (Header): Left Severity Emblem + Bold 1.08x Title | Top-Right [||] [Gear] [X]
                 // ============================================================
                 const float top_row_min_h = (std::max)(
                     title_line_h,
-                    (std::max)(emblem_slot_sz, (util_btn_count > 0) ? btn_sz : 0.0f));
+                    (std::max)(icon_sz, (util_btn_count > 0) ? btn_sz : 0.0f));
                 const float util_btn_y = content_top_y + std::floor((std::max)(0.0f, (top_row_min_h - btn_sz) * 0.5f));
                 float top_row_bot_y = content_top_y + top_row_min_h;
 
-                if (!use_layout_b) {
-                    // Layout A (Info & Success):
-                    // Left: Severity emblem + Bold 1.08x Title | Right: [||] [Gear] [X]
-                    const float util_x0 = inner_x1 - util_btns_w;
-                    if (util_btn_count > 0) {
-                        float bx = util_x0;
-                        if (show_hold_btn) {
-                            drawHoldButton(bx, util_btn_y);
-                            bx += btn_sz + hold_btn_gap;
-                        }
-                        if (show_cfg_btn) {
-                            drawConfigButton(bx, util_btn_y);
-                            bx += btn_sz + hold_btn_gap;
-                        }
-                        if (cfg.show_dismiss_button) {
-                            drawDismissButton(bx, util_btn_y);
-                        }
+                const float util_x0 = inner_x1 - util_btns_w;
+                if (util_btn_count > 0) {
+                    float bx = util_x0;
+                    if (show_hold_btn) {
+                        drawHoldButton(bx, util_btn_y);
+                        bx += btn_sz + hold_btn_gap;
                     }
+                    if (show_cfg_btn) {
+                        drawConfigButton(bx, util_btn_y);
+                        bx += btn_sz + hold_btn_gap;
+                    }
+                    if (cfg.show_dismiss_button) {
+                        drawDismissButton(bx, util_btn_y);
+                    }
+                }
 
-                    if (dl) {
-                        const float glyph_y = content_top_y + std::round((top_row_min_h - icon_sz) * 0.5f);
-                        ToastDetail::DrawSeverityGlyph(
-                            dl, ImVec2(inner_x0, glyph_y), icon_sz,
-                            ImGui::GetColorU32(accent_f), entry.req.severity);
-                    }
+                if (dl) {
+                    const float glyph_y = content_top_y + (top_row_min_h - icon_sz) * 0.5f;
+                    ToastDetail::DrawSeverityGlyph(
+                        dl, ImVec2(inner_x0, glyph_y), icon_sz,
+                        ImGui::GetColorU32(accent_f), entry.req.severity);
+                }
 
-                    if (!entry.req.title.empty()) {
-                        const float title_x0    = inner_x0 + icon_sz + icon_gap;
-                        const float title_max_x = (util_btns_w > 0.0f) ? (util_x0 - btn_gap) : inner_x1;
-                        const float title_y0    = content_top_y + std::floor((std::max)(0.0f, (top_row_min_h - title_line_h) * 0.5f));
-                        ImGui::SetCursorScreenPos(ImVec2(title_x0, title_y0));
-                        ImGui::BeginGroup();
-                        ImGui::PushTextWrapPos((std::max)(title_x0 + 24.0f, title_max_x) - win_pos.x);
-                        {
-                            ToastDetail::ScopedToastFontScale title_font_scope(bold_font, 1.0f, false, kTitleRelScale);
-                            ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_Text]);
-                            ImGui::TextWrapped("%s", entry.req.title.c_str());
-                            ImGui::PopStyleColor();
-                        }
-                        ImGui::PopTextWrapPos();
-                        ImGui::EndGroup();
-                        top_row_bot_y = (std::max)(top_row_bot_y, ImGui::GetItemRectMax().y);
+                if (!entry.req.title.empty()) {
+                    const float title_x0    = inner_x0 + icon_sz + icon_gap;
+                    const float title_max_x = (util_btns_w > 0.0f) ? (util_x0 - btn_gap) : inner_x1;
+                    const float title_y0    = content_top_y + std::floor((std::max)(0.0f, (top_row_min_h - title_line_h) * 0.5f));
+                    ImGui::SetCursorScreenPos(ImVec2(title_x0, title_y0));
+                    ImGui::BeginGroup();
+                    ImGui::PushTextWrapPos((std::max)(title_x0 + 24.0f, title_max_x) - win_pos.x);
+                    {
+                        ToastDetail::ScopedToastFontScale title_font_scope(bold_font, 1.0f, false, kTitleRelScale);
+                        ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_Text]);
+                        ImGui::TextWrapped("%s", entry.req.title.c_str());
+                        ImGui::PopStyleColor();
                     }
-                } else {
-                    // Layout B (Warning & Error):
-                    // Left: [X] [||] [Gear] + Bold 1.08x Title | Right: Dedicated Severity Emblem Badge Slot
-                    if (util_btn_count > 0) {
-                        float bx = inner_x0;
-                        if (cfg.show_dismiss_button) {
-                            drawDismissButton(bx, util_btn_y);
-                            bx += btn_sz + hold_btn_gap;
-                        }
-                        if (show_hold_btn) {
-                            drawHoldButton(bx, util_btn_y);
-                            bx += btn_sz + hold_btn_gap;
-                        }
-                        if (show_cfg_btn) {
-                            drawConfigButton(bx, util_btn_y);
-                        }
-                    }
-
-                    const float emblem_x0 = inner_x1 - emblem_slot_sz;
-                    const float emblem_y0 = content_top_y + std::floor((std::max)(0.0f, (top_row_min_h - emblem_slot_sz) * 0.5f));
-                    if (dl) {
-                        const ImVec2 eb_min(emblem_x0, emblem_y0);
-                        const ImVec2 eb_max(emblem_x0 + emblem_slot_sz, emblem_y0 + emblem_slot_sz);
-                        const float  eb_r = std::round(5.0f * scale);
-                        ImVec4 eb_bg = accent_f;
-                        eb_bg.w = light_theme ? 0.14f : 0.18f;
-                        ImVec4 eb_bd = accent_f;
-                        eb_bd.w = light_theme ? 0.45f : 0.50f;
-                        dl->AddRectFilled(eb_min, eb_max, ImGui::GetColorU32(eb_bg), eb_r);
-                        ToastDetail::AddRectCompat(dl, eb_min, eb_max, ImGui::GetColorU32(eb_bd), eb_r, 1.0f);
-                        const float gx = emblem_x0 + (emblem_slot_sz - icon_sz) * 0.5f;
-                        const float gy = emblem_y0 + (emblem_slot_sz - icon_sz) * 0.5f;
-                        ToastDetail::DrawSeverityGlyph(
-                            dl, ImVec2(gx, gy), icon_sz,
-                            ImGui::GetColorU32(accent_f), entry.req.severity);
-                    }
-
-                    if (!entry.req.title.empty()) {
-                        const float title_x0    = inner_x0 + ((util_btns_w > 0.0f) ? (util_btns_w + btn_gap) : 0.0f);
-                        const float title_max_x = emblem_x0 - btn_gap;
-                        const float title_y0    = content_top_y + std::floor((std::max)(0.0f, (top_row_min_h - title_line_h) * 0.5f));
-                        ImGui::SetCursorScreenPos(ImVec2(title_x0, title_y0));
-                        ImGui::BeginGroup();
-                        ImGui::PushTextWrapPos((std::max)(title_x0 + 24.0f, title_max_x) - win_pos.x);
-                        {
-                            ToastDetail::ScopedToastFontScale title_font_scope(bold_font, 1.0f, false, kTitleRelScale);
-                            ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_Text]);
-                            ImGui::TextWrapped("%s", entry.req.title.c_str());
-                            ImGui::PopStyleColor();
-                        }
-                        ImGui::PopTextWrapPos();
-                        ImGui::EndGroup();
-                        top_row_bot_y = (std::max)(top_row_bot_y, ImGui::GetItemRectMax().y);
-                    }
+                    ImGui::PopTextWrapPos();
+                    ImGui::EndGroup();
+                    top_row_bot_y = (std::max)(top_row_bot_y, ImGui::GetItemRectMax().y);
                 }
 
                 // ============================================================

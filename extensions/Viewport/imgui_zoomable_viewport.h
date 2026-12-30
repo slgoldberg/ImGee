@@ -479,6 +479,9 @@ inline bool ZoomViewportControls(ZoomableViewportState& state, const char* id_su
 #endif
     if (ImGui::Button("-##zoom_out", step_sz) && !at_min) {
         changed |= state.StepZoom(-state.button_step);
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+        ImGui::TimedTooltip::MarkItemInteracted();
+#endif
     }
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19070)
     ImGui::PopItemFlag();
@@ -493,17 +496,24 @@ inline bool ZoomViewportControls(ZoomableViewportState& state, const char* id_su
     ImGui::SameLine(0.0f, 3.0f);
 
     // 2. [ 100% ] Reset / A/B Undo Button + Mouse-Wheel Zoom
+    // Use ### (stable ID) so changing the percentage text never alters ImGuiID or resets TimedTooltip latches.
     char pct_label[32];
-    std::snprintf(pct_label, sizeof(pct_label), "%d%%##zoom_reset", state.GetZoomPercent());
+    std::snprintf(pct_label, sizeof(pct_label), "%d%%###zoom_reset", state.GetZoomPercent());
     const float pct_w = ImMax(52.0f, ImGui::CalcTextSize("250%").x + ImGui::GetStyle().FramePadding.x * 2.0f);
     if (ImGui::Button(pct_label, ImVec2(pct_w, btn_h))) {
         changed |= state.ToggleResetZoom();
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+        ImGui::TimedTooltip::MarkItemInteracted();
+#endif
     }
     if (ImGui::IsItemHovered()) {
         ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
         const float wheel = ImGui::GetIO().MouseWheel;
         if (wheel != 0.0f) {
             changed |= state.StepZoom(wheel * state.wheel_step);
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
         }
     }
 
@@ -518,6 +528,9 @@ inline bool ZoomViewportControls(ZoomableViewportState& state, const char* id_su
 #endif
     if (ImGui::Button("+##zoom_in", step_sz) && !at_max) {
         changed |= state.StepZoom(state.button_step);
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+        ImGui::TimedTooltip::MarkItemInteracted();
+#endif
     }
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19070)
     ImGui::PopItemFlag();

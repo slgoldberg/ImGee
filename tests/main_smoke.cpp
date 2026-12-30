@@ -4281,10 +4281,10 @@ static void RunSection7zzziToastTickerConfigButtonTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(szOn.x >= szOff.x - 0.5f && (szOn.x - szOff.x) <= expectedDeltaW + 1.5f);
         IMGEE_TEST_CHECK(!mgr.WasConfigClicked());
 
-        // Compute Layout B (Warning) top-left [Gear] center (immediately right of [X])
+        // Compute locked Layout A top-right [Gear] center (immediately left of [X])
         const ImVec2 gearCtr(
-            std::floor(cardStart.x) + 4.0f + 10.0f + btnSz + 4.0f + btnSz * 0.5f,
-            std::floor(cardStart.y) + 8.0f + 4.0f + btnSz * 0.5f);
+            std::floor(cardStart.x) + szOn.x - 10.0f - btnSz - 4.0f - btnSz * 0.5f,
+            std::floor(cardStart.y) + 8.0f + 2.0f + btnSz * 0.5f);
 
         // Hovering [Gear] shows Hand cursor
         (void)stepToast(cfg, 100.3, gearCtr, false, false);
@@ -5818,15 +5818,15 @@ static void RunSection7zzzmLiveTestPolishBatchTests(ImGuiIO& io, const AtlasFont
     }
 
     // -------------------------------------------------------------------------
-    // 2. Toast Structured Slot Layout A (Info/Success) vs Layout B (Warning/Error)
+    // 2. Toast Structured Slot Layout A Uniformly Across All 4 Severities
     // -------------------------------------------------------------------------
     {
-        auto testToastLayout = [&](ImGui::ToastSeverity sev, bool expectLayoutB) {
+        auto testToastLayout = [&](ImGui::ToastSeverity sev) {
             ImGui::ToastManager tm;
             int consumed = 0;
             ImGui::ToastRequest req;
             req.severity     = sev;
-            req.title        = expectLayoutB ? "Warning Title" : "Info Title";
+            req.title        = "Severity Alert Title";
             req.body         = "Full-width body text with zero dead vertical left gutter.";
             req.action_hint  = "Click card to acknowledge";
             req.duration_sec = 0.0f;
@@ -5879,14 +5879,11 @@ static void RunSection7zzzmLiveTestPolishBatchTests(ImGuiIO& io, const AtlasFont
             const float innerX1 = std::floor(origin.x) + cardSz.x - 10.0f;
             IMGEE_TEST_CHECK(bodyMinX <= innerX0 + 8.0f);
 
+            // All 4 severities use Layout A: top-right utility cluster ([Gear] left of [X])
             const float btnSz = std::round((std::max)(18.0f, fontSzObs * 1.15f));
-            const float btnCy = std::floor(origin.y) + 8.0f + (expectLayoutB ? 4.0f : 2.0f) + btnSz * 0.5f;
-            const ImVec2 gearPos = expectLayoutB
-                ? ImVec2(innerX0 + btnSz + 4.0f + btnSz * 0.5f, btnCy)
-                : ImVec2(innerX1 - btnSz - 4.0f - btnSz * 0.5f, btnCy);
-            const ImVec2 dismissPos = expectLayoutB
-                ? ImVec2(innerX0 + btnSz * 0.5f, btnCy)
-                : ImVec2(innerX1 - btnSz * 0.5f, btnCy);
+            const float btnCy = std::floor(origin.y) + 8.0f + 2.0f + btnSz * 0.5f;
+            const ImVec2 gearPos(innerX1 - btnSz - 4.0f - btnSz * 0.5f, btnCy);
+            const ImVec2 dismissPos(innerX1 - btnSz * 0.5f, btnCy);
 
             // Click [Gear] -> fires WasConfigClicked() without consuming
             step(gearPos, false, 200.2);
@@ -5912,10 +5909,10 @@ static void RunSection7zzzmLiveTestPolishBatchTests(ImGuiIO& io, const AtlasFont
             IMGEE_TEST_CHECK(consumed == 0);
         };
 
-        testToastLayout(ImGui::ToastSeverity::Info,    false);
-        testToastLayout(ImGui::ToastSeverity::Success, false);
-        testToastLayout(ImGui::ToastSeverity::Warning, true);
-        testToastLayout(ImGui::ToastSeverity::Error,   true);
+        testToastLayout(ImGui::ToastSeverity::Info);
+        testToastLayout(ImGui::ToastSeverity::Success);
+        testToastLayout(ImGui::ToastSeverity::Warning);
+        testToastLayout(ImGui::ToastSeverity::Error);
     }
 
     // -------------------------------------------------------------------------
@@ -6598,11 +6595,11 @@ static void RunSection7zzznZoomSquaredStackAndIconCenterTests(ImGuiIO& io, const
         IMGEE_TEST_CHECK(gap01 >= 1.0f && gap01 <= 2.5f);
         IMGEE_TEST_CHECK(gap12 >= 1.0f && gap12 <= 2.5f);
 
-        // Click [Gear] on NON-primary card di == 1 (Warning -> Layout B top-left [X][Gear])
+        // Click [Gear] on NON-primary card di == 1 (Warning -> locked Layout A top-right [Gear][X])
         const float btnSz = std::round((std::max)(18.0f, fontSzObs * 1.15f));
         const ImVec2 card1Gear(
-            winPos.x + rects[1].x + 4.0f + 10.0f + btnSz + 4.0f + btnSz * 0.5f,
-            winPos.y + rects[1].y + 8.0f + 4.0f + btnSz * 0.5f);
+            winPos.x + rects[1].z - 10.0f - btnSz - 4.0f - btnSz * 0.5f,
+            winPos.y + rects[1].y + 8.0f + 2.0f + btnSz * 0.5f);
         stepStack(card1Gear, false, 400.4);
         stepStack(card1Gear, true,  400.5);
         stepStack(card1Gear, false, 400.6);
@@ -6610,7 +6607,7 @@ static void RunSection7zzznZoomSquaredStackAndIconCenterTests(ImGuiIO& io, const
         IMGEE_TEST_CHECK(consumed == 0);
         IMGEE_TEST_CHECK(tm.ActiveCount() == 3);
 
-        // Click [Gear] on NON-primary card di == 2 (Success -> Layout A top-right [Gear][X])
+        // Click [Gear] on NON-primary card di == 2 (Info -> Layout A top-right [Gear][X])
         // Order in m_entries is newest-first: [0]=r2(Success), [1]=r1(Warning), [2]=r0(Info)
         const ImVec2 card2Gear(
             winPos.x + rects[2].z - 10.0f - btnSz - 4.0f - btnSz * 0.5f,
@@ -6704,6 +6701,58 @@ static void RunSection7zzznZoomSquaredStackAndIconCenterTests(ImGuiIO& io, const
             CompleteHeadlessRenderTextures();
         }
 #endif
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. ZoomViewportControls % button keeps a stable ### ImGuiID across zoom steps
+    // -------------------------------------------------------------------------
+    {
+        ImGui::ZoomableViewportState zvState;
+        zvState.zoom         = 1.00f;
+        zvState.default_zoom = 1.00f;
+        zvState.wheel_step   = 0.15f;
+
+        ImVec2 pctCenter(0.0f, 0.0f);
+        auto stepZv = [&](ImVec2 mpos, float wheel, ImGuiID& outHoveredId) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = false;
+            io.MouseWheel   = wheel;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(320.0f, 120.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzn_zv_win", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                const ImVec2 origin = ImGui::GetCursorScreenPos();
+                const float  btnH   = ImGui::GetFrameHeight();
+                const float  pctW   = (std::max)(52.0f, ImGui::CalcTextSize("250%").x + ImGui::GetStyle().FramePadding.x * 2.0f);
+                pctCenter = ImVec2(origin.x + btnH + 3.0f + pctW * 0.5f, origin.y + btnH * 0.5f);
+                (void)ImGui::ZoomViewportControls(zvState, "##7zzzn_zv");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            outHoveredId = ImGui::GetCurrentContext() ? ImGui::GetCurrentContext()->HoveredId : 0;
+        };
+
+        ImGuiID idPrime = 0, id100 = 0, id115 = 0, id130 = 0;
+        // Frame 0: prime button rect
+        stepZv(ImVec2(-FLT_MAX, -FLT_MAX), 0.0f, idPrime);
+        // Frame 1: hover at 100%
+        stepZv(pctCenter, 0.0f, id100);
+        IMGEE_TEST_CHECK(id100 != 0);
+        IMGEE_TEST_CHECK(zvState.GetZoomPercent() == 100);
+        // Frame 2: wheel up -> 115%, Frame 3: observe hovered ID at 115%
+        stepZv(pctCenter, 1.0f, id115);
+        IMGEE_TEST_CHECK(zvState.GetZoomPercent() == 115);
+        stepZv(pctCenter, 0.0f, id115);
+        IMGEE_TEST_CHECK(id115 == id100);
+        // Frame 4: wheel up -> 130%, Frame 5: observe hovered ID at 130%
+        stepZv(pctCenter, 1.0f, id130);
+        IMGEE_TEST_CHECK(zvState.GetZoomPercent() == 130);
+        stepZv(pctCenter, 0.0f, id130);
+        IMGEE_TEST_CHECK(id130 == id100);
+        io.MouseWheel = 0.0f;
     }
 
     ImGui::ClearFontRoles();
@@ -20901,14 +20950,14 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(consumedCount == beforeBodyConsume + 1);
                         IMGEE_TEST_CHECK(!mgr.HasActive(306.2));
 
-                        // Post another toast & click left-side [X] button -> Dismiss (NO on_click!)
+                        // Post another toast & click top-right [X] button (locked Layout A) -> Dismiss (NO on_click!)
                         rLive.on_click = [&]() { ++consumedCount; };
                         IMGEE_TEST_CHECK(mgr.Post(rLive, 310.0) != 0);
                         renderToastFrame(310.1, ImVec2(5.0f, 5.0f), false, &cur);
                         IMGEE_TEST_CHECK(hitRects.size() == 1);
                         const ImVec2 xBtnPos(
-                            toastWinPos.x + hitRects[0].x + 22.0f,
-                            toastWinPos.y + hitRects[0].y + 16.0f);
+                            toastWinPos.x + hitRects[0].z - 19.0f,
+                            toastWinPos.y + hitRects[0].y + 18.0f);
                         const int beforeXDismiss = consumedCount;
                         renderToastFrame(310.2, xBtnPos, false, &cur);
                         IMGEE_TEST_CHECK(cur == ImGuiMouseCursor_Hand);
