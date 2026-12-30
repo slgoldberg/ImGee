@@ -6394,7 +6394,63 @@ static void RunSection7zzznZoomSquaredStackAndIconCenterTests(ImGuiIO& io, const
         ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
         ImGui::SetFontRole(ImGui::ImFontRole::Bold,    fonts.bold16);
 
-        auto measureConfirmHeadingH = [&](float zoom, const char* popId) -> float {
+        // Direct PushBoldFontCompat() check at 0.75x, 1.00x, 1.50x (both global zoom and SetWindowFontScale):
+        // before the fix, PushFont(bold_font, ImGui::GetFontSize()) doubled zoom -> zoom^2!
+        auto probeBoldPush = [&](float globalZoom, float winZoom, float& outBodySz, float& outBoldSz) {
+            ImGui::GetStyle() = savedStyle;
+            ImGui::StyleColorsCharcoal();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            ImGui::GetStyle().FontScaleMain = globalZoom;
+#else
+            io.FontGlobalScale = globalZoom;
+#endif
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(480.0f, 200.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzn_bold_probe", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                if (std::fabs(winZoom - 1.0f) > 0.005f) {
+                    ImGui::ImGeeCompat::SetWindowFontScale(winZoom);
+                }
+                outBodySz = ImGui::GetFontSize();
+                ImFont* bf = ImGui::ConfirmDialogDetail::ResolveBoldFont();
+                IMGEE_TEST_CHECK(bf == fonts.bold16);
+                ImGui::ConfirmDialogDetail::PushBoldFontCompat(bf);
+                outBoldSz = ImGui::GetFontSize();
+                ImGui::PopFont();
+                if (std::fabs(winZoom - 1.0f) > 0.005f) {
+                    ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                }
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        float body075 = 0.0f, bold075 = 0.0f;
+        float body100 = 0.0f, bold100 = 0.0f;
+        float body150 = 0.0f, bold150 = 0.0f;
+        float bodyWin150 = 0.0f, boldWin150 = 0.0f;
+        probeBoldPush(0.75f, 1.00f, body075, bold075);
+        probeBoldPush(1.00f, 1.00f, body100, bold100);
+        probeBoldPush(1.50f, 1.00f, body150, bold150);
+        probeBoldPush(1.00f, 1.50f, bodyWin150, boldWin150);
+
+        IMGEE_TEST_CHECK(body100 >= 10.0f);
+        // PushBoldFontCompat must preserve linear zoomed size (bold == body, NEVER body * zoom!)
+        IMGEE_TEST_CHECK(std::fabs(bold075 - body075) <= 0.1f);
+        IMGEE_TEST_CHECK(std::fabs(bold100 - body100) <= 0.1f);
+        IMGEE_TEST_CHECK(std::fabs(bold150 - body150) <= 0.1f);
+        IMGEE_TEST_CHECK(std::fabs(boldWin150 - bodyWin150) <= 0.1f);
+        IMGEE_TEST_CHECK(bold150 >= bold100 * 1.40f && bold150 <= bold100 * 1.60f);
+        IMGEE_TEST_CHECK(bold075 >= bold100 * 0.68f && bold075 <= bold100 * 0.82f);
+        IMGEE_TEST_CHECK(boldWin150 >= bold100 * 1.40f && boldWin150 <= bold100 * 1.60f);
+
+        // Full DrawConfirmDialog end-to-end linear height scaling across 0.75x, 1.00x, 1.50x
+        auto measureConfirmModalH = [&](float zoom, const char* popId) -> float {
             ImGui::GetStyle() = savedStyle;
             ImGui::StyleColorsCharcoal();
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
@@ -6409,7 +6465,7 @@ static void RunSection7zzznZoomSquaredStackAndIconCenterTests(ImGuiIO& io, const
             ImGui::ConfirmDialogState st;
             st.Open();
 
-            float headingGlyphH = 0.0f;
+            float modalH = 0.0f;
             for (int f = 0; f < 3; ++f) {
                 io.DeltaTime    = 1.0f / 60.0f;
                 io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
@@ -6428,31 +6484,7 @@ static void RunSection7zzznZoomSquaredStackAndIconCenterTests(ImGuiIO& io, const
                 if (f == 2) {
                     const std::string wName = std::string("Heading Zoom Check###") + popId;
                     if (ImGuiWindow* mw = ImGui::FindWindowByName(wName.c_str())) {
-                        const ImDrawList* dl = mw->DrawList;
-                        const ImVec2 whiteUv = ImGui::GetFontTexUvWhitePixel();
-                        const float titleBotY = mw->TitleBarRect().Max.y + 2.0f;
-                        const float headBandMaxY = titleBotY + 34.0f * zoom;
-                        float maxQh = 0.0f;
-                        for (int ci = 0; ci < dl->CmdBuffer.Size; ++ci) {
-                            const ImDrawCmd& cmd = dl->CmdBuffer[ci];
-                            const unsigned int idxEnd = cmd.IdxOffset + cmd.ElemCount;
-                            for (unsigned int ii = cmd.IdxOffset; ii + 5 < idxEnd; ii += 6) {
-                                const ImDrawVert& v0 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 0)])];
-                                const ImDrawVert& v2 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 2)])];
-                                const bool isWhite =
-                                    std::fabs(v0.uv.x - whiteUv.x) < 1e-4f && std::fabs(v0.uv.y - whiteUv.y) < 1e-4f &&
-                                    std::fabs(v2.uv.x - whiteUv.x) < 1e-4f && std::fabs(v2.uv.y - whiteUv.y) < 1e-4f;
-                                if (isWhite) continue;
-                                const float qh = std::fabs(v2.pos.y - v0.pos.y);
-                                const float qw = std::fabs(v2.pos.x - v0.pos.x);
-                                const float qcy = (v0.pos.y + v2.pos.y) * 0.5f;
-                                if (qw > 1.0f && qw < 36.0f && qh > 3.0f && qh < 64.0f &&
-                                    qcy >= titleBotY && qcy <= headBandMaxY) {
-                                    if (qh > maxQh) maxQh = qh;
-                                }
-                            }
-                        }
-                        headingGlyphH = maxQh;
+                        modalH = mw->Size.y;
                     }
                 }
             }
@@ -6467,16 +6499,15 @@ static void RunSection7zzznZoomSquaredStackAndIconCenterTests(ImGuiIO& io, const
             ImGui::End();
             ImGui::Render();
             CompleteHeadlessRenderTextures();
-            return headingGlyphH;
+            return modalH;
         };
 
-        const float h075 = measureConfirmHeadingH(0.75f, "7zzzn_cd_075");
-        const float h100 = measureConfirmHeadingH(1.00f, "7zzzn_cd_100");
-        const float h150 = measureConfirmHeadingH(1.50f, "7zzzn_cd_150");
-        IMGEE_TEST_CHECK(h100 >= 7.0f);
-        // Linear scaling (~0.75x and ~1.50x), strictly NOT zoom^2 (0.5625x / 2.25x)!
-        IMGEE_TEST_CHECK(h150 >= h100 * 1.25f && h150 <= h100 * 1.78f);
-        IMGEE_TEST_CHECK(h075 >= h100 * 0.60f && h075 <= h100 * 0.90f);
+        const float mh075 = measureConfirmModalH(0.75f, "7zzzn_cd_075");
+        const float mh100 = measureConfirmModalH(1.00f, "7zzzn_cd_100");
+        const float mh150 = measureConfirmModalH(1.50f, "7zzzn_cd_150");
+        IMGEE_TEST_CHECK(mh100 >= 80.0f);
+        IMGEE_TEST_CHECK(mh150 > mh100 && mh150 <= mh100 * 1.75f);
+        IMGEE_TEST_CHECK(mh075 < mh100 && mh075 >= mh100 * 0.65f);
 
         ImGui::GetStyle()  = savedStyle;
 #if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 19200)
