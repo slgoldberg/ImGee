@@ -7096,6 +7096,210 @@ static void RunSection7zzzoTickerCenterAndBadgeHeroTests(ImGuiIO& io, const Atla
     ImGui::GetStyle() = savedStyle;
 }
 
+// ============================================================================
+// Section 7zzzp: Crisp Unified Segmented Styling for ImGui::ToggleButtons
+//   1. Theme-aware high-contrast selected fill & luminance-based ink across
+//      Charcoal (cobalt fallback + white ink), Rusty (warm amber + dark ink),
+//      Paper Light (royal blue + white ink), ImGui Dark, and ImGui Classic
+//   2. Readable enabled-but-unselected trough (ImGuiCol_Text ~0.78 -> ~0.95
+//      hover, never TextDisabled; zero blue hover flash on StyleColorsLight)
+//   3. Unified pill geometry (0px seam, exact button_size, off_id/on_id parity,
+//      custom ResizeEW/Hand cursors, click/label-click/wheel toggling on bool*
+//      and int*, and BeginDisabled / style.Alpha dimming)
+// ============================================================================
+static void RunSection7zzzpSegmentedToggleButtonsTests(ImGuiIO& io) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const ImVec2     savedDisp  = io.DisplaySize;
+    const bool       savedDyn   = ImGui::GetDynamicCursorsEnabled();
+
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    ImGui::SetDynamicCursorsEnabled(true);
+
+    // 1. Theme-aware accent & strict relative-luminance ink resolution across all 5 themes
+    {
+        // Charcoal: monochrome CheckMark & SliderGrabActive -> crisp cobalt fallback + white ink
+        ImGui::StyleColorsCharcoal();
+        const ImGuiStyle& stChar = ImGui::GetStyle();
+        IMGEE_TEST_CHECK(!ImGui::ToggleButtonDetail::IsLightThemeStyle(stChar));
+        const ImVec4 accChar = ImGui::ToggleButtonDetail::ResolveSegmentedAccentFill(stChar, false);
+        const ImVec4 inkChar = ImGui::ToggleButtonDetail::ResolveContrastTextColor(accChar);
+        IMGEE_TEST_CHECK(accChar.z > accChar.x + 0.45f && accChar.w > 0.99f);
+        IMGEE_TEST_CHECK(inkChar.x > 0.95f && inkChar.y > 0.95f && inkChar.z > 0.95f);
+
+        // Rusty: warm amber CheckMark preserved (no hardcoded blue clash!) + dark ink on bright fill
+        ImGui::StyleColorsRusty();
+        const ImGuiStyle& stRusty = ImGui::GetStyle();
+        const ImVec4 accRusty = ImGui::ToggleButtonDetail::ResolveSegmentedAccentFill(stRusty, false);
+        const ImVec4 inkRusty = ImGui::ToggleButtonDetail::ResolveContrastTextColor(accRusty);
+        IMGEE_TEST_CHECK(accRusty.x > accRusty.z + 0.45f);
+        IMGEE_TEST_CHECK(ImGui::ToggleButtonDetail::CalcRelativeLuminance(accRusty) > 0.34f);
+        IMGEE_TEST_CHECK(inkRusty.x < 0.20f && inkRusty.y < 0.20f && inkRusty.z < 0.20f);
+
+        // Paper Light: high-contrast royal blue CheckMark preserved + white ink
+        ImGui::StyleColorsPaperLight();
+        const ImGuiStyle& stPaper = ImGui::GetStyle();
+        IMGEE_TEST_CHECK(ImGui::ToggleButtonDetail::IsLightThemeStyle(stPaper));
+        const ImVec4 accPaper = ImGui::ToggleButtonDetail::ResolveSegmentedAccentFill(stPaper, true);
+        const ImVec4 inkPaper = ImGui::ToggleButtonDetail::ResolveContrastTextColor(accPaper);
+        IMGEE_TEST_CHECK(accPaper.z > accPaper.x + 0.55f);
+        IMGEE_TEST_CHECK(inkPaper.x > 0.95f && inkPaper.y > 0.95f && inkPaper.z > 0.95f);
+
+        // ImGui Classic: neutral CheckMark falls through to chromatic indigo SliderGrabActive + white ink
+        ImGui::StyleColorsClassic();
+        const ImGuiStyle& stClassic = ImGui::GetStyle();
+        const ImVec4 accClassic = ImGui::ToggleButtonDetail::ResolveSegmentedAccentFill(stClassic, false);
+        const ImVec4 inkClassic = ImGui::ToggleButtonDetail::ResolveContrastTextColor(accClassic);
+        IMGEE_TEST_CHECK(accClassic.z > accClassic.x + 0.25f && accClassic.w > 0.99f);
+        IMGEE_TEST_CHECK(inkClassic.x > 0.95f && inkClassic.y > 0.95f && inkClassic.z > 0.95f);
+
+        // ImGui Dark: chromatic blue CheckMark preserved
+        ImGui::StyleColorsDark();
+        const ImGuiStyle& stDark = ImGui::GetStyle();
+        const ImVec4 accDark = ImGui::ToggleButtonDetail::ResolveSegmentedAccentFill(stDark, false);
+        IMGEE_TEST_CHECK(accDark.z > accDark.x + 0.50f);
+    }
+
+    // 2. Geometry continuity, button_size, off_id/on_id parity, hover colors, click/wheel & BeginDisabled dimming
+    {
+        bool modeBool = false;
+        int  voiceInt = 0;
+        const char* voiceTips[2] = { "Male voice pack", "Female voice pack" };
+
+        ImVec2 boolMin(0.0f, 0.0f), boolMax(0.0f, 0.0f);
+        ImVec2 intMin(0.0f, 0.0f),  intMax(0.0f, 0.0f);
+        ImGuiID expOffId = 0, expOnId = 0;
+        int hoveredVoice = -1;
+        bool boolChanged = false, intChanged = false;
+        ImGuiMouseCursor obsCur = ImGuiMouseCursor_Arrow;
+        int segVtxCount = 0;
+        unsigned int maxObservedAlpha = 0;
+
+        auto stepSeg = [&](int themeMode, ImVec2 mpos, bool lmb, float wheel, float alphaOverride) {
+            if (themeMode == 0) ImGui::StyleColorsCharcoal();
+            else if (themeMode == 1) ImGui::StyleColorsRusty();
+            else if (themeMode == 2) ImGui::StyleColorsPaperLight();
+            else ImGui::StyleColorsLight();
+
+            ImGui::GetStyle().FrameRounding = 6.0f;
+
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = lmb;
+            io.MouseWheel   = wheel;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(560.0f, 220.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzp_seg_win", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                StackSnapshot snap = StackSnapshot::Capture();
+                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alphaOverride);
+
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const int v0 = dl->VtxBuffer.Size;
+                boolChanged = ImGui::ToggleButtons(
+                    "##seg_bool", &modeBool,
+                    "Magic Squares (legacy)", "Ground Operations");
+                boolMin = ImGui::GetItemRectMin();
+                boolMax = ImGui::GetItemRectMax();
+                segVtxCount = dl->VtxBuffer.Size - v0;
+
+                maxObservedAlpha = 0;
+                for (int vi = v0; vi < dl->VtxBuffer.Size; ++vi) {
+                    const unsigned int a = (dl->VtxBuffer[vi].col >> IM_COL32_A_SHIFT) & 0xFFu;
+                    if (a > maxObservedAlpha) maxObservedAlpha = a;
+                }
+
+                // Compute expected off_id / on_id matching PushID(label) + GetID(label_off/on)
+                ImGui::PushID("Voice##seg_int");
+                expOffId = ImGui::GetID("Male##m");
+                expOnId  = ImGui::GetID("Female##f");
+                ImGui::PopID();
+
+                intChanged = ImGui::ToggleButtons(
+                    "Voice##seg_int", &voiceInt,
+                    "Male##m", "Female##f",
+                    ImVec2(90.0f, 0.0f),
+                    voiceTips, &hoveredVoice,
+                    true, ImGuiMouseCursor_ResizeEW);
+                intMin = ImGui::GetItemRectMin();
+                intMax = ImGui::GetItemRectMax();
+                obsCur = ImGui::GetMouseCursor();
+
+                ImGui::PopStyleVar();
+                snap.VerifyBalanced("7zzzp_seg_win");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        // Prime & verify geometry across Charcoal, Rusty, Paper Light, and ImGui Light
+        for (int tm = 0; tm < 4; ++tm) {
+            stepSeg(tm, ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f, 1.0f);
+            IMGEE_TEST_CHECK(segVtxCount > 30); // Two rounded half fills + divider + outer border + centered text
+            IMGEE_TEST_CHECK(boolMax.x > boolMin.x + 120.0f);
+            IMGEE_TEST_CHECK(maxObservedAlpha >= 245u);
+            IMGEE_TEST_CHECK(expOffId != 0 && expOnId != 0 && expOffId != expOnId);
+            // Fixed button_size(90, 0) * 2 = 180px + ItemInnerSpacing + "Voice" label
+            IMGEE_TEST_CHECK((intMax.x - intMin.x) > 180.0f);
+        }
+
+        // Disabled alpha dimming (BeginDisabled / PushStyleVar(Alpha, 0.5f)) dims all control vertices uniformly
+        stepSeg(0, ImVec2(-FLT_MAX, -FLT_MAX), false, 0.0f, 0.5f);
+        IMGEE_TEST_CHECK(maxObservedAlpha <= 135u);
+
+        // Hover unselected right half of bool ToggleButtons -> Hand cursor, click switches false -> true
+        const ImVec2 boolRightPt(boolMax.x - 24.0f, (boolMin.y + boolMax.y) * 0.5f);
+        const ImVec2 boolLeftPt(boolMin.x + 24.0f,  (boolMin.y + boolMax.y) * 0.5f);
+        stepSeg(0, boolRightPt, false, 0.0f, 1.0f);
+        IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_Hand);
+        stepSeg(0, boolRightPt, true,  0.0f, 1.0f);
+        stepSeg(0, boolRightPt, false, 0.0f, 1.0f);
+        IMGEE_TEST_CHECK(boolChanged && modeBool == true);
+
+        // Click left half -> switches true -> false
+        stepSeg(2, boolLeftPt, false, 0.0f, 1.0f);
+        stepSeg(2, boolLeftPt, true,  0.0f, 1.0f);
+        stepSeg(2, boolLeftPt, false, 0.0f, 1.0f);
+        IMGEE_TEST_CHECK(boolChanged && modeBool == false);
+
+        // Hover Voice int ToggleButtons right half (x = intMin.x + 135) -> ResizeEW cursor + out_hovered_item == 1
+        const ImVec2 voiceRightPt(intMin.x + 135.0f, (intMin.y + intMax.y) * 0.5f);
+        const ImVec2 voiceLabelPt(intMax.x - 8.0f,   (intMin.y + intMax.y) * 0.5f);
+        stepSeg(1, voiceRightPt, false, 0.0f, 1.0f);
+        IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_ResizeEW);
+        IMGEE_TEST_CHECK(hoveredVoice == 1);
+
+        // Mouse wheel up over Voice ToggleButtons -> clamps 0 -> 1 without wrapping, latches hoveredVoice == 1
+        ImGui::ClearWheelGestureLock();
+        stepSeg(1, voiceRightPt, false, 1.0f, 1.0f);
+        IMGEE_TEST_CHECK(intChanged && voiceInt == 1);
+        IMGEE_TEST_CHECK(hoveredVoice == 1);
+        // Wheel up again at 1 -> clamps cleanly (no wrap to 0)
+        stepSeg(1, voiceRightPt, false, 1.0f, 1.0f);
+        IMGEE_TEST_CHECK(!intChanged && voiceInt == 1);
+        // Wheel down -> switches 1 -> 0
+        stepSeg(1, voiceRightPt, false, -1.0f, 1.0f);
+        IMGEE_TEST_CHECK(intChanged && voiceInt == 0);
+        IMGEE_TEST_CHECK(hoveredVoice == 0);
+
+        // Click right-hand clickable label "Voice" -> Hand cursor and toggles 0 -> 1
+        stepSeg(2, voiceLabelPt, false, 0.0f, 1.0f);
+        IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_Hand);
+        stepSeg(2, voiceLabelPt, true,  0.0f, 1.0f);
+        IMGEE_TEST_CHECK(intChanged && voiceInt == 1);
+        stepSeg(2, voiceLabelPt, false, 0.0f, 1.0f);
+    }
+
+    io.DisplaySize  = savedDisp;
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    io.MouseWheel   = 0.0f;
+    ImGui::ClearWheelGestureLock();
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -23338,6 +23542,10 @@ int main(int argc, char** argv) {
 
     // Section 7zzzo: Ticker single-row vertical centering & ImGeeBadge centered hero User Guide button above single-line web footer
     RunSection7zzzoTickerCenterAndBadgeHeroTests(io, atlasFonts);
+
+    // Section 7zzzp: Crisp unified segmented styling for ImGui::ToggleButtons (theme-aware accent,
+    // relative-luminance contrast ink, readable trough, unified pill geometry & click/wheel/cursor parity)
+    RunSection7zzzpSegmentedToggleButtonsTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

@@ -363,6 +363,119 @@ namespace ImGui {
             (void)is_hovered;
 #endif
         }
+
+        inline float Clamp01(float v) {
+            return (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v);
+        }
+
+        inline const char* FindVisibleTextEnd(const char* text) {
+            if (!text) return nullptr;
+            const char* p = text;
+            while (*p) {
+                if (p[0] == '#' && p[1] == '#') {
+                    return p;
+                }
+                ++p;
+            }
+            return p;
+        }
+
+        inline float CalcColorChroma(const ImVec4& c) {
+            const float mx = (std::max)(c.x, (std::max)(c.y, c.z));
+            const float mn = (std::min)(c.x, (std::min)(c.y, c.z));
+            return mx - mn;
+        }
+
+        inline float CalcColorSaturation(const ImVec4& c) {
+            const float mx = (std::max)(c.x, (std::max)(c.y, c.z));
+            const float mn = (std::min)(c.x, (std::min)(c.y, c.z));
+            return (mx > 1e-4f) ? ((mx - mn) / mx) : 0.0f;
+        }
+
+        inline float SrgbChannelToLinear(float c) {
+            const float cl = Clamp01(c);
+            return (cl <= 0.04045f) ? (cl / 12.92f) : std::pow((cl + 0.055f) / 1.055f, 2.4f);
+        }
+
+        inline float CalcRelativeLuminance(const ImVec4& c) {
+            return 0.2126f * SrgbChannelToLinear(c.x)
+                 + 0.7152f * SrgbChannelToLinear(c.y)
+                 + 0.0722f * SrgbChannelToLinear(c.z);
+        }
+
+        inline bool IsLightThemeStyle(const ImGuiStyle& style) {
+            const ImVec4& bg = style.Colors[ImGuiCol_WindowBg];
+            return (0.299f * bg.x + 0.587f * bg.y + 0.114f * bg.z) > 0.55f;
+        }
+
+        inline ImVec4 ShiftColorBrightness(const ImVec4& c, float delta) {
+            return ImVec4(
+                Clamp01(c.x + delta),
+                Clamp01(c.y + delta),
+                Clamp01(c.z + delta),
+                c.w);
+        }
+
+        // Theme-aware high-contrast selected segment accent fill:
+        // Uses ImGuiCol_CheckMark or ImGuiCol_SliderGrabActive when chromatic
+        // (preserving warm amber on Rusty, royal blue on Paper Light, indigo on Classic,
+        // ImGui blue on Dark/Light) and falls back to crisp cobalt on monochrome themes
+        // such as Charcoal Slate.
+        inline ImVec4 ResolveSegmentedAccentFill(const ImGuiStyle& style, bool is_light_theme) {
+            const ImVec4 candidates[2] = {
+                style.Colors[ImGuiCol_CheckMark],
+                style.Colors[ImGuiCol_SliderGrabActive]
+            };
+            for (int i = 0; i < 2; ++i) {
+                const ImVec4& c = candidates[i];
+                if (c.w >= 0.40f && CalcColorChroma(c) >= 0.20f && CalcColorSaturation(c) >= 0.25f) {
+                    return ImVec4(Clamp01(c.x), Clamp01(c.y), Clamp01(c.z), 1.0f);
+                }
+            }
+            return is_light_theme
+                ? ImVec4(0.14f, 0.45f, 0.86f, 1.0f)
+                : ImVec4(0.17f, 0.45f, 0.84f, 1.0f);
+        }
+
+        // Strict relative-luminance contrast foreground ink for the selected segment fill.
+        inline ImVec4 ResolveContrastTextColor(const ImVec4& fill_bg) {
+            const float lum = CalcRelativeLuminance(fill_bg);
+            return (lum > 0.34f)
+                ? ImVec4(0.10f, 0.09f, 0.08f, 1.0f)
+                : ImVec4(1.00f, 1.00f, 1.00f, 1.0f);
+        }
+
+        inline void AddRectCompat(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max,
+                                  ImU32 col, float rounding, float thickness) {
+            if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19280)
+            dl->AddRect(p_min, p_max, col, rounding, thickness, ImDrawFlags_RoundCornersAll);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+            dl->AddRect(p_min, p_max, col, rounding, ImDrawFlags_RoundCornersAll, thickness);
+#else
+            dl->AddRect(p_min, p_max, col, rounding, ImDrawCornerFlags_All, thickness);
+#endif
+        }
+
+        inline void AddRectFilledLeftCompat(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max,
+                                            ImU32 col, float rounding) {
+            if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+            dl->AddRectFilled(p_min, p_max, col, rounding, ImDrawFlags_RoundCornersLeft);
+#else
+            dl->AddRectFilled(p_min, p_max, col, rounding, ImDrawCornerFlags_Left);
+#endif
+        }
+
+        inline void AddRectFilledRightCompat(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max,
+                                             ImU32 col, float rounding) {
+            if (!dl) return;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18200)
+            dl->AddRectFilled(p_min, p_max, col, rounding, ImDrawFlags_RoundCornersRight);
+#else
+            dl->AddRectFilled(p_min, p_max, col, rounding, ImDrawCornerFlags_Right);
+#endif
+        }
     } // namespace ToggleButtonDetail
 
     inline void SetDefaultToggleButtonScale(float scale) {
@@ -748,17 +861,47 @@ namespace ImGui {
         bool is_on = (*v != 0);
 
         const ImGuiStyle& style = GetStyle();
+        const char* off_vis_end = ToggleButtonDetail::FindVisibleTextEnd(label_off);
+        const char* on_vis_end  = ToggleButtonDetail::FindVisibleTextEnd(label_on);
+        const ImVec2 off_txt_sz = CalcTextSize(label_off, off_vis_end, false);
+        const ImVec2 on_txt_sz  = CalcTextSize(label_on,  on_vis_end,  false);
+        const float frame_h     = GetFrameHeight();
+        const float off_w       = (button_size.x > 0.0f)
+            ? button_size.x
+            : (std::max)(1.0f, std::ceil(off_txt_sz.x + style.FramePadding.x * 2.0f));
+        const float on_w        = (button_size.x > 0.0f)
+            ? button_size.x
+            : (std::max)(1.0f, std::ceil(on_txt_sz.x + style.FramePadding.x * 2.0f));
+        const float seg_h       = (button_size.y > 0.0f)
+            ? button_size.y
+            : (std::max)(1.0f, std::ceil((std::max)(frame_h, (std::max)(off_txt_sz.y, on_txt_sz.y) + style.FramePadding.y * 2.0f)));
+
+        const char* off_btn_id = (label_off[0] != '\0') ? label_off : "##seg_off";
+        const char* on_btn_id  = (label_on[0]  != '\0') ? label_on  : "##seg_on";
+
         PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, style.ItemSpacing.y));
 
-        // Off Button (0)
-        if (is_on) {
-            PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_FrameBg]);
-            PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
-        } else {
-            PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_ButtonActive]);
-            PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_Text]);
-        }
-        if (Button(label_off, button_size)) {
+        // Off Segment (0)
+        const bool off_clicked = InvisibleButton(off_btn_id, ImVec2(off_w, seg_h));
+        const ImVec2 off_min   = GetItemRectMin();
+        const ImVec2 off_max   = GetItemRectMax();
+        const bool off_hovered = IsItemHovered();
+        const bool off_held    = IsItemActive();
+        const ImGuiID off_id   = GetID(off_btn_id);
+
+        SameLine(0.0f, 0.0f);
+
+        // On Segment (1)
+        const bool on_clicked  = InvisibleButton(on_btn_id, ImVec2(on_w, seg_h));
+        const ImVec2 on_min    = GetItemRectMin();
+        const ImVec2 on_max    = GetItemRectMax();
+        const bool on_hovered  = IsItemHovered();
+        const bool on_held     = IsItemActive();
+        const ImGuiID on_id    = GetID(on_btn_id);
+
+        PopStyleVar();
+
+        if (off_clicked) {
             s_WheelLatchToggleID = 0;
             if (is_on) {
                 *v = 0;
@@ -766,21 +909,7 @@ namespace ImGui {
                 changed = true;
             }
         }
-        bool off_hovered = IsItemHovered();
-        ImGuiID off_id   = GetItemID();
-        PopStyleColor(2);
-
-        SameLine(0.0f, 0.0f);
-
-        // On Button (1)
-        if (is_on) {
-            PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_ButtonActive]);
-            PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_Text]);
-        } else {
-            PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_FrameBg]);
-            PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
-        }
-        if (Button(label_on, button_size)) {
+        if (on_clicked) {
             s_WheelLatchToggleID = 0;
             if (!is_on) {
                 *v = 1;
@@ -788,11 +917,6 @@ namespace ImGui {
                 changed = true;
             }
         }
-        bool on_hovered = IsItemHovered();
-        ImGuiID on_id   = GetItemID();
-        PopStyleColor(2);
-
-        PopStyleVar();
 
         // Optional Right-Side Clickable Label (Matches ImGui::Checkbox & ToggleButton)
         const bool scroll_defeated = ToggleButtonDetail::IsCurrentWindowScrollableY();
@@ -801,6 +925,7 @@ namespace ImGui {
         bool has_visible_text = (id_pos != label) && (label[0] != '\0');
         if (has_visible_text) {
             SameLine(0.0f, style.ItemInnerSpacing.x);
+            AlignTextToFramePadding();
             if (id_pos) {
                 TextUnformatted(label, id_pos);
             } else {
@@ -847,6 +972,90 @@ namespace ImGui {
             }
         } else if (!label_hovered && s_WheelLatchToggleID == toggle_id) {
             s_WheelLatchToggleID = 0;
+        }
+
+        // Paint unified segmented control using the updated state (zero 1-frame lag).
+        // ImGui::GetColorU32(ImVec4) automatically scales alpha by style.Alpha so
+        // ImGui::BeginDisabled() dims the entire control uniformly.
+        if (ImDrawList* dl = GetWindowDrawList()) {
+            const bool is_light_theme  = ToggleButtonDetail::IsLightThemeStyle(style);
+            const ImVec4 base_accent   = ToggleButtonDetail::ResolveSegmentedAccentFill(style, is_light_theme);
+            const float accent_lum     = ToggleButtonDetail::CalcRelativeLuminance(base_accent);
+            const ImVec4 base_trough(
+                style.Colors[ImGuiCol_FrameBg].x,
+                style.Colors[ImGuiCol_FrameBg].y,
+                style.Colors[ImGuiCol_FrameBg].z,
+                (std::max)(style.Colors[ImGuiCol_FrameBg].w, 0.85f));
+            const ImVec4 base_text     = style.Colors[ImGuiCol_Text];
+            const float rounding       = (std::min)(style.FrameRounding, (on_max.y - off_min.y) * 0.5f);
+
+            auto resolveSegmentColors = [&](bool selected, bool hovered, bool held,
+                                            ImVec4& out_fill, ImVec4& out_text) {
+                if (selected) {
+                    if (held) {
+                        out_fill = ToggleButtonDetail::ShiftColorBrightness(base_accent, -0.05f);
+                    } else if (hovered) {
+                        out_fill = ToggleButtonDetail::ShiftColorBrightness(
+                            base_accent, (accent_lum > 0.34f) ? 0.05f : 0.07f);
+                    } else {
+                        out_fill = base_accent;
+                    }
+                    out_text = ToggleButtonDetail::ResolveContrastTextColor(out_fill);
+                } else {
+                    if (held) {
+                        out_fill = ToggleButtonDetail::ShiftColorBrightness(
+                            base_trough, is_light_theme ? -0.10f : 0.11f);
+                        out_fill.w = (std::max)(out_fill.w, 0.96f);
+                    } else if (hovered) {
+                        out_fill = ToggleButtonDetail::ShiftColorBrightness(
+                            base_trough, is_light_theme ? -0.06f : 0.08f);
+                        out_fill.w = (std::max)(out_fill.w, 0.94f);
+                    } else {
+                        out_fill = base_trough;
+                    }
+                    out_text = base_text;
+                    out_text.w *= (hovered || held) ? 0.95f : 0.78f;
+                }
+            };
+
+            ImVec4 off_fill, off_text_col;
+            ImVec4 on_fill,  on_text_col;
+            resolveSegmentColors(!is_on, off_hovered, off_held, off_fill, off_text_col);
+            resolveSegmentColors( is_on, on_hovered,  on_held,  on_fill,  on_text_col);
+
+            ToggleButtonDetail::AddRectFilledLeftCompat(dl,  off_min, off_max, GetColorU32(off_fill), rounding);
+            ToggleButtonDetail::AddRectFilledRightCompat(dl, on_min,  on_max,  GetColorU32(on_fill),  rounding);
+
+            // Crisp 1px vertical center divider + 1px unified outer border
+            ImVec4 border_col = style.Colors[ImGuiCol_Border];
+            border_col.w = (std::max)(border_col.w, is_light_theme ? 0.65f : 0.70f);
+            const ImU32 border_u32 = GetColorU32(border_col);
+            const float div_x = std::floor(off_max.x) + 0.5f;
+            dl->AddLine(ImVec2(div_x, off_min.y + 0.5f), ImVec2(div_x, on_max.y - 0.5f), border_u32, 1.0f);
+            ToggleButtonDetail::AddRectCompat(dl, off_min, on_max, border_u32, rounding, 1.0f);
+
+            // Centered visible label text per segment (clipped cleanly if button_size is tight)
+            auto drawSegmentLabel = [&](const ImVec2& r_min, const ImVec2& r_max,
+                                        const char* txt_begin, const char* txt_end,
+                                        const ImVec2& txt_sz, const ImVec4& txt_col) {
+                if (!txt_begin || txt_begin >= txt_end) return;
+                const float rw = r_max.x - r_min.x;
+                const float rh = r_max.y - r_min.y;
+                const bool need_clip = (txt_sz.x > rw - 2.0f) || (txt_sz.y > rh);
+                if (need_clip) {
+                    dl->PushClipRect(r_min, r_max, true);
+                }
+                const ImVec2 tpos(
+                    std::floor(r_min.x + (rw - txt_sz.x) * 0.5f),
+                    std::floor(r_min.y + (rh - txt_sz.y) * 0.5f));
+                dl->AddText(tpos, GetColorU32(txt_col), txt_begin, txt_end);
+                if (need_clip) {
+                    dl->PopClipRect();
+                }
+            };
+
+            drawSegmentLabel(off_min, off_max, label_off, off_vis_end, off_txt_sz, off_text_col);
+            drawSegmentLabel(on_min,  on_max,  label_on,  on_vis_end,  on_txt_sz,  on_text_col);
         }
 
         int effective_hovered = -1;
