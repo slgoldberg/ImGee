@@ -616,9 +616,9 @@ inline IMGUI_API void ClearImGeeUserGuideBranding() {
 
 inline IMGUI_API const char* GetAboutImGeeMarkdown() {
     return
-        "This interface is built with **ImGee**, a shared open-source toolkit on top of "
-        "[Dear ImGui](https://github.com/ocornut/imgui) that gives applications and plugins "
-        "a consistent, intuitive desktop-like experience.\n\n"
+        "This interface uses **ImGee**, a shared UI toolkit (built on Dear ImGui) that gives "
+        "applications and plugins smooth zooming, effortless mouse-wheel controls, crisp readable "
+        "typography, and consistent themes, Glass mode, and VR ergonomics.\n\n"
         "- **Zoom & `[Fit]`** -- Scale windows smoothly with the zoom bar or <icon gear /> menu, "
         "and click **`[Fit]`** anytime to snap a window back to its natural size.\n"
         "- **Themes & Glass** -- Switch between dark and light palettes or toggle translucent "
@@ -648,11 +648,11 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
 
     std::string welcome_lead;
     if (custom_brand) {
-        welcome_lead = "**" + eff_brand + "** is powered by the open-source **ImGee** toolkit on top of "
-                       "[Dear ImGui](https://github.com/ocornut/imgui). ";
+        welcome_lead = "**" + eff_brand + "** is powered by the open-source **ImGee** toolkit (built on Dear ImGui). ";
     } else {
-        welcome_lead = "This window is powered by **ImGee**, a shared open-source user-interface toolkit built on top of "
-                       "[Dear ImGui](https://github.com/ocornut/imgui). ";
+        welcome_lead = "**ImGee** is a shared UI toolkit (built on Dear ImGui) that gives windows smooth zooming, "
+                       "effortless mouse-wheel controls, crisp readable typography, and consistent themes, Glass "
+                       "mode, and VR ergonomics. ";
     }
     if (!b.product_name.empty()) {
         welcome_lead += "Inside **" + b.product_name + "**, **" + eff_brand + "** ";

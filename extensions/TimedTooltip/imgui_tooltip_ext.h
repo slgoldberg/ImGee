@@ -189,10 +189,11 @@ struct InfoCardState {
     float   cached_wrap_width     = 0.0f;
     float   last_scale            = 1.0f;
     ImGuiID last_content_hash     = 0;
-    bool    did_offscreen_measure = false;
-    bool    is_offscreen_frame    = false;
-    bool    offscreen_clip_pushed = false;
-    bool    font_pushed           = false;
+    bool    did_offscreen_measure     = false;
+    bool    is_offscreen_frame        = false;
+    bool    offscreen_clip_pushed     = false;
+    bool    brought_to_front_onscreen = false;
+    bool    font_pushed               = false;
     int     pushed_colors_inner   = 0;
     ImVec2  last_window_pos       = ImVec2(0.0f, 0.0f);
     ImVec2  last_window_size      = ImVec2(0.0f, 0.0f);
@@ -921,13 +922,27 @@ inline bool BeginInfoCard(const char* window_name,
     const bool opened = ImGui::Begin(window_name, nullptr, win_flags);
     (void)opened;
 #if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
-    // Interactive cards (InfoBox) must sit at the top of BOTH display order and focus order
-    // so FindHoveredWindowEx() never routes clicks/hover through to overlapping parent BeginChild panels.
-    if (interactive && !state.is_offscreen_frame) {
+    // Z-order layering:
+    // - Interactive cards (InfoBox) promote to display & focus front when first appearing onscreen
+    //   or directly clicked (so FindHoveredWindowEx() beats overlapping parent BeginChild panels
+    //   and modals without continuously pulling the InfoBox over tooltips spawned inside it).
+    // - Non-interactive TimedTooltip popups promote to display front every frame so tooltips
+    //   always render on the absolute topmost layer above InfoBoxes and modals.
+    if (!state.is_offscreen_frame) {
         if (ImGuiWindow* cur_win = ImGui::GetCurrentWindowRead()) {
             if (cur_win == cur_win->RootWindow) {
-                ImGui::BringWindowToDisplayFront(cur_win);
-                ImGui::BringWindowToFocusFront(cur_win);
+                if (interactive) {
+                    const bool clicked_card =
+                        ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup) &&
+                        (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2));
+                    if (!state.brought_to_front_onscreen || clicked_card) {
+                        ImGui::BringWindowToDisplayFront(cur_win);
+                        ImGui::BringWindowToFocusFront(cur_win);
+                        state.brought_to_front_onscreen = true;
+                    }
+                } else {
+                    ImGui::BringWindowToDisplayFront(cur_win);
+                }
             }
         }
     }
@@ -2862,9 +2877,10 @@ namespace InfoBoxDetail {
             rt.opened_frame               = cur_frame;
             rt.card.did_offscreen_measure = false;
             rt.card.is_offscreen_frame    = false;
-            rt.card.offscreen_clip_pushed = false;
-            rt.card.last_size             = ImVec2(0.0f, 0.0f);
-            rt.card.close_button_clicked  = false;
+            rt.card.offscreen_clip_pushed     = false;
+            rt.card.brought_to_front_onscreen = false;
+            rt.card.last_size                 = ImVec2(0.0f, 0.0f);
+            rt.card.close_button_clicked      = false;
         }
 
         if (premeasured_body_size && premeasured_body_size->x > 0.0f && premeasured_body_size->y > 0.0f) {
@@ -2875,11 +2891,12 @@ namespace InfoBoxDetail {
 
         // Escape dismissal (skip only if Escape happened on the exact opening frame)
         if (cfg.dismiss_on_escape && cur_frame > rt.opened_frame && InfoCardDetail::IsEscapePressedCompat()) {
-            *p_open                       = false;
-            rt.was_open                   = false;
-            rt.card.did_offscreen_measure = false;
-            rt.card.is_offscreen_frame    = false;
-            rt.card.offscreen_clip_pushed = false;
+            *p_open                           = false;
+            rt.was_open                       = false;
+            rt.card.did_offscreen_measure     = false;
+            rt.card.is_offscreen_frame        = false;
+            rt.card.offscreen_clip_pushed     = false;
+            rt.card.brought_to_front_onscreen = false;
             return false;
         }
 
@@ -2988,12 +3005,13 @@ inline void EndInfoBox() {
     }
 
     if (should_close) {
-        *frame.p_open                 = false;
-        rt.was_open                   = false;
-        rt.card.did_offscreen_measure = false;
-        rt.card.is_offscreen_frame    = false;
-        rt.card.offscreen_clip_pushed = false;
-        rt.card.close_button_clicked  = false;
+        *frame.p_open                     = false;
+        rt.was_open                       = false;
+        rt.card.did_offscreen_measure     = false;
+        rt.card.is_offscreen_frame        = false;
+        rt.card.offscreen_clip_pushed     = false;
+        rt.card.brought_to_front_onscreen = false;
+        rt.card.close_button_clicked      = false;
     }
 }
 

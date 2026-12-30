@@ -51,6 +51,7 @@
 #define IMGEE_TICKER_HOVERLESS_CALLBACK_DEFINED 1
 #define IMGEE_TICKER_DISMISS_BUTTON_DEFINED     1
 #define IMGEE_TICKER_CONFIG_BUTTON_DEFINED      1
+#define IMGEE_TICKER_MIN_WIDTH_DEFINED          1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -190,6 +191,7 @@ struct TickerConfig {
     bool             config_open            = false; // Input hint: highlights [Gear] & freezes live TTL + fade-out
     float            vr_duration_multiplier = 1.75f;
     float            zoom_scale             = 1.0f;
+    float            min_width              = 0.0f;  // Optional unscaled minimum rendered strip width (0 = shrink-wrap)
 };
 
 // Host Hoverless-Pointer Query Hook (true strictly in VR laser-wand mode; false in 2D & 3D VR Mouse).
@@ -996,6 +998,7 @@ public:
         }
 
         const float scale      = TickerDetail::ClampF(cfg.zoom_scale, 0.50f, 3.0f);
+        const float eff_min_w  = (cfg.min_width > 0.0f) ? std::ceil(cfg.min_width * scale) : 0.0f;
         const int   max_vis    = (cfg.max_visible_items > 0) ? cfg.max_visible_items : 12;
         const bool  light_theme = TickerDetail::IsLightThemeActive();
         const ImGuiStyle& st   = ImGui::GetStyle();
@@ -1046,7 +1049,7 @@ public:
             // Mode A: SmoothSweep (HorizontalQueue continuous right-to-left marquee)
             // ----------------------------------------------------------------
             if (is_sweep_mode) {
-                const float strip_w     = (std::max)(120.0f * scale, cfg.max_width * scale);
+                const float strip_w     = (std::max)(eff_min_w, (std::max)(120.0f * scale, cfg.max_width * scale));
                 const float pad_x       = std::round(8.0f * scale);
                 const float pad_y       = std::round(5.0f * scale);
                 const float grip_w      = cfg.show_drag_handle ? std::round(14.0f * scale) : 0.0f;
@@ -1218,7 +1221,7 @@ public:
             // Mode B: ChipShift (HorizontalQueue discrete chips, zero scrollbar)
             // ----------------------------------------------------------------
             else if (!is_caption_mode && !is_vertical_mode) {
-                const float max_w       = (std::max)(120.0f * scale, cfg.max_width * scale);
+                const float max_w       = (std::max)(eff_min_w, (std::max)(120.0f * scale, cfg.max_width * scale));
                 const float outer_pad_x = std::round(7.0f * scale);
                 const float outer_pad_y = std::round(5.0f * scale);
                 const float grip_w      = cfg.show_drag_handle ? std::round(14.0f * scale) : 0.0f;
@@ -1277,7 +1280,7 @@ public:
                     }
                 }
 
-                const float strip_w = (std::min)(max_w, std::ceil(grip_w + outer_pad_x * 2.0f + left_ctrl_res + used_w));
+                const float strip_w = (std::max)(eff_min_w, (std::min)(max_w, std::ceil(grip_w + outer_pad_x * 2.0f + left_ctrl_res + used_w)));
                 strip_max = ImVec2(strip_min.x + strip_w, strip_min.y + strip_h);
                 if (cfg.show_drag_handle) {
                     grip_min     = strip_min;
@@ -1385,8 +1388,8 @@ public:
             // Mode D: VerticalStack (Compact stacked rows capped by max_height)
             // ----------------------------------------------------------------
             else {
-                const float max_w          = (std::max)(160.0f * scale, cfg.max_width * scale);
-                const float min_w          = (std::min)(max_w, (is_caption_mode ? 220.0f : 180.0f) * scale);
+                const float max_w          = (std::max)(eff_min_w, (std::max)(160.0f * scale, cfg.max_width * scale));
+                const float min_w          = (std::max)(eff_min_w, (std::min)(max_w, (is_caption_mode ? 220.0f : 180.0f) * scale));
                 const float pad_x          = std::round(10.0f * scale);
                 const float pad_y          = std::round(7.0f * scale);
                 const float grip_top_extra = cfg.show_drag_handle ? std::round(6.0f * scale) : 0.0f;
@@ -1661,26 +1664,33 @@ public:
                             const ImVec2 cb_max = ImGui::GetItemRectMax();
                             const float  cb_r   = std::round(4.0f * scale);
                             const ImVec4 acc_f  = TickerDetail::ResolveThemeAccent(light_theme);
+                            ImVec4 gcol         = st.Colors[ImGuiCol_Text];
                             if (cfg.config_open) {
+                                const float acc_lum = 0.2126f * acc_f.x + 0.7152f * acc_f.y + 0.0722f * acc_f.z;
                                 ImVec4 abg = acc_f;
-                                abg.w = config_held ? 0.42f : (config_hovered ? 0.34f : 0.24f);
+                                abg.w = config_held ? 0.98f : (config_hovered ? 0.94f : 0.86f);
                                 dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(abg), cb_r);
-                                ImVec4 abd = acc_f;
-                                abd.w = 0.85f;
+                                ImVec4 abd = (acc_lum > 0.55f)
+                                    ? ImVec4(acc_f.x * 0.62f, acc_f.y * 0.62f, acc_f.z * 0.62f, 0.95f)
+                                    : ImVec4((std::min)(1.0f, acc_f.x + 0.24f),
+                                             (std::min)(1.0f, acc_f.y + 0.24f),
+                                             (std::min)(1.0f, acc_f.z + 0.24f), 0.95f);
                                 TickerDetail::AddRectCompat(dl, cb_min, cb_max, ImGui::GetColorU32(abd), cb_r, 1.0f);
-                            } else if (config_hovered || config_held) {
-                                ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, config_held ? 0.18f : 0.10f)
-                                                          : ImVec4(1.0f, 1.0f, 1.0f, config_held ? 0.22f : 0.13f);
-                                dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(hcol), cb_r);
-                            }
-                            ImVec4 gcol = cfg.config_open ? acc_f : st.Colors[ImGuiCol_Text];
-                            if (!cfg.config_open) {
-                                gcol.w *= config_hovered ? 0.98f : 0.65f;
+                                gcol = (acc_lum > 0.55f)
+                                    ? ImVec4(0.08f, 0.09f, 0.12f, 1.00f)
+                                    : ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+                            } else {
+                                if (config_hovered || config_held) {
+                                    ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, config_held ? 0.18f : 0.10f)
+                                                              : ImVec4(1.0f, 1.0f, 1.0f, config_held ? 0.22f : 0.13f);
+                                    dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(hcol), cb_r);
+                                }
+                                gcol.w *= config_hovered ? 0.98f : 0.72f;
                             }
                             TickerDetail::DrawTickerConfigGearGlyph(
                                 dl,
                                 ImVec2((cb_min.x + cb_max.x) * 0.5f, (cb_min.y + cb_max.y) * 0.5f),
-                                ctrl_btn_sz_out * 0.80f,
+                                ctrl_btn_sz_out * 0.92f,
                                 ImGui::GetColorU32(gcol));
                         }
                     }

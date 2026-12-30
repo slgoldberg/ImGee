@@ -140,17 +140,20 @@ struct ConfirmDialogState {
     bool is_open         = false;
     bool dont_ask_again  = false;
     int  last_result     = -1;
+    bool _needs_scroll   = false;
 
     void Open() {
         open_requested  = true;
         close_requested = false;
         last_result     = -1;
+        _needs_scroll   = false;
     }
 
     void Close() {
         open_requested  = false;
         close_requested = true;
         is_open         = false;
+        _needs_scroll   = false;
     }
 };
 
@@ -532,9 +535,11 @@ inline int DrawConfirmDialog(const char* popup_id,
     ImGui::SetNextWindowPos(vp_center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(eff_min_w, 0.0f), ImVec2(eff_max_w, vp_max_h));
 
-    // Guarantee 100% opaque modal backdrop & crisp dim overlay even over translucent Glass windows
+    // Guarantee 100% opaque modal backdrop, crisp border separation & strong dim overlay
+    // even over translucent Glass windows or dark host panels.
     const ImGuiStyle& st    = ImGui::GetStyle();
     const bool light_theme  = ConfirmDialogDetail::IsLightThemeActive();
+    const ImVec4 tone_col   = ConfirmDialogDetail::GetToneAccent(cfg.tone, light_theme);
     ImVec4 opaque_bg        = st.Colors[ImGuiCol_PopupBg];
     const float bg_rgb_sum  = opaque_bg.x + opaque_bg.y + opaque_bg.z;
     if (bg_rgb_sum < 0.05f && !light_theme) {
@@ -544,32 +549,54 @@ inline int DrawConfirmDialog(const char* popup_id,
     }
     opaque_bg.w = 1.00f;
 
+    // Crisp high-contrast modal border (bright slate + subtle tone tint in dark themes;
+    // dark slate + subtle tone tint in light themes) matching BLU-fx modal sharpness.
+    const ImVec4 base_border = light_theme
+        ? ImVec4(0.28f, 0.34f, 0.42f, 1.00f)
+        : ImVec4(0.54f, 0.60f, 0.68f, 1.00f);
+    const ImVec4 modal_border(
+        base_border.x * 0.72f + tone_col.x * 0.28f,
+        base_border.y * 0.72f + tone_col.y * 0.28f,
+        base_border.z * 0.72f + tone_col.z * 0.28f,
+        light_theme ? 0.90f : 0.94f);
+    const float modal_border_sz = (scale >= 1.35f) ? 2.0f : 1.5f;
+
     ImVec4 dim_bg = st.Colors[ImGuiCol_ModalWindowDimBg];
-    if (dim_bg.w < 0.45f) {
-        dim_bg = ImVec4(0.04f, 0.05f, 0.07f, 0.52f);
+    if (dim_bg.w < 0.58f) {
+        dim_bg = light_theme
+            ? ImVec4(0.08f, 0.10f, 0.14f, 0.58f)
+            : ImVec4(0.02f, 0.03f, 0.05f, 0.62f);
     }
 
     ImGui::PushStyleColor(ImGuiCol_PopupBg, opaque_bg);
+    ImGui::PushStyleColor(ImGuiCol_Border, modal_border);
     ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, dim_bg);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, modal_border_sz);
 
     int result = -1;
-    const ImGuiWindowFlags modal_flags =
+    // Suppress spurious ~2px vertical scrollbars under AlwaysAutoResize + vp_max_h constraints
+    // unless rendered content genuinely exceeds vp_max_h.
+    ImGuiWindowFlags modal_flags =
         ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings;
+    if (!state._needs_scroll) {
+        modal_flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    }
 
     if (ImGui::BeginPopupModal(modal_title.c_str(), nullptr, modal_flags)) {
         if (state.close_requested) {
             state.close_requested = false;
             state.is_open         = false;
+            state._needs_scroll   = false;
             ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
-            ImGui::PopStyleColor(2);
+            ImGui::PopStyleVar(1);
+            ImGui::PopStyleColor(3);
             return -1;
         }
 
         state.is_open = true;
 
-        const ImVec4 tone_col     = ConfirmDialogDetail::GetToneAccent(cfg.tone, light_theme);
         const char*  eff_icon     = cfg.icon_name.empty()
             ? ConfirmDialogDetail::GetDefaultToneIconName(cfg.tone)
             : cfg.icon_name.c_str();
@@ -719,9 +746,15 @@ inline int DrawConfirmDialog(const char* popup_id,
             result = cancel_idx;
         }
 
+        // Track whether content genuinely overflows vp_max_h so huge dialogs get a scrollbar
+        // on the next frame while normal confirmation dialogs remain 100% scrollbar-free.
+        const float required_outer_h = (ImGui::GetCursorPosY() - st.ItemSpacing.y) + st.WindowPadding.y;
+        state._needs_scroll = (required_outer_h > vp_max_h + 2.0f) || (ImGui::GetScrollMaxY() > 2.0f);
+
         if (result != -1) {
-            state.last_result = result;
-            state.is_open     = false;
+            state.last_result   = result;
+            state.is_open       = false;
+            state._needs_scroll = false;
             ImGui::CloseCurrentPopup();
         }
 
@@ -729,9 +762,11 @@ inline int DrawConfirmDialog(const char* popup_id,
     } else {
         state.is_open         = false;
         state.close_requested = false;
+        state._needs_scroll   = false;
     }
 
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(1);
+    ImGui::PopStyleColor(3);
     return result;
 }
 

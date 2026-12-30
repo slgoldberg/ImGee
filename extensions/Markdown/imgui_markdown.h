@@ -526,11 +526,11 @@ namespace ImGui
         {
             if( data_.linkIcon && data_.linkIcon[0] != '\0' )
             {
-                tip = std::string( data_.linkIcon ) + " Open in browser\n" + link;
+                tip = std::string( data_.linkIcon ) + " Opens in your web browser:\n" + link;
             }
             else
             {
-                tip = "Open in browser\n" + link;
+                tip = "Opens in your web browser:\n" + link;
             }
         }
         ImGuiID tip_id = ImGui::GetID( link.empty() ? "##md_link_tip" : link.c_str() );
@@ -1080,8 +1080,9 @@ namespace ImGui
             if( !scope || scope->boxes.empty() ) {
                 out_line_start_x = natural_start_x;
                 const float used_on_line = ImMax( 0.0f, cur_pos.x - out_line_start_x );
+                const float min_floor = ( used_on_line > 0.5f ) ? 0.0f : 10.0f;
                 out_width_left = ( explicit_wrap_width > 0.0f )
-                                     ? ImMax( 10.0f, explicit_wrap_width - used_on_line )
+                                     ? ImMax( min_floor, explicit_wrap_width - used_on_line )
                                      : ImGui::GetContentRegionAvail().x;
                 return;
             }
@@ -1101,7 +1102,9 @@ namespace ImGui
                                            ? ( scope->containerLeftX + explicit_wrap_width )
                                            : scope->containerRightX;
             const float right_limit_x = base_right_x - right_inset;
-            out_width_left = ImMax( 10.0f, right_limit_x - cur_pos.x );
+            const float used_on_line = ImMax( 0.0f, cur_pos.x - out_line_start_x );
+            const float min_floor = ( used_on_line > 0.5f ) ? 0.0f : 10.0f;
+            out_width_left = ImMax( min_floor, right_limit_x - cur_pos.x );
         }
 
         // Advances cursor Y past active floats matching 'which' (None = clear both Left and Right).
@@ -1553,16 +1556,43 @@ namespace ImGui
 
                 if( breaks_first_word )
                 {
-                    // Push to next line and suppress inter-item leading space!
-                    ImGui::NewLine();
-                    text_ = first_non_space;
-                    MarkdownDetail::ResolveLineFloatGeometry( wrapWidth, lineStartX, widthLeft );
-                    endLine = ImGui::MarkdownDetail::CalcWordWrapPositionCompat( ImGui::GetFont(), scale, text_, text_end_, widthLeft );
-                    endLine = AdjustWrapForTypography( text_, endLine, text_end_ );
+                    // Avoid orphaning bare attached closing/trailing punctuation (e.g. ")." or ".")
+                    // immediately following an inline code/bold span onto a lone new line.
+                    bool pure_short_closing_punct = ( first_non_space == text_ && text_end_ > text_ && ( text_end_ - text_ ) <= 3 );
+                    if( pure_short_closing_punct )
+                    {
+                        for( const char* pc = text_; pc < text_end_; ++pc )
+                        {
+                            const char ch = *pc;
+                            if( ch != ')' && ch != ']' && ch != '}' && ch != '.' && ch != ',' &&
+                                ch != ';' && ch != ':' && ch != '!' && ch != '?' && ch != '\"' && ch != '\'' )
+                            {
+                                pure_short_closing_punct = false;
+                                break;
+                            }
+                        }
+                    }
+                    if( pure_short_closing_punct )
+                    {
+                        endLine = text_end_;
+                    }
+                    else
+                    {
+                        // Push to next line and suppress inter-item leading space!
+                        ImGui::NewLine();
+                        text_ = first_non_space;
+                        MarkdownDetail::ResolveLineFloatGeometry( wrapWidth, lineStartX, widthLeft );
+                        endLine = ImGui::MarkdownDetail::CalcWordWrapPositionCompat( ImGui::GetFont(), scale, text_, text_end_, widthLeft );
+                        endLine = AdjustWrapForTypography( text_, endLine, text_end_ );
+                    }
                 }
             }
             
+            // Suppress outer ImGui::PushTextWrapPos() while emitting our pre-wrapped segment
+            // so ImGui::TextUnformatted never re-wraps trailing characters to a mis-indented SameLine() X.
+            ImGui::PushTextWrapPos( -1.0f );
             MarkdownDetail::RenderTextWithSearchHighlight( text_, endLine );
+            ImGui::PopTextWrapPos();
             if( endLine > text_ )
             {
                 MarkdownDetail::RecordRenderedTextLineSpan( ImGui::GetItemRectMin(), ImGui::GetItemRectMax() );
@@ -1578,7 +1608,9 @@ namespace ImGui
                 {
                     endLine++;
                 }
+                ImGui::PushTextWrapPos( -1.0f );
                 MarkdownDetail::RenderTextWithSearchHighlight( text_, endLine );
+                ImGui::PopTextWrapPos();
                 if( endLine > text_ )
                 {
                     MarkdownDetail::RecordRenderedTextLineSpan( ImGui::GetItemRectMin(), ImGui::GetItemRectMax() );
@@ -8396,14 +8428,75 @@ namespace ImGui
                 {
 					if( line.emphasisCount <= 3 && ( i - em.text.stop + 1 == line.emphasisCount ) )
                     {
+                        auto isOpenInlineDelim = []( char ch ) -> bool {
+                            return ch == '(' || ch == '[' || ch == '{' || ch == '\"' || ch == '\'';
+                        };
+                        auto isCloseInlinePunct = []( char ch ) -> bool {
+                            return ch == ')' || ch == ']' || ch == '}' || ch == '.' || ch == ',' ||
+                                   ch == ';' || ch == ':' || ch == '!' || ch == '?' || ch == '\"' || ch == '\'';
+                        };
+
                         int lineEnd = em.text.start - line.emphasisCount;
-                        if( lineEnd > line.lineStart && lineEnd > line.lastRenderPosition + 1 )
+                        // Keep immediately attached opening delimiters (e.g. "(" before "`STD`") bound
+                        // with the inline emphasis/code span and any trailing attached punctuation (").")
+                        // so wrapping never strands "(" on line 1 or orphans "." on line 2.
+                        int delimStart = lineEnd;
+                        const bool hasPreChunk = ( lineEnd > line.lineStart && lineEnd > line.lastRenderPosition + 1 );
+                        if( hasPreChunk && textRegion.wrapWidth >= 0.0f )
                         {
-                            line.lineEnd = lineEnd;
-                            RenderLine( markdown_, line, textRegion, mdConfig_ );
-						    ImGui::SameLine( 0.0f, 0.0f );
-                            line.isUnorderedListStart = false;
-                            line.isOrderedListStart = false;
+                            const int preMin = ( line.lastRenderPosition + 1 > line.lineStart ) ? ( line.lastRenderPosition + 1 ) : line.lineStart;
+                            int scan = lineEnd;
+                            while( scan > preMin && isOpenInlineDelim( markdown_[ scan - 1 ] ) )
+                            {
+                                --scan;
+                            }
+                            if( scan < lineEnd && ( scan == preMin || markdown_[ scan - 1 ] == ' ' || markdown_[ scan - 1 ] == '\t' ) )
+                            {
+                                delimStart = scan;
+                            }
+                        }
+
+                        if( hasPreChunk )
+                        {
+                            if( delimStart > line.lineStart && delimStart > line.lastRenderPosition + 1 )
+                            {
+                                // Defer trailing spaces right before an attached delimiter until after cluster fit check
+                                int preRenderEnd = delimStart;
+                                int deferredWsStart = delimStart;
+                                if( delimStart < lineEnd )
+                                {
+                                    const int preMin = ( line.lastRenderPosition + 1 > line.lineStart ) ? ( line.lastRenderPosition + 1 ) : line.lineStart;
+                                    while( preRenderEnd > preMin && ( markdown_[ preRenderEnd - 1 ] == ' ' || markdown_[ preRenderEnd - 1 ] == '\t' ) )
+                                    {
+                                        --preRenderEnd;
+                                    }
+                                    deferredWsStart = preRenderEnd;
+                                }
+                                if( preRenderEnd > line.lineStart && preRenderEnd > line.lastRenderPosition + 1 )
+                                {
+                                    line.lineEnd = preRenderEnd;
+                                    RenderLine( markdown_, line, textRegion, mdConfig_ );
+                                    ImGui::SameLine( 0.0f, 0.0f );
+                                    line.isUnorderedListStart = false;
+                                    line.isOrderedListStart = false;
+                                }
+                                else if( line.isUnorderedListStart )
+                                {
+                                    int numLeadIndents = line.leadSpaceCount / 2;
+                                    textRegion.ApplyLeadIndent( numLeadIndents );
+                                    textRegion.ApplyBullet( mdConfig_.bulletSpacing > 0.0f ? mdConfig_.bulletSpacing : -1.0f );
+                                    line.isUnorderedListStart = false;
+                                }
+                                else if( line.isOrderedListStart )
+                                {
+                                    int numLeadIndents = line.leadSpaceCount / 2;
+                                    textRegion.ApplyLeadIndent( numLeadIndents );
+                                    textRegion.ApplyOrderedNumber( markdown_ + line.orderedListNumStart, markdown_ + line.orderedListNumEnd, mdConfig_.bulletSpacing > 0.0f ? mdConfig_.bulletSpacing : -1.0f );
+                                    line.isOrderedListStart = false;
+                                }
+                                line.lineStart = deferredWsStart;
+                                line.lastRenderPosition = deferredWsStart - 1;
+                            }
                         }
                         else if( line.isUnorderedListStart )
                         {
@@ -8419,6 +8512,96 @@ namespace ImGui
                             textRegion.ApplyOrderedNumber( markdown_ + line.orderedListNumStart, markdown_ + line.orderedListNumEnd, mdConfig_.bulletSpacing > 0.0f ? mdConfig_.bulletSpacing : -1.0f );
                             line.isOrderedListStart = false;
                         }
+
+                        // Look ahead at the atomic inline cluster: [openDelim] + emphasis/code span + [trailingPunct]
+                        const bool hasAttachedDelim = ( delimStart < lineEnd );
+                        if( textRegion.wrapWidth >= 0.0f && em.text.stop > em.text.start )
+                        {
+                            // Measure first contiguous word of the emphasis span (or entire span for code / single-word tokens)
+                            int emFirstEnd = em.text.start;
+                            if( line.emphasisChar == '`' )
+                            {
+                                emFirstEnd = em.text.stop;
+                            }
+                            else
+                            {
+                                while( emFirstEnd < em.text.stop && markdown_[ emFirstEnd ] != ' ' && markdown_[ emFirstEnd ] != '\t' )
+                                {
+                                    ++emFirstEnd;
+                                }
+                            }
+                            int postPunctEnd = i + 1;
+                            if( emFirstEnd == em.text.stop )
+                            {
+                                while( postPunctEnd < (int)markdownLength_ &&
+                                       markdown_[ postPunctEnd ] != '\n' && markdown_[ postPunctEnd ] != '\r' &&
+                                       isCloseInlinePunct( markdown_[ postPunctEnd ] ) )
+                                {
+                                    ++postPunctEnd;
+                                }
+                            }
+
+                            if( hasAttachedDelim || postPunctEnd > i + 1 )
+                            {
+                                float lineStartX = 0.0f, widthLeft = 0.0f;
+                                MarkdownDetail::ResolveLineFloatGeometry( textRegion.wrapWidth, lineStartX, widthLeft );
+                                const float usedOnLine = ImMax( 0.0f, ImGui::GetCursorScreenPos().x - lineStartX );
+                                if( usedOnLine > 1.0f )
+                                {
+                                    float clusterW = 0.0f;
+                                    if( hasAttachedDelim )
+                                    {
+                                        // Include any deferred space between prior word and opening delimiter when checking line-1 fit
+                                        const int wsStart = ( line.lastRenderPosition + 1 > line.lineStart ) ? ( line.lastRenderPosition + 1 ) : line.lineStart;
+                                        if( wsStart < lineEnd )
+                                        {
+                                            clusterW += ImGui::CalcTextSize( markdown_ + wsStart, markdown_ + lineEnd, false ).x;
+                                        }
+                                    }
+                                    {
+                                        MarkdownFormatInfo probeInfo;
+                                        probeInfo.config       = &mdConfig_;
+                                        probeInfo.type         = MarkdownFormatType::EMPHASIS;
+                                        probeInfo.level        = line.emphasisCount;
+                                        probeInfo.emphasisChar = line.emphasisChar;
+                                        mdConfig_.formatCallback( probeInfo, true );
+                                        clusterW += ImGui::CalcTextSize( markdown_ + em.text.start, markdown_ + emFirstEnd, false ).x;
+                                        mdConfig_.formatCallback( probeInfo, false );
+                                    }
+                                    if( postPunctEnd > i + 1 )
+                                    {
+                                        clusterW += ImGui::CalcTextSize( markdown_ + i + 1, markdown_ + postPunctEnd, false ).x;
+                                    }
+                                    const float fullLineW = usedOnLine + widthLeft;
+                                    if( clusterW > widthLeft + 0.5f && clusterW <= fullLineW + 0.5f )
+                                    {
+                                        ImGui::NewLine();
+                                        MarkdownDetail::PrepareLineStartForFloats();
+                                        if( hasAttachedDelim )
+                                        {
+                                            // Drop leading inter-word spaces before "(" now that we started a fresh line
+                                            line.lineStart = delimStart;
+                                            line.lastRenderPosition = delimStart - 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if( hasAttachedDelim )
+                        {
+                            const int emitStart = ( line.lastRenderPosition + 1 > line.lineStart ) ? ( line.lastRenderPosition + 1 ) : line.lineStart;
+                            if( emitStart < lineEnd )
+                            {
+                                line.lineStart = emitStart;
+                                line.lineEnd   = lineEnd;
+                                RenderLine( markdown_, line, textRegion, mdConfig_ );
+                                ImGui::SameLine( 0.0f, 0.0f );
+                                line.isUnorderedListStart = false;
+                                line.isOrderedListStart = false;
+                            }
+                        }
+
 						line.isEmphasis = true;
 						line.lastRenderPosition = em.text.start - 1;
                         line.lineStart = em.text.start;
@@ -8634,10 +8817,6 @@ namespace ImGui
             {
                 linkCb( { markdown_ + link_.text.start, link_.text.size(), markdown_ + link_.url.start, link_.url.size(), mdConfig_.userData, false } );
             }
-            if( mdConfig_.tooltipCallback )
-            {
-                mdConfig_.tooltipCallback( { { markdown_ + link_.text.start, link_.text.size(), markdown_ + link_.url.start, link_.url.size(), mdConfig_.userData, false }, mdConfig_.linkIcon } );
-            }
         }
         return bThisItemHovered;
     }
@@ -8645,6 +8824,50 @@ namespace ImGui
     inline void TextRegion::RenderLinkTextWrapped( const char* text_, const char* text_end_, const Link& link_,
         const char* markdown_, const MarkdownConfig& mdConfig_, const char** linkHoverStart_, bool bIndentToHere_ )
         {
+            auto emitLinkTooltip = [&]( bool linkHovered )
+            {
+                if( mdConfig_.tooltipCallback )
+                {
+                    if( linkHovered )
+                    {
+                        mdConfig_.tooltipCallback( { { markdown_ + link_.text.start, link_.text.size(), markdown_ + link_.url.start, link_.url.size(), mdConfig_.userData, false }, mdConfig_.linkIcon } );
+                    }
+                    return;
+                }
+                // Automatic delayed TimedTooltip for external http:// / https:// links so users
+                // always know before clicking that the link opens in their web browser.
+                const char* urlPtr = markdown_ + link_.url.start;
+                const int   urlLen = link_.url.size();
+                auto startsWithI = []( const char* s, int len, const char* prefix ) -> bool {
+                    const int plen = (int)std::strlen( prefix );
+                    if( len < plen ) return false;
+                    for( int k = 0; k < plen; ++k )
+                    {
+                        char c = s[ k ];
+                        if( c >= 'A' && c <= 'Z' ) c = (char)( c - 'A' + 'a' );
+                        if( c != prefix[ k ] ) return false;
+                    }
+                    return true;
+                };
+                if( urlLen > 7 && ( startsWithI( urlPtr, urlLen, "http://" ) || startsWithI( urlPtr, urlLen, "https://" ) ) )
+                {
+                    std::string urlStr( urlPtr, (size_t)urlLen );
+                    std::string tip = "Opens in your web browser:\n" + urlStr;
+                    uint32_t urlHash = 2166136261u;
+                    for( size_t hi = 0; hi < urlStr.size(); ++hi )
+                    {
+                        urlHash ^= static_cast<unsigned char>( urlStr[ hi ] );
+                        urlHash *= 16777619u;
+                    }
+                    char idBuf[ 64 ];
+                    std::snprintf( idBuf, sizeof( idBuf ), "##md_extlink_%d_%08X",
+                                   link_.text.start, static_cast<unsigned int>( urlHash ) );
+                    const ImGuiID tipId = ImGui::GetID( idBuf );
+                    const bool clicked  = linkHovered && ImGui::IsMouseReleased( 0 );
+                    (void)MarkdownDetail::ShowMarkdownTooltip( tipId, linkHovered, tip.c_str(), 440.0f, -1, clicked );
+                }
+            };
+
             if( wrapWidth < 0.0f )
             {
                 if( text_end_ > text_ )
@@ -8652,6 +8875,7 @@ namespace ImGui
                     MarkdownDetail::PrepareLineStartForFloats();
                 }
                 bool bHovered = RenderLinkText( text_, text_end_, link_, markdown_, mdConfig_, linkHoverStart_ );
+                emitLinkTooltip( bHovered );
                 if( !bHovered && *linkHoverStart_ == markdown_ + link_.text.start )
                 {
                     *linkHoverStart_ = NULL;
@@ -8733,6 +8957,7 @@ namespace ImGui
                 bool bThisLineHovered = RenderLinkText( text_, endLine, link_, markdown_, mdConfig_, linkHoverStart_ );
                 bHovered = bHovered || bThisLineHovered;
             }
+            emitLinkTooltip( bHovered );
             if( !bHovered && *linkHoverStart_ == markdown_ + link_.text.start )
             {
                 *linkHoverStart_ = NULL;

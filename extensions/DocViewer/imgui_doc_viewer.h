@@ -337,8 +337,8 @@ struct DocumentViewerState {
 
     int         theme_index             = DocumentViewerTheme_Charcoal;
     bool        transparent_hud         = true;
-    float       window_opacity          = 0.80f;
-    float       prev_window_opacity     = 0.80f;
+    float       window_opacity          = 0.95f;
+    float       prev_window_opacity     = 0.95f;
     bool        dynamic_cursors_enabled = true;
     bool        is_open                 = true;
 
@@ -1417,7 +1417,7 @@ inline void ParseMarkdownToc(
 inline void ApplyDocumentViewerTheme(
     int theme_index,
     bool transparent_hud = false,
-    float window_opacity = 0.80f,
+    float window_opacity = 0.95f,
     ImGuiStyle* dst = nullptr)
 {
     ImGuiStyle* style = dst ? dst : &ImGui::GetStyle();
@@ -2102,11 +2102,29 @@ inline bool DocumentViewer(
             : pz;
         ImGui::ImGeeCompat::SetWindowFontScale(r2_scale);
 
+        static const char* const kThemeNames[DocumentViewerTheme_COUNT] = {
+            "Charcoal (Default)",
+            "Rusty (Bronze)",
+            "ImGui Dark",
+            "ImGui Classic",
+#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
+            "Paper Light"
+#else
+            "ImGui Light"
+#endif
+        };
+
         const char* toggle_label = cfg.isPoppedOut ? "Custom##dv_trans" : "Glass##dv_trans";
         const char* opac_label   = cfg.isPoppedOut ? "Saturation:" : "Opacity:";
         const float section_gap  = 10.0f * r2_scale;
         const float opac_slider_w = 88.0f * r2_scale;
-        const float theme_combo_w = 138.0f * r2_scale;
+        float max_theme_label_w = 0.0f;
+        for (int ti = 0; ti < DocumentViewerTheme_COUNT; ++ti) {
+            const float tw = ImGui::CalcTextSize(kThemeNames[ti]).x;
+            if (tw > max_theme_label_w) max_theme_label_w = tw;
+        }
+        const ImGuiStyle& r2_st   = ImGui::GetStyle();
+        const float theme_combo_w = std::ceil(max_theme_label_w + r2_st.FramePadding.x * 2.0f + ImGui::GetFrameHeight() + 6.0f * r2_scale);
 
         float right_r2_w = 0.0f;
         if (cfg.showOpacityControls) {
@@ -2241,7 +2259,7 @@ inline bool DocumentViewer(
 #if defined(IMGUI_MOUSE_WHEEL_CONTROLS_H) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS) && !defined(CONTRIB_DISABLE_PERCENT_SLIDER)
                     opac_changed = ImGui::PercentSliderWithReset(
                         cfg.isPoppedOut ? "##dv_saturation" : "##dv_opacity",
-                        &state.window_opacity, 0.80f, 0.10f, 1.00f, "%.0f%%", 0, 0.02f, nullptr, &state.prev_window_opacity);
+                        &state.window_opacity, 0.95f, 0.10f, 1.00f, "%.0f%%", 0, 0.02f, nullptr, &state.prev_window_opacity);
 #else
                     float op_pct = state.window_opacity * 100.0f;
                     if (ImGui::SliderFloat("##dv_opacity", &op_pct, 10.0f, 100.0f, "%.0f%%")) {
@@ -2299,17 +2317,6 @@ inline bool DocumentViewer(
             }
 
             if (cfg.showThemePicker) {
-                static const char* const kThemeNames[DocumentViewerTheme_COUNT] = {
-                    "Charcoal (Default)",
-                    "Rusty (Bronze)",
-                    "ImGui Dark",
-                    "ImGui Classic",
-#if defined(IMGUI_STYLES_H) && !defined(IMGEE_DISABLE_THEMES) && !defined(CONTRIB_DISABLE_THEMES)
-                    "Paper Light"
-#else
-                    "ImGui Light"
-#endif
-                };
                 static const char* const kThemeTips[DocumentViewerTheme_COUNT] = {
                     "**Charcoal (Default)**\nSleek modern slate and graphite studio palette.",
                     "**Rusty (Bronze)**\nWarm low-glare bronze and terracotta palette.",

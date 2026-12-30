@@ -1877,12 +1877,13 @@ static void RunSection7zzzaToastVrHoverlessTests(ImGuiIO& io) {
         renderToastFrame(mgr, cfg, 300.2, "##7zzza_hold_win", ImVec2(-FLT_MAX, -FLT_MAX), false, nullptr, &cardMin, &cardSz);
         IMGEE_TEST_CHECK(cardSz.x >= 260.0f && cardSz.y >= 38.0f);
 
-        // Exact layout coords of [X] and [||] at zoom_scale = 1.0
-        const float fontSz = (std::max)(8.0f, ImGui::GetFontSize());
-        const float btnSz  = std::round((std::max)(18.0f, fontSz * 1.15f));
-        const float dismissCx = cardMin.x + 4.0f + 10.0f + btnSz * 0.5f;
-        const float holdCx    = cardMin.x + 4.0f + 10.0f + btnSz + 4.0f + btnSz * 0.5f;
-        const float btnCy     = cardMin.y + 8.0f + btnSz * 0.5f;
+        // Exact Layout A (Info) top-right utility coords: [||] immediately left of [X] at zoom_scale = 1.0
+        const float fontSz    = (std::max)(8.0f, ImGui::GetFontSize());
+        const float btnSz     = std::round((std::max)(18.0f, fontSz * 1.15f));
+        const float innerX1   = cardMin.x + cardSz.x - 10.0f;
+        const float dismissCx = innerX1 - btnSz * 0.5f;
+        const float holdCx    = innerX1 - btnSz - 4.0f - btnSz * 0.5f;
+        const float btnCy     = cardMin.y + 8.0f + 2.0f + btnSz * 0.5f;
 
         // Hover [||] -> Hand cursor, then click [||] to pin
         io.MousePos = ImVec2(holdCx, btnCy);
@@ -4272,18 +4273,18 @@ static void RunSection7zzziToastTickerConfigButtonTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(szOff.x >= 160.0f && szOff.y >= 38.0f);
         IMGEE_TEST_CHECK(!mgr.WasConfigClicked());
 
-        // 1b. Enabling show_config_button = true adds exactly one button + gap on the primary card
+        // 1b. Enabling show_config_button = true adds at most one button + gap (0px when full-width body already exceeds Row-1)
         cfg.show_config_button = true;
         const ImVec2 szOn = stepToast(cfg, 100.2, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
         const float btnSz = std::round((std::max)(18.0f, fontSzObserved * 1.15f));
         const float expectedDeltaW = btnSz + 4.0f;
-        IMGEE_TEST_CHECK(std::fabs((szOn.x - szOff.x) - expectedDeltaW) <= 1.5f);
+        IMGEE_TEST_CHECK(szOn.x >= szOff.x - 0.5f && (szOn.x - szOff.x) <= expectedDeltaW + 1.5f);
         IMGEE_TEST_CHECK(!mgr.WasConfigClicked());
 
-        // Compute [Gear] center (right beside [X])
+        // Compute Layout B (Warning) top-left [Gear] center (immediately right of [X])
         const ImVec2 gearCtr(
             std::floor(cardStart.x) + 4.0f + 10.0f + btnSz + 4.0f + btnSz * 0.5f,
-            std::floor(cardStart.y) + 8.0f + btnSz * 0.5f);
+            std::floor(cardStart.y) + 8.0f + 4.0f + btnSz * 0.5f);
 
         // Hovering [Gear] shows Hand cursor
         (void)stepToast(cfg, 100.3, gearCtr, false, false);
@@ -4337,7 +4338,7 @@ static void RunSection7zzziToastTickerConfigButtonTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(szExpired.x == 0.0f && szExpired.y == 0.0f);
         IMGEE_TEST_CHECK(!mgr.HasActive(120.80));
 
-        // 1d. Hoverless VR mode: [X] + [||] + [Gear] renders all 3 cleanly & [Gear] clicks cleanly
+        // 1d. Hoverless VR mode: Layout A (Info) top-right [||] + [Gear] + [X] renders all 3 cleanly & [Gear] clicks cleanly
         ImGui::SetToastHostHoverlessPointerCallback([]() -> bool { return true; });
         ImGui::ToastRequest vrReq;
         vrReq.title        = "VR Alert";
@@ -4348,10 +4349,11 @@ static void RunSection7zzziToastTickerConfigButtonTests(ImGuiIO& io) {
         cfg.show_vr_hold_button = true;
         cfg.show_config_button  = true;
         cfg.config_open         = false;
-        (void)stepToast(cfg, 200.1, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        const ImVec2 vrCardSz = stepToast(cfg, 200.1, ImVec2(-FLT_MAX, -FLT_MAX), false, false);
+        const float vrInnerX1 = std::floor(cardStart.x) + vrCardSz.x - 10.0f;
         const ImVec2 vrGearCtr(
-            std::floor(cardStart.x) + 4.0f + 10.0f + 2.0f * (btnSz + 4.0f) + btnSz * 0.5f,
-            std::floor(cardStart.y) + 8.0f + btnSz * 0.5f);
+            vrInnerX1 - btnSz - 4.0f - btnSz * 0.5f,
+            std::floor(cardStart.y) + 8.0f + 2.0f + btnSz * 0.5f);
         (void)stepToast(cfg, 200.2, vrGearCtr, false, false);
         IMGEE_TEST_CHECK(obsCur == ImGuiMouseCursor_Hand);
         (void)stepToast(cfg, 200.3, vrGearCtr, true,  false);
@@ -5130,23 +5132,24 @@ static void RunSection7zzzkToastTickerZoomScaleTests(ImGuiIO& io, const AtlasFon
             cfg.show_config_button  = true;
             cfg.zoom_scale          = zoom;
 
-            // Compute [Gear] button center matching ToastManager layout (right beside [X])
+            // Compute Layout A (Info) top-right [Gear] button center (immediately left of [X])
             const float font_sz_est  = std::round(16.0f * zoom);
-            const float stripe_w     = std::round(4.0f * zoom);
             const float pad_x        = std::round(10.0f * zoom);
             const float pad_y        = std::round(8.0f * zoom);
             const float btn_sz       = std::round((std::max)(18.0f * zoom, font_sz_est * 1.15f));
             const float hold_btn_gap = std::round(4.0f * zoom);
 
             ImVec2 origin(0.0f, 0.0f);
+            ImVec2 cardSz(0.0f, 0.0f);
             for (int f = 0; f < 30; ++f) {
                 io.DeltaTime    = 1.0f / 60.0f;
                 io.MouseDown[0] = false;
                 if (f == 0) {
                     io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
                 } else {
-                    const float gear_x = origin.x + stripe_w + pad_x + btn_sz + hold_btn_gap + btn_sz * 0.5f;
-                    const float gear_y = origin.y + pad_y + btn_sz * 0.5f;
+                    const float inner_x1 = std::floor(origin.x) + cardSz.x - pad_x;
+                    const float gear_x   = inner_x1 - btn_sz - hold_btn_gap - btn_sz * 0.5f;
+                    const float gear_y   = std::floor(origin.y) + pad_y + std::round(2.0f * zoom) + btn_sz * 0.5f;
                     io.MousePos = ImVec2(gear_x, gear_y);
                 }
                 ImGui::NewFrame();
@@ -5155,7 +5158,7 @@ static void RunSection7zzzkToastTickerZoomScaleTests(ImGuiIO& io, const AtlasFon
                 ImGui::Begin("Section7zzzk_GearTip", nullptr,
                              ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
                 origin = ImGui::GetCursorScreenPos();
-                tm.Render(cfg, 100.5 + static_cast<double>(f) * (1.0 / 60.0));
+                cardSz = tm.Render(cfg, 100.5 + static_cast<double>(f) * (1.0 / 60.0));
                 outTipId = ImGui::TimedTooltip::GetActiveTooltipID();
                 ImGui::End();
                 ImGui::Render();
@@ -5621,6 +5624,653 @@ static void RunSection7zzzlVrFollowAndUserGuideBrandingTests(ImGuiIO& io) {
     ImGui::SetImGeeUserGuideLauncher(savedLauncherFn, savedLauncherUd);
     ImGui::SetDynamicCursorsEnabled(savedDynCursors);
     ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
+    ImGui::GetStyle() = savedStyle;
+}
+
+// ============================================================================
+// Section 7zzzm: Consolidated Live-Test Polish & Bug-Fix Batch (v1.8.0)
+//   1. Toast Markdown bold+code measurement & inline punctuation wrap (`STD`).
+//   2. Toast structured slot Layout A (Info/Success) vs Layout B (Warning/Error)
+//   3. TickerConfig::min_width (IMGEE_TICKER_MIN_WIDTH_DEFINED) & active [Gear] contrast
+//   4. Made with ImGee end-user copy + automatic external Markdown link TimedTooltips
+//   5. BeginInfoBox + TimedTooltip z-order (tooltips stay strictly above InfoBox)
+//   6. DocumentViewer 0.95f default opacity & dynamic unclipped Theme combo width
+//   7. ConfirmDialog zero spurious scrollbar + crisp border contrast + genuine overflow scroll
+// ============================================================================
+static void RunSection7zzzmLiveTestPolishBatchTests(ImGuiIO& io, const AtlasFonts& fonts) {
+#if !defined(IMGEE_TICKER_MIN_WIDTH_DEFINED)
+    IMGEE_TEST_CHECK(false && "IMGEE_TICKER_MIN_WIDTH_DEFINED must be defined");
+#endif
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const ImVec2     savedDisp  = io.DisplaySize;
+    const bool       savedDyn   = ImGui::GetDynamicCursorsEnabled();
+    const ImGui::MarkdownConfig* savedDefMd = ImGui::GetDefaultMarkdownConfig();
+    const ImGui::TimedTooltip::TooltipConfig* savedTtCfgPtr = ImGui::TimedTooltip::GetDefaultTooltipConfig();
+    ImGui::TimedTooltip::TooltipConfig fastTt = ImGui::TimedTooltip::GetConfig();
+    fastTt.hover_delay_cycles = 6;
+
+    ImGui::StyleColorsCharcoal();
+    ImGui::SetDynamicCursorsEnabled(true);
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+
+    // Pin deterministic font roles (avoid legacy Fonts[5] == wideBold24 fallback)
+    ImGui::ClearFontRoles();
+    ImGui::SetFontRole(ImGui::ImFontRole::Regular,   fonts.regular16);
+    ImGui::SetFontRole(ImGui::ImFontRole::Bold,      fonts.bold16);
+    ImGui::SetFontRole(ImGui::ImFontRole::Monospace, fonts.regular16);
+
+    // Helper: inspect textured glyph quad bands in a DrawList within [xMin..xMax, yMin..yMax]
+    auto inspectGlyphBands = [](const ImDrawList* dl, float xMin, float xMax, float yMin, float yMax,
+                                float& outMinX, float& outMaxX, float& outMinY, float& outMaxY,
+                                int& outQuadCount, std::vector<std::pair<float, float>>& outLineXs) {
+        outMinX = 1e9f; outMaxX = -1e9f; outMinY = 1e9f; outMaxY = -1e9f;
+        outQuadCount = 0;
+        outLineXs.clear();
+        if (!dl) return;
+        const ImVec2 whiteUv = ImGui::GetFontTexUvWhitePixel();
+        struct Band { float cy; float minX; float maxX; };
+        std::vector<Band> bands;
+        for (int ci = 0; ci < dl->CmdBuffer.Size; ++ci) {
+            const ImDrawCmd& cmd = dl->CmdBuffer[ci];
+            const unsigned int idxEnd = cmd.IdxOffset + cmd.ElemCount;
+            for (unsigned int ii = cmd.IdxOffset; ii + 5 < idxEnd; ii += 6) {
+                const ImDrawVert& v0 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 0)])];
+                const ImDrawVert& v1 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 1)])];
+                const ImDrawVert& v2 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 2)])];
+                const ImDrawVert& v3 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 5)])];
+                const bool isWhite =
+                    std::fabs(v0.uv.x - whiteUv.x) < 1e-4f && std::fabs(v0.uv.y - whiteUv.y) < 1e-4f &&
+                    std::fabs(v2.uv.x - whiteUv.x) < 1e-4f && std::fabs(v2.uv.y - whiteUv.y) < 1e-4f;
+                if (isWhite) continue;
+                const float qMinX = (std::min)((std::min)(v0.pos.x, v1.pos.x), (std::min)(v2.pos.x, v3.pos.x));
+                const float qMaxX = (std::max)((std::max)(v0.pos.x, v1.pos.x), (std::max)(v2.pos.x, v3.pos.x));
+                const float qMinY = (std::min)((std::min)(v0.pos.y, v1.pos.y), (std::min)(v2.pos.y, v3.pos.y));
+                const float qMaxY = (std::max)((std::max)(v0.pos.y, v1.pos.y), (std::max)(v2.pos.y, v3.pos.y));
+                const float qw    = qMaxX - qMinX;
+                const float qh    = qMaxY - qMinY;
+                if (qw < 1.0f || qw > 40.0f || qh < 2.0f || qh > 48.0f) continue;
+                const float qcx = (qMinX + qMaxX) * 0.5f;
+                const float qcy = (qMinY + qMaxY) * 0.5f;
+                if (qcx < xMin || qcx > xMax || qcy < yMin || qcy > yMax) continue;
+                if (qMinX < outMinX) outMinX = qMinX;
+                if (qMaxX > outMaxX) outMaxX = qMaxX;
+                if (qMinY < outMinY) outMinY = qMinY;
+                if (qMaxY > outMaxY) outMaxY = qMaxY;
+                ++outQuadCount;
+                bool matched = false;
+                for (size_t bi = 0; bi < bands.size(); ++bi) {
+                    if (std::fabs(bands[bi].cy - qcy) < 6.0f) {
+                        if (qMinX < bands[bi].minX) bands[bi].minX = qMinX;
+                        if (qMaxX > bands[bi].maxX) bands[bi].maxX = qMaxX;
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) {
+                    bands.push_back({ qcy, qMinX, qMaxX });
+                }
+            }
+        }
+        std::sort(bands.begin(), bands.end(), [](const Band& a, const Band& b) { return a.cy < b.cy; });
+        for (size_t bi = 0; bi < bands.size(); ++bi) {
+            outLineXs.push_back(std::make_pair(bands[bi].minX, bands[bi].maxX));
+        }
+    };
+
+    // -------------------------------------------------------------------------
+    // 1. Toast Markdown Bold+Code Measurement & Inline Punctuation Wrap (`STD`).
+    // -------------------------------------------------------------------------
+    {
+        const std::string baroBody = "Passing transition altitude -- set **29.92 inHg** (`STD`).";
+
+        // 1a. Live Toast at 100% & 90% zoom shrinks cleanly and keeps body on 1 single line
+        for (int zi = 0; zi < 2; ++zi) {
+            const float zoom = (zi == 0) ? 1.00f : 0.90f;
+            ImGui::ToastManager tm;
+            ImGui::ToastRequest req;
+            req.severity     = ImGui::ToastSeverity::Info;
+            req.title        = "Altimeter Setting";
+            req.body         = baroBody;
+            req.use_markdown = true;
+            req.duration_sec = 0.0f;
+            tm.Post(req, 100.0);
+
+            ImGui::ToastConfig cfg;
+            cfg.fade_in_sec         = 0.0f;
+            cfg.min_width           = 200.0f;
+            cfg.max_width           = 520.0f;
+            cfg.show_dismiss_button = true;
+            cfg.show_config_button  = true;
+            cfg.zoom_scale          = zoom;
+
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(32.0f, 32.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 240.0f), ImGuiCond_Always);
+            ImVec2 origin(0.0f, 0.0f);
+            ImVec2 cardSz(0.0f, 0.0f);
+            std::vector<std::pair<float, float>> lines;
+            if (ImGui::Begin("##7zzzm_toast_baro", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                origin = ImGui::GetCursorScreenPos();
+                cardSz = tm.Render(cfg, 100.2);
+                float mnX, mxX, mnY, mxY;
+                int qCnt = 0;
+                // Body sits inside inner card bounds below Row 1 (~30*zoom px below origin.y)
+                inspectGlyphBands(ImGui::GetWindowDrawList(),
+                                  origin.x + 12.0f * zoom, origin.x + cardSz.x - 8.0f * zoom,
+                                  origin.y + 30.0f * zoom, origin.y + cardSz.y - 4.0f * zoom,
+                                  mnX, mxX, mnY, mxY, qCnt, lines);
+                IMGEE_TEST_CHECK(qCnt >= 20);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+
+            IMGEE_TEST_CHECK(cardSz.x > 220.0f * zoom && cardSz.x < 520.0f * zoom);
+            IMGEE_TEST_CHECK(lines.size() == 1); // Must stay on 1 single line, never premature-wrap!
+        }
+
+        // 1b. Deliberately narrow wrapped container WITH outer PushTextWrapPos active inside BeginGroup():
+        //     must keep (`STD`). atomic and NEVER orphan a lone right-aligned "." on a new line!
+        {
+            const float wrapW = 240.0f;
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(400.0f, 220.0f), ImGuiCond_Always);
+            std::vector<std::pair<float, float>> lines;
+            float leftMarginX = 0.0f;
+            if (ImGui::Begin("##7zzzm_md_wrap", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                const ImVec2 winPos = ImGui::GetWindowPos();
+                leftMarginX = ImGui::GetCursorScreenPos().x;
+                ImGui::BeginGroup();
+                ImGui::PushTextWrapPos(leftMarginX + wrapW - winPos.x);
+                ImGui::MarkdownConfig mdCfg;
+                mdCfg.wrapWidth = wrapW;
+                mdCfg.showCodeCopyButton = false;
+                ImGui::MarkdownExt(baroBody.c_str(), baroBody.size(), &mdCfg);
+                ImGui::PopTextWrapPos();
+                ImGui::EndGroup();
+
+                float mnX, mxX, mnY, mxY;
+                int qCnt = 0;
+                inspectGlyphBands(ImGui::GetWindowDrawList(),
+                                  40.0f, 440.0f, 40.0f, 260.0f,
+                                  mnX, mxX, mnY, mxY, qCnt, lines);
+                IMGEE_TEST_CHECK(qCnt >= 20);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+
+            IMGEE_TEST_CHECK(lines.size() >= 2);
+            for (size_t li = 0; li < lines.size(); ++li) {
+                // Every wrapped line must start flush at the left margin (never right-aligned orphan ".")
+                IMGEE_TEST_CHECK(lines[li].first <= leftMarginX + 6.0f);
+                // No tiny lone punctuation orphan line (e.g. a 5px wide "." or "(" alone on a line)
+                IMGEE_TEST_CHECK((lines[li].second - lines[li].first) >= 18.0f);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Toast Structured Slot Layout A (Info/Success) vs Layout B (Warning/Error)
+    // -------------------------------------------------------------------------
+    {
+        auto testToastLayout = [&](ImGui::ToastSeverity sev, bool expectLayoutB) {
+            ImGui::ToastManager tm;
+            int consumed = 0;
+            ImGui::ToastRequest req;
+            req.severity     = sev;
+            req.title        = expectLayoutB ? "Warning Title" : "Info Title";
+            req.body         = "Full-width body text with zero dead vertical left gutter.";
+            req.action_hint  = "Click card to acknowledge";
+            req.duration_sec = 0.0f;
+            req.on_click     = [&]() { ++consumed; };
+            tm.Post(req, 200.0);
+
+            ImGui::ToastConfig cfg;
+            cfg.fade_in_sec         = 0.0f;
+            cfg.min_width           = 260.0f;
+            cfg.max_width           = 460.0f;
+            cfg.show_dismiss_button = true;
+            cfg.show_config_button  = true;
+
+            ImVec2 origin(0.0f, 0.0f);
+            ImVec2 cardSz(0.0f, 0.0f);
+            float  fontSzObs = 16.0f;
+            float  bodyMinX  = 1e9f;
+
+            auto step = [&](ImVec2 mpos, bool lmb, double tSec) {
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MousePos     = mpos;
+                io.MouseDown[0] = lmb;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(560.0f, 240.0f), ImGuiCond_Always);
+                if (ImGui::Begin("##7zzzm_toast_ab", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                    origin    = ImGui::GetCursorScreenPos();
+                    fontSzObs = (std::max)(8.0f, ImGui::GetFontSize());
+                    cardSz    = tm.Render(cfg, tSec);
+                    if (tSec < 200.15) {
+                        float mxX, mnY, mxY;
+                        int qCnt = 0;
+                        std::vector<std::pair<float, float>> bands;
+                        inspectGlyphBands(ImGui::GetWindowDrawList(),
+                                          origin.x + 12.0f, origin.x + cardSz.x - 8.0f,
+                                          origin.y + 30.0f, origin.y + cardSz.y - 4.0f,
+                                          bodyMinX, mxX, mnY, mxY, qCnt, bands);
+                    }
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+            };
+
+            step(ImVec2(-FLT_MAX, -FLT_MAX), false, 200.1);
+            IMGEE_TEST_CHECK(cardSz.x >= 260.0f && cardSz.y >= 60.0f);
+
+            // Body must start at full-width inner left margin (stripe 4 + pad 10 = 14px), NOT shifted by 55px gutter!
+            const float innerX0 = std::floor(origin.x) + 4.0f + 10.0f;
+            const float innerX1 = std::floor(origin.x) + cardSz.x - 10.0f;
+            IMGEE_TEST_CHECK(bodyMinX <= innerX0 + 8.0f);
+
+            const float btnSz = std::round((std::max)(18.0f, fontSzObs * 1.15f));
+            const float btnCy = std::floor(origin.y) + 8.0f + (expectLayoutB ? 4.0f : 2.0f) + btnSz * 0.5f;
+            const ImVec2 gearPos = expectLayoutB
+                ? ImVec2(innerX0 + btnSz + 4.0f + btnSz * 0.5f, btnCy)
+                : ImVec2(innerX1 - btnSz - 4.0f - btnSz * 0.5f, btnCy);
+            const ImVec2 dismissPos = expectLayoutB
+                ? ImVec2(innerX0 + btnSz * 0.5f, btnCy)
+                : ImVec2(innerX1 - btnSz * 0.5f, btnCy);
+
+            // Click [Gear] -> fires WasConfigClicked() without consuming
+            step(gearPos, false, 200.2);
+            step(gearPos, true,  200.3);
+            step(gearPos, false, 200.4);
+            IMGEE_TEST_CHECK(tm.WasConfigClicked());
+            IMGEE_TEST_CHECK(consumed == 0);
+            IMGEE_TEST_CHECK(tm.HasActive(200.4));
+
+            // Render config_open = true in both Dark and Paper Light to verify high-contrast active styling
+            cfg.config_open = true;
+            step(ImVec2(-FLT_MAX, -FLT_MAX), false, 200.5);
+            ImGui::StyleColorsPaperLight();
+            step(ImVec2(-FLT_MAX, -FLT_MAX), false, 200.6);
+            ImGui::StyleColorsCharcoal();
+            cfg.config_open = false;
+
+            // Click [X] -> dismisses cleanly without consuming
+            step(dismissPos, false, 200.7);
+            step(dismissPos, true,  200.8);
+            step(dismissPos, false, 200.9);
+            IMGEE_TEST_CHECK(!tm.HasActive(200.9));
+            IMGEE_TEST_CHECK(consumed == 0);
+        };
+
+        testToastLayout(ImGui::ToastSeverity::Info,    false);
+        testToastLayout(ImGui::ToastSeverity::Success, false);
+        testToastLayout(ImGui::ToastSeverity::Warning, true);
+        testToastLayout(ImGui::ToastSeverity::Error,   true);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. TickerConfig::min_width across all 4 modes + active [Gear] styling
+    // -------------------------------------------------------------------------
+    {
+        auto renderTickerMode = [&](ImGui::TickerLayout lay, ImGui::TickerMotionMode mot,
+                                    float minW, float zoom, bool cfgOpen) -> ImVec2 {
+            ImGui::TickerFeed feed;
+            ImGui::TickerItem item;
+            item.label = "ALT";
+            item.ttl_sec = 10.0f;
+            feed.Push(item, 300.0);
+
+            ImGui::TickerConfig cfg;
+            cfg.layout             = lay;
+            cfg.motion_mode        = mot;
+            cfg.max_width          = 280.0f;
+            cfg.min_width          = minW;
+            cfg.zoom_scale         = zoom;
+            cfg.show_config_button = true;
+            cfg.config_open        = cfgOpen;
+
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(760.0f, 260.0f), ImGuiCond_Always);
+            ImVec2 outSz(0.0f, 0.0f);
+            if (ImGui::Begin("##7zzzm_ticker_minw", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                outSz = feed.RenderOverlay(cfg, 300.1);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return outSz;
+        };
+
+        const ImVec2 chipAuto   = renderTickerMode(ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::ChipShift,   0.0f,   1.00f, false);
+        const ImVec2 chipMin    = renderTickerMode(ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::ChipShift,   360.0f, 1.00f, true);
+        const ImVec2 chipMin125 = renderTickerMode(ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::ChipShift,   360.0f, 1.25f, true);
+        const ImVec2 sweepMin   = renderTickerMode(ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::SmoothSweep, 360.0f, 1.00f, true);
+        const ImVec2 capMin     = renderTickerMode(ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::CaptionRoll, 360.0f, 1.00f, true);
+        const ImVec2 vertMin    = renderTickerMode(ImGui::TickerLayout::VerticalStack,   ImGui::TickerMotionMode::ChipShift,   360.0f, 1.00f, true);
+
+        IMGEE_TEST_CHECK(chipAuto.x > 40.0f && chipAuto.x < 240.0f);
+        IMGEE_TEST_CHECK(chipMin.x    >= 359.5f);
+        IMGEE_TEST_CHECK(chipMin125.x >= 449.5f);
+        IMGEE_TEST_CHECK(sweepMin.x   >= 359.5f);
+        IMGEE_TEST_CHECK(capMin.x     >= 359.5f);
+        IMGEE_TEST_CHECK(vertMin.x    >= 359.5f);
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Made with ImGee End-User Copy + Automatic External Link TimedTooltip
+    // -------------------------------------------------------------------------
+    {
+        const char* aboutMd = ImGui::GetAboutImGeeMarkdown();
+        IMGEE_TEST_CHECK(aboutMd != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(aboutMd, "Dear ImGui") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(aboutMd, "[Dear ImGui](https://github.com/ocornut/imgui)") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(aboutMd, "mouse wheel") != nullptr || std::strstr(aboutMd, "wheel") != nullptr);
+
+        ImGui::ClearImGeeUserGuideBranding();
+        const char* guideMd = ImGui::GetImGeeUserGuideMarkdown();
+        IMGEE_TEST_CHECK(guideMd != nullptr);
+        const char* devSec = std::strstr(guideMd, "## For Developers");
+        IMGEE_TEST_CHECK(devSec != nullptr);
+        const std::string beforeDev(guideMd, static_cast<size_t>(devSec - guideMd));
+        IMGEE_TEST_CHECK(beforeDev.find("Dear ImGui") != std::string::npos);
+        IMGEE_TEST_CHECK(beforeDev.find("[Dear ImGui](https://github.com/ocornut/imgui)") == std::string::npos);
+        IMGEE_TEST_CHECK(std::strstr(devSec, "[Dear ImGui](https://github.com/ocornut/imgui)") != nullptr);
+
+        // External http/https Markdown link with default tooltipCallback == nullptr shows delayed TimedTooltip
+        ImGui::TimedTooltip::SetDefaultTooltipConfig(&fastTt);
+
+        ImVec2 linkMin(0.0f, 0.0f), linkMax(0.0f, 0.0f);
+        ImGuiID extLinkTipId = 0;
+        const std::string extMd = "Visit [Example Docs](https://example.com/guide) for details.";
+        for (int f = 0; f < 25; ++f) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MouseDown[0] = false;
+            io.MousePos     = (f == 0) ? ImVec2(-FLT_MAX, -FLT_MAX)
+                                       : ImVec2((linkMin.x + linkMax.x) * 0.5f, (linkMin.y + linkMax.y) * 0.5f);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(480.0f, 160.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzm_extlink_win", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::MarkdownConfig mdCfg; // tooltipCallback == nullptr by default!
+                ImGui::MarkdownExt(extMd.c_str(), extMd.size(), &mdCfg);
+                if (f == 0) {
+                    // Hover over "Example Docs" right past "Visit "
+                    const float visitW = ImGui::CalcTextSize("Visit ").x;
+                    const float linkW  = ImGui::CalcTextSize("Example Docs").x;
+                    const ImVec2 winP  = ImGui::GetWindowPos();
+                    const ImVec2 pad   = ImGui::GetStyle().WindowPadding;
+                    linkMin = ImVec2(winP.x + pad.x + visitW + 4.0f, winP.y + pad.y + 2.0f);
+                    linkMax = ImVec2(winP.x + pad.x + visitW + linkW - 4.0f, winP.y + pad.y + ImGui::GetTextLineHeight() - 2.0f);
+                }
+                extLinkTipId = ImGui::TimedTooltip::GetActiveTooltipID();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            if (extLinkTipId != 0) break;
+        }
+        IMGEE_TEST_CHECK(extLinkTipId != 0);
+        // Dismiss link tooltip
+        io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 160.0f), ImGuiCond_Always);
+        ImGui::Begin("##7zzzm_extlink_win", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Tooltips Inside Interactive BeginInfoBox Must Render Strictly Above InfoBox
+    // -------------------------------------------------------------------------
+    {
+        bool boxOpen = true;
+        ImGui::InfoBoxConfig ibCfg;
+        ibCfg.preset            = ImGui::InfoCardPreset::IdeInspector;
+        ibCfg.show_close_button = true;
+        ibCfg.header.title      = "Inspector Z-Order";
+
+        ImVec2 innerBtnMin(0.0f, 0.0f), innerBtnMax(0.0f, 0.0f);
+        int verifiedFrames = 0;
+
+        for (int f = 0; f < 30; ++f) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MouseDown[0] = false;
+            io.MousePos     = (f < 3 || innerBtnMax.x <= innerBtnMin.x)
+                                  ? ImVec2(-FLT_MAX, -FLT_MAX)
+                                  : ImVec2((innerBtnMin.x + innerBtnMax.x) * 0.5f, (innerBtnMin.y + innerBtnMax.y) * 0.5f);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(520.0f, 320.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzm_ib_host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                const ImVec2 aMin(60.0f, 60.0f), aMax(160.0f, 84.0f);
+                if (ImGui::BeginInfoBox("##7zzzm_ib_card", &boxOpen, aMin, aMax, ibCfg)) {
+                    ImGui::TextUnformatted("InfoBox body line");
+                    (void)ImGui::ButtonLink("Hover Inner Action");
+                    if (ImGui::GetItemRectMax().x > ImGui::GetItemRectMin().x && ImGui::GetWindowPos().x > -1000.0f) {
+                        innerBtnMin = ImGui::GetItemRectMin();
+                        innerBtnMax = ImGui::GetItemRectMax();
+                    }
+                    ImGui::TimedTooltip::TextMD("Tooltip **must** render above InfoBox!");
+                    ImGui::EndInfoBox();
+                }
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+
+            if (f >= 8) {
+                ImGuiContext* c = ImGui::GetCurrentContext();
+                int hostDispIdx = -1;
+                int ibDispIdx   = -1;
+                int ttDispIdx   = -1;
+                if (c) {
+                    for (int wi = 0; wi < c->Windows.Size; ++wi) {
+                        ImGuiWindow* w = c->Windows[wi];
+                        if (!w || !w->WasActive) continue;
+                        if (std::strcmp(w->Name, "##7zzzm_ib_host") == 0) hostDispIdx = wi;
+                        else if (std::strstr(w->Name, "##IB_") != nullptr) ibDispIdx = wi;
+                        else if (std::strstr(w->Name, "##TT_") != nullptr) ttDispIdx = wi;
+                    }
+                }
+                if (hostDispIdx >= 0 && ibDispIdx >= 0 && ttDispIdx >= 0) {
+                    IMGEE_TEST_CHECK(ibDispIdx > hostDispIdx);
+                    IMGEE_TEST_CHECK(ttDispIdx > ibDispIdx);
+                    ++verifiedFrames;
+                    if (verifiedFrames >= 5) break;
+                }
+            }
+        }
+        IMGEE_TEST_CHECK(verifiedFrames >= 5);
+
+        // Close InfoBox cleanly
+        boxOpen = false;
+        io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(520.0f, 320.0f), ImGuiCond_Always);
+        ImGui::Begin("##7zzzm_ib_host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. DocumentViewer Default Opacity 0.95f & Dynamic Unclipped Theme Combo Width
+    // -------------------------------------------------------------------------
+    {
+        ImGui::DocumentViewerState dvDef;
+        IMGEE_TEST_CHECK(std::fabs(dvDef.window_opacity - 0.95f) < 0.001f);
+        IMGEE_TEST_CHECK(std::fabs(dvDef.prev_window_opacity - 0.95f) < 0.001f);
+
+        // Verify Theme combo width never clips "Charcoal (Default)" at 1.0x or 1.5x zoom
+        for (int zi = 0; zi < 2; ++zi) {
+            const float z = (zi == 0) ? 1.0f : 1.5f;
+            ImGui::DocumentViewerState dvSt;
+            dvSt.viewport.SetZoom(z);
+            ImGui::DocumentViewerConfig dvCfg;
+            dvCfg.showThemePicker     = true;
+            dvCfg.showOpacityControls = false;
+            dvCfg.scaleRow2WithZoom   = true;
+
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(980.0f, 360.0f), ImGuiCond_Always);
+            float comboSpanW   = 0.0f;
+            float neededLabelW = 0.0f;
+            if (ImGui::Begin("##7zzzm_doc_theme", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                (void)ImGui::DocumentViewer("##7zzzm_dv", "# Heading\n\nBody text.\n", dvSt, &dvCfg);
+                // Measure rendered "Charcoal (Default)" glyphs inside Row 2 (right half of window)
+                ImGui::ImGeeCompat::SetWindowFontScale(z);
+                neededLabelW = ImGui::CalcTextSize("Charcoal (Default)").x;
+                ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+                const ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImVec2 whiteUv = ImGui::GetFontTexUvWhitePixel();
+                const float winRightX = 20.0f + 980.0f;
+                float minX = 1e9f, maxX = -1e9f;
+                // Row 2 sits below Row 1 (y ~ 52..110) and Theme combo sits right-aligned near winRightX
+                for (int ci = 0; ci < dl->CmdBuffer.Size; ++ci) {
+                    const ImDrawCmd& cmd = dl->CmdBuffer[ci];
+                    const unsigned int idxEnd = cmd.IdxOffset + cmd.ElemCount;
+                    for (unsigned int ii = cmd.IdxOffset; ii + 5 < idxEnd; ii += 6) {
+                        const ImDrawVert& v0 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 0)])];
+                        const ImDrawVert& v2 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 2)])];
+                        const bool isWhite =
+                            std::fabs(v0.uv.x - whiteUv.x) < 1e-4f && std::fabs(v0.uv.y - whiteUv.y) < 1e-4f &&
+                            std::fabs(v2.uv.x - whiteUv.x) < 1e-4f && std::fabs(v2.uv.y - whiteUv.y) < 1e-4f;
+                        if (isWhite) continue;
+                        if (v0.pos.y >= 46.0f && v2.pos.y <= 130.0f && v0.pos.x >= winRightX - 380.0f * z) {
+                            if (v0.pos.x < minX) minX = v0.pos.x;
+                            if (v2.pos.x > maxX) maxX = v2.pos.x;
+                        }
+                    }
+                }
+                comboSpanW = (maxX > minX) ? (maxX - minX) : 0.0f;
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            // Combined "Theme: Charcoal (Default)" span must exceed full unclipped "Charcoal (Default)" width
+            IMGEE_TEST_CHECK(neededLabelW > 100.0f * z);
+            IMGEE_TEST_CHECK(comboSpanW >= neededLabelW - 2.0f);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. ConfirmDialog Zero Spurious Scrollbar, Crisp Modal Border & Genuine Overflow Scroll
+    // -------------------------------------------------------------------------
+    {
+        // 7a. Normal 2-line dialog -> ZERO vertical scrollbar (NoScrollbar flag set, ScrollMax.y == 0) + crisp border
+        ImGui::ConfirmDialogConfig cfg = ImGui::MakeConfirmDialog(
+            "Discard Changes?",
+            "You have unsaved changes in your settings.\nDiscard them and close?",
+            "Discard", "Keep Editing",
+            ImGui::ConfirmDialogTone::Warning, ImGui::ConfirmButtonRole::Danger);
+        ImGui::ConfirmDialogState st;
+        st.Open();
+
+        ImGuiWindow* modalWin = nullptr;
+        for (int f = 0; f < 4; ++f) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 400.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzm_cd_host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                (void)ImGui::DrawConfirmDialog("7zzzm_normal_cd", cfg, st);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            modalWin = ImGui::FindWindowByName("Discard Changes?###7zzzm_normal_cd");
+        }
+        IMGEE_TEST_CHECK(st.is_open);
+        IMGEE_TEST_CHECK(modalWin != nullptr);
+        IMGEE_TEST_CHECK(modalWin->ScrollMax.y == 0.0f);
+        IMGEE_TEST_CHECK((modalWin->Flags & ImGuiWindowFlags_NoScrollbar) != 0);
+        IMGEE_TEST_CHECK(modalWin->WindowBorderSize >= 1.49f);
+        st.Close();
+        // Flush close
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 400.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzm_cd_host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            (void)ImGui::DrawConfirmDialog("7zzzm_normal_cd", cfg, st);
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+
+        // 7b. Genuine overflow (35 lines inside a short 800x240 viewport) -> engages scrollbar automatically
+        io.DisplaySize = ImVec2(800.0f, 240.0f);
+        std::string tallBody;
+        for (int li = 0; li < 35; ++li) {
+            tallBody += "Overflow line item for scroll check.\n\n";
+        }
+        ImGui::ConfirmDialogConfig tallCfg = ImGui::MakeConfirmDialog(
+            "Long Notice", tallBody, "OK", "Cancel",
+            ImGui::ConfirmDialogTone::Info, ImGui::ConfirmButtonRole::Primary);
+        ImGui::ConfirmDialogState tallSt;
+        tallSt.Open();
+        ImGuiWindow* tallModalWin = nullptr;
+        for (int f = 0; f < 4; ++f) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 200.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzm_cd_tall_host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                (void)ImGui::DrawConfirmDialog("7zzzm_tall_cd", tallCfg, tallSt);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            tallModalWin = ImGui::FindWindowByName("Long Notice###7zzzm_tall_cd");
+        }
+        IMGEE_TEST_CHECK(tallSt.is_open);
+        IMGEE_TEST_CHECK(tallSt._needs_scroll);
+        IMGEE_TEST_CHECK(tallModalWin != nullptr);
+        IMGEE_TEST_CHECK((tallModalWin->Flags & ImGuiWindowFlags_NoScrollbar) == 0);
+        IMGEE_TEST_CHECK(tallModalWin->ScrollMax.y > 20.0f);
+        tallSt.Close();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 200.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzm_cd_tall_host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            (void)ImGui::DrawConfirmDialog("7zzzm_tall_cd", tallCfg, tallSt);
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    ImGui::ClearFontRoles();
+    ImGui::SetDefaultMarkdownConfig(savedDefMd);
+    ImGui::TimedTooltip::SetDefaultTooltipConfig(savedTtCfgPtr);
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
+    io.DisplaySize  = savedDisp;
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
     ImGui::GetStyle() = savedStyle;
 }
 
@@ -21854,6 +22504,11 @@ int main(int argc, char** argv) {
     // Section 7zzzl: Built-in "magnet" icon, WindowChrome VR-only Row-1 Follow on Teleport toggle,
     // and brandable plain-English End-User Guide (SetImGeeUserGuideBranding / ClearImGeeUserGuideBranding)
     RunSection7zzzlVrFollowAndUserGuideBrandingTests(io);
+
+    // Section 7zzzm: Consolidated live-test polish & bug-fix batch (Toast Markdown measurement & inline wrap,
+    // Toast Layout A/B, TickerConfig::min_width, Made with ImGee copy & external link tooltips,
+    // BeginInfoBox + TimedTooltip z-order, DocumentViewer 0.95f default & dynamic Theme combo, ConfirmDialog scrollbar/border)
+    RunSection7zzzmLiveTestPolishBatchTests(io, atlasFonts);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

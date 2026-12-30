@@ -459,14 +459,16 @@ namespace ToastDetail {
         float prev_win_scale     = 1.0f;
         float prev_scale_main    = 1.0f;
 
-        explicit ScopedToastFontScale(ImFont* desired_font, float zoom_scale, bool apply_zoom = true) {
+        explicit ScopedToastFontScale(ImFont* desired_font, float zoom_scale, bool apply_zoom = true, float rel_scale = 1.0f) {
             const float eff_scale = ClampF(zoom_scale, 0.50f, 3.0f);
+            const float eff_rel   = ClampF(rel_scale,  0.50f, 2.0f);
             ImFont* cur_font = ImGui::GetFont();
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
             ImGuiStyle& st = ImGui::GetStyle();
             prev_scale_main = st.FontScaleMain;
-            if (apply_zoom && std::fabs(eff_scale - 1.0f) > 0.005f) {
-                st.FontScaleMain   = prev_scale_main * eff_scale;
+            const float mult = (apply_zoom ? eff_scale : 1.0f) * eff_rel;
+            if (std::fabs(mult - 1.0f) > 0.005f) {
+                st.FontScaleMain   = prev_scale_main * mult;
                 changed_scale_main = true;
             }
             ImFont* target = desired_font ? desired_font : cur_font;
@@ -474,20 +476,21 @@ namespace ToastDetail {
                 const float base_sz = (target && target->LegacySize > 0.0f)
                     ? target->LegacySize
                     : ((st.FontSizeBase > 0.0f) ? st.FontSizeBase : 14.0f);
-                // Keep base_sz unscaled: st.FontScaleMain applies eff_scale uniformly across
-                // plain text, MarkdownExt (PushMarkdownFont / headings / size tags), StyledText,
-                // badges, icons, and MeasureMarkdownLineWidth without snapping back to 1.0x.
+                // Keep base_sz unscaled: st.FontScaleMain applies eff_scale * eff_rel uniformly
+                // across plain text, MarkdownExt (PushMarkdownFont / headings / size tags),
+                // StyledText, badges, icons, and MeasureMarkdownLineWidth without snapping back.
                 ImGui::PushFont(target, base_sz);
                 pushed_font = true;
             }
 #else
-            if (apply_zoom) {
-                const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.05f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
-                if (cur_font && cur_font->FontSize > 0.0f && ImGui::GetFontSize() > 0.0f) {
-                    const float observed = ImGui::GetFontSize() / (cur_font->FontSize * global_scale);
-                    if (observed > 0.05f && std::fabs(observed - eff_scale) > 0.005f) {
+            const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.05f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
+            if (cur_font && cur_font->FontSize > 0.0f && ImGui::GetFontSize() > 0.0f) {
+                const float observed = ImGui::GetFontSize() / (cur_font->FontSize * global_scale);
+                if (observed > 0.05f) {
+                    const float target_scale = apply_zoom ? (eff_scale * eff_rel) : (observed * eff_rel);
+                    if (std::fabs(observed - target_scale) > 0.005f) {
                         prev_win_scale = observed;
-                        ImGui::SetWindowFontScale(eff_scale);
+                        ImGui::SetWindowFontScale(target_scale);
                         changed_scale = true;
                     }
                 }
@@ -582,8 +585,28 @@ namespace ToastDetail {
         return max_w;
     }
 
+    // High-contrast active pill palette for latched utility buttons ([Gear] config_open, [||] user_pinned).
+    // Uses a crisp solid/rich accent pill paired with luminance-matched ink (pure white on dark/mid accents,
+    // crisp dark charcoal on bright accents like Warning amber) so active toggles pop cleanly in Dark & Light themes.
+    inline void ComputeActivePillColors(const ImVec4& accent, bool hovered, bool held,
+                                        ImVec4& out_bg, ImVec4& out_border, ImVec4& out_glyph) {
+        const float lum = 0.2126f * accent.x + 0.7152f * accent.y + 0.0722f * accent.z;
+        out_bg   = accent;
+        out_bg.w = held ? 0.98f : (hovered ? 0.94f : 0.86f);
+        if (lum > 0.55f) {
+            out_border = ImVec4(accent.x * 0.62f, accent.y * 0.62f, accent.z * 0.62f, 0.95f);
+            out_glyph  = ImVec4(0.08f, 0.09f, 0.12f, 1.00f);
+        } else {
+            out_border = ImVec4((std::min)(1.0f, accent.x + 0.24f),
+                                (std::min)(1.0f, accent.y + 0.24f),
+                                (std::min)(1.0f, accent.z + 0.24f), 0.95f);
+            out_glyph  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+        }
+    }
+
     // Visual single-line width measurement that avoids inflating card width with raw markup
-    // syntax characters (**, <pill>, <icon .../>, :shortcode:) when rich markup is enabled.
+    // syntax characters (**, <pill>, <icon .../>, :shortcode:) while resolving true Bold,
+    // Italic, Monospace, and inline-code capsule metrics matching MarkdownExt().
     inline float MeasureVisualMaxLineWidth(const std::string& text, bool treat_as_markup) {
         if (text.empty()) return 0.0f;
         if (!treat_as_markup) {
@@ -594,7 +617,13 @@ namespace ToastDetail {
         const char* p   = text.c_str();
         const char* end = p + text.size();
 #if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
-        const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig();
+        // Resolve typography font roles (Regular/Bold/Italic/Monospace) identically to MarkdownExt()
+        // so bold runs (**29.92 inHg**) and inline code spans (`STD` / <code>STD</code>) measure accurately.
+        ImGui::MarkdownConfig resolved_md;
+        if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
+            resolved_md = *def_md;
+        }
+        ImGui::ResolveMarkdownConfigFonts(resolved_md);
 #endif
         while (p < end) {
             const char* nl = p;
@@ -608,9 +637,15 @@ namespace ToastDetail {
                     ? ImGui::PreprocessMarkdownIconsAndShortcodes(p, seg_len, preprocessed_line)
                     : false;
                 if (had_pp) {
-                    w = ImGui::MeasureMarkdownLineWidth(preprocessed_line.c_str(), preprocessed_line.size(), def_md);
+                    w = ImGui::MeasureMarkdownLineWidth(preprocessed_line.c_str(), preprocessed_line.size(), &resolved_md);
                 } else {
-                    w = ImGui::MeasureMarkdownLineWidth(p, seg_len, def_md);
+                    w = ImGui::MeasureMarkdownLineWidth(p, seg_len, &resolved_md);
+                }
+                // Account for per-segment SameLine(0, 0) integer rounding slack across inline bold/code runs
+                if (std::memchr(p, '*', seg_len) != nullptr ||
+                    std::memchr(p, '`', seg_len) != nullptr ||
+                    std::memchr(p, '<', seg_len) != nullptr) {
+                    w += 4.0f * (font_sz / 14.0f);
                 }
 #else
                 // Lightweight standalone tag-stripper fallback when MarkdownExt is not included
@@ -1024,14 +1059,22 @@ public:
             {
                 ToastDetail::ScopedToastFontScale base_font_scope(ToastDetail::ResolveToastRegularFont(), scale);
 
+                // Structured slot typography scales: prominent 1.08x bold title, 1.0x body, 0.88x muted hint
+                static constexpr float kTitleRelScale = 1.08f;
+                static constexpr float kHintRelScale  = 0.88f;
+
                 const float font_sz      = (std::max)(8.0f, ImGui::GetFontSize());
                 ImFont* const bold_font  = ToastDetail::ResolveToastBoldFont();
                 float title_font_sz      = font_sz;
                 float title_line_h       = (std::max)(font_sz, ImGui::GetTextLineHeight());
-                if (bold_font && bold_font != ImGui::GetFont()) {
-                    ToastDetail::ScopedToastFontScale bold_probe(bold_font, 1.0f, false);
+                float title_w            = 0.0f;
+                {
+                    ToastDetail::ScopedToastFontScale bold_probe(bold_font, 1.0f, false, kTitleRelScale);
                     title_font_sz = (std::max)(title_font_sz, ImGui::GetFontSize());
                     title_line_h  = (std::max)(title_line_h, ImGui::GetTextLineHeight());
+                    if (!entry.req.title.empty()) {
+                        title_w = ToastDetail::MeasureMaxLineWidth(entry.req.title);
+                    }
                 }
                 const float title_ref_sz = (std::max)(font_sz, title_font_sz);
                 const float stripe_w     = std::round(4.0f * scale);
@@ -1047,54 +1090,67 @@ public:
                     ? (std::max)(2.0f, std::round(3.0f * scale))
                     : 0.0f;
 
-                // Hoverless-only [||] Hold/Pin toggle + opt-in [Gear] Quick-Config button (primary card di == 0)
+                // Live A/B structured slot layout across severities:
+                // - Layout A (Info & Success): Top row = Left Severity Emblem + Bold Title + Top-Right [||]/[Gear]/[X]
+                // - Layout B (Warning & Error): Top row = Top-Left [X]/[||]/[Gear] + Bold Title + Top-Right Severity Badge
+                // Both layouts eliminate the dead vertical left gutter so Body & action_hint span the full card width.
+                const bool use_layout_b   = (entry.req.severity == ToastSeverity::Warning ||
+                                             entry.req.severity == ToastSeverity::Error);
                 const bool show_hold_btn  = is_hoverless && cfg.show_vr_hold_button && (entry.req.duration_sec > 0.0f);
                 const bool show_cfg_btn   = cfg.show_config_button && (di == 0);
-                const int  left_btn_count = (cfg.show_dismiss_button ? 1 : 0) +
+                const int  util_btn_count = (cfg.show_dismiss_button ? 1 : 0) +
                                             (show_hold_btn ? 1 : 0) +
                                             (show_cfg_btn ? 1 : 0);
-                const float left_btns_w   = (left_btn_count > 0)
-                    ? (static_cast<float>(left_btn_count) * btn_sz +
-                       static_cast<float>(left_btn_count - 1) * hold_btn_gap)
+                const float util_btns_w   = (util_btn_count > 0)
+                    ? (static_cast<float>(util_btn_count) * btn_sz +
+                       static_cast<float>(util_btn_count - 1) * hold_btn_gap)
                     : 0.0f;
-                const float left_chrome_w = stripe_w + pad_x + ((left_btns_w > 0.0f) ? (left_btns_w + btn_gap) : 0.0f);
-                const float right_pad_w   = pad_x;
+                const float emblem_slot_sz = use_layout_b
+                    ? (std::max)(icon_sz + std::round(6.0f * scale), btn_sz + std::round(4.0f * scale))
+                    : icon_sz;
 
                 const bool hint_is_rich = !entry.req.action_hint.empty() &&
                                           (entry.req.use_markdown || ToastDetail::HasStyledHintMarkup(entry.req.action_hint));
 
-                // Measure natural single-line width so card shrink-wraps cleanly within [min_w, max_w]
-                float natural_text_w = 0.0f;
-                if (!entry.req.title.empty()) {
-                    float title_w = 0.0f;
-                    {
-                        ToastDetail::ScopedToastFontScale bold_measure(bold_font, 1.0f, false);
-                        title_w = ToastDetail::MeasureMaxLineWidth(entry.req.title);
-                    }
-                    natural_text_w = (std::max)(natural_text_w, icon_sz + icon_gap + title_w);
+                // Measure natural full-width row widths so card shrink-wraps cleanly within [min_w, max_w]
+                float top_row_natural_w = 0.0f;
+                if (use_layout_b) {
+                    top_row_natural_w =
+                        ((util_btns_w > 0.0f) ? (util_btns_w + btn_gap) : 0.0f) +
+                        title_w +
+                        ((title_w > 0.0f) ? btn_gap : 0.0f) +
+                        emblem_slot_sz;
+                } else {
+                    top_row_natural_w =
+                        icon_sz +
+                        ((title_w > 0.0f) ? (icon_gap + title_w) : 0.0f) +
+                        ((util_btns_w > 0.0f) ? (btn_gap + util_btns_w) : 0.0f);
                 }
+                float natural_inner_w = top_row_natural_w;
                 if (!entry.req.body.empty()) {
-                    natural_text_w = (std::max)(natural_text_w,
+                    natural_inner_w = (std::max)(natural_inner_w,
                         ToastDetail::MeasureVisualMaxLineWidth(entry.req.body, entry.req.use_markdown));
                 }
                 if (!entry.req.action_hint.empty()) {
-                    natural_text_w = (std::max)(natural_text_w,
+                    ToastDetail::ScopedToastFontScale hint_measure(nullptr, 1.0f, false, kHintRelScale);
+                    natural_inner_w = (std::max)(natural_inner_w,
                         ToastDetail::MeasureVisualMaxLineWidth(entry.req.action_hint, hint_is_rich));
                 }
                 const float card_w = ToastDetail::ClampF(
-                    std::ceil(left_chrome_w + natural_text_w + right_pad_w + 4.0f * scale),
+                    std::ceil(stripe_w + pad_x * 2.0f + natural_inner_w + 8.0f * scale),
                     min_w, max_w);
 
                 const ImVec2 card_min(std::floor(start_pos.x), std::floor(cur_y));
                 const bool   has_drag_handle = (cfg.show_drag_handle && di == 0);
-                const float  grip_top_extra  = has_drag_handle ? std::round(6.0f * scale) : 0.0f;
+                const float  grip_top_extra  = has_drag_handle ? std::round(8.0f * scale) : 0.0f;
                 const float  content_top_y   = card_min.y + pad_y + grip_top_extra;
-                const float  content_x       = card_min.x + left_chrome_w;
-                const float  content_max_x   = card_min.x + card_w - right_pad_w;
-                const float  content_wrap_w  = (std::max)(40.0f, content_max_x - content_x);
-                (void)content_wrap_w;
+                const float  inner_x0        = card_min.x + stripe_w + pad_x;
+                const float  inner_x1        = card_min.x + card_w - pad_x;
+                const float  body_wrap_w     = (std::max)(40.0f, inner_x1 - inner_x0);
+                (void)body_wrap_w;
 
-                // Compute top-center drag handle hit zone (kept well clear of left [X] Dismiss button)
+                // Compute top-center drag handle hit zone (sits cleanly above content_top_y,
+                // clear of top-row utility buttons in both Layout A and Layout B)
                 ImVec2 grip_min(0.0f, 0.0f);
                 ImVec2 grip_max(0.0f, 0.0f);
                 bool   grip_valid   = false;
@@ -1103,10 +1159,8 @@ public:
                     const float grip_hit_h = std::round(11.0f * scale);
                     const float pill_w     = std::round(36.0f * scale);
                     const float desired_hit_w = (std::max)(pill_w + 24.0f * scale, (std::min)(card_w * 0.50f, 96.0f * scale));
-                    const float min_grip_x = (left_btns_w > 0.0f)
-                        ? (card_min.x + stripe_w + pad_x + left_btns_w + 6.0f * scale)
-                        : (card_min.x + stripe_w + pad_x);
-                    const float max_grip_x = card_min.x + card_w - right_pad_w;
+                    const float min_grip_x = inner_x0;
+                    const float max_grip_x = inner_x1;
                     if (max_grip_x > min_grip_x + 12.0f * scale) {
                         const float avail_grip_w = max_grip_x - min_grip_x;
                         const float eff_hit_w    = (std::min)(desired_hit_w, avail_grip_w);
@@ -1153,14 +1207,17 @@ public:
                     }
                 }
 
-                // A. Left-side [X] Dismiss button (never invokes on_click)
-                float next_left_btn_x = card_min.x + stripe_w + pad_x;
+                // Utility button emitters shared across Layout A (top-right: [||] [Gear] [X])
+                // and Layout B (top-left: [X] [||] [Gear]).
                 bool dismiss_hovered = false;
                 bool dismiss_clicked = false;
-                float dismiss_bot_y  = content_top_y;
-                if (cfg.show_dismiss_button) {
-                    const ImVec2 btn_pos(next_left_btn_x, content_top_y);
-                    ImGui::SetCursorScreenPos(btn_pos);
+                bool hold_hovered    = false;
+                bool hold_clicked    = false;
+                bool cfg_hovered     = false;
+                bool cfg_clicked     = false;
+
+                auto drawDismissButton = [&](float bx, float by) {
+                    ImGui::SetCursorScreenPos(ImVec2(bx, by));
                     dismiss_clicked = ImGui::InvisibleButton("##toast_dismiss", ImVec2(btn_sz, btn_sz));
                     dismiss_hovered = ImGui::IsItemHovered();
                     const bool dismiss_held = ImGui::IsItemActive();
@@ -1183,17 +1240,10 @@ public:
                             btn_sz * 0.85f,
                             ImGui::GetColorU32(xcol));
                     }
-                    dismiss_bot_y = btn_pos.y + btn_sz;
-                    next_left_btn_x += btn_sz + hold_btn_gap;
-                }
+                };
 
-                // A2. Hoverless-only [||] Hold / Pin toggle button (right beside [X], excluded from Consume())
-                bool hold_hovered = false;
-                bool hold_clicked = false;
-                float hold_bot_y  = content_top_y;
-                if (show_hold_btn) {
-                    const ImVec2 hbtn_pos(next_left_btn_x, content_top_y);
-                    ImGui::SetCursorScreenPos(hbtn_pos);
+                auto drawHoldButton = [&](float bx, float by) {
+                    ImGui::SetCursorScreenPos(ImVec2(bx, by));
                     hold_clicked = ImGui::InvisibleButton("##toast_hold", ImVec2(btn_sz, btn_sz));
                     hold_hovered = ImGui::IsItemHovered();
                     const bool hold_held = ImGui::IsItemActive();
@@ -1216,20 +1266,18 @@ public:
                         const ImVec2 hb_min = ImGui::GetItemRectMin();
                         const ImVec2 hb_max = ImGui::GetItemRectMax();
                         const float  hb_r   = std::round(4.0f * scale);
+                        ImVec4 gcol = st.Colors[ImGuiCol_Text];
                         if (entry.user_pinned) {
-                            ImVec4 pbg = accent_f;
-                            pbg.w = hold_held ? 0.42f : (hold_hovered ? 0.34f : 0.24f);
+                            ImVec4 pbg, pbd;
+                            ToastDetail::ComputeActivePillColors(accent_f, hold_hovered, hold_held, pbg, pbd, gcol);
                             dl->AddRectFilled(hb_min, hb_max, ImGui::GetColorU32(pbg), hb_r);
-                            ImVec4 pbd = accent_f;
-                            pbd.w = 0.85f;
                             ToastDetail::AddRectCompat(dl, hb_min, hb_max, ImGui::GetColorU32(pbd), hb_r, 1.0f);
-                        } else if (hold_hovered || hold_held) {
-                            ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, hold_held ? 0.18f : 0.10f)
-                                                      : ImVec4(1.0f, 1.0f, 1.0f, hold_held ? 0.22f : 0.13f);
-                            dl->AddRectFilled(hb_min, hb_max, ImGui::GetColorU32(hcol), hb_r);
-                        }
-                        ImVec4 gcol = entry.user_pinned ? accent_f : st.Colors[ImGuiCol_Text];
-                        if (!entry.user_pinned) {
+                        } else {
+                            if (hold_hovered || hold_held) {
+                                ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, hold_held ? 0.18f : 0.10f)
+                                                          : ImVec4(1.0f, 1.0f, 1.0f, hold_held ? 0.22f : 0.13f);
+                                dl->AddRectFilled(hb_min, hb_max, ImGui::GetColorU32(hcol), hb_r);
+                            }
                             gcol.w *= hold_hovered ? 0.98f : 0.72f;
                         }
                         ToastDetail::DrawHoldPauseGlyph(
@@ -1239,17 +1287,10 @@ public:
                             ImGui::GetColorU32(gcol),
                             entry.user_pinned);
                     }
-                    hold_bot_y = hbtn_pos.y + btn_sz;
-                    next_left_btn_x += btn_sz + hold_btn_gap;
-                }
+                };
 
-                // A3. Opt-in [Gear] Quick-Config trigger (primary visible card only; left-click only; excluded from Consume())
-                bool cfg_hovered = false;
-                bool cfg_clicked = false;
-                float cfg_bot_y  = content_top_y;
-                if (show_cfg_btn) {
-                    const ImVec2 cbtn_pos(next_left_btn_x, content_top_y);
-                    ImGui::SetCursorScreenPos(cbtn_pos);
+                auto drawConfigButton = [&](float bx, float by) {
+                    ImGui::SetCursorScreenPos(ImVec2(bx, by));
                     cfg_clicked = ImGui::InvisibleButton("##toast_config", ImVec2(btn_sz, btn_sz));
                     cfg_hovered = ImGui::IsItemHovered();
                     const bool cfg_held = ImGui::IsItemActive();
@@ -1280,127 +1321,219 @@ public:
                         const ImVec2 cb_min = ImGui::GetItemRectMin();
                         const ImVec2 cb_max = ImGui::GetItemRectMax();
                         const float  cb_r   = std::round(4.0f * scale);
+                        ImVec4 gcol = st.Colors[ImGuiCol_Text];
                         if (cfg.config_open) {
-                            ImVec4 abg = accent_f;
-                            abg.w = cfg_held ? 0.42f : (cfg_hovered ? 0.34f : 0.24f);
+                            ImVec4 abg, abd;
+                            ToastDetail::ComputeActivePillColors(accent_f, cfg_hovered, cfg_held, abg, abd, gcol);
                             dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(abg), cb_r);
-                            ImVec4 abd = accent_f;
-                            abd.w = 0.85f;
                             ToastDetail::AddRectCompat(dl, cb_min, cb_max, ImGui::GetColorU32(abd), cb_r, 1.0f);
-                        } else if (cfg_hovered || cfg_held) {
-                            ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, cfg_held ? 0.18f : 0.10f)
-                                                      : ImVec4(1.0f, 1.0f, 1.0f, cfg_held ? 0.22f : 0.13f);
-                            dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(hcol), cb_r);
-                        }
-                        ImVec4 gcol = cfg.config_open ? accent_f : st.Colors[ImGuiCol_Text];
-                        if (!cfg.config_open) {
-                            gcol.w *= cfg_hovered ? 0.98f : 0.65f;
+                        } else {
+                            if (cfg_hovered || cfg_held) {
+                                ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, cfg_held ? 0.18f : 0.10f)
+                                                          : ImVec4(1.0f, 1.0f, 1.0f, cfg_held ? 0.22f : 0.13f);
+                                dl->AddRectFilled(cb_min, cb_max, ImGui::GetColorU32(hcol), cb_r);
+                            }
+                            gcol.w *= cfg_hovered ? 0.98f : 0.72f;
                         }
                         ToastDetail::DrawConfigGearGlyph(
                             dl,
                             ImVec2((cb_min.x + cb_max.x) * 0.5f, (cb_min.y + cb_max.y) * 0.5f),
-                            btn_sz * 0.85f,
+                            btn_sz * 0.96f,
                             ImGui::GetColorU32(gcol));
                     }
-                    cfg_bot_y = cbtn_pos.y + btn_sz;
-                }
+                };
 
-                // B. Right content column (severity glyph + title, body, optional action_hint)
-                ImGui::SetCursorScreenPos(ImVec2(content_x, content_top_y));
-                ImGui::BeginGroup();
-                ImGui::PushTextWrapPos(content_max_x - win_pos.x);
+                // ============================================================
+                // Row 1 (Header): Layout A (Info/Success) vs Layout B (Warning/Error)
+                // ============================================================
+                const float top_row_min_h = (std::max)(
+                    title_line_h,
+                    (std::max)(emblem_slot_sz, (util_btn_count > 0) ? btn_sz : 0.0f));
+                const float util_btn_y = content_top_y + std::floor((std::max)(0.0f, (top_row_min_h - btn_sz) * 0.5f));
+                float top_row_bot_y = content_top_y + top_row_min_h;
 
-                if (!entry.req.title.empty()) {
-                    const ImVec2 title_start = ImGui::GetCursorScreenPos();
+                if (!use_layout_b) {
+                    // Layout A (Info & Success):
+                    // Left: Severity emblem + Bold 1.08x Title | Right: [||] [Gear] [X]
+                    const float util_x0 = inner_x1 - util_btns_w;
+                    if (util_btn_count > 0) {
+                        float bx = util_x0;
+                        if (show_hold_btn) {
+                            drawHoldButton(bx, util_btn_y);
+                            bx += btn_sz + hold_btn_gap;
+                        }
+                        if (show_cfg_btn) {
+                            drawConfigButton(bx, util_btn_y);
+                            bx += btn_sz + hold_btn_gap;
+                        }
+                        if (cfg.show_dismiss_button) {
+                            drawDismissButton(bx, util_btn_y);
+                        }
+                    }
+
                     if (dl) {
-                        const float glyph_y = title_start.y + std::round((title_line_h - icon_sz) * 0.5f);
+                        const float glyph_y = content_top_y + std::round((top_row_min_h - icon_sz) * 0.5f);
                         ToastDetail::DrawSeverityGlyph(
-                            dl, ImVec2(title_start.x, glyph_y), icon_sz,
+                            dl, ImVec2(inner_x0, glyph_y), icon_sz,
                             ImGui::GetColorU32(accent_f), entry.req.severity);
                     }
-                    ImGui::Dummy(ImVec2(icon_sz, title_line_h));
-                    ImGui::SameLine(0.0f, icon_gap);
-                    {
-                        ToastDetail::ScopedToastFontScale title_font_scope(bold_font, 1.0f, false);
-                        ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_Text]);
-                        ImGui::TextWrapped("%s", entry.req.title.c_str());
+
+                    if (!entry.req.title.empty()) {
+                        const float title_x0    = inner_x0 + icon_sz + icon_gap;
+                        const float title_max_x = (util_btns_w > 0.0f) ? (util_x0 - btn_gap) : inner_x1;
+                        const float title_y0    = content_top_y + std::floor((std::max)(0.0f, (top_row_min_h - title_line_h) * 0.5f));
+                        ImGui::SetCursorScreenPos(ImVec2(title_x0, title_y0));
+                        ImGui::BeginGroup();
+                        ImGui::PushTextWrapPos((std::max)(title_x0 + 24.0f, title_max_x) - win_pos.x);
+                        {
+                            ToastDetail::ScopedToastFontScale title_font_scope(bold_font, 1.0f, false, kTitleRelScale);
+                            ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_Text]);
+                            ImGui::TextWrapped("%s", entry.req.title.c_str());
+                            ImGui::PopStyleColor();
+                        }
+                        ImGui::PopTextWrapPos();
+                        ImGui::EndGroup();
+                        top_row_bot_y = (std::max)(top_row_bot_y, ImGui::GetItemRectMax().y);
+                    }
+                } else {
+                    // Layout B (Warning & Error):
+                    // Left: [X] [||] [Gear] + Bold 1.08x Title | Right: Dedicated Severity Emblem Badge Slot
+                    if (util_btn_count > 0) {
+                        float bx = inner_x0;
+                        if (cfg.show_dismiss_button) {
+                            drawDismissButton(bx, util_btn_y);
+                            bx += btn_sz + hold_btn_gap;
+                        }
+                        if (show_hold_btn) {
+                            drawHoldButton(bx, util_btn_y);
+                            bx += btn_sz + hold_btn_gap;
+                        }
+                        if (show_cfg_btn) {
+                            drawConfigButton(bx, util_btn_y);
+                        }
+                    }
+
+                    const float emblem_x0 = inner_x1 - emblem_slot_sz;
+                    const float emblem_y0 = content_top_y + std::floor((std::max)(0.0f, (top_row_min_h - emblem_slot_sz) * 0.5f));
+                    if (dl) {
+                        const ImVec2 eb_min(emblem_x0, emblem_y0);
+                        const ImVec2 eb_max(emblem_x0 + emblem_slot_sz, emblem_y0 + emblem_slot_sz);
+                        const float  eb_r = std::round(5.0f * scale);
+                        ImVec4 eb_bg = accent_f;
+                        eb_bg.w = light_theme ? 0.14f : 0.18f;
+                        ImVec4 eb_bd = accent_f;
+                        eb_bd.w = light_theme ? 0.45f : 0.50f;
+                        dl->AddRectFilled(eb_min, eb_max, ImGui::GetColorU32(eb_bg), eb_r);
+                        ToastDetail::AddRectCompat(dl, eb_min, eb_max, ImGui::GetColorU32(eb_bd), eb_r, 1.0f);
+                        const float gx = emblem_x0 + std::round((emblem_slot_sz - icon_sz) * 0.5f);
+                        const float gy = emblem_y0 + std::round((emblem_slot_sz - icon_sz) * 0.5f);
+                        ToastDetail::DrawSeverityGlyph(
+                            dl, ImVec2(gx, gy), icon_sz,
+                            ImGui::GetColorU32(accent_f), entry.req.severity);
+                    }
+
+                    if (!entry.req.title.empty()) {
+                        const float title_x0    = inner_x0 + ((util_btns_w > 0.0f) ? (util_btns_w + btn_gap) : 0.0f);
+                        const float title_max_x = emblem_x0 - btn_gap;
+                        const float title_y0    = content_top_y + std::floor((std::max)(0.0f, (top_row_min_h - title_line_h) * 0.5f));
+                        ImGui::SetCursorScreenPos(ImVec2(title_x0, title_y0));
+                        ImGui::BeginGroup();
+                        ImGui::PushTextWrapPos((std::max)(title_x0 + 24.0f, title_max_x) - win_pos.x);
+                        {
+                            ToastDetail::ScopedToastFontScale title_font_scope(bold_font, 1.0f, false, kTitleRelScale);
+                            ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_Text]);
+                            ImGui::TextWrapped("%s", entry.req.title.c_str());
+                            ImGui::PopStyleColor();
+                        }
+                        ImGui::PopTextWrapPos();
+                        ImGui::EndGroup();
+                        top_row_bot_y = (std::max)(top_row_bot_y, ImGui::GetItemRectMax().y);
+                    }
+                }
+
+                // ============================================================
+                // Row 2 (Body) & Row 3 (action_hint at 0.88x): Full Card Width
+                // ============================================================
+                float content_bot_y = top_row_bot_y;
+                if (!entry.req.body.empty() || !entry.req.action_hint.empty()) {
+                    const float body_y0 = std::ceil(top_row_bot_y) + std::round(4.0f * scale);
+                    ImGui::SetCursorScreenPos(ImVec2(inner_x0, body_y0));
+                    ImGui::BeginGroup();
+                    ImGui::PushTextWrapPos(inner_x1 - win_pos.x);
+
+                    if (!entry.req.body.empty()) {
+                        if (entry.req.use_markdown) {
+#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                            ImGui::MarkdownConfig md_cfg;
+                            if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
+                                md_cfg = *def_md;
+                            }
+                            md_cfg.wrapWidth = body_wrap_w;
+                            md_cfg.showCodeCopyButton = false;
+                            ImGui::MarkdownExt(entry.req.body.c_str(), entry.req.body.size(), &md_cfg);
+#elif defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+                            ImGui::StyledTextWrapped("%s", entry.req.body.c_str());
+#else
+                            ImGui::TextWrapped("%s", entry.req.body.c_str());
+#endif
+                        } else {
+                            ImGui::TextWrapped("%s", entry.req.body.c_str());
+                        }
+                    }
+
+                    if (!entry.req.action_hint.empty()) {
+                        if (!entry.req.body.empty()) {
+                            ImGui::Dummy(ImVec2(0.0f, std::round(4.0f * scale)));
+                        }
+                        ToastDetail::ScopedToastFontScale hint_font_scope(nullptr, 1.0f, false, kHintRelScale);
+                        ImVec4 hint_col = st.Colors[ImGuiCol_TextDisabled];
+                        if (hint_col.w < 0.45f) {
+                            hint_col = st.Colors[ImGuiCol_Text];
+                            hint_col.w *= 0.68f;
+                        }
+                        ImGui::PushStyleColor(ImGuiCol_Text, hint_col);
+                        if (entry.req.use_markdown) {
+#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                            ImGui::MarkdownConfig hint_md_cfg;
+                            if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
+                                hint_md_cfg = *def_md;
+                            }
+                            hint_md_cfg.wrapWidth = body_wrap_w;
+                            hint_md_cfg.showCodeCopyButton = false;
+                            ImGui::MarkdownExt(entry.req.action_hint.c_str(), entry.req.action_hint.size(), &hint_md_cfg);
+#elif defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+                            ImGui::StyledTextWrapped("%s", entry.req.action_hint.c_str());
+#else
+                            ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
+#endif
+                        } else if (hint_is_rich) {
+#if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+                            ImGui::StyledTextWrapped("%s", entry.req.action_hint.c_str());
+#elif defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                            ImGui::MarkdownConfig hint_md_cfg;
+                            if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
+                                hint_md_cfg = *def_md;
+                            }
+                            hint_md_cfg.wrapWidth = body_wrap_w;
+                            hint_md_cfg.showCodeCopyButton = false;
+                            ImGui::MarkdownExt(entry.req.action_hint.c_str(), entry.req.action_hint.size(), &hint_md_cfg);
+#else
+                            ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
+#endif
+                        } else {
+                            ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
+                        }
                         ImGui::PopStyleColor();
                     }
-                    if (!entry.req.body.empty()) {
-                        ImGui::Dummy(ImVec2(0.0f, std::round(2.0f * scale)));
-                    }
+
+                    ImGui::PopTextWrapPos();
+                    ImGui::EndGroup();
+                    content_bot_y = (std::max)(content_bot_y, ImGui::GetItemRectMax().y);
                 }
 
-                if (!entry.req.body.empty()) {
-                    if (entry.req.use_markdown) {
-#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
-                        ImGui::MarkdownConfig md_cfg;
-                        if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
-                            md_cfg = *def_md;
-                        }
-                        md_cfg.wrapWidth = content_wrap_w;
-                        md_cfg.showCodeCopyButton = false;
-                        ImGui::MarkdownExt(entry.req.body.c_str(), entry.req.body.size(), &md_cfg);
-#elif defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
-                        ImGui::StyledTextWrapped("%s", entry.req.body.c_str());
-#else
-                        ImGui::TextWrapped("%s", entry.req.body.c_str());
-#endif
-                    } else {
-                        ImGui::TextWrapped("%s", entry.req.body.c_str());
-                    }
-                }
-
-                if (!entry.req.action_hint.empty()) {
-                    ImGui::Dummy(ImVec2(0.0f, std::round(3.0f * scale)));
-                    ImVec4 hint_col = st.Colors[ImGuiCol_TextDisabled];
-                    if (hint_col.w < 0.45f) {
-                        hint_col = st.Colors[ImGuiCol_Text];
-                        hint_col.w *= 0.68f;
-                    }
-                    ImGui::PushStyleColor(ImGuiCol_Text, hint_col);
-                    if (entry.req.use_markdown) {
-#if defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
-                        ImGui::MarkdownConfig hint_md_cfg;
-                        if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
-                            hint_md_cfg = *def_md;
-                        }
-                        hint_md_cfg.wrapWidth = content_wrap_w;
-                        hint_md_cfg.showCodeCopyButton = false;
-                        ImGui::MarkdownExt(entry.req.action_hint.c_str(), entry.req.action_hint.size(), &hint_md_cfg);
-#elif defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
-                        ImGui::StyledTextWrapped("%s", entry.req.action_hint.c_str());
-#else
-                        ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
-#endif
-                    } else if (hint_is_rich) {
-#if defined(IMGUI_STYLED_TEXT_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
-                        ImGui::StyledTextWrapped("%s", entry.req.action_hint.c_str());
-#elif defined(IMGUI_MARKDOWN_EXT_READY) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
-                        ImGui::MarkdownConfig hint_md_cfg;
-                        if (const ImGui::MarkdownConfig* def_md = ImGui::GetDefaultMarkdownConfig()) {
-                            hint_md_cfg = *def_md;
-                        }
-                        hint_md_cfg.wrapWidth = content_wrap_w;
-                        hint_md_cfg.showCodeCopyButton = false;
-                        ImGui::MarkdownExt(entry.req.action_hint.c_str(), entry.req.action_hint.size(), &hint_md_cfg);
-#else
-                        ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
-#endif
-                    } else {
-                        ImGui::TextWrapped("%s", entry.req.action_hint.c_str());
-                    }
-                    ImGui::PopStyleColor();
-                }
-
-                ImGui::PopTextWrapPos();
-                ImGui::EndGroup();
-
-                const ImVec2 content_rect_max = ImGui::GetItemRectMax();
-                const float  min_card_h       = std::round(38.0f * scale);
-                const float  left_ctrl_bot_y  = (std::max)(dismiss_bot_y, (std::max)(hold_bot_y, cfg_bot_y));
-                const float  content_bot_y    = (std::max)(content_rect_max.y, left_ctrl_bot_y);
-                const float  card_h           = std::ceil((std::max)(min_card_h, (content_bot_y - card_min.y) + pad_y + progress_h));
+                const float  min_card_h      = std::round(38.0f * scale);
+                const float  ttl_extra_gap   = (progress_h > 0.0f) ? std::round(2.0f * scale) : 0.0f;
+                const float  card_h          = std::ceil((std::max)(min_card_h, (content_bot_y - card_min.y) + pad_y + ttl_extra_gap + progress_h));
                 const ImVec2 card_max(card_min.x + card_w, card_min.y + card_h);
 
                 // Claim exact card bounding box in parent ImGui layout (zero IsSetPos warning!)
