@@ -367,7 +367,8 @@ namespace ToastDetail {
     inline void DrawDismissXGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
         if (!dl || sz <= 2.0f) return;
 #if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
-        const ImVec2 tl(std::floor(center.x - sz * 0.5f + 0.5f), std::floor(center.y - sz * 0.5f + 0.5f));
+        // Pass exact unrounded top-left so DrawIconUnified sees pos + sz * 0.5f == center with zero double-flooring
+        const ImVec2 tl(center.x - sz * 0.5f, center.y - sz * 0.5f);
         if (ImGui::DrawIconUnified(dl, tl, sz, col, "close", nullptr, true, nullptr)) {
             return;
         }
@@ -381,7 +382,7 @@ namespace ToastDetail {
     inline void DrawHoldPauseGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col, bool pinned) {
         if (!dl || sz <= 2.0f) return;
 #if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
-        const ImVec2 tl(std::floor(center.x - sz * 0.5f + 0.5f), std::floor(center.y - sz * 0.5f + 0.5f));
+        const ImVec2 tl(center.x - sz * 0.5f, center.y - sz * 0.5f);
         if (ImGui::DrawIconUnified(dl, tl, sz, col, pinned ? "pin" : "pause", nullptr, true, nullptr)) {
             return;
         }
@@ -403,7 +404,7 @@ namespace ToastDetail {
     inline void DrawConfigGearGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
         if (!dl || sz <= 2.0f) return;
 #if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
-        const ImVec2 tl(std::floor(center.x - sz * 0.5f + 0.5f), std::floor(center.y - sz * 0.5f + 0.5f));
+        const ImVec2 tl(center.x - sz * 0.5f, center.y - sz * 0.5f);
         if (ImGui::DrawIconUnified(dl, tl, sz, col, "gear", nullptr, true, nullptr)) {
             return;
         }
@@ -1018,12 +1019,14 @@ public:
         const float  scale     = ToastDetail::ClampF(cfg.zoom_scale, 0.50f, 3.0f);
         const float  min_w     = (std::max)(140.0f, cfg.min_width * scale);
         const float  max_w     = (std::max)(min_w,  cfg.max_width * scale);
-        const float  card_gap  = std::round(8.0f * scale);
+        // Tight abutting divider seam so stacked cards stay compact and align with the flush Quick-Config strip
+        const float  card_gap  = (std::max)(1.0f, std::round(2.0f * scale));
 
         const ImVec2 win_pos   = ImGui::GetWindowPos();
         const ImVec2 start_pos = ImGui::GetCursorScreenPos();
         ImDrawList*  dl        = ImGui::GetWindowDrawList();
         const ImGuiStyle& st   = ImGui::GetStyle();
+        const float host_alpha = st.Alpha;
         const bool light_theme = ToastDetail::IsLightThemeActive();
 
         std::vector<uint64_t> to_dismiss;
@@ -1032,113 +1035,132 @@ public:
         float cur_y   = start_pos.y;
         float max_rw  = 0.0f;
 
-        for (size_t di = 0; di < vis_count; ++di) {
-            const size_t idx = cfg.grow_upward ? (vis_count - 1 - di) : di;
-            ToastEntry& entry = m_entries[idx];
+        {
+            ToastDetail::ScopedToastFontScale base_font_scope(ToastDetail::ResolveToastRegularFont(), scale);
 
-            // Compute fade-in / fade-out alpha
-            const double age_sec = (now > entry.created_at) ? (now - entry.created_at) : 0.0;
-            const float a_in = (cfg.fade_in_sec > 0.001f)
-                ? ToastDetail::ClampF(static_cast<float>(age_sec / static_cast<double>(cfg.fade_in_sec)), 0.0f, 1.0f)
-                : 1.0f;
-            float a_out = 1.0f;
-            const bool is_hover_paused = entry.req.pause_on_hover &&
-                (entry.hovered_last_frame || stack_hover_paused);
-            const bool is_timer_paused = cfg.config_open || entry.user_pinned || is_hover_paused;
-            if (entry.req.duration_sec > 0.0f && !is_timer_paused && cfg.fade_out_sec > 0.001f) {
-                const double rem = static_cast<double>(entry.req.duration_sec) - entry.elapsed_active;
-                if (rem < static_cast<double>(cfg.fade_out_sec)) {
-                    a_out = ToastDetail::ClampF(static_cast<float>(rem / static_cast<double>(cfg.fade_out_sec)), 0.0f, 1.0f);
-                }
-            }
-            const float card_alpha = ToastDetail::ClampF(a_in * a_out, 0.0f, 1.0f);
+            // Structured slot typography scales: prominent 1.08x bold title, 1.0x body, 0.88x muted hint
+            static constexpr float kTitleRelScale = 1.08f;
+            static constexpr float kHintRelScale  = 0.88f;
 
-            ImGui::PushID(reinterpret_cast<const void*>(static_cast<uintptr_t>(entry.id)));
-            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, st.Alpha * card_alpha);
-
+            const float font_sz      = (std::max)(8.0f, ImGui::GetFontSize());
+            ImFont* const bold_font  = ToastDetail::ResolveToastBoldFont();
+            float title_font_sz      = font_sz;
+            float title_line_h       = (std::max)(font_sz, ImGui::GetTextLineHeight());
             {
-                ToastDetail::ScopedToastFontScale base_font_scope(ToastDetail::ResolveToastRegularFont(), scale);
+                ToastDetail::ScopedToastFontScale bold_probe(bold_font, 1.0f, false, kTitleRelScale);
+                title_font_sz = (std::max)(title_font_sz, ImGui::GetFontSize());
+                title_line_h  = (std::max)(title_line_h, ImGui::GetTextLineHeight());
+            }
+            const float title_ref_sz = (std::max)(font_sz, title_font_sz);
+            const float stripe_w     = std::round(4.0f * scale);
+            const float pad_x        = std::round(10.0f * scale);
+            const float pad_y        = std::round(8.0f * scale);
+            const float rounding     = std::round(6.0f * scale);
+            const float btn_sz       = std::round((std::max)(18.0f * scale, font_sz * 1.15f));
+            const float btn_gap      = std::round(8.0f * scale);
+            const float hold_btn_gap = std::round(4.0f * scale);
+            const float icon_sz      = std::round(title_ref_sz * 1.18f);
+            const float icon_gap     = std::round(6.0f * scale);
 
-                // Structured slot typography scales: prominent 1.08x bold title, 1.0x body, 0.88x muted hint
-                static constexpr float kTitleRelScale = 1.08f;
-                static constexpr float kHintRelScale  = 0.88f;
-
-                const float font_sz      = (std::max)(8.0f, ImGui::GetFontSize());
-                ImFont* const bold_font  = ToastDetail::ResolveToastBoldFont();
-                float title_font_sz      = font_sz;
-                float title_line_h       = (std::max)(font_sz, ImGui::GetTextLineHeight());
-                float title_w            = 0.0f;
-                {
-                    ToastDetail::ScopedToastFontScale bold_probe(bold_font, 1.0f, false, kTitleRelScale);
-                    title_font_sz = (std::max)(title_font_sz, ImGui::GetFontSize());
-                    title_line_h  = (std::max)(title_line_h, ImGui::GetTextLineHeight());
-                    if (!entry.req.title.empty()) {
-                        title_w = ToastDetail::MeasureMaxLineWidth(entry.req.title);
-                    }
-                }
-                const float title_ref_sz = (std::max)(font_sz, title_font_sz);
-                const float stripe_w     = std::round(4.0f * scale);
-                const float pad_x        = std::round(10.0f * scale);
-                const float pad_y        = std::round(8.0f * scale);
-                const float rounding     = std::round(6.0f * scale);
-                const float btn_sz       = std::round((std::max)(18.0f * scale, font_sz * 1.15f));
-                const float btn_gap      = std::round(8.0f * scale);
-                const float hold_btn_gap = std::round(4.0f * scale);
-                const float icon_sz      = std::round(title_ref_sz * 1.18f);
-                const float icon_gap     = std::round(6.0f * scale);
-                const float progress_h   = (cfg.show_progress_bar && entry.req.duration_sec > 0.0f)
-                    ? (std::max)(2.0f, std::round(3.0f * scale))
+            // Pre-measure every visible card so stacked cards share one crisp uniform width (stack_w)
+            // matching the flush Quick-Config strip edge-to-edge without jagged stair-step right edges.
+            float stack_w = min_w;
+            for (size_t pi = 0; pi < vis_count; ++pi) {
+                const size_t pidx = cfg.grow_upward ? (vis_count - 1 - pi) : pi;
+                const ToastEntry& pe = m_entries[pidx];
+                const bool p_layout_b  = (pe.req.severity == ToastSeverity::Warning ||
+                                          pe.req.severity == ToastSeverity::Error);
+                const bool p_hold_btn  = is_hoverless && cfg.show_vr_hold_button && (pe.req.duration_sec > 0.0f);
+                const bool p_cfg_btn   = cfg.show_config_button;
+                const int  p_btn_count = (cfg.show_dismiss_button ? 1 : 0) +
+                                         (p_hold_btn ? 1 : 0) +
+                                         (p_cfg_btn ? 1 : 0);
+                const float p_btns_w   = (p_btn_count > 0)
+                    ? (static_cast<float>(p_btn_count) * btn_sz +
+                       static_cast<float>(p_btn_count - 1) * hold_btn_gap)
                     : 0.0f;
-
-                // Live A/B structured slot layout across severities:
-                // - Layout A (Info & Success): Top row = Left Severity Emblem + Bold Title + Top-Right [||]/[Gear]/[X]
-                // - Layout B (Warning & Error): Top row = Top-Left [X]/[||]/[Gear] + Bold Title + Top-Right Severity Badge
-                // Both layouts eliminate the dead vertical left gutter so Body & action_hint span the full card width.
-                const bool use_layout_b   = (entry.req.severity == ToastSeverity::Warning ||
-                                             entry.req.severity == ToastSeverity::Error);
-                const bool show_hold_btn  = is_hoverless && cfg.show_vr_hold_button && (entry.req.duration_sec > 0.0f);
-                const bool show_cfg_btn   = cfg.show_config_button && (di == 0);
-                const int  util_btn_count = (cfg.show_dismiss_button ? 1 : 0) +
-                                            (show_hold_btn ? 1 : 0) +
-                                            (show_cfg_btn ? 1 : 0);
-                const float util_btns_w   = (util_btn_count > 0)
-                    ? (static_cast<float>(util_btn_count) * btn_sz +
-                       static_cast<float>(util_btn_count - 1) * hold_btn_gap)
-                    : 0.0f;
-                const float emblem_slot_sz = use_layout_b
+                const float p_emblem_w = p_layout_b
                     ? (std::max)(icon_sz + std::round(6.0f * scale), btn_sz + std::round(4.0f * scale))
                     : icon_sz;
-
-                const bool hint_is_rich = !entry.req.action_hint.empty() &&
-                                          (entry.req.use_markdown || ToastDetail::HasStyledHintMarkup(entry.req.action_hint));
-
-                // Measure natural full-width row widths so card shrink-wraps cleanly within [min_w, max_w]
-                float top_row_natural_w = 0.0f;
-                if (use_layout_b) {
-                    top_row_natural_w =
-                        ((util_btns_w > 0.0f) ? (util_btns_w + btn_gap) : 0.0f) +
-                        title_w +
-                        ((title_w > 0.0f) ? btn_gap : 0.0f) +
-                        emblem_slot_sz;
-                } else {
-                    top_row_natural_w =
-                        icon_sz +
-                        ((title_w > 0.0f) ? (icon_gap + title_w) : 0.0f) +
-                        ((util_btns_w > 0.0f) ? (btn_gap + util_btns_w) : 0.0f);
+                float p_title_w = 0.0f;
+                if (!pe.req.title.empty()) {
+                    ToastDetail::ScopedToastFontScale bold_measure(bold_font, 1.0f, false, kTitleRelScale);
+                    p_title_w = ToastDetail::MeasureMaxLineWidth(pe.req.title);
                 }
-                float natural_inner_w = top_row_natural_w;
-                if (!entry.req.body.empty()) {
-                    natural_inner_w = (std::max)(natural_inner_w,
-                        ToastDetail::MeasureVisualMaxLineWidth(entry.req.body, entry.req.use_markdown));
+                const float p_top_w = p_layout_b
+                    ? (((p_btns_w > 0.0f) ? (p_btns_w + btn_gap) : 0.0f) +
+                       p_title_w + ((p_title_w > 0.0f) ? btn_gap : 0.0f) + p_emblem_w)
+                    : (icon_sz + ((p_title_w > 0.0f) ? (icon_gap + p_title_w) : 0.0f) +
+                       ((p_btns_w > 0.0f) ? (btn_gap + p_btns_w) : 0.0f));
+                float p_inner_w = p_top_w;
+                if (!pe.req.body.empty()) {
+                    p_inner_w = (std::max)(p_inner_w,
+                        ToastDetail::MeasureVisualMaxLineWidth(pe.req.body, pe.req.use_markdown));
                 }
-                if (!entry.req.action_hint.empty()) {
+                if (!pe.req.action_hint.empty()) {
+                    const bool p_hint_rich = pe.req.use_markdown || ToastDetail::HasStyledHintMarkup(pe.req.action_hint);
                     ToastDetail::ScopedToastFontScale hint_measure(nullptr, 1.0f, false, kHintRelScale);
-                    natural_inner_w = (std::max)(natural_inner_w,
-                        ToastDetail::MeasureVisualMaxLineWidth(entry.req.action_hint, hint_is_rich));
+                    p_inner_w = (std::max)(p_inner_w,
+                        ToastDetail::MeasureVisualMaxLineWidth(pe.req.action_hint, p_hint_rich));
                 }
-                const float card_w = ToastDetail::ClampF(
-                    std::ceil(stripe_w + pad_x * 2.0f + natural_inner_w + 8.0f * scale),
+                const float p_card_w = ToastDetail::ClampF(
+                    std::ceil(stripe_w + pad_x * 2.0f + p_inner_w + 8.0f * scale),
                     min_w, max_w);
+                if (p_card_w > stack_w) stack_w = p_card_w;
+            }
+
+            for (size_t di = 0; di < vis_count; ++di) {
+                const size_t idx = cfg.grow_upward ? (vis_count - 1 - di) : di;
+                ToastEntry& entry = m_entries[idx];
+
+                // Compute fade-in / fade-out alpha
+                const double age_sec = (now > entry.created_at) ? (now - entry.created_at) : 0.0;
+                const float a_in = (cfg.fade_in_sec > 0.001f)
+                    ? ToastDetail::ClampF(static_cast<float>(age_sec / static_cast<double>(cfg.fade_in_sec)), 0.0f, 1.0f)
+                    : 1.0f;
+                float a_out = 1.0f;
+                const bool is_hover_paused = entry.req.pause_on_hover &&
+                    (entry.hovered_last_frame || stack_hover_paused);
+                const bool is_timer_paused = cfg.config_open || entry.user_pinned || is_hover_paused;
+                if (entry.req.duration_sec > 0.0f && !is_timer_paused && cfg.fade_out_sec > 0.001f) {
+                    const double rem = static_cast<double>(entry.req.duration_sec) - entry.elapsed_active;
+                    if (rem < static_cast<double>(cfg.fade_out_sec)) {
+                        a_out = ToastDetail::ClampF(static_cast<float>(rem / static_cast<double>(cfg.fade_out_sec)), 0.0f, 1.0f);
+                    }
+                }
+                const float card_alpha = ToastDetail::ClampF(a_in * a_out, 0.0f, 1.0f);
+
+                ImGui::PushID(reinterpret_cast<const void*>(static_cast<uintptr_t>(entry.id)));
+                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, host_alpha * card_alpha);
+
+                {
+                    const float progress_h   = (cfg.show_progress_bar && entry.req.duration_sec > 0.0f)
+                        ? (std::max)(2.0f, std::round(3.0f * scale))
+                        : 0.0f;
+
+                    // Live A/B structured slot layout across severities:
+                    // - Layout A (Info & Success): Top row = Left Severity Emblem + Bold Title + Top-Right [||]/[Gear]/[X]
+                    // - Layout B (Warning & Error): Top row = Top-Left [X]/[||]/[Gear] + Bold Title + Top-Right Severity Badge
+                    // Show [Gear] (and VR [||]) consistently on every card in the stack.
+                    const bool use_layout_b   = (entry.req.severity == ToastSeverity::Warning ||
+                                                 entry.req.severity == ToastSeverity::Error);
+                    const bool show_hold_btn  = is_hoverless && cfg.show_vr_hold_button && (entry.req.duration_sec > 0.0f);
+                    const bool show_cfg_btn   = cfg.show_config_button;
+                    const int  util_btn_count = (cfg.show_dismiss_button ? 1 : 0) +
+                                                (show_hold_btn ? 1 : 0) +
+                                                (show_cfg_btn ? 1 : 0);
+                    const float util_btns_w   = (util_btn_count > 0)
+                        ? (static_cast<float>(util_btn_count) * btn_sz +
+                           static_cast<float>(util_btn_count - 1) * hold_btn_gap)
+                        : 0.0f;
+                    const float emblem_slot_sz = use_layout_b
+                        ? (std::max)(icon_sz + std::round(6.0f * scale), btn_sz + std::round(4.0f * scale))
+                        : icon_sz;
+
+                    const bool hint_is_rich = !entry.req.action_hint.empty() &&
+                                              (entry.req.use_markdown || ToastDetail::HasStyledHintMarkup(entry.req.action_hint));
+
+                    const float card_w = stack_w;
 
                 const ImVec2 card_min(std::floor(start_pos.x), std::floor(cur_y));
                 const bool   has_drag_handle = (cfg.show_drag_handle && di == 0);
@@ -1425,8 +1447,8 @@ public:
                         eb_bd.w = light_theme ? 0.45f : 0.50f;
                         dl->AddRectFilled(eb_min, eb_max, ImGui::GetColorU32(eb_bg), eb_r);
                         ToastDetail::AddRectCompat(dl, eb_min, eb_max, ImGui::GetColorU32(eb_bd), eb_r, 1.0f);
-                        const float gx = emblem_x0 + std::round((emblem_slot_sz - icon_sz) * 0.5f);
-                        const float gy = emblem_y0 + std::round((emblem_slot_sz - icon_sz) * 0.5f);
+                        const float gx = emblem_x0 + (emblem_slot_sz - icon_sz) * 0.5f;
+                        const float gy = emblem_y0 + (emblem_slot_sz - icon_sz) * 0.5f;
                         ToastDetail::DrawSeverityGlyph(
                             dl, ImVec2(gx, gy), icon_sz,
                             ImGui::GetColorU32(accent_f), entry.req.severity);
@@ -1697,6 +1719,7 @@ public:
                 ImGui::SetCursorScreenPos(ImVec2(start_pos.x, cur_y));
             }
         }
+        } // end base_font_scope
 
         // 2. Execute deferred Dismiss / Consume actions AFTER popping ALL ImGui scopes!
         for (size_t i = 0; i < to_dismiss.size(); ++i) {

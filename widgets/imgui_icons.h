@@ -1222,21 +1222,55 @@ namespace ImGui {
                 const ImFontGlyph* draw_g = g;
                 float scale_ratio = glyph_px / ref_size;
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                ImFontBaked* draw_baked = nullptr;
                 if (ImFontBaked* target_baked = font->GetFontBaked(glyph_px)) {
                     if (const ImFontGlyph* tg = target_baked->FindGlyphNoFallback(wc)) {
                         if (tg->X1 > tg->X0 || tg->Y1 > tg->Y0) {
                             draw_g      = tg;
+                            draw_baked  = target_baked;
                             scale_ratio = (target_baked->Size > 0.0f) ? (glyph_px / target_baked->Size) : 1.0f;
                         }
                     }
                 }
 #endif
-                const float draw_x = std::floor(pos.x + size * 0.5f - (draw_g->X0 + draw_g->X1) * 0.5f * scale_ratio + 0.5f);
-                const float draw_y = std::floor(pos.y + size * 0.5f - (draw_g->Y0 + draw_g->Y1) * 0.5f * scale_ratio + 0.5f);
-                draw_list->AddText(font, glyph_px, ImVec2(draw_x, draw_y), col, utf8, utf8_end);
+                const float rw = (draw_g->X1 > draw_g->X0) ? ((draw_g->X1 - draw_g->X0) * scale_ratio) : size;
+                const float rh = (draw_g->Y1 > draw_g->Y0) ? ((draw_g->Y1 - draw_g->Y0) * scale_ratio) : size;
+
+                // Emit the glyph atlas quad directly centered on (pos + size * 0.5f) and snapped to
+                // the device pixel grid (1px on 1x displays, 0.5px on 2x Retina) so ImFont::RenderText's
+                // integer IM_TRUNC(pos) + fractional oversample X0 offset never introduces a ~1px left bias.
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                ImFontAtlas* const glyph_atlas = font->OwnerAtlas;
+#else
+                ImFontAtlas* const glyph_atlas = font->ContainerAtlas;
+#endif
+                if (draw_g->Visible && glyph_atlas != nullptr && rw > 0.0f && rh > 0.0f) {
+                    float snap_density = (std::max)(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                    if (draw_baked && draw_baked->RasterizerDensity > snap_density) {
+                        snap_density = draw_baked->RasterizerDensity;
+                    }
+#endif
+                    const float qx0 = std::floor((pos.x + size * 0.5f - rw * 0.5f) * snap_density + 0.5f) / snap_density;
+                    const float qy0 = std::floor((pos.y + size * 0.5f - rh * 0.5f) * snap_density + 0.5f) / snap_density;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+                    const ImU32 glyph_col = draw_g->Colored ? (col | ~IM_COL32_A_MASK) : col;
+                    draw_list->AddImage(glyph_atlas->TexRef,
+                                        ImVec2(qx0, qy0), ImVec2(qx0 + rw, qy0 + rh),
+                                        ImVec2(draw_g->U0, draw_g->V0), ImVec2(draw_g->U1, draw_g->V1),
+                                        glyph_col);
+#else
+                    draw_list->AddImage(glyph_atlas->TexID,
+                                        ImVec2(qx0, qy0), ImVec2(qx0 + rw, qy0 + rh),
+                                        ImVec2(draw_g->U0, draw_g->V0), ImVec2(draw_g->U1, draw_g->V1),
+                                        col);
+#endif
+                } else {
+                    const float draw_x = std::floor(pos.x + size * 0.5f - (draw_g->X0 + draw_g->X1) * 0.5f * scale_ratio + 0.5f);
+                    const float draw_y = std::floor(pos.y + size * 0.5f - (draw_g->Y0 + draw_g->Y1) * 0.5f * scale_ratio + 0.5f);
+                    draw_list->AddText(font, glyph_px, ImVec2(draw_x, draw_y), col, utf8, utf8_end);
+                }
                 if (out_rendered_size) {
-                    const float rw = (draw_g->X1 > draw_g->X0) ? ((draw_g->X1 - draw_g->X0) * scale_ratio) : size;
-                    const float rh = (draw_g->Y1 > draw_g->Y0) ? ((draw_g->Y1 - draw_g->Y0) * scale_ratio) : size;
                     *out_rendered_size = ImVec2(rw, rh);
                 }
                 return true;

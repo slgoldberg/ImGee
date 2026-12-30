@@ -295,7 +295,7 @@ namespace TickerDetail {
     inline void DrawTickerDismissXGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
         if (!dl || sz <= 2.0f) return;
 #if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
-        const ImVec2 tl(std::floor(center.x - sz * 0.5f + 0.5f), std::floor(center.y - sz * 0.5f + 0.5f));
+        const ImVec2 tl(center.x - sz * 0.5f, center.y - sz * 0.5f);
         if (ImGui::DrawIconUnified(dl, tl, sz, col, "close", nullptr, true, nullptr)) {
             return;
         }
@@ -309,7 +309,7 @@ namespace TickerDetail {
     inline void DrawTickerConfigGearGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
         if (!dl || sz <= 2.0f) return;
 #if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
-        const ImVec2 tl(std::floor(center.x - sz * 0.5f + 0.5f), std::floor(center.y - sz * 0.5f + 0.5f));
+        const ImVec2 tl(center.x - sz * 0.5f, center.y - sz * 0.5f);
         if (ImGui::DrawIconUnified(dl, tl, sz, col, "gear", nullptr, true, nullptr)) {
             return;
         }

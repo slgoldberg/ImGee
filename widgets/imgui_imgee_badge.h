@@ -447,6 +447,16 @@ namespace ImGeeBadgeDetail {
 #endif
     }
 
+    inline ImFont* ResolveAttributionRegularFont() {
+#if (defined(IMGUI_FONT_ROLES_H) || defined(IMGUI_TYPOGRAPHY_H)) && \
+    !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        if (ImFont* explicit_reg = ImGui::Detail::GetFontRoleSlot(ImGui::ImFontRole::Regular)) {
+            return explicit_reg;
+        }
+#endif
+        return nullptr;
+    }
+
     struct ScopedAttributionFontScale {
         bool  pushed_font    = false;
         bool  changed_scale  = false;
@@ -454,24 +464,43 @@ namespace ImGeeBadgeDetail {
 
         explicit ScopedAttributionFontScale(float font_scale) {
             const float eff_scale = (font_scale > 0.0f) ? ClampF(font_scale, 0.50f, 2.0f) : 1.0f;
-            if (std::fabs(eff_scale - 1.0f) <= 0.005f) {
+            ImFont* cur_font = ImGui::GetFont();
+            ImFont* reg_font = ResolveAttributionRegularFont();
+            ImFont* target   = reg_font ? reg_font : cur_font;
+            if (!target) return;
+
+            const bool need_font_switch = (reg_font != nullptr && reg_font != cur_font);
+            const bool need_scale       = (std::fabs(eff_scale - 1.0f) > 0.005f);
+            if (!need_font_switch && !need_scale) {
                 return;
             }
-            ImFont* cur_font = ImGui::GetFont();
-            if (!cur_font) return;
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
-            const float cur_sz = (std::max)(8.0f, ImGui::GetFontSize());
-            ImGui::PushFont(cur_font, cur_sz * eff_scale);
+            // On ImGui v1.92+, PushFont(font, font_size_base) expects the PRE-SCALING base size
+            // (LegacySize / Style.FontSizeBase), NOT ImGui::GetFontSize() which already includes
+            // FontScaleMain * FontScaleDpi * Window->FontWindowScale (avoids zoom^2 double-scaling!).
+            const ImGuiStyle& st = ImGui::GetStyle();
+            const float base_sz = (reg_font && reg_font->LegacySize > 0.0f)
+                ? reg_font->LegacySize
+                : ((st.FontSizeBase > 0.0f)
+                    ? st.FontSizeBase
+                    : ((target->LegacySize > 0.0f) ? target->LegacySize : 15.0f));
+            ImGui::PushFont(target, base_sz * eff_scale);
             pushed_font = true;
 #else
-            const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.05f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
-            if (cur_font->FontSize > 0.0f && ImGui::GetFontSize() > 0.0f) {
-                const float observed = ImGui::GetFontSize() / (cur_font->FontSize * global_scale);
-                if (observed > 0.05f) {
-                    prev_win_scale = observed;
-                    ImGui::SetWindowFontScale(observed * eff_scale);
-                    changed_scale = true;
+            if (need_scale) {
+                const float global_scale = (ImGui::GetIO().FontGlobalScale > 0.05f) ? ImGui::GetIO().FontGlobalScale : 1.0f;
+                if (cur_font && cur_font->FontSize > 0.0f && ImGui::GetFontSize() > 0.0f) {
+                    const float observed = ImGui::GetFontSize() / (cur_font->FontSize * global_scale);
+                    if (observed > 0.05f) {
+                        prev_win_scale = observed;
+                        ImGui::SetWindowFontScale(observed * eff_scale);
+                        changed_scale = true;
+                    }
                 }
+            }
+            if (need_font_switch) {
+                ImGui::PushFont(target);
+                pushed_font = true;
             }
 #endif
         }

@@ -335,7 +335,8 @@ namespace ConfirmDialogDetail {
     inline void PushBoldFontCompat(ImFont* bold_font) {
         if (!bold_font) return;
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
-        ImGui::PushFont(bold_font, ImGui::GetFontSize());
+        // Pass 0.0f to preserve the current pre-scaling FontSizeBase (zoom/DPI applies once, never zoom^2).
+        ImGui::PushFont(bold_font, 0.0f);
 #else
         ImGui::PushFont(bold_font);
 #endif

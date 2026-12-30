@@ -6274,6 +6274,420 @@ static void RunSection7zzzmLiveTestPolishBatchTests(ImGuiIO& io, const AtlasFont
     ImGui::GetStyle() = savedStyle;
 }
 
+// ============================================================================
+// Section 7zzzn: Combined Polish & Bug-Fix Pass (v1.8.0)
+//   1. ImGeeBadge / ImGeeStamp & ConfirmDialog linear zoom scaling (no zoom^2 on v1.92+)
+//      + ImFontRole::Regular preference in ScopedAttributionFontScale
+//   2. Multi-card Toast uniform stack_w, [Gear] on EVERY card (di > 0), tight abutting card_gap
+//   3. Symmetric optical centering (|ink_center - box_center| <= 0.5px 1x, <= 0.25px 2x Retina)
+//      for merged FontAwesome icons inside rounded square pills/badges
+// ============================================================================
+static void RunSection7zzznZoomSquaredStackAndIconCenterTests(ImGuiIO& io, const AtlasFonts& fonts) {
+    const ImGuiStyle savedStyle    = ImGui::GetStyle();
+    const ImVec2     savedDisp     = io.DisplaySize;
+    const ImVec2     savedFbScale  = io.DisplayFramebufferScale;
+    const bool       savedDyn      = ImGui::GetDynamicCursorsEnabled();
+    const bool       savedPreferFa = ImGui::GetPreferFontAwesomeIcons();
+#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 19200)
+    const float      savedGlobScale = io.FontGlobalScale;
+#endif
+
+    ImGui::StyleColorsCharcoal();
+    ImGui::SetDynamicCursorsEnabled(true);
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+
+    // -------------------------------------------------------------------------
+    // 1a. ImGeeBadge & ImGeeStamp linear zoom scaling (NO zoom^2!) at 0.75x, 1.00x, 1.50x
+    //     + ImFontRole::Regular preference over wider ambient slot-0 font
+    // -------------------------------------------------------------------------
+    {
+        ImGui::ClearFontRoles();
+        ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+
+        auto measureAttrAtZoom = [&](float zoom, bool useWideAmbient,
+                                     ImVec2& outBadgeSz, ImVec2& outStampSz) {
+            ImGui::GetStyle() = savedStyle;
+            ImGui::StyleColorsCharcoal();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            ImGui::GetStyle().FontScaleMain = zoom;
+#else
+            io.FontGlobalScale = zoom;
+#endif
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(560.0f, 220.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzn_attr_zoom", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                if (useWideAmbient && fonts.wideBold24) {
+                    ImGui::ImGeeCompat::PushFont(fonts.wideBold24);
+                }
+                (void)ImGui::ImGeeBadge("##7zzzn_badge");
+                outBadgeSz = ImGui::GetItemRectSize();
+                (void)ImGui::ImGeeStamp("##7zzzn_stamp");
+                outStampSz = ImGui::GetItemRectSize();
+                if (useWideAmbient && fonts.wideBold24) {
+                    ImGui::PopFont();
+                }
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        ImVec2 b075(0, 0), s075(0, 0);
+        ImVec2 b100(0, 0), s100(0, 0);
+        ImVec2 b150(0, 0), s150(0, 0);
+        ImVec2 bWide100(0, 0), sWide100(0, 0);
+
+        measureAttrAtZoom(0.75f, false, b075, s075);
+        measureAttrAtZoom(1.00f, false, b100, s100);
+        measureAttrAtZoom(1.50f, false, b150, s150);
+        measureAttrAtZoom(1.00f, true,  bWide100, sWide100);
+
+        // Must scale linearly (~0.75x and ~1.50x), NEVER zoom^2 (0.5625x / 2.25x)!
+        IMGEE_TEST_CHECK(b100.x > 60.0f && b100.y > 14.0f);
+        IMGEE_TEST_CHECK(b150.x >= b100.x * 1.25f && b150.x <= b100.x * 1.72f);
+        IMGEE_TEST_CHECK(b075.x >= b100.x * 0.62f && b075.x <= b100.x * 0.90f);
+        IMGEE_TEST_CHECK(s100.x > 60.0f && s100.y > 10.0f);
+        IMGEE_TEST_CHECK(s150.x >= s100.x * 1.25f && s150.x <= s100.x * 1.72f);
+        IMGEE_TEST_CHECK(s075.x >= s100.x * 0.62f && s075.x <= s100.x * 0.90f);
+        // With ImFontRole::Regular (16px) registered, wide ambient 24px font must NOT bloat badge/stamp!
+        IMGEE_TEST_CHECK(std::fabs(bWide100.x - b100.x) <= 2.0f);
+        IMGEE_TEST_CHECK(std::fabs(sWide100.x - s100.x) <= 2.0f);
+
+        // Also test window-level SetWindowFontScale(1.50f) (zoom^2 trap when Style.FontScaleMain == 1.0)
+        ImGui::GetStyle() = savedStyle;
+        ImGui::StyleColorsCharcoal();
+#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 19200)
+        io.FontGlobalScale = savedGlobScale;
+#endif
+        ImVec2 bWin150(0, 0);
+        {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(560.0f, 220.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzn_attr_winzoom", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::ImGeeCompat::SetWindowFontScale(1.50f);
+                (void)ImGui::ImGeeBadge("##7zzzn_badge_wz");
+                bWin150 = ImGui::GetItemRectSize();
+                ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        }
+        IMGEE_TEST_CHECK(bWin150.x >= b100.x * 1.25f && bWin150.x <= b100.x * 1.72f);
+    }
+
+    // -------------------------------------------------------------------------
+    // 1b. ConfirmDialog bold heading linear zoom scaling (NO zoom^2!) at 0.75x, 1.00x, 1.50x
+    // -------------------------------------------------------------------------
+    {
+        ImGui::ClearFontRoles();
+        ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+        ImGui::SetFontRole(ImGui::ImFontRole::Bold,    fonts.bold16);
+
+        auto measureConfirmHeadingH = [&](float zoom, const char* popId) -> float {
+            ImGui::GetStyle() = savedStyle;
+            ImGui::StyleColorsCharcoal();
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+            ImGui::GetStyle().FontScaleMain = zoom;
+#else
+            io.FontGlobalScale = zoom;
+#endif
+            ImGui::ConfirmDialogConfig cfg = ImGui::MakeConfirmDialog(
+                "Heading Zoom Check", "Body message line.", "Confirm", "Cancel",
+                ImGui::ConfirmDialogTone::Warning, ImGui::ConfirmButtonRole::Danger);
+            cfg.heading = "HEADING TEXT";
+            ImGui::ConfirmDialogState st;
+            st.Open();
+
+            float headingGlyphH = 0.0f;
+            for (int f = 0; f < 3; ++f) {
+                io.DeltaTime    = 1.0f / 60.0f;
+                io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+                io.MouseDown[0] = false;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 400.0f), ImGuiCond_Always);
+                if (ImGui::Begin("##7zzzn_cd_host", nullptr,
+                                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                    (void)ImGui::DrawConfirmDialog(popId, cfg, st);
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+
+                if (f == 2) {
+                    const std::string wName = std::string("Heading Zoom Check###") + popId;
+                    if (ImGuiWindow* mw = ImGui::FindWindowByName(wName.c_str())) {
+                        const ImDrawList* dl = mw->DrawList;
+                        const ImVec2 whiteUv = ImGui::GetFontTexUvWhitePixel();
+                        const float titleBotY = mw->TitleBarRect().Max.y + 2.0f;
+                        const float headBandMaxY = titleBotY + 34.0f * zoom;
+                        float maxQh = 0.0f;
+                        for (int ci = 0; ci < dl->CmdBuffer.Size; ++ci) {
+                            const ImDrawCmd& cmd = dl->CmdBuffer[ci];
+                            const unsigned int idxEnd = cmd.IdxOffset + cmd.ElemCount;
+                            for (unsigned int ii = cmd.IdxOffset; ii + 5 < idxEnd; ii += 6) {
+                                const ImDrawVert& v0 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 0)])];
+                                const ImDrawVert& v2 = dl->VtxBuffer[static_cast<int>(dl->IdxBuffer[static_cast<int>(ii + 2)])];
+                                const bool isWhite =
+                                    std::fabs(v0.uv.x - whiteUv.x) < 1e-4f && std::fabs(v0.uv.y - whiteUv.y) < 1e-4f &&
+                                    std::fabs(v2.uv.x - whiteUv.x) < 1e-4f && std::fabs(v2.uv.y - whiteUv.y) < 1e-4f;
+                                if (isWhite) continue;
+                                const float qh = std::fabs(v2.pos.y - v0.pos.y);
+                                const float qw = std::fabs(v2.pos.x - v0.pos.x);
+                                const float qcy = (v0.pos.y + v2.pos.y) * 0.5f;
+                                if (qw > 1.0f && qw < 36.0f && qh > 3.0f && qh < 64.0f &&
+                                    qcy >= titleBotY && qcy <= headBandMaxY) {
+                                    if (qh > maxQh) maxQh = qh;
+                                }
+                            }
+                        }
+                        headingGlyphH = maxQh;
+                    }
+                }
+            }
+            st.Close();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 400.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzn_cd_host", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                (void)ImGui::DrawConfirmDialog(popId, cfg, st);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return headingGlyphH;
+        };
+
+        const float h075 = measureConfirmHeadingH(0.75f, "7zzzn_cd_075");
+        const float h100 = measureConfirmHeadingH(1.00f, "7zzzn_cd_100");
+        const float h150 = measureConfirmHeadingH(1.50f, "7zzzn_cd_150");
+        IMGEE_TEST_CHECK(h100 >= 7.0f);
+        // Linear scaling (~0.75x and ~1.50x), strictly NOT zoom^2 (0.5625x / 2.25x)!
+        IMGEE_TEST_CHECK(h150 >= h100 * 1.25f && h150 <= h100 * 1.78f);
+        IMGEE_TEST_CHECK(h075 >= h100 * 0.60f && h075 <= h100 * 0.90f);
+
+        ImGui::GetStyle()  = savedStyle;
+#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 19200)
+        io.FontGlobalScale = savedGlobScale;
+#endif
+        ImGui::StyleColorsCharcoal();
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Multi-Card Toast Uniform stack_w, [Gear] on EVERY Card (di > 0) & Tight card_gap
+    // -------------------------------------------------------------------------
+    {
+        ImGui::ClearFontRoles();
+        ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+        ImGui::SetFontRole(ImGui::ImFontRole::Bold,    fonts.bold16);
+
+        ImGui::ToastManager tm;
+        int consumed = 0;
+
+        ImGui::ToastRequest r0;
+        r0.severity     = ImGui::ToastSeverity::Info;
+        r0.title        = "Short";
+        r0.body         = "Hi.";
+        r0.duration_sec = 0.0f;
+        r0.on_click     = [&]() { ++consumed; };
+        tm.Post(r0, 400.0);
+
+        ImGui::ToastRequest r1;
+        r1.severity     = ImGui::ToastSeverity::Warning;
+        r1.title        = "Wide Warning Alert";
+        r1.body         = "Longer warning message establishing uniform stack width cleanly.";
+        r1.duration_sec = 0.0f;
+        r1.on_click     = [&]() { ++consumed; };
+        tm.Post(r1, 400.1);
+
+        ImGui::ToastRequest r2;
+        r2.severity     = ImGui::ToastSeverity::Success;
+        r2.title        = "Done";
+        r2.body         = "OK.";
+        r2.duration_sec = 0.0f;
+        r2.on_click     = [&]() { ++consumed; };
+        tm.Post(r2, 400.2);
+
+        ImGui::ToastConfig cfg;
+        cfg.max_visible         = 3;
+        cfg.min_width           = 200.0f;
+        cfg.max_width           = 520.0f;
+        cfg.fade_in_sec         = 0.0f;
+        cfg.show_dismiss_button = true;
+        cfg.show_config_button  = true;
+
+        std::vector<ImVec4> rects;
+        ImVec2 winPos(0.0f, 0.0f);
+        ImVec2 totalSz(0.0f, 0.0f);
+        float  fontSzObs = 16.0f;
+
+        auto stepStack = [&](ImVec2 mpos, bool lmb, double tSec) {
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = mpos;
+            io.MouseDown[0] = lmb;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 420.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzn_toast_stack", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                winPos    = ImGui::GetWindowPos();
+                fontSzObs = (std::max)(8.0f, ImGui::GetFontSize());
+                totalSz   = tm.Render(cfg, tSec, &rects);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        stepStack(ImVec2(-FLT_MAX, -FLT_MAX), false, 400.3);
+        IMGEE_TEST_CHECK(rects.size() == 3);
+        const float w0 = rects[0].z - rects[0].x;
+        const float w1 = rects[1].z - rects[1].x;
+        const float w2 = rects[2].z - rects[2].x;
+        // All 3 stacked cards must share one exact uniform width matching totalSz.x
+        IMGEE_TEST_CHECK(w0 > 320.0f);
+        IMGEE_TEST_CHECK(std::fabs(w0 - w1) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(w1 - w2) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(w0 - totalSz.x) < 0.01f);
+        // Tight abutting vertical seam (1..2px at 1.0x zoom, not old 8px gap)
+        const float gap01 = rects[1].y - rects[0].w;
+        const float gap12 = rects[2].y - rects[1].w;
+        IMGEE_TEST_CHECK(gap01 >= 1.0f && gap01 <= 2.5f);
+        IMGEE_TEST_CHECK(gap12 >= 1.0f && gap12 <= 2.5f);
+
+        // Click [Gear] on NON-primary card di == 1 (Warning -> Layout B top-left [X][Gear])
+        const float btnSz = std::round((std::max)(18.0f, fontSzObs * 1.15f));
+        const ImVec2 card1Gear(
+            winPos.x + rects[1].x + 4.0f + 10.0f + btnSz + 4.0f + btnSz * 0.5f,
+            winPos.y + rects[1].y + 8.0f + 4.0f + btnSz * 0.5f);
+        stepStack(card1Gear, false, 400.4);
+        stepStack(card1Gear, true,  400.5);
+        stepStack(card1Gear, false, 400.6);
+        IMGEE_TEST_CHECK(tm.WasConfigClicked());
+        IMGEE_TEST_CHECK(consumed == 0);
+        IMGEE_TEST_CHECK(tm.ActiveCount() == 3);
+
+        // Click [Gear] on NON-primary card di == 2 (Success -> Layout A top-right [Gear][X])
+        // Order in m_entries is newest-first: [0]=r2(Success), [1]=r1(Warning), [2]=r0(Info)
+        const ImVec2 card2Gear(
+            winPos.x + rects[2].z - 10.0f - btnSz - 4.0f - btnSz * 0.5f,
+            winPos.y + rects[2].y + 8.0f + 2.0f + btnSz * 0.5f);
+        stepStack(card2Gear, false, 400.7);
+        stepStack(card2Gear, true,  400.8);
+        stepStack(card2Gear, false, 400.9);
+        IMGEE_TEST_CHECK(tm.WasConfigClicked());
+        IMGEE_TEST_CHECK(consumed == 0);
+        IMGEE_TEST_CHECK(tm.ActiveCount() == 3);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Symmetric Inked-Quad Centering (1x <= 0.50px, 2x Retina <= 0.25px)
+    //    for Merged FontAwesome Icons Inside Rounded Square Pills & Badges
+    // -------------------------------------------------------------------------
+    {
+        ImGui::SetPreferFontAwesomeIcons(true);
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+        // Map FA solid codepoints (gear, warning, error) onto live atlas glyphs
+        fonts.regular16->AddRemapChar(static_cast<ImWchar>(0xF013), static_cast<ImWchar>('O')); // gear
+        fonts.regular16->AddRemapChar(static_cast<ImWchar>(0xF071), static_cast<ImWchar>('A')); // warning
+        fonts.regular16->AddRemapChar(static_cast<ImWchar>(0xF057), static_cast<ImWchar>('X')); // error
+
+        for (int dpiPass = 0; dpiPass < 2; ++dpiPass) {
+            const float fbScale = (dpiPass == 0) ? 1.0f : 2.0f;
+            const float maxErr  = (dpiPass == 0) ? 0.501f : 0.251f;
+            io.DisplayFramebufferScale = ImVec2(fbScale, fbScale);
+
+            io.DeltaTime    = 1.0f / 60.0f;
+            io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MouseDown[0] = false;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(420.0f, 200.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzn_fa_center", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::ImGeeCompat::PushFont(fonts.regular16);
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImU32 white = IM_COL32(255, 255, 255, 255);
+
+                auto checkCentered = [&](const char* iconName, ImVec2 boxMin, ImVec2 boxMax, float drawSz, bool viaToastHelper) {
+                    const ImVec2 boxCenter((boxMin.x + boxMax.x) * 0.5f, (boxMin.y + boxMax.y) * 0.5f);
+                    const int vStart = dl->VtxBuffer.Size;
+                    if (viaToastHelper) {
+                        ImGui::ToastDetail::DrawConfigGearGlyph(dl, boxCenter, drawSz, white);
+                    } else {
+                        const ImVec2 tl(boxCenter.x - drawSz * 0.5f, boxCenter.y - drawSz * 0.5f);
+                        const bool ok = ImGui::DrawIconUnified(dl, tl, drawSz, white, iconName, nullptr, true, nullptr);
+                        IMGEE_TEST_CHECK(ok);
+                    }
+                    const int vEnd = dl->VtxBuffer.Size;
+                    IMGEE_TEST_CHECK((vEnd - vStart) == 4);
+                    float mnX = 1e9f, mxX = -1e9f, mnY = 1e9f, mxY = -1e9f;
+                    for (int vi = vStart; vi < vEnd; ++vi) {
+                        const ImVec2 p = dl->VtxBuffer[vi].pos;
+                        if (p.x < mnX) mnX = p.x;
+                        if (p.x > mxX) mxX = p.x;
+                        if (p.y < mnY) mnY = p.y;
+                        if (p.y > mxY) mxY = p.y;
+                    }
+                    const float inkCx = (mnX + mxX) * 0.5f;
+                    const float inkCy = (mnY + mxY) * 0.5f;
+                    IMGEE_TEST_CHECK(std::fabs(inkCx - boxCenter.x) <= maxErr);
+                    IMGEE_TEST_CHECK(std::fabs(inkCy - boxCenter.y) <= maxErr);
+                };
+
+                // 18x18 [Gear] pill with fractional 0.96x icon size (17.28px) -- exact live repro!
+                checkCentered("gear",    ImVec2(100.0f, 60.0f), ImVec2(118.0f, 78.0f), 18.0f * 0.96f, true);
+                // 27x27 Layout B top-right severity badge (odd box, 21px icon)
+                checkCentered("warning", ImVec2(160.0f, 60.0f), ImVec2(187.0f, 87.0f), 21.0f,         false);
+                // 26x26 Layout B top-right severity badge (even box, odd 21px icon)
+                checkCentered("error",   ImVec2(220.0f, 60.0f), ImVec2(246.0f, 86.0f), 21.0f,         false);
+                // Ticker 17x17 [Gear] pill with fractional 0.92x size
+                {
+                    const ImVec2 tkCenter(290.5f, 68.5f);
+                    const int vStart = dl->VtxBuffer.Size;
+                    ImGui::TickerDetail::DrawTickerConfigGearGlyph(dl, tkCenter, 17.0f * 0.92f, white);
+                    const int vEnd = dl->VtxBuffer.Size;
+                    IMGEE_TEST_CHECK((vEnd - vStart) == 4);
+                    const float inkCx = (dl->VtxBuffer[vStart].pos.x + dl->VtxBuffer[vStart + 2].pos.x) * 0.5f;
+                    const float inkCy = (dl->VtxBuffer[vStart].pos.y + dl->VtxBuffer[vStart + 2].pos.y) * 0.5f;
+                    IMGEE_TEST_CHECK(std::fabs(inkCx - tkCenter.x) <= maxErr);
+                    IMGEE_TEST_CHECK(std::fabs(inkCy - tkCenter.y) <= maxErr);
+                }
+
+                ImGui::PopFont();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        }
+#endif
+    }
+
+    ImGui::ClearFontRoles();
+    io.DisplaySize             = savedDisp;
+    io.DisplayFramebufferScale = savedFbScale;
+#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 19200)
+    io.FontGlobalScale         = savedGlobScale;
+#endif
+    io.MousePos                = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0]            = false;
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
+    ImGui::SetPreferFontAwesomeIcons(savedPreferFa);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -22509,6 +22923,10 @@ int main(int argc, char** argv) {
     // Toast Layout A/B, TickerConfig::min_width, Made with ImGee copy & external link tooltips,
     // BeginInfoBox + TimedTooltip z-order, DocumentViewer 0.95f default & dynamic Theme combo, ConfirmDialog scrollbar/border)
     RunSection7zzzmLiveTestPolishBatchTests(io, atlasFonts);
+
+    // Section 7zzzn: Combined polish & bug-fix pass (PushFont zoom^2 fix in ImGeeBadge & ConfirmDialog,
+    // uniform Toast stack width + [Gear] on every card + tight card_gap, symmetric FA icon quad centering)
+    RunSection7zzznZoomSquaredStackAndIconCenterTests(io, atlasFonts);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
