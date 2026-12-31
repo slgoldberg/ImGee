@@ -534,7 +534,10 @@ namespace InfoCardDetail {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 win_min = ImGui::GetWindowPos();
         const ImVec2 content_origin = ImGui::GetCursorScreenPos();
-        const float eff_inner_w = (std::max)(card_inner_w, m.header_min_inner_w);
+        // Honor live card_inner_w directly when positive so right-aligned status pill, subtext,
+        // and [X] stay strictly inside the actual window border even when viewport-clamped.
+        // Intrinsic header_min_inner_w is still reserved via Dummy() and DC.CursorMaxPos.x below.
+        const float eff_inner_w = (card_inner_w > 0.0f) ? card_inner_w : m.header_min_inner_w;
         const float right_edge_x = content_origin.x + eff_inner_w;
         const bool is_light_card = IsColorLight(style.bg_color);
 
@@ -748,44 +751,175 @@ namespace InfoCardDetail {
                                           ImVec2& out_pos,
                                           ImVec2& out_pivot) {
         const ImVec2 display_size = ImGui::GetIO().DisplaySize;
-        if (expected_w > display_size.x - 25.0f) expected_w = (std::max)(35.0f, display_size.x - 25.0f);
-        if (expected_h > display_size.y - 25.0f) expected_h = (std::max)(20.0f, display_size.y - 25.0f);
+        const float kEdgePad = 10.0f;
+        if (display_size.x > 60.0f && expected_w > display_size.x - 25.0f) {
+            expected_w = (std::max)(35.0f, display_size.x - 25.0f);
+        }
+        if (display_size.y > 45.0f && expected_h > display_size.y - 25.0f) {
+            expected_h = (std::max)(20.0f, display_size.y - 25.0f);
+        }
+
+        auto clampAxis = [](float preferred_min, float card_span, float disp_span, float pad) -> float {
+            const float max_min = (std::max)(pad, disp_span - card_span - pad);
+            if (preferred_min < pad) return pad;
+            if (preferred_min > max_min) return max_min;
+            return preferred_min;
+        };
 
         out_pivot = ImVec2(0.0f, 0.0f);
 
         if (prefer_cursor_offset) {
-            out_pos = ImVec2(anchor_min.x + 15.0f * scale, anchor_min.y + 15.0f * scale);
-            if (expected_h > 0.0f && out_pos.y + expected_h + 10.0f > display_size.y) {
-                out_pos.y = anchor_min.y - 6.0f * scale;
-                out_pivot.y = 1.0f;
-                if (out_pos.y - expected_h < 10.0f) {
-                    out_pos.y = 10.0f;
+            const float gap_pos = 15.0f * scale;
+            const float gap_neg = 6.0f * scale;
+            const float y_below_top  = anchor_min.y + gap_pos;
+            const float y_above_bot  = anchor_min.y - gap_neg;
+            const float x_right_left = anchor_min.x + gap_pos;
+            const float x_left_right = anchor_min.x - gap_neg;
+
+            if (expected_w <= 0.0f || expected_h <= 0.0f) {
+                out_pos = ImVec2(x_right_left, y_below_top);
+            } else {
+                const float space_below = display_size.y - kEdgePad - y_below_top;
+                const float space_above = y_above_bot - kEdgePad;
+                const float space_right = display_size.x - kEdgePad - x_right_left;
+                const float space_left  = x_left_right - kEdgePad;
+
+                const bool fits_below = (space_below >= expected_h);
+                const bool fits_above = (space_above >= expected_h);
+                const bool fits_right = (space_right >= expected_w);
+                const bool fits_left  = (space_left  >= expected_w);
+                const bool y_clear    = fits_below || fits_above;
+                const bool x_clear    = fits_right || fits_left;
+
+                if (x_clear && y_clear) {
+                    if (fits_below) {
+                        out_pos.y   = y_below_top;
+                        out_pivot.y = 0.0f;
+                    } else {
+                        out_pos.y   = y_above_bot;
+                        out_pivot.y = 1.0f;
+                    }
+                    if (fits_right) {
+                        out_pos.x   = x_right_left;
+                        out_pivot.x = 0.0f;
+                    } else {
+                        out_pos.x   = x_left_right;
+                        out_pivot.x = 1.0f;
+                    }
+                } else if (x_clear && !y_clear) {
+                    // Tall card: stay cleanly beside cursor on X and clamp Y onscreen near cursor
+                    if (fits_right) {
+                        out_pos.x   = x_right_left;
+                        out_pivot.x = 0.0f;
+                    } else {
+                        out_pos.x   = x_left_right;
+                        out_pivot.x = 1.0f;
+                    }
+                    out_pos.y   = clampAxis(anchor_min.y - expected_h * 0.25f, expected_h, display_size.y, kEdgePad);
                     out_pivot.y = 0.0f;
-                }
-            }
-            if (expected_w > 0.0f && out_pos.x + expected_w + 10.0f > display_size.x) {
-                out_pos.x = anchor_min.x - 6.0f * scale;
-                out_pivot.x = 1.0f;
-                if (out_pos.x - expected_w < 10.0f) {
-                    out_pos.x = 10.0f;
+                } else if (y_clear && !x_clear) {
+                    // Wide card: stay cleanly above/below cursor on Y and clamp X onscreen near cursor
+                    if (fits_below) {
+                        out_pos.y   = y_below_top;
+                        out_pivot.y = 0.0f;
+                    } else {
+                        out_pos.y   = y_above_bot;
+                        out_pivot.y = 1.0f;
+                    }
+                    out_pos.x   = clampAxis(anchor_min.x - expected_w * 0.25f, expected_w, display_size.x, kEdgePad);
                     out_pivot.x = 0.0f;
+                } else {
+                    // Neither axis fits completely clear of cursor: pick the side with least overflow
+                    // while anchoring its near edge strictly clear of the cursor (never (10, 10) over cursor).
+                    const float ov_below = expected_h - space_below;
+                    const float ov_above = expected_h - space_above;
+                    const float ov_right = expected_w - space_right;
+                    const float ov_left  = expected_w - space_left;
+
+                    int best_side = 0; // 0=below, 1=above, 2=right, 3=left
+                    float best_ov = ov_below;
+                    if (ov_above < best_ov) { best_ov = ov_above; best_side = 1; }
+                    if (ov_right < best_ov) { best_ov = ov_right; best_side = 2; }
+                    if (ov_left  < best_ov) { best_ov = ov_left;  best_side = 3; }
+
+                    if (best_side == 0) {
+                        out_pos.y   = y_below_top;
+                        out_pivot.y = 0.0f;
+                        out_pos.x   = clampAxis(anchor_min.x - expected_w * 0.25f, expected_w, display_size.x, kEdgePad);
+                        out_pivot.x = 0.0f;
+                    } else if (best_side == 1) {
+                        out_pos.y   = y_above_bot;
+                        out_pivot.y = 1.0f;
+                        out_pos.x   = clampAxis(anchor_min.x - expected_w * 0.25f, expected_w, display_size.x, kEdgePad);
+                        out_pivot.x = 0.0f;
+                    } else if (best_side == 2) {
+                        out_pos.x   = x_right_left;
+                        out_pivot.x = 0.0f;
+                        out_pos.y   = clampAxis(anchor_min.y - expected_h * 0.25f, expected_h, display_size.y, kEdgePad);
+                        out_pivot.y = 0.0f;
+                    } else {
+                        out_pos.x   = x_left_right;
+                        out_pivot.x = 1.0f;
+                        out_pos.y   = clampAxis(anchor_min.y - expected_h * 0.25f, expected_h, display_size.y, kEdgePad);
+                        out_pivot.y = 0.0f;
+                    }
                 }
             }
         } else {
-            out_pos = ImVec2(anchor_min.x, anchor_max.y + 4.0f * scale);
-            if (expected_h > 0.0f && out_pos.y + expected_h + 10.0f > display_size.y) {
-                out_pos.y = anchor_min.y - 4.0f * scale;
+            // Widget-anchored [anchor_min, anchor_max]: prefer below, then above, then beside
+            // (right/left), and finally the larger vertical side strictly clear of the anchor row.
+            const float gap         = 4.0f * scale;
+            const float y_below_top = anchor_max.y + gap;
+            const float y_above_bot = anchor_min.y - gap;
+            const float space_below = display_size.y - kEdgePad - y_below_top;
+            const float space_above = y_above_bot - kEdgePad;
+            const bool  fits_below  = (expected_h <= 0.0f) || (space_below >= expected_h);
+            const bool  fits_above  = (expected_h > 0.0f)  && (space_above >= expected_h);
+
+            if (fits_below) {
+                out_pos.y   = y_below_top;
+                out_pivot.y = 0.0f;
+                out_pos.x   = (expected_w > 0.0f)
+                    ? clampAxis(anchor_min.x, expected_w, display_size.x, kEdgePad)
+                    : (std::max)(kEdgePad, anchor_min.x);
+            } else if (fits_above) {
+                out_pos.y   = y_above_bot;
                 out_pivot.y = 1.0f;
-                if (out_pos.y - expected_h < 10.0f) {
-                    out_pos.y = 10.0f;
+                out_pos.x   = (expected_w > 0.0f)
+                    ? clampAxis(anchor_min.x, expected_w, display_size.x, kEdgePad)
+                    : (std::max)(kEdgePad, anchor_min.x);
+            } else {
+                const float x_right_left = anchor_max.x + gap;
+                const float x_left_right = anchor_min.x - gap;
+                const float space_right  = display_size.x - kEdgePad - x_right_left;
+                const float space_left   = x_left_right - kEdgePad;
+                const bool  fits_right   = (expected_w > 0.0f) && (space_right >= expected_w);
+                const bool  fits_left    = (expected_w > 0.0f) && (space_left  >= expected_w);
+
+                if (fits_right) {
+                    out_pos.x   = x_right_left;
+                    out_pivot.x = 0.0f;
+                    out_pos.y   = clampAxis(anchor_min.y, expected_h, display_size.y, kEdgePad);
                     out_pivot.y = 0.0f;
+                } else if (fits_left) {
+                    out_pos.x   = x_left_right;
+                    out_pivot.x = 1.0f;
+                    out_pos.y   = clampAxis(anchor_min.y, expected_h, display_size.y, kEdgePad);
+                    out_pivot.y = 0.0f;
+                } else {
+                    // Neither vertical nor horizontal clears the anchor completely (e.g. full-width row):
+                    // keep near edge strictly clear of [anchor_min.y, anchor_max.y] on the roomier vertical side.
+                    if (space_below >= space_above) {
+                        out_pos.y   = y_below_top;
+                        out_pivot.y = 0.0f;
+                    } else {
+                        out_pos.y   = y_above_bot;
+                        out_pivot.y = 1.0f;
+                    }
+                    out_pos.x = (expected_w > 0.0f)
+                        ? clampAxis(anchor_min.x, expected_w, display_size.x, kEdgePad)
+                        : (std::max)(kEdgePad, anchor_min.x);
                 }
-            }
-            if (expected_w > 0.0f && out_pos.x + expected_w + 10.0f > display_size.x) {
-                out_pos.x = (std::max)(10.0f, display_size.x - expected_w - 10.0f);
-            }
-            if (out_pos.x < 10.0f) {
-                out_pos.x = 10.0f;
             }
         }
 
@@ -865,6 +999,14 @@ inline bool BeginInfoCard(const char* window_name,
     } else {
         expected_w = (state.last_size.x >= 35.0f) ? state.last_size.x : 0.0f;
         expected_h = (state.last_size.y >= 20.0f) ? state.last_size.y : 0.0f;
+    }
+
+    const ImVec2 disp_sz = ImGui::GetIO().DisplaySize;
+    if (disp_sz.x > 60.0f && expected_w > disp_sz.x - 25.0f) {
+        expected_w = (std::max)(35.0f, disp_sz.x - 25.0f);
+    }
+    if (disp_sz.y > 45.0f && expected_h > disp_sz.y - 25.0f) {
+        expected_h = (std::max)(20.0f, disp_sz.y - 25.0f);
     }
 
     ImVec2 render_pos(0.0f, 0.0f);
@@ -985,17 +1127,15 @@ inline bool BeginInfoCard(const char* window_name,
         state.font_pushed = false;
     }
 
-    // Use current frame's live window width for right-aligned [X] & status-pill placement so
-    // non-premeasured custom BeginInfoBox cards never ping-pong against Frame N-1's last_size.x.
-    const bool has_premeasured = (state.perfect_size.x > 0.0f && state.perfect_size.y > 0.0f);
+    // Use current frame's live window width on all onscreen frames so right-aligned status pills,
+    // subtext, and [X] stay strictly inside the actual rendered border (even when settled narrower
+    // than pre-measured expected_w or viewport-clamped) with zero 2-frame AlwaysAutoResize ping-pong.
     const float live_win_w = ImGui::GetWindowSize().x;
     float card_inner_w = hdr_metrics.header_min_inner_w;
-    if (has_premeasured || state.is_offscreen_frame) {
-        if (expected_w > scaled_padding.x * 2.0f) {
-            card_inner_w = (std::max)(hdr_metrics.header_min_inner_w, expected_w - scaled_padding.x * 2.0f);
-        }
-    } else if (live_win_w > scaled_padding.x * 2.0f) {
-        card_inner_w = (std::max)(hdr_metrics.header_min_inner_w, live_win_w - scaled_padding.x * 2.0f);
+    if (!state.is_offscreen_frame && live_win_w > scaled_padding.x * 2.0f) {
+        card_inner_w = live_win_w - scaled_padding.x * 2.0f;
+    } else if (expected_w > scaled_padding.x * 2.0f) {
+        card_inner_w = expected_w - scaled_padding.x * 2.0f;
     }
     state.close_button_clicked =
         InfoCardDetail::DrawInfoCardHeader(style, hdr_metrics, card_inner_w, scale);

@@ -7446,6 +7446,514 @@ static void RunSection7zzzqWindowChromeFitThreeStateTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// ============================================================================
+// Section 7zzzr: InfoCard Header Right-Edge Clip Fix, Smart Placement Fallback
+//                & ImGui::FileDialogOptions (Bundles, Disabled, Secondary CTA)
+// ============================================================================
+static void RunSection7zzzrInfoCardAndFileDialogOptionsTests(ImGuiIO& io, const AtlasFonts& fonts) {
+#if !defined(IMGEE_FILE_DIALOG_OPTIONS_DEFINED)
+#error "IMGEE_FILE_DIALOG_OPTIONS_DEFINED must be defined"
+#endif
+
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const ImVec2     savedDisp  = io.DisplaySize;
+    const bool       savedDyn   = ImGui::GetDynamicCursorsEnabled();
+
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::StyleColorsCharcoal();
+
+    auto setMouse7zzzr = [&](const ImVec2& pos, bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18900)
+        io.AddMousePosEvent(pos.x, pos.y);
+        io.AddMouseButtonEvent(0, down);
+#else
+        io.MousePos     = pos;
+        io.MouseDown[0] = down;
+#endif
+    };
+
+    // -------------------------------------------------------------------------
+    // 1. InfoCard Right-Edge Header Clipping Fix (live_win_w & viewport clamp)
+    // -------------------------------------------------------------------------
+    {
+        ImGui::ClearFontRoles();
+        ImGui::SetFontRole(ImGui::ImFontRole::Regular, fonts.regular16);
+        ImGui::SetFontRole(ImGui::ImFontRole::Bold,    fonts.regular16);
+        ImGui::SetFontRole(ImGui::ImFontRole::Italic,  fonts.regular16);
+
+        ImGui::InfoCardStyle cardStyle = ImGui::InfoCardStyle::FromPreset(ImGui::InfoCardPreset::IdeInspector);
+        cardStyle.font_scale                  = 0.95f;
+        cardStyle.header.badge_text           = "S";
+        cardStyle.header.title                = "hud_script.lua";
+        cardStyle.header.right_status_badge   = "WINDOW HIDDEN";
+        cardStyle.header.right_status_subtext = "Hidden by script";
+
+        // 1a. Pre-measured perfect_size wider than actual settled narrow body:
+        //     all header vertices (status pill, subtext, [X]) must stay <= win_pos.x + live_win_w with 0.0px shiggle.
+        {
+            io.DisplaySize = ImVec2(1024.0f, 700.0f);
+            ImGui::InfoCardState cardSt;
+            cardSt.perfect_size = ImVec2(380.0f, 60.0f);
+
+            float settledW = 0.0f, settledX = 0.0f;
+            for (int f = 0; f < 8; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                setMouse7zzzr(ImVec2(-FLT_MAX, -FLT_MAX), false);
+                ImGui::NewFrame();
+
+                float maxHdrVtxX = -1e9f;
+                float winMinX    = 0.0f;
+                float winW       = 0.0f;
+                if (ImGui::BeginInfoCard("##7zzzr_clip_narrow", ImVec2(860.0f, 80.0f), ImVec2(980.0f, 102.0f),
+                                         cardStyle, cardSt, 0, true, false, true)) {
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    winMinX = ImGui::GetWindowPos().x;
+                    winW    = ImGui::GetWindowSize().x;
+                    const ImU32 cardBgU32 = ImGui::GetColorU32(ImVec4(cardStyle.bg_color.x, cardStyle.bg_color.y, cardStyle.bg_color.z, 1.0f));
+                    const ImU32 cardBdU32 = ImGui::GetColorU32(cardStyle.border_color);
+                    for (int vi = 0; vi < dl->VtxBuffer.Size; ++vi) {
+                        const ImU32 vc = dl->VtxBuffer[vi].col;
+                        if (((vc >> IM_COL32_A_SHIFT) & 0xFFu) == 0u || vc == cardBgU32 || vc == cardBdU32) continue;
+                        if (dl->VtxBuffer[vi].pos.x > maxHdrVtxX) {
+                            maxHdrVtxX = dl->VtxBuffer[vi].pos.x;
+                        }
+                    }
+                    ImGui::TextUnformatted("Compact status body.");
+                    ImGui::EndInfoCard(cardSt);
+                }
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+
+                if (f >= 2) {
+                    // Header right-aligned status pill / subtext / [X] strictly inside live border!
+                    IMGEE_TEST_CHECK(maxHdrVtxX > winMinX + 40.0f);
+                    IMGEE_TEST_CHECK(maxHdrVtxX <= winMinX + winW);
+                    if (f == 2) {
+                        settledW = cardSt.last_window_size.x;
+                        settledX = cardSt.last_window_pos.x;
+                    } else {
+                        IMGEE_TEST_CHECK(std::fabs(cardSt.last_window_size.x - settledW) < 0.01f);
+                        IMGEE_TEST_CHECK(std::fabs(cardSt.last_window_pos.x  - settledX) < 0.01f);
+                    }
+                }
+            }
+        }
+
+        // 1b. Viewport narrower than header_min_inner_w + 2*pad: Frame 1 clamps to disp.x - 25
+        //     and right-aligned status/close elements still stay strictly inside win_pos.x + live_win_w.
+        {
+            io.DisplaySize = ImVec2(240.0f, 400.0f);
+            ImGui::InfoCardState vpSt;
+            vpSt.perfect_size = ImVec2(420.0f, 60.0f);
+
+            for (int f = 0; f < 3; ++f) {
+                io.DeltaTime = 1.0f / 60.0f;
+                setMouse7zzzr(ImVec2(-FLT_MAX, -FLT_MAX), false);
+                ImGui::NewFrame();
+
+                float maxHdrVtxX = -1e9f;
+                float winMinX    = 0.0f;
+                float winW       = 0.0f;
+                if (ImGui::BeginInfoCard("##7zzzr_clip_vp", ImVec2(100.0f, 60.0f), ImVec2(200.0f, 82.0f),
+                                         cardStyle, vpSt, 0, true, false, true)) {
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    winMinX = ImGui::GetWindowPos().x;
+                    winW    = ImGui::GetWindowSize().x;
+                    const ImU32 cardBgU32 = ImGui::GetColorU32(ImVec4(cardStyle.bg_color.x, cardStyle.bg_color.y, cardStyle.bg_color.z, 1.0f));
+                    const ImU32 cardBdU32 = ImGui::GetColorU32(cardStyle.border_color);
+                    for (int vi = 0; vi < dl->VtxBuffer.Size; ++vi) {
+                        const ImU32 vc = dl->VtxBuffer[vi].col;
+                        if (((vc >> IM_COL32_A_SHIFT) & 0xFFu) == 0u || vc == cardBgU32 || vc == cardBdU32) continue;
+                        if (dl->VtxBuffer[vi].pos.x > maxHdrVtxX) {
+                            maxHdrVtxX = dl->VtxBuffer[vi].pos.x;
+                        }
+                    }
+                    ImGui::TextUnformatted("Body");
+                    ImGui::EndInfoCard(vpSt);
+                }
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+
+                if (f == 0) {
+                    // Clamped appearing size matches placement display_size.x - 25.0f
+                    IMGEE_TEST_CHECK(winW <= 240.0f - 24.5f);
+                }
+                IMGEE_TEST_CHECK(maxHdrVtxX > winMinX + 40.0f);
+                IMGEE_TEST_CHECK(maxHdrVtxX <= winMinX + winW);
+            }
+        }
+        ImGui::ClearFontRoles();
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. ComputeSmartCardPlacement() Tall / Wide / Both-Axis Fallback (Cursor & Widget Modes)
+    // -------------------------------------------------------------------------
+    {
+        struct PlacedRect { float x0, y0, x1, y1; };
+        auto evalPlacement = [&](ImVec2 disp, ImVec2 aMin, ImVec2 aMax,
+                                 float cardW, float cardH, bool preferCursor) -> PlacedRect {
+            io.DisplaySize = disp;
+            ImGui::InfoCardState st;
+            ImVec2 pos(0.0f, 0.0f), piv(0.0f, 0.0f);
+            ImGui::InfoCardDetail::ComputeSmartCardPlacement(aMin, aMax, cardW, cardH, 1.0f, preferCursor, st, pos, piv);
+            const float cw = (disp.x > 60.0f && cardW > disp.x - 25.0f) ? (std::max)(35.0f, disp.x - 25.0f) : cardW;
+            const float ch = (disp.y > 45.0f && cardH > disp.y - 25.0f) ? (std::max)(20.0f, disp.y - 25.0f) : cardH;
+            PlacedRect r;
+            r.x0 = pos.x - piv.x * cw;
+            r.y0 = pos.y - piv.y * ch;
+            r.x1 = r.x0 + cw;
+            r.y1 = r.y0 + ch;
+            return r;
+        };
+
+        auto pointInside = [](const PlacedRect& r, ImVec2 p) -> bool {
+            return (p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1);
+        };
+        auto rectsOverlap = [](const PlacedRect& r, ImVec2 aMin, ImVec2 aMax) -> bool {
+            return (r.x0 < aMax.x && r.x1 > aMin.x && r.y0 < aMax.y && r.y1 > aMin.y);
+        };
+
+        // 2a. Cursor mode -- tall card (300x480 in 1000x650), cursor at (250, 320): fits right, Y clamped onscreen
+        {
+            const ImVec2 cur(250.0f, 320.0f);
+            const PlacedRect r = evalPlacement(ImVec2(1000.0f, 650.0f), cur, cur, 300.0f, 480.0f, true);
+            IMGEE_TEST_CHECK(!pointInside(r, cur));
+            IMGEE_TEST_CHECK(r.x0 >= cur.x + 14.5f);
+            IMGEE_TEST_CHECK(r.y0 >= 9.9f && r.y1 <= 640.1f);
+        }
+        // 2b. Cursor mode -- tall card near right edge (cursor at (820, 320)): fits left, Y clamped onscreen
+        {
+            const ImVec2 cur(820.0f, 320.0f);
+            const PlacedRect r = evalPlacement(ImVec2(1000.0f, 650.0f), cur, cur, 300.0f, 480.0f, true);
+            IMGEE_TEST_CHECK(!pointInside(r, cur));
+            IMGEE_TEST_CHECK(r.x1 <= cur.x - 5.5f);
+            IMGEE_TEST_CHECK(r.y0 >= 9.9f && r.y1 <= 640.1f);
+        }
+        // 2c. Cursor mode -- wide card (540x160 in 800x600), cursor at (400, 220): fits below, X clamped onscreen
+        {
+            const ImVec2 cur(400.0f, 220.0f);
+            const PlacedRect r = evalPlacement(ImVec2(800.0f, 600.0f), cur, cur, 540.0f, 160.0f, true);
+            IMGEE_TEST_CHECK(!pointInside(r, cur));
+            IMGEE_TEST_CHECK(r.y0 >= cur.y + 14.5f);
+            IMGEE_TEST_CHECK(r.x0 >= 9.9f && r.x1 <= 790.1f);
+        }
+        // 2d. Cursor mode -- neither axis fits completely (500x450 in 800x600, cursor (400, 300)):
+        //     picks least-overflow side (left) strictly clear of cursor, never (10, 10) over cursor!
+        {
+            const ImVec2 cur(400.0f, 300.0f);
+            const PlacedRect r = evalPlacement(ImVec2(800.0f, 600.0f), cur, cur, 500.0f, 450.0f, true);
+            IMGEE_TEST_CHECK(!pointInside(r, cur));
+            IMGEE_TEST_CHECK(r.x1 <= cur.x - 5.5f);
+            IMGEE_TEST_CHECK(r.y0 >= 9.9f && r.y1 <= 590.1f);
+        }
+        // 2e. Cursor mode -- neither axis fits completely, vertical below has least overflow (500x520 in 600x700, cursor (300, 200))
+        {
+            const ImVec2 cur(300.0f, 200.0f);
+            const PlacedRect r = evalPlacement(ImVec2(600.0f, 700.0f), cur, cur, 500.0f, 520.0f, true);
+            IMGEE_TEST_CHECK(!pointInside(r, cur));
+            IMGEE_TEST_CHECK(r.y0 >= cur.y + 14.5f);
+            IMGEE_TEST_CHECK(r.x0 >= 9.9f && r.x1 <= 590.1f);
+        }
+        // 2f. Widget-anchored mode -- tall card (300x480 in 1000x650) beside narrow anchor [60,280]..[200,304]: places right
+        {
+            const ImVec2 aMin(60.0f, 280.0f), aMax(200.0f, 304.0f);
+            const PlacedRect r = evalPlacement(ImVec2(1000.0f, 650.0f), aMin, aMax, 300.0f, 480.0f, false);
+            IMGEE_TEST_CHECK(!rectsOverlap(r, aMin, aMax));
+            IMGEE_TEST_CHECK(r.x0 >= aMax.x + 3.5f);
+            IMGEE_TEST_CHECK(r.y0 >= 9.9f && r.y1 <= 640.1f);
+        }
+        // 2g. Widget-anchored mode -- tall card on full-width upper row [20,200]..[620,224] in 640x650:
+        //     picks roomier vertical side (below) with near edge strictly clear of row!
+        {
+            const ImVec2 aMin(20.0f, 200.0f), aMax(620.0f, 224.0f);
+            const PlacedRect r = evalPlacement(ImVec2(640.0f, 650.0f), aMin, aMax, 520.0f, 480.0f, false);
+            IMGEE_TEST_CHECK(!rectsOverlap(r, aMin, aMax));
+            IMGEE_TEST_CHECK(r.y0 >= aMax.y + 3.5f);
+        }
+        // 2h. Widget-anchored mode -- tall card on full-width lower row [20,440]..[620,464] in 640x650:
+        //     picks roomier vertical side (above) with near edge strictly clear of row!
+        {
+            const ImVec2 aMin(20.0f, 440.0f), aMax(620.0f, 464.0f);
+            const PlacedRect r = evalPlacement(ImVec2(640.0f, 650.0f), aMin, aMax, 520.0f, 480.0f, false);
+            IMGEE_TEST_CHECK(!rectsOverlap(r, aMin, aMax));
+            IMGEE_TEST_CHECK(r.y1 <= aMin.y - 3.5f);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. ImGui::FileDialogOptions (Atomic Bundles, Disabled Entries, Secondary
+    //    Confirm Action, Extra Footer Hook & Legacy Positional Forwarding)
+    // -------------------------------------------------------------------------
+    {
+        io.DisplaySize = ImVec2(1280.0f, 800.0f);
+
+        const std::string rootDir      = "imgee_smoke_fd_opts_tmp";
+        const std::string addonDir     = rootDir + "/MyAddon";
+        const std::string installedDir = rootDir + "/InstalledAddon";
+        const std::string subDir       = rootDir + "/SubFolder";
+        const std::string activeFile   = rootDir + "/active.lua";
+        const std::string helperFile   = rootDir + "/helper.lua";
+
+        auto makeDirCompat = [](const std::string& p) {
+#if defined(_WIN32)
+            (void)CreateDirectoryA(p.c_str(), NULL);
+#else
+            (void)mkdir(p.c_str(), 0755);
+#endif
+        };
+        auto rmDirCompat = [](const std::string& p) {
+#if defined(_WIN32)
+            (void)RemoveDirectoryA(p.c_str());
+#else
+            (void)rmdir(p.c_str());
+#endif
+        };
+        auto touchFile = [](const std::string& p) {
+            if (FILE* fp = std::fopen(p.c_str(), "wb")) {
+                std::fputs("-- test\n", fp);
+                std::fclose(fp);
+            }
+        };
+
+        makeDirCompat(rootDir);
+        makeDirCompat(addonDir);
+        makeDirCompat(installedDir);
+        makeDirCompat(subDir);
+        touchFile(activeFile);
+        touchFile(helperFile);
+
+        IMGEE_TEST_CHECK(ImGui::Detail::DirectoryExists(addonDir));
+        IMGEE_TEST_CHECK(ImGui::Detail::FileExists(helperFile));
+
+        struct ClassifyCapture {
+            int calls = 0;
+        } clsCap;
+
+        struct FooterCapture {
+            int         calls = 0;
+            std::string lastDir;
+            std::string lastSelected;
+            bool        lastIsBundle = false;
+            float       nextRowY     = 0.0f;
+        } footCap;
+
+        auto classifyFn = [](const ImGui::FileDialogItem& item, ImGui::FileDialogEntryStyle& outStyle, void* ud) {
+            auto* cap = static_cast<ClassifyCapture*>(ud);
+            ++cap->calls;
+            if (item.is_directory && item.name == "MyAddon") {
+                outStyle.is_bundle   = true;
+                outStyle.tag_label   = "[ADDON]";
+                outStyle.status_note = "Add-on";
+            } else if (item.is_directory && item.name == "InstalledAddon") {
+                outStyle.is_bundle   = true;
+                outStyle.disabled    = true;
+                outStyle.tag_label   = "[ADDON]";
+                outStyle.status_note = "In Scripts/";
+            } else if (!item.is_directory && item.name == "active.lua") {
+                outStyle.disabled    = true;
+                outStyle.status_note = "Already loaded";
+            }
+        };
+
+        auto footerFn = [](const char* curDir, const char* selPath, bool isBundle, void* ud) {
+            auto* cap = static_cast<FooterCapture*>(ud);
+            ++cap->calls;
+            cap->lastDir      = curDir  ? curDir  : "";
+            cap->lastSelected = selPath ? selPath : "";
+            cap->lastIsBundle = isBundle;
+            ImGui::TextDisabled("Footer hook active");
+            cap->nextRowY = ImGui::GetCursorScreenPos().y;
+        };
+
+        const char* kOptsTitle = "V180FileDialogOptsTest";
+        bool dlgOpen = true;
+        std::string chosenPath;
+        int actionIdx = -1;
+
+        ImGui::FileDialogOptions opts;
+        opts.starting_dir             = rootDir.c_str();
+        opts.extensions               = ".lua";
+        opts.confirm_label            = "Run Once";
+        opts.restrict_to_starting_dir = true;
+        opts.secondary_confirm_label  = "Move & Run";
+        opts.out_action_index         = &actionIdx;
+        opts.classify_entry_fn        = classifyFn;
+        opts.classify_user_data       = &clsCap;
+        opts.extra_footer_fn          = footerFn;
+        opts.extra_footer_user_data   = &footCap;
+
+        auto stepOpts = [&](ImVec2 pt, bool down) -> bool {
+            setMouse7zzzr(pt, down);
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            const bool res = ImGui::OpenFileDialog(kOptsTitle, &dlgOpen, &chosenPath, opts);
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return res;
+        };
+
+        const ImVec2 offPt(-FLT_MAX, -FLT_MAX);
+        // Open & run 5 idle frames: classify_entry_fn must fire strictly ONCE (5 entries), never per-frame!
+        for (int f = 0; f < 5; ++f) {
+            IMGEE_TEST_CHECK(!stepOpts(offPt, false));
+        }
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(clsCap.calls == 5);
+        IMGEE_TEST_CHECK(footCap.calls >= 4);
+        IMGEE_TEST_CHECK(footCap.lastSelected.empty());
+        IMGEE_TEST_CHECK(!footCap.lastIsBundle);
+
+        ImGuiWindow* modalWin = ImGui::FindWindowByName(kOptsTitle);
+        IMGEE_TEST_CHECK(modalWin != nullptr);
+        auto findFileListChild = [&]() -> ImGuiWindow* {
+            ImGuiContext* c = ImGui::GetCurrentContext();
+            if (!c) return nullptr;
+            for (int wi = 0; wi < c->Windows.Size; ++wi) {
+                ImGuiWindow* w = c->Windows[wi];
+                if (w && w->ParentWindow == modalWin && std::strstr(w->Name, "##file_list") != nullptr) {
+                    return w;
+                }
+            }
+            return nullptr;
+        };
+        ImGuiWindow* listWin = findFileListChild();
+        IMGEE_TEST_CHECK(listWin != nullptr);
+
+        auto& fdState = ImGui::Detail::GetDialogState(kOptsTitle);
+        IMGEE_TEST_CHECK(fdState.cached_items.size() == 5);
+        IMGEE_TEST_CHECK(fdState.cached_styles.size() == 5);
+
+        // Locate sorted indices inside cached_items:
+        // Directories sorted alphabetically: InstalledAddon (0), MyAddon (1), SubFolder (2)
+        // Files sorted alphabetically: active.lua (3), helper.lua (4)
+        int idxInstalled = -1, idxMyAddon = -1, idxSub = -1, idxActive = -1;
+        for (size_t i = 0; i < fdState.cached_items.size(); ++i) {
+            const std::string& nm = fdState.cached_items[i].name;
+            if (nm == "InstalledAddon") idxInstalled = static_cast<int>(i);
+            else if (nm == "MyAddon")   idxMyAddon   = static_cast<int>(i);
+            else if (nm == "SubFolder") idxSub       = static_cast<int>(i);
+            else if (nm == "active.lua") idxActive   = static_cast<int>(i);
+        }
+        IMGEE_TEST_CHECK(idxInstalled >= 0 && idxMyAddon >= 0 && idxSub >= 0 && idxActive >= 0);
+
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float rowStep  = ImGui::GetTextLineHeightWithSpacing();
+        const float rowH     = ImGui::GetTextLineHeight();
+        auto rowCenterPt = [&](int rowIdx) -> ImVec2 {
+            return ImVec2(
+                listWin->Pos.x + st.WindowPadding.x + 48.0f,
+                listWin->Pos.y + st.WindowPadding.y + static_cast<float>(rowIdx) * rowStep + rowH * 0.5f);
+        };
+
+        // Compute exact Primary ("Run Once") and Secondary ("Move & Run") button centers on bottom row
+        std::string priLbl, secLbl;
+        float priW = 75.0f, secW = 75.0f;
+        ImGui::Detail::ResolveConfirmButton(opts.confirm_label, "Open", "##imgee_fd_open", priLbl, priW);
+        ImGui::Detail::ResolveConfirmButton(opts.secondary_confirm_label, "Action", "##imgee_fd_open2", secLbl, secW);
+        const float cancelW  = 75.0f;
+        const float frameH   = ImGui::GetFrameHeight();
+        const float cancelX0 = modalWin->Pos.x + modalWin->Size.x - st.WindowPadding.x - 4.0f - cancelW;
+        const float secCtrX  = cancelX0 - st.ItemSpacing.x - secW * 0.5f;
+        const float priCtrX  = cancelX0 - st.ItemSpacing.x - secW - st.ItemSpacing.x - priW * 0.5f;
+        auto getPriBtnPt = [&]() -> ImVec2 { return ImVec2(priCtrX, footCap.nextRowY + frameH * 0.5f); };
+        auto getSecBtnPt = [&]() -> ImVec2 { return ImVec2(secCtrX, footCap.nextRowY + frameH * 0.5f); };
+
+        // 3a. Clicking disabled bundle (InstalledAddon) neither selects nor descends
+        const std::string savedCurDir = fdState.current_dir;
+        const ImVec2 disPt = rowCenterPt(idxInstalled);
+        stepOpts(disPt, false);
+        stepOpts(disPt, true);
+        stepOpts(disPt, false);
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(fdState.selected_file.empty());
+        IMGEE_TEST_CHECK(fdState.current_dir == savedCurDir);
+
+        // 3b. Typing disabled entry name ("InstalledAddon" & "active.lua") and clicking Primary Confirm is rejected!
+        std::snprintf(fdState.filename_input, sizeof(fdState.filename_input), "InstalledAddon");
+        stepOpts(getPriBtnPt(), false);
+        stepOpts(getPriBtnPt(), true);
+        IMGEE_TEST_CHECK(!stepOpts(getPriBtnPt(), false));
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(fdState.filename_error.find("In Scripts/") != std::string::npos);
+
+        std::snprintf(fdState.filename_input, sizeof(fdState.filename_input), "active.lua");
+        stepOpts(getPriBtnPt(), false);
+        stepOpts(getPriBtnPt(), true);
+        IMGEE_TEST_CHECK(!stepOpts(getPriBtnPt(), false));
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(fdState.filename_error.find("Already loaded") != std::string::npos);
+
+        // 3c. Typing ordinary non-bundle directory ("SubFolder") still rejects as directory
+        std::snprintf(fdState.filename_input, sizeof(fdState.filename_input), "SubFolder");
+        stepOpts(getPriBtnPt(), false);
+        stepOpts(getPriBtnPt(), true);
+        IMGEE_TEST_CHECK(!stepOpts(getPriBtnPt(), false));
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(fdState.filename_error == "Selected path is a directory, not a file.");
+
+        // 3d. Single-clicking atomic bundle ("MyAddon") selects it WITHOUT descending,
+        //     updates extra_footer_fn(is_bundle == true), and clicking Secondary Confirm returns action_index == 1!
+        const ImVec2 addonPt = rowCenterPt(idxMyAddon);
+        stepOpts(addonPt, false);
+        stepOpts(addonPt, true);
+        stepOpts(addonPt, false);
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(fdState.current_dir == savedCurDir);
+        IMGEE_TEST_CHECK(fdState.selected_file == "MyAddon");
+        IMGEE_TEST_CHECK(std::strcmp(fdState.filename_input, "MyAddon") == 0);
+        // One more frame so footer hook sees the updated selection (and filename_error cleared -> row settles)
+        stepOpts(offPt, false);
+        IMGEE_TEST_CHECK(footCap.lastIsBundle);
+        IMGEE_TEST_CHECK(footCap.lastSelected.find("MyAddon") != std::string::npos);
+
+        // Click Secondary Confirm ("Move & Run") -> confirms bundle path with action_index == 1
+        stepOpts(getSecBtnPt(), false);
+        const bool sec1 = stepOpts(getSecBtnPt(), true);
+        const bool sec2 = stepOpts(getSecBtnPt(), false);
+        IMGEE_TEST_CHECK(sec1 || sec2);
+        IMGEE_TEST_CHECK(!dlgOpen);
+        IMGEE_TEST_CHECK(actionIdx == 1);
+        IMGEE_TEST_CHECK(chosenPath.find("MyAddon") != std::string::npos);
+
+        // 3e. Re-open & double-click atomic bundle ("MyAddon") -> confirms bundle path with action_index == 0!
+        dlgOpen = true;
+        chosenPath.clear();
+        actionIdx = -1;
+        stepOpts(offPt, false);
+        stepOpts(offPt, false);
+        listWin = findFileListChild();
+        IMGEE_TEST_CHECK(listWin != nullptr);
+        const ImVec2 addonPt2 = rowCenterPt(idxMyAddon);
+        stepOpts(addonPt2, false);
+        const bool dc1 = stepOpts(addonPt2, true);
+        const bool dc2 = stepOpts(addonPt2, false);
+        const bool dc3 = stepOpts(addonPt2, true);
+        const bool dc4 = stepOpts(addonPt2, false);
+        IMGEE_TEST_CHECK(dc1 || dc2 || dc3 || dc4);
+        IMGEE_TEST_CHECK(!dlgOpen);
+        IMGEE_TEST_CHECK(actionIdx == 0);
+        IMGEE_TEST_CHECK(chosenPath.find("MyAddon") != std::string::npos);
+
+        // 3f. Legacy positional overload forwards cleanly without ambiguity
+        bool legOpen = false;
+        std::string legPath;
+        IMGEE_TEST_CHECK(!ImGui::OpenFileDialog("V180LegacyFwdCheck", &legOpen, &legPath, rootDir.c_str(), ".lua", "Open", true));
+
+        // Clean up temporary fixture directory
+        std::remove(activeFile.c_str());
+        std::remove(helperFile.c_str());
+        rmDirCompat(addonDir);
+        rmDirCompat(installedDir);
+        rmDirCompat(subDir);
+        rmDirCompat(rootDir);
+    }
+
+    io.DisplaySize = savedDisp;
+    setMouse7zzzr(ImVec2(-FLT_MAX, -FLT_MAX), false);
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -23695,6 +24203,10 @@ int main(int argc, char** argv) {
 
     // Section 7zzzq: Distinct 3-state [Fit] / [Undo] chrome button, stable ###wc_fit ID & zero Row-2 width shift
     RunSection7zzzqWindowChromeFitThreeStateTests(io);
+
+    // Section 7zzzr: InfoCard right-edge header clip fix, ComputeSmartCardPlacement tall/wide non-overlap
+    // fallback, and FileDialogOptions (atomic bundles, disabled rows, secondary confirm, extra footer)
+    RunSection7zzzrInfoCardAndFileDialogOptionsTests(io, atlasFonts);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
