@@ -7709,7 +7709,13 @@ static void RunSection7zzzrInfoCardAndFileDialogOptionsTests(ImGuiIO& io, const 
 #endif
         };
         auto touchFile = [](const std::string& p) {
-            if (FILE* fp = std::fopen(p.c_str(), "wb")) {
+            FILE* fp = nullptr;
+#if defined(_MSC_VER)
+            if (fopen_s(&fp, p.c_str(), "wb") != 0) fp = nullptr;
+#else
+            fp = std::fopen(p.c_str(), "wb");
+#endif
+            if (fp) {
                 std::fputs("-- test\n", fp);
                 std::fclose(fp);
             }
