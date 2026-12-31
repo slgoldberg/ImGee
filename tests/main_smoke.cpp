@@ -7960,6 +7960,458 @@ static void RunSection7zzzrInfoCardAndFileDialogOptionsTests(ImGuiIO& io, const 
     ImGui::GetStyle() = savedStyle;
 }
 
+static void RunSection7zzzsFileDialogSortAndAutocompleteTests(ImGuiIO& io) {
+    const ImVec2     savedDisp  = io.DisplaySize;
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool       savedDyn   = ImGui::GetDynamicCursorsEnabled();
+
+    ImGui::StyleColorsDark();
+    ImGui::SetDynamicCursorsEnabled(true);
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+
+#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 18700)
+    const int savedKmTab  = io.KeyMap[ImGuiKey_Tab];
+    const int savedKmUp   = io.KeyMap[ImGuiKey_UpArrow];
+    const int savedKmDown = io.KeyMap[ImGuiKey_DownArrow];
+    const int savedKmEnt  = io.KeyMap[ImGuiKey_Enter];
+    const int savedKmEsc  = io.KeyMap[ImGuiKey_Escape];
+    if (io.KeyMap[ImGuiKey_Tab]       < 0) io.KeyMap[ImGuiKey_Tab]       = 9;
+    if (io.KeyMap[ImGuiKey_UpArrow]   < 0) io.KeyMap[ImGuiKey_UpArrow]   = 38;
+    if (io.KeyMap[ImGuiKey_DownArrow] < 0) io.KeyMap[ImGuiKey_DownArrow] = 40;
+    if (io.KeyMap[ImGuiKey_Enter]     < 0) io.KeyMap[ImGuiKey_Enter]     = 13;
+    if (io.KeyMap[ImGuiKey_Escape]    < 0) io.KeyMap[ImGuiKey_Escape]    = 27;
+#endif
+
+    auto setMouse7zzzs = [&](ImVec2 pos, bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+        io.AddMousePosEvent(pos.x, pos.y);
+        io.AddMouseButtonEvent(0, down);
+#else
+        io.MousePos     = pos;
+        io.MouseDown[0] = down;
+#endif
+    };
+    auto setKey7zzzs = [&](ImGuiKey key, bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+        io.AddKeyEvent(key, down);
+#else
+        const int idx = io.KeyMap[key];
+        if (idx >= 0 && idx < 512) io.KeysDown[idx] = down;
+#endif
+    };
+
+    auto makeDirCompat = [](const std::string& p) {
+#if defined(_WIN32)
+        (void)CreateDirectoryA(p.c_str(), NULL);
+#else
+        (void)mkdir(p.c_str(), 0755);
+#endif
+    };
+    auto rmDirCompat = [](const std::string& p) {
+#if defined(_WIN32)
+        (void)RemoveDirectoryA(p.c_str());
+#else
+        (void)rmdir(p.c_str());
+#endif
+    };
+    auto touchFile = [](const std::string& p) {
+        FILE* fp = nullptr;
+#if defined(_MSC_VER)
+        if (fopen_s(&fp, p.c_str(), "wb") != 0) fp = nullptr;
+#else
+        fp = std::fopen(p.c_str(), "wb");
+#endif
+        if (fp) {
+            std::fputs("-- sort & autocomplete test\n", fp);
+            std::fclose(fp);
+        }
+    };
+
+    const std::string rootDir        = "imgee_smoke_fd_ac_tmp";
+    const std::string dirAlpha       = rootDir + "/alpha_dir";
+    const std::string dirCockpit     = rootDir + "/CockpitNotes";
+    const std::string dirDisAddon    = rootDir + "/DisabledAddon";
+    const std::string dirZPlain      = rootDir + "/z_plain_dir";
+    const std::string fAutoCowl      = rootDir + "/automatic_cowl_flaps.lua";
+    const std::string fBratHud       = rootDir + "/brat-hud.lua";
+    const std::string fBratPark      = rootDir + "/brat-parking-brake.lua";
+    const std::string fCheckDataRef  = rootDir + "/Check_DataRef.lua";
+    const std::string fDisabled      = rootDir + "/disabled_script.lua";
+    const std::string fMyBratHelper  = rootDir + "/my_brat_helper.lua";
+    const std::string fXplmSpeak     = rootDir + "/XPLMSpeakString_Test.lua";
+
+    makeDirCompat(rootDir);
+    makeDirCompat(dirAlpha);
+    makeDirCompat(dirCockpit);
+    makeDirCompat(dirDisAddon);
+    makeDirCompat(dirZPlain);
+    touchFile(fAutoCowl);
+    touchFile(fBratHud);
+    touchFile(fBratPark);
+    touchFile(fCheckDataRef);
+    touchFile(fDisabled);
+    touchFile(fMyBratHelper);
+    touchFile(fXplmSpeak);
+
+    // -------------------------------------------------------------------------
+    // 1. Case-Insensitive Alphabetical Sort (ScanDirectory + CompareFileDialogItems)
+    // -------------------------------------------------------------------------
+    {
+        const std::vector<ImGui::FileDialogItem> scanned = ImGui::Detail::ScanDirectory(rootDir, ".lua");
+        IMGEE_TEST_CHECK(scanned.size() == 11);
+
+        // Directories strictly first, sorted case-insensitively:
+        // alpha_dir < CockpitNotes < DisabledAddon < z_plain_dir
+        IMGEE_TEST_CHECK(scanned[0].is_directory && scanned[0].name == "alpha_dir");
+        IMGEE_TEST_CHECK(scanned[1].is_directory && scanned[1].name == "CockpitNotes");
+        IMGEE_TEST_CHECK(scanned[2].is_directory && scanned[2].name == "DisabledAddon");
+        IMGEE_TEST_CHECK(scanned[3].is_directory && scanned[3].name == "z_plain_dir");
+
+        // Files strictly after directories, sorted case-insensitively:
+        // automatic_cowl_flaps.lua < brat-hud.lua < brat-parking-brake.lua <
+        // Check_DataRef.lua < disabled_script.lua < my_brat_helper.lua < XPLMSpeakString_Test.lua
+        IMGEE_TEST_CHECK(!scanned[4].is_directory  && scanned[4].name  == "automatic_cowl_flaps.lua");
+        IMGEE_TEST_CHECK(!scanned[5].is_directory  && scanned[5].name  == "brat-hud.lua");
+        IMGEE_TEST_CHECK(!scanned[6].is_directory  && scanned[6].name  == "brat-parking-brake.lua");
+        IMGEE_TEST_CHECK(!scanned[7].is_directory  && scanned[7].name  == "Check_DataRef.lua");
+        IMGEE_TEST_CHECK(!scanned[8].is_directory  && scanned[8].name  == "disabled_script.lua");
+        IMGEE_TEST_CHECK(!scanned[9].is_directory  && scanned[9].name  == "my_brat_helper.lua");
+        IMGEE_TEST_CHECK(!scanned[10].is_directory && scanned[10].name == "XPLMSpeakString_Test.lua");
+
+        // Exact-case tie-breaker (ASCII uppercase < lowercase when lowercased names match)
+        ImGui::FileDialogItem upperItem, lowerItem, dirZItem;
+        upperItem.name = "Alpha.lua"; upperItem.is_directory = false;
+        lowerItem.name = "alpha.lua"; lowerItem.is_directory = false;
+        dirZItem.name  = "zdir";      dirZItem.is_directory  = true;
+        IMGEE_TEST_CHECK(ImGui::Detail::CompareFileDialogItems(upperItem, lowerItem));
+        IMGEE_TEST_CHECK(!ImGui::Detail::CompareFileDialogItems(lowerItem, upperItem));
+        IMGEE_TEST_CHECK(ImGui::Detail::CompareFileDialogItems(dirZItem, upperItem));
+        IMGEE_TEST_CHECK(!ImGui::Detail::CompareFileDialogItems(upperItem, dirZItem));
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Candidate Matching & Suppression Helpers (CollectAutocompleteMatches)
+    // -------------------------------------------------------------------------
+    auto classify7zzzs = [](const ImGui::FileDialogItem& item, ImGui::FileDialogEntryStyle& outStyle, void*) {
+        if (item.is_directory && item.name == "CockpitNotes") {
+            outStyle.is_bundle   = true;
+            outStyle.tag_label   = "[ADDON]";
+            outStyle.status_note = "Add-on";
+        } else if (item.is_directory && item.name == "DisabledAddon") {
+            outStyle.is_bundle   = true;
+            outStyle.disabled    = true;
+            outStyle.tag_label   = "[ADDON]";
+            outStyle.status_note = "In Scripts/";
+        } else if (!item.is_directory && item.name == "disabled_script.lua") {
+            outStyle.disabled    = true;
+            outStyle.status_note = "Already loaded";
+        }
+    };
+
+    {
+        const std::vector<ImGui::FileDialogItem> items = ImGui::Detail::ScanDirectory(rootDir, ".lua");
+        std::vector<ImGui::FileDialogEntryStyle> styles(items.size());
+        for (size_t i = 0; i < items.size(); ++i) {
+            classify7zzzs(items[i], styles[i], nullptr);
+        }
+
+        // Prefix matches first, then substring matches, preserving sorted order
+        std::vector<size_t> matches;
+        size_t prefixCount = 0;
+        ImGui::Detail::CollectAutocompleteMatches(items, styles, "BRAT", matches, &prefixCount);
+        IMGEE_TEST_CHECK(prefixCount == 2);
+        IMGEE_TEST_CHECK(matches.size() == 3);
+        IMGEE_TEST_CHECK(items[matches[0]].name == "brat-hud.lua");
+        IMGEE_TEST_CHECK(items[matches[1]].name == "brat-parking-brake.lua");
+        IMGEE_TEST_CHECK(items[matches[2]].name == "my_brat_helper.lua");
+        IMGEE_TEST_CHECK(ImGui::Detail::ShouldShowAutocompleteSuggestions(items, matches, "BRAT"));
+        IMGEE_TEST_CHECK(ImGui::Detail::ComputeLongestCommonPrefix(items, matches, prefixCount) == "brat-");
+
+        // Enabled is_bundle directory is included
+        ImGui::Detail::CollectAutocompleteMatches(items, styles, "cockpit", matches, &prefixCount);
+        IMGEE_TEST_CHECK(prefixCount == 1 && matches.size() == 1);
+        IMGEE_TEST_CHECK(items[matches[0]].name == "CockpitNotes");
+        IMGEE_TEST_CHECK(ImGui::Detail::ShouldShowAutocompleteSuggestions(items, matches, "cockpit"));
+
+        // Disabled entries (file & bundle) and ordinary directories are strictly excluded
+        ImGui::Detail::CollectAutocompleteMatches(items, styles, "disabled", matches, &prefixCount);
+        IMGEE_TEST_CHECK(matches.empty() && prefixCount == 0);
+        ImGui::Detail::CollectAutocompleteMatches(items, styles, "alpha", matches, &prefixCount);
+        IMGEE_TEST_CHECK(matches.empty());
+        ImGui::Detail::CollectAutocompleteMatches(items, styles, "z_plain", matches, &prefixCount);
+        IMGEE_TEST_CHECK(matches.empty());
+
+        // Suppression on empty / whitespace / exact match with no longer extension
+        ImGui::Detail::CollectAutocompleteMatches(items, styles, "", matches, &prefixCount);
+        IMGEE_TEST_CHECK(matches.empty() && !ImGui::Detail::ShouldShowAutocompleteSuggestions(items, matches, ""));
+        ImGui::Detail::CollectAutocompleteMatches(items, styles, "   ", matches, &prefixCount);
+        IMGEE_TEST_CHECK(matches.empty());
+        ImGui::Detail::CollectAutocompleteMatches(items, styles, "BRAT-HUD.LUA", matches, &prefixCount);
+        IMGEE_TEST_CHECK(matches.size() == 1);
+        IMGEE_TEST_CHECK(!ImGui::Detail::ShouldShowAutocompleteSuggestions(items, matches, "BRAT-HUD.LUA"));
+
+        // Longer extension keeps suggestions open; substring-only sibling suppresses
+        std::vector<ImGui::FileDialogItem> extItems(2);
+        std::vector<ImGui::FileDialogEntryStyle> extStyles(2);
+        extItems[0].name = "foo.lua";
+        extItems[1].name = "foo.lua.bak";
+        ImGui::Detail::CollectAutocompleteMatches(extItems, extStyles, "foo.lua", matches, &prefixCount);
+        IMGEE_TEST_CHECK(matches.size() == 2 && prefixCount == 2);
+        IMGEE_TEST_CHECK(ImGui::Detail::ShouldShowAutocompleteSuggestions(extItems, matches, "foo.lua"));
+
+        extItems[1].name = "my_foo.lua";
+        ImGui::Detail::CollectAutocompleteMatches(extItems, extStyles, "foo.lua", matches, &prefixCount);
+        IMGEE_TEST_CHECK(matches.size() == 2 && prefixCount == 1);
+        IMGEE_TEST_CHECK(!ImGui::Detail::ShouldShowAutocompleteSuggestions(extItems, matches, "foo.lua"));
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Live OpenFileDialog Autocomplete (Tab, Up/Down, Click, Esc, Smart Enter)
+    // -------------------------------------------------------------------------
+    {
+        struct AcFooterProbe {
+            float nextRowY = 0.0f;
+        } footerProbe;
+
+        auto footerProbeFn = [](const char*, const char*, bool, void* ud) {
+            auto* p = static_cast<AcFooterProbe*>(ud);
+            ImGui::TextDisabled("Autocomplete test footer");
+            p->nextRowY = ImGui::GetCursorScreenPos().y;
+        };
+
+        const char* kAcTitle = "V180FileDialogAutocompleteTest";
+        bool dlgOpen = true;
+        std::string chosenPath;
+
+        ImGui::FileDialogOptions opts;
+        opts.starting_dir             = rootDir.c_str();
+        opts.extensions               = ".lua";
+        opts.confirm_label            = "Open";
+        opts.restrict_to_starting_dir = true;
+        opts.classify_entry_fn        = classify7zzzs;
+        opts.extra_footer_fn          = footerProbeFn;
+        opts.extra_footer_user_data   = &footerProbe;
+
+        const ImVec2 offPt(-FLT_MAX, -FLT_MAX);
+        auto stepAc = [&](ImVec2 pt, bool down) -> bool {
+            setMouse7zzzs(pt, down);
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            const bool res = ImGui::OpenFileDialog(kAcTitle, &dlgOpen, &chosenPath, opts);
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return res;
+        };
+        auto tapKeyAc = [&](ImGuiKey key) -> bool {
+            setKey7zzzs(key, true);
+            const bool r1 = stepAc(offPt, false);
+            setKey7zzzs(key, false);
+            const bool r2 = stepAc(offPt, false);
+            return r1 || r2;
+        };
+        auto findAcOverlay = [&](ImGuiWindow* modalWin) -> ImGuiWindow* {
+            ImGuiContext* c = ImGui::GetCurrentContext();
+            if (!c || !modalWin) return nullptr;
+            for (int wi = 0; wi < c->Windows.Size; ++wi) {
+                ImGuiWindow* w = c->Windows[wi];
+                if (w && w->ParentWindow == modalWin && std::strstr(w->Name, "##imgee_fd_ac") != nullptr) {
+                    return w;
+                }
+            }
+            return nullptr;
+        };
+
+        // Open dialog and settle modal geometry
+        for (int f = 0; f < 4; ++f) {
+            IMGEE_TEST_CHECK(!stepAc(offPt, false));
+        }
+        IMGEE_TEST_CHECK(dlgOpen);
+        ImGuiWindow* modalWin = ImGui::FindWindowByName(kAcTitle);
+        IMGEE_TEST_CHECK(modalWin != nullptr);
+
+        auto& fdState = ImGui::Detail::GetDialogState(kAcTitle);
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float fileLabelW = ImGui::CalcTextSize("File:").x;
+        const float fileInputX = modalWin->Pos.x + st.WindowPadding.x + fileLabelW + st.ItemSpacing.x + 24.0f;
+        const float fileInputY = footerProbe.nextRowY + ImGui::GetFrameHeight() * 0.5f;
+        const ImVec2 fileInputPt(fileInputX, fileInputY);
+
+        auto focusAndType = [&](const char* text) {
+            // Deactivate ##sel_file cleanly via neutral modal corner click (also resets double-click state)
+            const ImVec2 neutralPt(modalWin->Pos.x + 6.0f, modalWin->Pos.y + 6.0f);
+            stepAc(neutralPt, false);
+            stepAc(neutralPt, true);
+            stepAc(neutralPt, false);
+
+            fdState.filename_input[0] = '\0';
+            fdState.selected_file.clear();
+            fdState.filename_error.clear();
+            ImGui::Detail::ResetAutocompleteState(fdState);
+            // Click ##sel_file to activate InputText with fresh empty buffer
+            stepAc(fileInputPt, false);
+            stepAc(fileInputPt, true);
+            stepAc(fileInputPt, false);
+            // Inject typed characters
+            io.AddInputCharactersUTF8(text);
+            stepAc(offPt, false);
+            // One settle frame so overlay child window is active & hoverable
+            stepAc(offPt, false);
+        };
+
+        // 3a. Typing "b" opens ##imgee_fd_ac above File: WITHOUT stealing InputText focus
+        focusAndType("b");
+        IMGEE_TEST_CHECK(fdState.autocomplete_open);
+        IMGEE_TEST_CHECK(ImGui::GetCurrentContext()->ActiveId != 0);
+        ImGuiWindow* acWin = findAcOverlay(modalWin);
+        IMGEE_TEST_CHECK(acWin != nullptr && acWin->WasActive);
+        IMGEE_TEST_CHECK(acWin->Pos.y + acWin->Size.y <= footerProbe.nextRowY + 1.0f);
+
+        // 3b. Tab extends "b" -> longest common prefix "brat-" (keeping suggestions open & focus active)
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_Tab));
+        IMGEE_TEST_CHECK(std::strcmp(fdState.filename_input, "brat-") == 0);
+        IMGEE_TEST_CHECK(fdState.autocomplete_open);
+        IMGEE_TEST_CHECK(ImGui::GetCurrentContext()->ActiveId != 0);
+
+        // Up/Down navigates autocomplete_idx without losing InputText focus
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_DownArrow));
+        IMGEE_TEST_CHECK(fdState.autocomplete_idx == 0);
+        IMGEE_TEST_CHECK(ImGui::GetCurrentContext()->ActiveId != 0);
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_DownArrow));
+        IMGEE_TEST_CHECK(fdState.autocomplete_idx == 1);
+        IMGEE_TEST_CHECK(ImGui::GetCurrentContext()->ActiveId != 0);
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_UpArrow));
+        IMGEE_TEST_CHECK(fdState.autocomplete_idx == 0);
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_DownArrow));
+        IMGEE_TEST_CHECK(fdState.autocomplete_idx == 1);
+
+        // Tab with highlighted row fills brat-parking-brake.lua & closes suggestions
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_Tab));
+        IMGEE_TEST_CHECK(std::strcmp(fdState.filename_input, "brat-parking-brake.lua") == 0);
+        IMGEE_TEST_CHECK(fdState.selected_file == "brat-parking-brake.lua");
+        IMGEE_TEST_CHECK(!fdState.autocomplete_open);
+
+        // 3c. Single-match Tab completion on enabled bundle ("cockp" -> "CockpitNotes")
+        focusAndType("cockp");
+        IMGEE_TEST_CHECK(fdState.autocomplete_open);
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_Tab));
+        IMGEE_TEST_CHECK(std::strcmp(fdState.filename_input, "CockpitNotes") == 0);
+        IMGEE_TEST_CHECK(fdState.selected_file == "CockpitNotes");
+        IMGEE_TEST_CHECK(!fdState.autocomplete_open);
+
+        // 3d. Hover & click suggestion row inside BeginPopupModal (2nd/3rd open -- verifies z-order & Hand cursor!)
+        focusAndType("brat");
+        IMGEE_TEST_CHECK(fdState.autocomplete_open);
+        acWin = findAcOverlay(modalWin);
+        IMGEE_TEST_CHECK(acWin != nullptr && acWin->WasActive);
+        const float acPadY   = (std::max)(3.0f, st.FramePadding.y);
+        const float acSpY    = (std::max)(2.0f, st.ItemSpacing.y * 0.5f);
+        const float acRowH   = ImGui::GetTextLineHeight() + (std::max)(4.0f, st.FramePadding.y);
+        // Row 1 is "brat-parking-brake.lua"
+        const ImVec2 row1Pt(acWin->Pos.x + 28.0f, acWin->Pos.y + acPadY + acRowH + acSpY + acRowH * 0.5f);
+
+        // Hover row 1: Hand cursor applied and InputText focus NOT stolen
+        stepAc(row1Pt, false);
+        IMGEE_TEST_CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+        IMGEE_TEST_CHECK(ImGui::GetCurrentContext()->ActiveId != 0);
+        IMGEE_TEST_CHECK(fdState.autocomplete_open);
+
+        // Click row 1 inside modal: fills filename_input & selected_file, closes suggestions, keeps modal open
+        stepAc(row1Pt, true);
+        stepAc(row1Pt, false);
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(std::strcmp(fdState.filename_input, "brat-parking-brake.lua") == 0);
+        IMGEE_TEST_CHECK(fdState.selected_file == "brat-parking-brake.lua");
+        IMGEE_TEST_CHECK(!fdState.autocomplete_open);
+
+        // 3e. Esc priority: 1st Esc dismisses suggestions (keeps modal open & preserves typed text); 2nd Esc closes modal
+        focusAndType("brat");
+        IMGEE_TEST_CHECK(fdState.autocomplete_open);
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_Escape));
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(!fdState.autocomplete_open);
+        IMGEE_TEST_CHECK(std::strcmp(fdState.filename_input, "brat") == 0);
+
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_Escape));
+        IMGEE_TEST_CHECK(!dlgOpen);
+
+        // 3f. Smart Enter resolution:
+        // (i) Unique prefix match ("auto" -> automatic_cowl_flaps.lua)
+        dlgOpen = true;
+        chosenPath.clear();
+        for (int f = 0; f < 3; ++f) IMGEE_TEST_CHECK(!stepAc(offPt, false));
+        focusAndType("auto");
+        IMGEE_TEST_CHECK(tapKeyAc(ImGuiKey_Enter));
+        IMGEE_TEST_CHECK(!dlgOpen);
+        IMGEE_TEST_CHECK(chosenPath.find("automatic_cowl_flaps.lua") != std::string::npos);
+
+        // (ii) Unique substring match ("parking" -> brat-parking-brake.lua)
+        dlgOpen = true;
+        chosenPath.clear();
+        for (int f = 0; f < 3; ++f) IMGEE_TEST_CHECK(!stepAc(offPt, false));
+        focusAndType("parking");
+        IMGEE_TEST_CHECK(tapKeyAc(ImGuiKey_Enter));
+        IMGEE_TEST_CHECK(!dlgOpen);
+        IMGEE_TEST_CHECK(chosenPath.find("brat-parking-brake.lua") != std::string::npos);
+
+        // (iii) Keyboard-highlighted suggestion row ("brat" + Down + Down + Enter -> brat-parking-brake.lua)
+        dlgOpen = true;
+        chosenPath.clear();
+        for (int f = 0; f < 3; ++f) IMGEE_TEST_CHECK(!stepAc(offPt, false));
+        focusAndType("brat");
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_DownArrow));
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_DownArrow));
+        IMGEE_TEST_CHECK(fdState.autocomplete_idx == 1);
+        IMGEE_TEST_CHECK(tapKeyAc(ImGuiKey_Enter));
+        IMGEE_TEST_CHECK(!dlgOpen);
+        IMGEE_TEST_CHECK(chosenPath.find("brat-parking-brake.lua") != std::string::npos);
+
+        // (iv) Exact case-insensitive disabled entry is STILL rejected cleanly, and ambiguous prefix stays open
+        dlgOpen = true;
+        chosenPath.clear();
+        for (int f = 0; f < 3; ++f) IMGEE_TEST_CHECK(!stepAc(offPt, false));
+        focusAndType("DISABLED_SCRIPT.LUA");
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_Enter));
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(fdState.filename_error.find("Already loaded") != std::string::npos);
+
+        focusAndType("brat");
+        IMGEE_TEST_CHECK(!tapKeyAc(ImGuiKey_Enter));
+        IMGEE_TEST_CHECK(dlgOpen);
+        IMGEE_TEST_CHECK(fdState.filename_error.find("File not found") != std::string::npos);
+
+        // Close cleanly
+        dlgOpen = false;
+        stepAc(offPt, false);
+    }
+
+    // Clean up temporary fixture directory
+    std::remove(fAutoCowl.c_str());
+    std::remove(fBratHud.c_str());
+    std::remove(fBratPark.c_str());
+    std::remove(fCheckDataRef.c_str());
+    std::remove(fDisabled.c_str());
+    std::remove(fMyBratHelper.c_str());
+    std::remove(fXplmSpeak.c_str());
+    rmDirCompat(dirAlpha);
+    rmDirCompat(dirCockpit);
+    rmDirCompat(dirDisAddon);
+    rmDirCompat(dirZPlain);
+    rmDirCompat(rootDir);
+
+#if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 18700)
+    io.KeyMap[ImGuiKey_Tab]       = savedKmTab;
+    io.KeyMap[ImGuiKey_UpArrow]   = savedKmUp;
+    io.KeyMap[ImGuiKey_DownArrow] = savedKmDown;
+    io.KeyMap[ImGuiKey_Enter]     = savedKmEnt;
+    io.KeyMap[ImGuiKey_Escape]    = savedKmEsc;
+#endif
+
+    io.DisplaySize = savedDisp;
+    setMouse7zzzs(ImVec2(-FLT_MAX, -FLT_MAX), false);
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -24213,6 +24665,9 @@ int main(int argc, char** argv) {
     // Section 7zzzr: InfoCard right-edge header clip fix, ComputeSmartCardPlacement tall/wide non-overlap
     // fallback, and FileDialogOptions (atomic bundles, disabled rows, secondary confirm, extra footer)
     RunSection7zzzrInfoCardAndFileDialogOptionsTests(io, atlasFonts);
+
+    // Section 7zzzs: FileDialog case-insensitive alphabetical sort & OpenFileDialog File: autocomplete
+    RunSection7zzzsFileDialogSortAndAutocompleteTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

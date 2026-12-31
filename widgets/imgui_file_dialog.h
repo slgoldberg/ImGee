@@ -540,6 +540,18 @@ namespace ImGui {
             return false;
         }
 
+        inline bool CompareFileDialogItems(const FileDialogItem& a, const FileDialogItem& b) {
+            if (a.is_directory != b.is_directory) {
+                return a.is_directory > b.is_directory;
+            }
+            const std::string la = ToLowerAscii(a.name);
+            const std::string lb = ToLowerAscii(b.name);
+            if (la != lb) {
+                return la < lb;
+            }
+            return a.name < b.name;
+        }
+
         inline std::vector<FileDialogItem> ScanDirectory(const std::string& directory_path, const std::string& filter) {
             std::vector<FileDialogItem> entries;
             std::string dir = NormalizePath(directory_path);
@@ -608,13 +620,8 @@ namespace ImGui {
             closedir(d);
 #endif
 
-            // Sort: directories first (alphabetical), then files (alphabetical)
-            std::sort(entries.begin(), entries.end(), [](const FileDialogItem& a, const FileDialogItem& b) {
-                if (a.is_directory != b.is_directory) {
-                    return a.is_directory > b.is_directory;
-                }
-                return a.name < b.name;
-            });
+            // Sort: directories first (case-insensitive alphabetical), then files (case-insensitive alphabetical)
+            std::sort(entries.begin(), entries.end(), CompareFileDialogItems);
 
             return entries;
         }
@@ -744,12 +751,224 @@ namespace ImGui {
             std::string filename_error;
             std::string root_dir;
             bool        restrict_to_root = false;
+            bool        autocomplete_open = false;
+            int         autocomplete_idx  = -1;
         };
 
         inline FileDialogState& GetDialogState(const char* title) {
             // Static registry keyed to dialog title
             static std::unordered_map<std::string, FileDialogState> s_DialogStates;
             return s_DialogStates[title ? title : "FileDialog"];
+        }
+
+        inline void ResetAutocompleteState(FileDialogState& state) {
+            state.autocomplete_open = false;
+            state.autocomplete_idx  = -1;
+        }
+
+        // Eligible autocomplete targets: regular files and enabled atomic bundle directories.
+        // Strictly skips disabled entries and ordinary non-bundle directories.
+        inline bool IsAutocompleteEligible(const FileDialogItem& item, const FileDialogEntryStyle* style) {
+            if (style && style->disabled) {
+                return false;
+            }
+            if (!item.is_directory) {
+                return true;
+            }
+            return (style != nullptr && style->is_bundle);
+        }
+
+        // Collects eligible candidate indices in cached_items matching 'typed' (ASCII case-insensitive):
+        // prefix matches first, then non-prefix substring matches, preserving sorted order in each bucket.
+        inline void CollectAutocompleteMatches(const std::vector<FileDialogItem>& items,
+                                               const std::vector<FileDialogEntryStyle>& styles,
+                                               const char* typed,
+                                               std::vector<size_t>& out_indices,
+                                               size_t* out_prefix_count = nullptr) {
+            out_indices.clear();
+            if (out_prefix_count) *out_prefix_count = 0;
+            if (!typed || typed[0] == '\0') return;
+
+            bool has_non_space = false;
+            for (const char* p = typed; *p != '\0'; ++p) {
+                const unsigned char uc = static_cast<unsigned char>(*p);
+                if (!(uc == ' ' || uc == '\t' || uc == '\r' || uc == '\n' || uc == '\f' || uc == '\v')) {
+                    has_non_space = true;
+                    break;
+                }
+            }
+            if (!has_non_space) return;
+
+            const std::string needle = ToLowerAscii(std::string(typed));
+            std::vector<size_t> substr_indices;
+            for (size_t i = 0; i < items.size(); ++i) {
+                const FileDialogEntryStyle* estyle = (i < styles.size()) ? &styles[i] : nullptr;
+                if (!IsAutocompleteEligible(items[i], estyle)) {
+                    continue;
+                }
+                const std::string hay = ToLowerAscii(items[i].name);
+                const size_t pos = hay.find(needle);
+                if (pos == 0) {
+                    out_indices.push_back(i);
+                } else if (pos != std::string::npos) {
+                    substr_indices.push_back(i);
+                }
+            }
+            if (out_prefix_count) *out_prefix_count = out_indices.size();
+            out_indices.insert(out_indices.end(), substr_indices.begin(), substr_indices.end());
+        }
+
+        // Suppresses the suggestion dropdown when input is empty, has no matches, or is already an
+        // exact match with no longer prefix extensions (or matches only itself).
+        inline bool ShouldShowAutocompleteSuggestions(const std::vector<FileDialogItem>& items,
+                                                      const std::vector<size_t>& matches,
+                                                      const char* typed) {
+            if (matches.empty() || !typed || typed[0] == '\0') return false;
+            const std::string needle = ToLowerAscii(std::string(typed));
+            bool has_exact = false;
+            bool has_longer_extension = false;
+            for (size_t k = 0; k < matches.size(); ++k) {
+                const std::string hay = ToLowerAscii(items[matches[k]].name);
+                if (hay == needle) {
+                    has_exact = true;
+                } else if (hay.size() > needle.size() && hay.compare(0, needle.size(), needle) == 0) {
+                    has_longer_extension = true;
+                }
+            }
+            if (has_exact && !has_longer_extension) {
+                return false;
+            }
+            return true;
+        }
+
+        inline bool HasVisibleAutocompleteSuggestions(const FileDialogState& state) {
+            if (!state.autocomplete_open || state.goto_path_open || state.filename_input[0] == '\0') {
+                return false;
+            }
+            std::vector<size_t> matches;
+            CollectAutocompleteMatches(state.cached_items, state.cached_styles, state.filename_input, matches);
+            return ShouldShowAutocompleteSuggestions(state.cached_items, matches, state.filename_input);
+        }
+
+        // Case-insensitive longest common prefix across the first prefix_count entries in matches,
+        // preserving the casing of the first match.
+        inline std::string ComputeLongestCommonPrefix(const std::vector<FileDialogItem>& items,
+                                                      const std::vector<size_t>& matches,
+                                                      size_t prefix_count) {
+            if (prefix_count == 0 || matches.empty()) return std::string();
+            const std::string& first = items[matches[0]].name;
+            size_t lcp_len = first.size();
+            for (size_t k = 1; k < prefix_count && k < matches.size(); ++k) {
+                const std::string& cur = items[matches[k]].name;
+                const size_t n = (std::min)(lcp_len, cur.size());
+                size_t j = 0;
+                while (j < n && ToLowerAsciiChar(first[j]) == ToLowerAsciiChar(cur[j])) {
+                    ++j;
+                }
+                lcp_len = j;
+                if (lcp_len == 0) break;
+            }
+            return first.substr(0, lcp_len);
+        }
+
+        struct FileDialogAutocompleteCallbackCtx {
+            FileDialogState* state           = nullptr;
+            bool             tab_handled     = false;
+            bool             tab_keep_open   = false;
+            bool             history_handled = false;
+        };
+
+        inline int FileDialogAutocompleteCallback(ImGuiInputTextCallbackData* data) {
+            if (!data || !data->UserData) return 0;
+            FileDialogAutocompleteCallbackCtx* ctx = static_cast<FileDialogAutocompleteCallbackCtx*>(data->UserData);
+            FileDialogState* state = ctx->state;
+            if (!state) return 0;
+
+            const size_t buf_len = (data->Buf && data->BufTextLen > 0) ? static_cast<size_t>(data->BufTextLen) : 0;
+            const std::string cur_buf(data->Buf ? data->Buf : "", buf_len);
+            std::vector<size_t> matches;
+            size_t prefix_count = 0;
+            CollectAutocompleteMatches(state->cached_items, state->cached_styles, cur_buf.c_str(), matches, &prefix_count);
+
+            if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory) {
+                if (!state->autocomplete_open || !ShouldShowAutocompleteSuggestions(state->cached_items, matches, cur_buf.c_str())) {
+                    return 0;
+                }
+                const int count = static_cast<int>(matches.size());
+                if (count <= 0) return 0;
+                if (data->EventKey == ImGuiKey_DownArrow) {
+                    if (state->autocomplete_idx < 0 || state->autocomplete_idx >= count) {
+                        state->autocomplete_idx = 0;
+                    } else {
+                        state->autocomplete_idx = (state->autocomplete_idx + 1) % count;
+                    }
+                    ctx->history_handled = true;
+                } else if (data->EventKey == ImGuiKey_UpArrow) {
+                    if (state->autocomplete_idx < 0 || state->autocomplete_idx >= count) {
+                        state->autocomplete_idx = count - 1;
+                    } else {
+                        state->autocomplete_idx = (state->autocomplete_idx + count - 1) % count;
+                    }
+                    ctx->history_handled = true;
+                }
+                return 0;
+            }
+
+            if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
+                if (matches.empty()) {
+                    return 0;
+                }
+                std::string replacement;
+                bool keep_open = false;
+
+                if (state->autocomplete_open &&
+                    state->autocomplete_idx >= 0 &&
+                    static_cast<size_t>(state->autocomplete_idx) < matches.size()) {
+                    replacement = state->cached_items[matches[static_cast<size_t>(state->autocomplete_idx)]].name;
+                    state->selected_file = replacement;
+                    keep_open = false;
+                } else if (matches.size() == 1) {
+                    replacement = state->cached_items[matches[0]].name;
+                    state->selected_file = replacement;
+                    keep_open = false;
+                } else if (prefix_count >= 2) {
+                    const std::string lcp = ComputeLongestCommonPrefix(state->cached_items, matches, prefix_count);
+                    if (lcp.size() > cur_buf.size()) {
+                        replacement = lcp;
+                        keep_open = true;
+                    } else {
+                        size_t pick = 0;
+                        if (ToLowerAscii(cur_buf) == ToLowerAscii(state->cached_items[matches[0]].name) && matches.size() >= 2) {
+                            pick = 1;
+                        }
+                        replacement = state->cached_items[matches[pick]].name;
+                        state->selected_file = replacement;
+                        std::vector<size_t> next_matches;
+                        CollectAutocompleteMatches(state->cached_items, state->cached_styles, replacement.c_str(), next_matches);
+                        keep_open = ShouldShowAutocompleteSuggestions(state->cached_items, next_matches, replacement.c_str());
+                    }
+                } else {
+                    size_t pick = 0;
+                    if (ToLowerAscii(cur_buf) == ToLowerAscii(state->cached_items[matches[0]].name) && matches.size() >= 2) {
+                        pick = 1;
+                    }
+                    replacement = state->cached_items[matches[pick]].name;
+                    state->selected_file = replacement;
+                    std::vector<size_t> next_matches;
+                    CollectAutocompleteMatches(state->cached_items, state->cached_styles, replacement.c_str(), next_matches);
+                    keep_open = ShouldShowAutocompleteSuggestions(state->cached_items, next_matches, replacement.c_str());
+                }
+
+                if (!replacement.empty()) {
+                    data->DeleteChars(0, data->BufTextLen);
+                    data->InsertChars(0, replacement.c_str(), replacement.c_str() + replacement.size());
+                    ctx->tab_handled = true;
+                    ctx->tab_keep_open = keep_open;
+                }
+                return 0;
+            }
+
+            return 0;
         }
 
         inline void ResetGotoPathState(FileDialogState& state) {
@@ -760,6 +979,7 @@ namespace ImGui {
         }
 
         inline void OpenGotoPathMode(FileDialogState& state) {
+            ResetAutocompleteState(state);
             state.goto_path_open = true;
             state.goto_path_focus = true;
             state.goto_path_error.clear();
@@ -783,6 +1003,7 @@ namespace ImGui {
                 state.needs_scan = true;
                 state.selected_file.clear();
                 state.filename_error.clear();
+                ResetAutocompleteState(state);
                 state.goto_path_open = false;
                 state.goto_path_focus = false;
                 state.goto_path_error.clear();
@@ -799,6 +1020,7 @@ namespace ImGui {
                 state.needs_scan = true;
                 state.selected_file = fname;
                 state.filename_error.clear();
+                ResetAutocompleteState(state);
                 snprintf(state.filename_input, sizeof(state.filename_input), "%s", fname.c_str());
                 state.goto_path_open = false;
                 state.goto_path_focus = false;
@@ -817,6 +1039,7 @@ namespace ImGui {
                     state.needs_scan = true;
                     state.selected_file.clear();
                     state.filename_error.clear();
+                    ResetAutocompleteState(state);
                     snprintf(state.filename_input, sizeof(state.filename_input), "%s", fname.c_str());
                     state.goto_path_open = false;
                     state.goto_path_focus = false;
@@ -915,6 +1138,7 @@ namespace ImGui {
                     state.needs_scan = true;
                     state.filename_error.clear();
                     ResetGotoPathState(state);
+                    ResetAutocompleteState(state);
                 }
             }
             if (!up_blocked && ImGui::IsItemHovered()) {
@@ -1051,6 +1275,7 @@ namespace ImGui {
         if (!is_open || !*is_open) {
             Detail::FileDialogState& state = Detail::GetDialogState(title);
             state.was_open = false;
+            Detail::ResetAutocompleteState(state);
             return false;
         }
 
@@ -1078,6 +1303,7 @@ namespace ImGui {
             state.filename_input[0] = '\0';
             state.filename_error.clear();
             Detail::ResetGotoPathState(state);
+            Detail::ResetAutocompleteState(state);
             state.was_open = true;
         }
 
@@ -1101,16 +1327,24 @@ namespace ImGui {
 
         if (!ImGui::BeginPopupModal(title, is_open, ImGuiWindowFlags_NoScrollbar)) {
             state.was_open = false;
+            Detail::ResetAutocompleteState(state);
             return false;
         }
 
-        // Escape exits Go-to-Path mode first without closing the file dialog
+        // Escape priority: (1) exit Go-to-Path, (2) dismiss visible autocomplete suggestions, (3) close dialog
+        bool esc_dismissed_autocomplete = false;
+        std::string pre_esc_filename;
         if (Detail::IsEscapePressedCompat()) {
             if (state.goto_path_open) {
                 Detail::ResetGotoPathState(state);
+            } else if (Detail::HasVisibleAutocompleteSuggestions(state)) {
+                pre_esc_filename = state.filename_input;
+                Detail::ResetAutocompleteState(state);
+                esc_dismissed_autocomplete = true;
             } else {
                 *is_open = false;
                 state.was_open = false;
+                Detail::ResetAutocompleteState(state);
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -1213,6 +1447,7 @@ namespace ImGui {
                         state.selected_file.clear();
                         state.filename_error.clear();
                         Detail::ResetGotoPathState(state);
+                        Detail::ResetAutocompleteState(state);
                     }
                     if (ImGui::IsItemHovered()) {
                         Detail::SetFileDialogHandCursor();
@@ -1224,6 +1459,7 @@ namespace ImGui {
                     if (ImGui::Selectable(row_label.c_str(), is_sel)) {
                         state.selected_file = item.name;
                         state.filename_error.clear();
+                        Detail::ResetAutocompleteState(state);
                         snprintf(state.filename_input, sizeof(state.filename_input), "%s", item.name.c_str());
                     }
                     if (ImGui::IsItemHovered()) {
@@ -1231,6 +1467,7 @@ namespace ImGui {
                         if (ImGui::IsMouseDoubleClicked(0)) {
                             state.selected_file = item.name;
                             state.filename_error.clear();
+                            Detail::ResetAutocompleteState(state);
                             if (out_filepath) *out_filepath = item.full_path;
                             if (opts.out_action_index) *opts.out_action_index = 0;
                             confirmed = true;
@@ -1274,20 +1511,69 @@ namespace ImGui {
         // --- 4. Bottom Action Bar ---
         auto try_open = [&](int action_idx) {
             std::string clean_name;
-            std::string val_err;
-            if (!Detail::ValidateDialogFilename(state.filename_input, clean_name, val_err)) {
-                state.filename_error = val_err;
-                return;
-            }
             const FileDialogItem*       matched_item  = nullptr;
             const FileDialogEntryStyle* matched_style = nullptr;
-            for (size_t i = 0; i < state.cached_items.size(); ++i) {
-                if (state.cached_items[i].name == clean_name) {
-                    matched_item  = &state.cached_items[i];
-                    matched_style = (i < state.cached_styles.size()) ? &state.cached_styles[i] : nullptr;
-                    break;
+
+            // Precedence 1: Keyboard-highlighted autocomplete suggestion row
+            if (state.autocomplete_open && state.autocomplete_idx >= 0 && state.filename_input[0] != '\0') {
+                std::vector<size_t> hl_matches;
+                Detail::CollectAutocompleteMatches(state.cached_items, state.cached_styles, state.filename_input, hl_matches);
+                if (Detail::ShouldShowAutocompleteSuggestions(state.cached_items, hl_matches, state.filename_input) &&
+                    static_cast<size_t>(state.autocomplete_idx) < hl_matches.size()) {
+                    const size_t hit_idx = hl_matches[static_cast<size_t>(state.autocomplete_idx)];
+                    matched_item  = &state.cached_items[hit_idx];
+                    matched_style = (hit_idx < state.cached_styles.size()) ? &state.cached_styles[hit_idx] : nullptr;
+                    clean_name    = matched_item->name;
+                    snprintf(state.filename_input, sizeof(state.filename_input), "%s", clean_name.c_str());
+                    state.selected_file = clean_name;
                 }
             }
+
+            if (!matched_item) {
+                std::string val_err;
+                if (!Detail::ValidateDialogFilename(state.filename_input, clean_name, val_err)) {
+                    state.filename_error = val_err;
+                    return;
+                }
+                // Precedence 2a: Exact case-sensitive match
+                for (size_t i = 0; i < state.cached_items.size(); ++i) {
+                    if (state.cached_items[i].name == clean_name) {
+                        matched_item  = &state.cached_items[i];
+                        matched_style = (i < state.cached_styles.size()) ? &state.cached_styles[i] : nullptr;
+                        break;
+                    }
+                }
+                // Precedence 2b: Exact ASCII case-insensitive match (still enforces style.disabled)
+                if (!matched_item) {
+                    const std::string lower_clean = Detail::ToLowerAscii(clean_name);
+                    for (size_t i = 0; i < state.cached_items.size(); ++i) {
+                        if (Detail::ToLowerAscii(state.cached_items[i].name) == lower_clean) {
+                            matched_item  = &state.cached_items[i];
+                            matched_style = (i < state.cached_styles.size()) ? &state.cached_styles[i] : nullptr;
+                            clean_name    = matched_item->name;
+                            break;
+                        }
+                    }
+                }
+                // Precedence 3: Unique eligible match (prefer unique prefix match; else unique substring match)
+                if (!matched_item) {
+                    std::vector<size_t> smart_matches;
+                    size_t smart_prefix_count = 0;
+                    Detail::CollectAutocompleteMatches(state.cached_items, state.cached_styles, clean_name.c_str(), smart_matches, &smart_prefix_count);
+                    size_t resolved_idx = static_cast<size_t>(-1);
+                    if (smart_prefix_count == 1) {
+                        resolved_idx = smart_matches[0];
+                    } else if (smart_prefix_count == 0 && smart_matches.size() == 1) {
+                        resolved_idx = smart_matches[0];
+                    }
+                    if (resolved_idx != static_cast<size_t>(-1)) {
+                        matched_item  = &state.cached_items[resolved_idx];
+                        matched_style = (resolved_idx < state.cached_styles.size()) ? &state.cached_styles[resolved_idx] : nullptr;
+                        clean_name    = matched_item->name;
+                    }
+                }
+            }
+
             if (matched_style && matched_style->disabled) {
                 state.filename_error = matched_style->status_note.empty()
                     ? "Selected item is unavailable."
@@ -1308,6 +1594,7 @@ namespace ImGui {
                 return;
             }
             state.filename_error.clear();
+            Detail::ResetAutocompleteState(state);
             if (out_filepath) *out_filepath = chosen;
             if (opts.out_action_index) *opts.out_action_index = action_idx;
             confirmed = true;
@@ -1336,9 +1623,38 @@ namespace ImGui {
         ImGui::TextUnformatted("File:");
         ImGui::SameLine();
         ImGui::SetNextItemWidth((std::max)(60.0f, ImGui::GetContentRegionAvail().x - action_reserve_w));
-        const bool open_enter = ImGui::InputText("##sel_file", state.filename_input, sizeof(state.filename_input), ImGuiInputTextFlags_EnterReturnsTrue);
-        if (ImGui::IsItemEdited()) {
+        Detail::FileDialogAutocompleteCallbackCtx ac_cb_ctx;
+        ac_cb_ctx.state = &state;
+        const ImGuiInputTextFlags file_input_flags =
+            ImGuiInputTextFlags_EnterReturnsTrue |
+            ImGuiInputTextFlags_CallbackCompletion |
+            ImGuiInputTextFlags_CallbackHistory;
+        const bool open_enter = ImGui::InputText(
+            "##sel_file",
+            state.filename_input,
+            sizeof(state.filename_input),
+            file_input_flags,
+            &Detail::FileDialogAutocompleteCallback,
+            &ac_cb_ctx);
+        const ImVec2 input_rect_min = ImGui::GetItemRectMin();
+        const ImVec2 input_rect_max = ImGui::GetItemRectMax();
+        const bool   input_hovered  = ImGui::IsItemHovered();
+
+        if (esc_dismissed_autocomplete) {
+            // Preserve user's typed text when Esc only dismissed the autocomplete overlay
+            snprintf(state.filename_input, sizeof(state.filename_input), "%s", pre_esc_filename.c_str());
+        } else if (ac_cb_ctx.tab_handled) {
             state.filename_error.clear();
+            if (ac_cb_ctx.tab_keep_open) {
+                state.autocomplete_open = true;
+                state.autocomplete_idx  = -1;
+            } else {
+                Detail::ResetAutocompleteState(state);
+            }
+        } else if (ImGui::IsItemEdited()) {
+            state.filename_error.clear();
+            state.autocomplete_open = (state.filename_input[0] != '\0');
+            state.autocomplete_idx  = -1;
         }
         if (open_enter) {
             try_open(0);
@@ -1364,6 +1680,7 @@ namespace ImGui {
         if (ImGui::Button("Cancel", ImVec2(cancel_btn_w, 0.0f))) {
             *is_open = false;
             state.was_open = false;
+            Detail::ResetAutocompleteState(state);
             ImGui::CloseCurrentPopup();
         }
         if (ImGui::IsItemHovered()) {
@@ -1372,6 +1689,161 @@ namespace ImGui {
 
         if (!state.filename_error.empty()) {
             ImGui::TextColored(ImVec4(0.95f, 0.38f, 0.35f, 1.0f), "%s", state.filename_error.c_str());
+        }
+
+        // --- 5. Modal-Safe Type-Ahead Autocomplete Overlay (Anchored Directly Above File:) ---
+        // Rendered last inside BeginPopupModal as a non-focus-stealing overlapping child overlay
+        // so its BeginOrderWithinParent is always above ##file_list on every open (both ImGui v1.84.2 & v1.92.8),
+        // keyboard focus remains uninterrupted in ##sel_file, and suggestion rows are clickable in one click.
+        if (state.autocomplete_open && !state.goto_path_open && !confirmed && *is_open) {
+            std::vector<size_t> ac_matches;
+            Detail::CollectAutocompleteMatches(state.cached_items, state.cached_styles, state.filename_input, ac_matches);
+            if (Detail::ShouldShowAutocompleteSuggestions(state.cached_items, ac_matches, state.filename_input)) {
+                if (state.autocomplete_idx >= static_cast<int>(ac_matches.size())) {
+                    state.autocomplete_idx = -1;
+                }
+
+                const ImGuiStyle& style = ImGui::GetStyle();
+                const int kMaxVisibleRows = 8;
+                const float ac_pad_x = (std::max)(4.0f, style.FramePadding.x);
+                const float ac_pad_y = (std::max)(3.0f, style.FramePadding.y);
+                const float ac_item_sp_y = (std::max)(2.0f, style.ItemSpacing.y * 0.5f);
+                const float row_h = ImGui::GetTextLineHeight() + (std::max)(4.0f, style.FramePadding.y);
+
+                std::vector<std::string> ac_labels;
+                ac_labels.reserve(ac_matches.size());
+                float max_label_w = 0.0f;
+                for (size_t k = 0; k < ac_matches.size(); ++k) {
+                    const size_t item_idx = ac_matches[k];
+                    const FileDialogItem& item = state.cached_items[item_idx];
+                    const FileDialogEntryStyle& estyle = (item_idx < state.cached_styles.size())
+                        ? state.cached_styles[item_idx]
+                        : kDefaultEntryStyle;
+                    std::string lbl;
+                    if (item.is_directory && estyle.is_bundle) {
+                        lbl = (!estyle.tag_label.empty() ? estyle.tag_label : std::string("[PKG]")) + "  " + item.name;
+                    } else {
+                        lbl = item.name;
+                    }
+                    const float w = ImGui::CalcTextSize(lbl.c_str(), lbl.c_str() + lbl.size(), false).x;
+                    if (w > max_label_w) max_label_w = w;
+                    ac_labels.push_back(lbl);
+                }
+
+                const bool needs_scroll = (ac_matches.size() > static_cast<size_t>(kMaxVisibleRows));
+                const float scroll_reserve = needs_scroll ? (style.ScrollbarSize + 4.0f) : 0.0f;
+                const float content_desired_w = max_label_w + ac_pad_x * 2.0f + style.FramePadding.x * 2.0f + scroll_reserve + 8.0f;
+
+                const ImVec2 modal_pos  = ImGui::GetWindowPos();
+                const ImVec2 modal_size = ImGui::GetWindowSize();
+                const float modal_inner_min_x = modal_pos.x + style.WindowPadding.x;
+                const float modal_inner_max_x = modal_pos.x + modal_size.x - style.WindowPadding.x;
+                const float modal_inner_min_y = modal_pos.y + ImGui::GetFrameHeight() + 4.0f;
+
+                const float input_w = (std::max)(60.0f, input_rect_max.x - input_rect_min.x);
+                const float max_avail_w = (std::max)(60.0f, modal_inner_max_x - modal_inner_min_x);
+                const float ac_w = (std::min)((std::max)(input_w, content_desired_w), max_avail_w);
+                float ac_x = input_rect_min.x;
+                if (ac_x + ac_w > modal_inner_max_x) {
+                    ac_x = (std::max)(modal_inner_min_x, modal_inner_max_x - ac_w);
+                }
+
+                const int vis_rows = (std::min)(static_cast<int>(ac_matches.size()), kMaxVisibleRows);
+                const float raw_h = ac_pad_y * 2.0f +
+                    static_cast<float>(vis_rows) * row_h +
+                    static_cast<float>((std::max)(0, vis_rows - 1)) * ac_item_sp_y;
+                const float max_avail_h = (std::max)(row_h + ac_pad_y * 2.0f, (input_rect_min.y - 2.0f) - modal_inner_min_y);
+                const float ac_h = (std::min)(raw_h, max_avail_h);
+                const float ac_y = (input_rect_min.y - 2.0f) - ac_h;
+
+                ImGui::SetCursorScreenPos(ImVec2(ac_x, ac_y));
+                ImVec4 ac_bg_v = style.Colors[ImGuiCol_PopupBg];
+                if (ac_bg_v.w < 0.98f) ac_bg_v.w = 0.98f;
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ac_bg_v);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ac_pad_x, ac_pad_y));
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, ac_item_sp_y));
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, style.PopupRounding);
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+
+                bool ac_hovered = false;
+                const ImGuiWindowFlags ac_flags =
+                    ImGuiWindowFlags_NoSavedSettings |
+                    ImGuiWindowFlags_NoNav;
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
+                const bool ac_child_open = ImGui::BeginChild(
+                    "##imgee_fd_ac",
+                    ImVec2(ac_w, ac_h),
+                    ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
+                    ac_flags);
+#else
+                const bool ac_child_open = ImGui::BeginChild(
+                    "##imgee_fd_ac",
+                    ImVec2(ac_w, ac_h),
+                    true,
+                    ac_flags | ImGuiWindowFlags_AlwaysUseWindowPadding);
+#endif
+                if (ac_child_open) {
+                    const ImVec2 win_min = ImGui::GetWindowPos();
+                    const ImVec2 win_sz  = ImGui::GetWindowSize();
+                    const ImVec2 win_max = ImVec2(win_min.x + win_sz.x, win_min.y + win_sz.y);
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+                    const ImU32 bg_col = ImGui::ColorConvertFloat4ToU32(ac_bg_v);
+                    const ImU32 bd_col = ImGui::GetColorU32(ImGuiCol_Border);
+                    const float rounding = style.PopupRounding;
+                    const float fill_max_x = (ImGui::GetScrollMaxY() > 0.0f)
+                        ? (win_max.x - style.ScrollbarSize)
+                        : (win_max.x - 1.0f);
+
+                    dl->PushClipRect(win_min, win_max, false);
+                    if (fill_max_x > win_min.x + 1.0f && win_max.y > win_min.y + 2.0f) {
+                        dl->AddRectFilled(
+                            ImVec2(win_min.x + 1.0f, win_min.y + 1.0f),
+                            ImVec2(fill_max_x, win_max.y - 1.0f),
+                            bg_col,
+                            (std::max)(0.0f, rounding - 1.0f));
+                    }
+                    dl->PopClipRect();
+
+                    for (size_t k = 0; k < ac_matches.size(); ++k) {
+                        const size_t item_idx = ac_matches[k];
+                        const FileDialogItem& item = state.cached_items[item_idx];
+                        const bool is_hl = (static_cast<int>(k) == state.autocomplete_idx);
+                        ImGui::PushID(static_cast<int>(k));
+                        const bool row_clicked = ImGui::Selectable(ac_labels[k].c_str(), is_hl, ImGuiSelectableFlags_None, ImVec2(0.0f, row_h));
+                        if (is_hl && ac_cb_ctx.history_handled) {
+                            ImGui::SetScrollHereY(0.5f);
+                        }
+                        if (ImGui::IsItemHovered()) {
+                            Detail::SetFileDialogHandCursor();
+                        }
+                        if (row_clicked) {
+                            snprintf(state.filename_input, sizeof(state.filename_input), "%s", item.name.c_str());
+                            state.selected_file = item.name;
+                            state.filename_error.clear();
+                            Detail::ResetAutocompleteState(state);
+                        }
+                        ImGui::PopID();
+                    }
+
+                    dl->PushClipRect(win_min, win_max, false);
+                    dl->AddRect(win_min, win_max, bd_col, rounding);
+                    dl->PopClipRect();
+
+                    ac_hovered =
+                        ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) ||
+                        ImGui::IsMouseHoveringRect(win_min, win_max, false);
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleVar(4);
+                ImGui::PopStyleColor(1);
+
+                if (state.autocomplete_open &&
+                    (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1)) &&
+                    !ac_hovered && !input_hovered) {
+                    Detail::ResetAutocompleteState(state);
+                }
+            }
         }
 
         ImGui::EndPopup();
@@ -1424,6 +1896,7 @@ namespace ImGui {
             state.pending_target.clear();
             state.pending_full_path.clear();
             Detail::ResetGotoPathState(state);
+            Detail::ResetAutocompleteState(state);
             state.needs_scan = true;
             state.was_open = true;
         }
