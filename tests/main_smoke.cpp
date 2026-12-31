@@ -7300,6 +7300,152 @@ static void RunSection7zzzpSegmentedToggleButtonsTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+// ============================================================================
+// Section 7zzzq: Distinct 3-State [Fit] / [Undo] Button & Stateful Tooltips
+//   1. Constant ###wc_fit ImGuiID & exact constant width across all 3 states
+//      (At Default Size, Custom-Resized, Fitted with Undo Armed) -- zero Row-2 shift
+//   2. State 1 click suppression + no Hand cursor + 0.38x dimmed flat appearance
+//   3. States 2 & 3 fit_requested trigger + Hand cursor + Undo active accent tint
+//      across Dark (Charcoal, Rusty) & Light (Paper Light) themes
+//   4. CalcChromeMinWidth() & CalcRow2LeftGroupWidth() exact parity across states
+// ============================================================================
+static void RunSection7zzzqWindowChromeFitThreeStateTests(ImGuiIO& io) {
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const ImVec2     savedDisp  = io.DisplaySize;
+    const bool       savedDyn   = ImGui::GetDynamicCursorsEnabled();
+
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    ImGui::SetDynamicCursorsEnabled(true);
+
+    ImGui::WindowChromeConfig cfg;
+    cfg.title      = "Fit Test";
+    cfg.tier       = ImGui::WindowChromeTier::Panel;
+    cfg.enable_fit = true;
+
+    ImGui::WindowChromeHost hDefault;
+    hDefault.is_self_decorated = true;
+    hDefault.is_resizable      = true;
+    hDefault.scale_on_zoom     = true;
+    hDefault.can_fit           = false;
+    hDefault.has_fit_undo      = false;
+
+    ImGui::WindowChromeHost hResized = hDefault;
+    hResized.can_fit      = true;
+    hResized.has_fit_undo = false;
+
+    ImGui::WindowChromeHost hUndo = hDefault;
+    hUndo.can_fit      = false;
+    hUndo.has_fit_undo = true;
+
+    struct FitProbe {
+        ImVec2           rectMin = ImVec2(0.0f, 0.0f);
+        ImVec2           rectMax = ImVec2(0.0f, 0.0f);
+        ImGuiID          hoveredId = 0;
+        ImGuiID          stableFitId = 0;
+        float            minW = 0.0f;
+        float            expectedBtnW = 0.0f;
+        ImGuiMouseCursor cursor = ImGuiMouseCursor_Arrow;
+        bool             fitRequested = false;
+        int              vtxCount = 0;
+    };
+
+    auto runFitFrame = [&](int themeIdx, const ImGui::WindowChromeHost& host,
+                           ImVec2 mpos, bool lmb) -> FitProbe {
+        if (themeIdx == 0) ImGui::StyleColorsCharcoal();
+        else if (themeIdx == 1) ImGui::StyleColorsRusty();
+        else ImGui::StyleColorsPaperLight();
+
+        ImGui::WindowChromeState st;
+        st.dynamic_cursors = true;
+        ImGui::WindowChromeActions act;
+        FitProbe out;
+
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = mpos;
+        io.MouseDown[0] = lmb;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(900.0f, 240.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzq_fit_win", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            StackSnapshot snap = StackSnapshot::Capture();
+            out.minW = ImGui::CalcChromeMinWidth(cfg, &host);
+            out.expectedBtnW = ImGui::WindowChromeDetail::CalcFitButtonWidth(ImGui::GetStyle().FramePadding.x);
+            out.stableFitId  = ImGui::GetID(host.has_fit_undo ? "Undo###wc_fit" : "Fit###wc_fit");
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const int vStart = dl->VtxBuffer.Size;
+            ImGui::DrawWindowChromeZoomSuite(cfg, host, st, act, false);
+            out.rectMin      = ImGui::GetItemRectMin();
+            out.rectMax      = ImGui::GetItemRectMax();
+            out.vtxCount     = dl->VtxBuffer.Size - vStart;
+            out.cursor       = ImGui::GetMouseCursor();
+            out.fitRequested = act.fit_requested;
+            snap.VerifyBalanced("7zzzq_fit_win");
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+        out.hoveredId = ImGui::GetCurrentContext() ? ImGui::GetCurrentContext()->HoveredId : 0;
+        return out;
+    };
+
+    for (int ti = 0; ti < 3; ++ti) {
+        const FitProbe p1 = runFitFrame(ti, hDefault, ImVec2(-FLT_MAX, -FLT_MAX), false);
+        const FitProbe p2 = runFitFrame(ti, hResized, ImVec2(-FLT_MAX, -FLT_MAX), false);
+        const FitProbe p3 = runFitFrame(ti, hUndo,    ImVec2(-FLT_MAX, -FLT_MAX), false);
+
+        // Exact constant width & exact constant CalcChromeMinWidth across all 3 states (0px shift!)
+        const float w1 = p1.rectMax.x - p1.rectMin.x;
+        const float w2 = p2.rectMax.x - p2.rectMin.x;
+        const float w3 = p3.rectMax.x - p3.rectMin.x;
+        IMGEE_TEST_CHECK(w1 > 20.0f);
+        IMGEE_TEST_CHECK(std::fabs(w1 - p1.expectedBtnW) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(w1 - w2) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(w1 - w3) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(p1.rectMin.x - p2.rectMin.x) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(p1.rectMin.x - p3.rectMin.x) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(p1.minW - p2.minW) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(p1.minW - p3.minW) < 0.01f);
+        // Stable ###wc_fit ID across "Fit" <-> "Undo"
+        IMGEE_TEST_CHECK(p1.stableFitId != 0 && p1.stableFitId == p2.stableFitId && p2.stableFitId == p3.stableFitId);
+        // State 3 ("Undo") renders an additional crisp accent border stroke over State 2
+        IMGEE_TEST_CHECK(p3.vtxCount > p2.vtxCount);
+
+        const ImVec2 btnCtr((p1.rectMin.x + p1.rectMax.x) * 0.5f, (p1.rectMin.y + p1.rectMax.y) * 0.5f);
+
+        // State 1 (At Default Size): no Hand cursor, click ignored, hovered ID matches stableFitId
+        const FitProbe h1 = runFitFrame(ti, hDefault, btnCtr, false);
+        IMGEE_TEST_CHECK(h1.hoveredId == p1.stableFitId);
+        IMGEE_TEST_CHECK(h1.cursor != ImGuiMouseCursor_Hand);
+        (void)runFitFrame(ti, hDefault, btnCtr, true);
+        const FitProbe c1 = runFitFrame(ti, hDefault, btnCtr, false);
+        IMGEE_TEST_CHECK(!c1.fitRequested);
+
+        // State 2 (Custom-Resized): Hand cursor, click emits fit_requested = true, identical hovered ID
+        const FitProbe h2 = runFitFrame(ti, hResized, btnCtr, false);
+        IMGEE_TEST_CHECK(h2.hoveredId == p1.stableFitId);
+        IMGEE_TEST_CHECK(h2.cursor == ImGuiMouseCursor_Hand);
+        (void)runFitFrame(ti, hResized, btnCtr, true);
+        const FitProbe c2 = runFitFrame(ti, hResized, btnCtr, false);
+        IMGEE_TEST_CHECK(c2.fitRequested);
+
+        // State 3 (Fitted with Undo Armed): Hand cursor, click emits fit_requested = true, identical hovered ID
+        const FitProbe h3 = runFitFrame(ti, hUndo, btnCtr, false);
+        IMGEE_TEST_CHECK(h3.hoveredId == p1.stableFitId);
+        IMGEE_TEST_CHECK(h3.cursor == ImGuiMouseCursor_Hand);
+        (void)runFitFrame(ti, hUndo, btnCtr, true);
+        const FitProbe c3 = runFitFrame(ti, hUndo, btnCtr, false);
+        IMGEE_TEST_CHECK(c3.fitRequested);
+    }
+
+    io.DisplaySize  = savedDisp;
+    io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseDown[0] = false;
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -23546,6 +23692,9 @@ int main(int argc, char** argv) {
     // Section 7zzzp: Crisp unified segmented styling for ImGui::ToggleButtons (theme-aware accent,
     // relative-luminance contrast ink, readable trough, unified pill geometry & click/wheel/cursor parity)
     RunSection7zzzpSegmentedToggleButtonsTests(io);
+
+    // Section 7zzzq: Distinct 3-state [Fit] / [Undo] chrome button, stable ###wc_fit ID & zero Row-2 width shift
+    RunSection7zzzqWindowChromeFitThreeStateTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);

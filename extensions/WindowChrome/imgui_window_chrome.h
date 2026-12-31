@@ -678,6 +678,22 @@ namespace WindowChromeDetail {
 #endif
     }
 
+    inline void ShowChromeTooltipMD(ImGuiID item_id, bool hovered, const char* md_text, const char* plain_text = nullptr) {
+        if (!md_text || md_text[0] == '\0') return;
+#if defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+#if defined(IMGUI_MARKDOWN_EXT_H) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+        ImGui::TimedTooltip::TextMDProxy(item_id, hovered, "%s", md_text);
+        (void)plain_text;
+#else
+        ImGui::TimedTooltip::TextProxy(item_id, hovered, "%s", (plain_text && plain_text[0] != '\0') ? plain_text : md_text);
+#endif
+#else
+        (void)item_id;
+        (void)hovered;
+        (void)plain_text;
+#endif
+    }
+
     inline const char* ResolveDragBarTooltipText(const WindowChromeConfig& cfg,
                                                  const WindowChromeHost& host,
                                                  bool markdown) {
@@ -1169,6 +1185,149 @@ namespace WindowChromeDetail {
         return clicked;
     }
 
+    inline float CalcFitButtonWidth(float pad_x) {
+        return (std::max)(ImGui::CalcTextSize("Fit").x, ImGui::CalcTextSize("Undo").x) + pad_x * 2.0f;
+    }
+
+    inline float SrgbChannelToLinearChrome(float c) {
+        const float cl = ClampFloat(c, 0.0f, 1.0f);
+        return (cl <= 0.04045f) ? (cl / 12.92f) : std::pow((cl + 0.055f) / 1.055f, 2.4f);
+    }
+
+    inline float CalcChromeRelativeLuminance(const ImVec4& c) {
+        return 0.2126f * SrgbChannelToLinearChrome(c.x)
+             + 0.7152f * SrgbChannelToLinearChrome(c.y)
+             + 0.0722f * SrgbChannelToLinearChrome(c.z);
+    }
+
+    // Theme-aware chromatic accent for active chrome controls (matches ToggleButtons / active toggles):
+    // preserves Rusty amber, Paper Light royal blue, Classic indigo, and ImGui Dark/Light blue,
+    // with a crisp cobalt fallback on monochrome themes like Charcoal.
+    inline ImVec4 ResolveChromeAccentFill(const ImGuiStyle& st) {
+        const ImVec4& win_bg = st.Colors[ImGuiCol_WindowBg];
+        const bool is_light = (0.299f * win_bg.x + 0.587f * win_bg.y + 0.114f * win_bg.z) > 0.55f;
+        const ImVec4 candidates[2] = {
+            st.Colors[ImGuiCol_CheckMark],
+            st.Colors[ImGuiCol_SliderGrabActive]
+        };
+        for (int i = 0; i < 2; ++i) {
+            const ImVec4& c    = candidates[i];
+            const float mx     = (std::max)(c.x, (std::max)(c.y, c.z));
+            const float mn     = (std::min)(c.x, (std::min)(c.y, c.z));
+            const float chroma = mx - mn;
+            const float sat    = (mx > 1e-4f) ? (chroma / mx) : 0.0f;
+            if (c.w >= 0.40f && chroma >= 0.20f && sat >= 0.25f) {
+                return ImVec4(ClampFloat(c.x, 0.0f, 1.0f),
+                              ClampFloat(c.y, 0.0f, 1.0f),
+                              ClampFloat(c.z, 0.0f, 1.0f),
+                              1.0f);
+            }
+        }
+        return is_light
+            ? ImVec4(0.14f, 0.45f, 0.86f, 1.0f)
+            : ImVec4(0.17f, 0.45f, 0.84f, 1.0f);
+    }
+
+    inline ImVec4 ResolveChromeContrastInk(const ImVec4& bg) {
+        return (CalcChromeRelativeLuminance(bg) > 0.34f)
+            ? ImVec4(0.10f, 0.09f, 0.08f, 1.0f)
+            : ImVec4(1.00f, 1.00f, 1.00f, 1.0f);
+    }
+
+    // Distinct 3-state [Fit] / [Undo] chrome button with constant width and stable ### ID:
+    //   1. At Default Size (!can_fit && !has_fit_undo): dimmed 0.38x alpha, flat hover/active, no Hand, click ignored.
+    //   2. Custom-Resized (can_fit && !has_fit_undo): normal clickable "Fit" button with Hand cursor.
+    //   3. Fitted with Undo Armed (has_fit_undo): active accent-tinted "Undo" button with luminance-matched ink & Hand cursor.
+    inline bool DrawChromeFitButton(const char* stable_id_suffix,
+                                    const WindowChromeHost& host,
+                                    const WindowChromeState& state,
+                                    float pad_x,
+                                    float fh) {
+        const ImGuiStyle& st  = ImGui::GetStyle();
+        const bool fit_undo   = host.has_fit_undo;
+        const bool fit_dim    = !host.can_fit && !fit_undo;
+        const float fit_w     = CalcFitButtonWidth(pad_x);
+
+        char fit_lbl[64];
+        std::snprintf(fit_lbl, sizeof(fit_lbl), "%s###%s",
+                      fit_undo ? "Undo" : "Fit",
+                      (stable_id_suffix && stable_id_suffix[0]) ? stable_id_suffix : "wc_fit");
+
+        ImVec4 accent_fill(0.0f, 0.0f, 0.0f, 0.0f);
+        if (fit_dim) {
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, st.Alpha * 0.38f);
+            const ImVec4 flat_btn = st.Colors[ImGuiCol_Button];
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, flat_btn);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  flat_btn);
+        } else if (fit_undo) {
+            accent_fill = ResolveChromeAccentFill(st);
+            const float lum  = CalcChromeRelativeLuminance(accent_fill);
+            const float lift = (lum > 0.34f) ? 0.05f : 0.07f;
+            const ImVec4 hov(ClampFloat(accent_fill.x + lift, 0.0f, 1.0f),
+                             ClampFloat(accent_fill.y + lift, 0.0f, 1.0f),
+                             ClampFloat(accent_fill.z + lift, 0.0f, 1.0f), 1.0f);
+            const ImVec4 act(ClampFloat(accent_fill.x - 0.05f, 0.0f, 1.0f),
+                             ClampFloat(accent_fill.y - 0.05f, 0.0f, 1.0f),
+                             ClampFloat(accent_fill.z - 0.05f, 0.0f, 1.0f), 1.0f);
+            const ImVec4 ink = ResolveChromeContrastInk(accent_fill);
+            ImGui::PushStyleColor(ImGuiCol_Button,        accent_fill);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  act);
+            ImGui::PushStyleColor(ImGuiCol_Text,          ink);
+        }
+
+        const bool fit_clicked = ImGui::Button(fit_lbl, ImVec2(fit_w, fh));
+        const ImVec2 fit_rmin  = ImGui::GetItemRectMin();
+        const ImVec2 fit_rmax  = ImGui::GetItemRectMax();
+        const bool fit_hovered = ImGui::IsItemHovered();
+        const ImGuiID fit_id   = ImGui::GetID(fit_lbl);
+
+        if (fit_dim) {
+            ImGui::PopStyleColor(2);
+            ImGui::PopStyleVar();
+        } else if (fit_undo) {
+            ImGui::PopStyleColor(4);
+            if (ImDrawList* dl = ImGui::GetWindowDrawList()) {
+                ImVec4 bd = accent_fill;
+                bd.w = fit_hovered ? 0.95f : 0.80f;
+                StrokeRect(dl, fit_rmin, fit_rmax, ImGui::GetColorU32(bd), st.FrameRounding, 1.0f);
+            }
+        }
+
+        if (fit_hovered && !fit_dim) {
+            SetChromeCursor(state, ImGuiMouseCursor_Hand);
+        }
+
+        const bool fired = (fit_clicked && !fit_dim);
+        if (fired) {
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+            ImGui::TimedTooltip::MarkItemInteracted(fit_id);
+#elif defined(IMGUI_TOOLTIP_EXT_H) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
+        }
+
+        const char* fit_tip_md    = nullptr;
+        const char* fit_tip_plain = nullptr;
+        if (fit_dim) {
+            fit_tip_md    = "**Fit Window Size**\n\nAlready at default size & aspect ratio.";
+            fit_tip_plain = "Fit Window Size\n\nAlready at default size & aspect ratio.";
+        } else if (fit_undo) {
+            fit_tip_md    = "**Fitted to Default Size**\n\nClick **Undo** to restore your previous custom window size.";
+            fit_tip_plain = "Fitted to Default Size\n\nClick Undo to restore your previous custom window size.";
+        } else {
+            fit_tip_md    = "**Fit to Default Size**\n\nWindow has been resized -- click to restore default size *(click again to undo)*.";
+            fit_tip_plain = "Fit to Default Size\n\nWindow has been resized -- click to restore default size (click again to undo).";
+        }
+        const ImGuiMouseCursor pre_tip_cursor = ImGui::GetMouseCursor();
+        ShowChromeTooltipMD(fit_id, fit_hovered, fit_tip_md, fit_tip_plain);
+        if (fit_dim && fit_hovered) {
+            // Keep disabled State-1 [Fit] off Hand cursor (TimedTooltip auto-promotes Arrow -> Hand)
+            ImGui::SetMouseCursor(pre_tip_cursor);
+        }
+        return fired;
+    }
+
     inline float CalcRow2LeftGroupWidth(const WindowChromeConfig& cfg,
                                         const WindowChromeHost* host) {
         if (!cfg.enable_zoom) return 0.0f;
@@ -1184,8 +1343,7 @@ namespace WindowChromeDetail {
         float zw = lbl_w + isp + step_w + isp + slider_w + isp + step_w + isp + reset_w;
         const bool show_fit = host ? ShouldShowFitButton(cfg, *host) : cfg.enable_fit;
         if (show_fit) {
-            const float fit_w = ImGui::CalcTextSize("Fit").x + pad_x * 2.0f;
-            zw += isp + fit_w;
+            zw += isp + CalcFitButtonWidth(pad_x);
         }
         return zw;
     }
@@ -1555,7 +1713,7 @@ inline void DrawWindowChromeZoomSuite(const WindowChromeConfig& cfg,
     // Zoom percentage slider (uses MouseWheelSlider when available for universal wheel-gesture ownership lock)
     const bool show_fit_early = cfg.enable_fit && host.is_resizable && host.scale_on_zoom;
     const float fit_reserve = show_fit_early
-        ? (ImGui::CalcTextSize("Fit").x + pad_x * 2.0f + isp)
+        ? (WindowChromeDetail::CalcFitButtonWidth(pad_x) + isp)
         : 0.0f;
     const float slider_w = compact_layout
         ? (std::max)(ImGui::CalcTextSize("200%").x + pad_x * 4.0f + fh * 0.5f,
@@ -1639,28 +1797,10 @@ inline void DrawWindowChromeZoomSuite(const WindowChromeConfig& cfg,
         }
     }
 
-    // Optional [Fit] button -- ONLY shown when host.is_resizable && host.scale_on_zoom
+    // Optional [Fit] / [Undo] button -- ONLY shown when host.is_resizable && host.scale_on_zoom
     if (WindowChromeDetail::ShouldShowFitButton(cfg, host)) {
         ImGui::SameLine(0.0f, isp);
-        const bool fit_dim = !host.can_fit && !host.has_fit_undo;
-        if (fit_dim) {
-            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
-        }
-        const float fit_w = ImGui::CalcTextSize("Fit").x + pad_x * 2.0f;
-        const bool fit_clicked = ImGui::Button("Fit##wc_fit", ImVec2(fit_w, fh));
-        const bool fit_hovered = ImGui::IsItemHovered();
-        const ImGuiID fit_id   = ImGui::GetID("Fit##wc_fit");
-        if (fit_dim) {
-            ImGui::PopStyleVar();
-        }
-        if (fit_hovered && !fit_dim) {
-            WindowChromeDetail::SetChromeCursor(state, ImGuiMouseCursor_Hand);
-        }
-        const char* fit_tip = host.has_fit_undo
-            ? "Restore previous window size"
-            : "Fit window size to default aspect";
-        WindowChromeDetail::ShowChromeTooltip(fit_id, fit_hovered, fit_tip);
-        if (fit_clicked && !fit_dim) {
+        if (WindowChromeDetail::DrawChromeFitButton("wc_fit", host, state, pad_x, fh)) {
             actions.fit_requested = true;
         }
     }
@@ -2407,7 +2547,7 @@ namespace WindowChromeDetail {
             if (cfg.enable_zoom) {
                 const float z_slider_w = (std::max)(fh * 2.2f, ImGui::CalcTextSize("200%").x + pad_x * 3.0f);
                 const bool show_fit    = ShouldShowFitButton(cfg, host);
-                const float fit_w      = show_fit ? (ImGui::CalcTextSize("Fit").x + pad_x * 2.0f + isp) : 0.0f;
+                const float fit_w      = show_fit ? (CalcFitButtonWidth(pad_x) + isp) : 0.0f;
                 const float need_zoom  = fh * 3.0f + z_slider_w + isp * 3.0f + fit_w;
                 placeInlineOrWrap(need_zoom, sp);
 
@@ -2479,16 +2619,9 @@ namespace WindowChromeDetail {
 
                 if (show_fit) {
                     ImGui::SameLine(0.0f, isp);
-                    const bool fit_dim = !host.can_fit && !host.has_fit_undo;
-                    if (fit_dim) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, st.Alpha * 0.55f);
-                    const float fw_btn = ImGui::CalcTextSize("Fit").x + pad_x * 2.0f;
-                    const bool f_clk = ImGui::Button("Fit##wc_strip_fit", ImVec2(fw_btn, fh));
-                    const bool f_hov = ImGui::IsItemHovered();
-                    if (fit_dim) ImGui::PopStyleVar();
-                    if (f_hov && !fit_dim) SetChromeCursor(state, ImGuiMouseCursor_Hand);
-                    ShowChromeTooltip(ImGui::GetID("Fit##wc_strip_fit"), f_hov,
-                                      host.has_fit_undo ? "Restore previous window size" : "Fit window size to default aspect");
-                    if (f_clk && !fit_dim) actions.fit_requested = true;
+                    if (DrawChromeFitButton("wc_strip_fit", host, state, pad_x, fh)) {
+                        actions.fit_requested = true;
+                    }
                 }
             }
 
