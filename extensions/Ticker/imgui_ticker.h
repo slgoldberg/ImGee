@@ -355,7 +355,9 @@ namespace TickerDetail {
     inline void DrawTickerPlayGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
         if (!dl || sz <= 2.0f) return;
 #if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
-        const ImVec2 tl(center.x - sz * 0.5f, center.y - sz * 0.5f);
+        // Shift FA play triangle slightly right so its visual center of mass sits dead-center
+        const float opt_x = std::round(sz * 0.08f);
+        const ImVec2 tl(center.x - sz * 0.5f + opt_x, center.y - sz * 0.5f);
         if (ImGui::DrawIconUnified(dl, tl, sz, col, "play", nullptr, true, nullptr)) {
             return;
         }
@@ -1187,6 +1189,7 @@ public:
             const float rounding      = std::round(6.0f * scale);
             const float ctrl_btn_sz   = std::round((std::max)(16.0f * scale, (std::min)(line_h + 2.0f * scale, 20.0f * scale)));
             const float ctrl_inner_gp = std::round(3.0f * scale);
+            const float ctrl_pill_gp  = std::round(5.0f * scale);
             const float ctrl_end_gap  = std::round(5.0f * scale);
             char paused_new_buf[16]   = {};
             const bool show_paused_new_pill = m_user_paused && (m_paused_new_count > 0);
@@ -1205,11 +1208,28 @@ public:
                 (cfg.show_pause_button   ? 1 : 0) +
                 (cfg.show_config_button  ? 1 : 0);
             const int ctrl_count = ctrl_btn_count + (show_paused_new_pill ? 1 : 0);
-            const float ctrl_cluster_w = (ctrl_count > 0)
-                ? (static_cast<float>(ctrl_btn_count) * ctrl_btn_sz +
-                   (show_paused_new_pill ? paused_new_pill_w : 0.0f) +
-                   static_cast<float>(ctrl_count - 1) * ctrl_inner_gp)
-                : 0.0f;
+            float ctrl_cluster_w = 0.0f;
+            {
+                bool has_prev_ctrl = false;
+                if (cfg.show_dismiss_button) {
+                    ctrl_cluster_w += ctrl_btn_sz;
+                    has_prev_ctrl = true;
+                }
+                if (cfg.show_pause_button) {
+                    if (has_prev_ctrl) ctrl_cluster_w += ctrl_inner_gp;
+                    ctrl_cluster_w += ctrl_btn_sz;
+                    has_prev_ctrl = true;
+                }
+                if (show_paused_new_pill) {
+                    if (has_prev_ctrl) ctrl_cluster_w += ctrl_pill_gp;
+                    ctrl_cluster_w += paused_new_pill_w;
+                    has_prev_ctrl = true;
+                }
+                if (cfg.show_config_button) {
+                    if (has_prev_ctrl) ctrl_cluster_w += show_paused_new_pill ? ctrl_pill_gp : ctrl_inner_gp;
+                    ctrl_cluster_w += ctrl_btn_sz;
+                }
+            }
             const float left_ctrl_res = (ctrl_count > 0) ? (ctrl_cluster_w + ctrl_end_gap) : 0.0f;
             const ImVec4 bg_f         = TickerDetail::ResolveBackdropColor(light_theme, cfg.force_opaque_backdrop);
             const ImVec4 border_col = ImVec4(
@@ -1802,6 +1822,7 @@ public:
                 // (all strictly excluded from WasStripClicked() and drag handle)
                 if (ctrl_valid) {
                     float next_ctrl_x = ctrl_origin.x;
+                    bool  has_prev_ctrl = false;
                     if (cfg.show_dismiss_button) {
                         ImGui::SetCursorScreenPos(ImVec2(next_ctrl_x, ctrl_origin.y));
                         dismiss_clicked = ImGui::InvisibleButton("##ticker_dismiss", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out)) &&
@@ -1833,10 +1854,12 @@ public:
                                 ctrl_btn_sz_out * 0.80f,
                                 ImGui::GetColorU32(xcol));
                         }
-                        next_ctrl_x += ctrl_btn_sz_out + ctrl_inner_gp;
+                        next_ctrl_x += ctrl_btn_sz_out;
+                        has_prev_ctrl = true;
                     }
 
                     if (cfg.show_pause_button) {
+                        if (has_prev_ctrl) next_ctrl_x += ctrl_inner_gp;
                         ImGui::SetCursorScreenPos(ImVec2(next_ctrl_x, ctrl_origin.y));
                         pause_clicked = ImGui::InvisibleButton("##ticker_pause", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out)) &&
                                         !ImGui::IsMouseClicked(1);
@@ -1927,10 +1950,12 @@ public:
                                 TickerDetail::DrawTickerPauseGlyph(dl, pb_ctr, ctrl_btn_sz_out * 0.80f, ImGui::GetColorU32(pcol));
                             }
                         }
-                        next_ctrl_x += ctrl_btn_sz_out + ctrl_inner_gp;
+                        next_ctrl_x += ctrl_btn_sz_out;
+                        has_prev_ctrl = true;
                     }
 
                     if (show_paused_new_pill) {
+                        if (has_prev_ctrl) next_ctrl_x += ctrl_pill_gp;
                         const float pp_y = std::floor(ctrl_origin.y + (ctrl_btn_sz_out - paused_pill_h) * 0.5f);
                         const ImVec2 pp_min(std::floor(next_ctrl_x), pp_y);
                         const ImVec2 pp_max(pp_min.x + paused_new_pill_w, pp_min.y + paused_pill_h);
@@ -1940,10 +1965,12 @@ public:
                             TickerDetail::DrawRepeatPillInline(
                                 dl, pp_min, paused_pill_h, paused_new_buf, acc_f, light_theme, scale, 0.95f);
                         }
-                        next_ctrl_x += paused_new_pill_w + ctrl_inner_gp;
+                        next_ctrl_x += paused_new_pill_w;
+                        has_prev_ctrl = true;
                     }
 
                     if (cfg.show_config_button) {
+                        if (has_prev_ctrl) next_ctrl_x += show_paused_new_pill ? ctrl_pill_gp : ctrl_inner_gp;
                         ImGui::SetCursorScreenPos(ImVec2(next_ctrl_x, ctrl_origin.y));
                         config_clicked = ImGui::InvisibleButton("##ticker_config", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out)) &&
                                          !ImGui::IsMouseClicked(1);
