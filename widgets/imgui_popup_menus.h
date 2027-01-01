@@ -286,6 +286,33 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_WHEEL_GESTURE_LOCK_DEFINED
 
+#ifndef IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED
+#define IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED 1
+#include <unordered_map>
+namespace ImGui {
+    namespace Detail {
+        inline std::unordered_map<ImGuiContext*, int>& GetWheelWidgetHoverFrameMap() {
+            static std::unordered_map<ImGuiContext*, int> s_Map;
+            return s_Map;
+        }
+
+        inline void MarkWheelWidgetHovered() {
+            if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+                GetWheelWidgetHoverFrameMap()[ctx] = ImGui::GetFrameCount();
+            }
+        }
+
+        inline bool IsWheelWidgetHoveredThisFrame() {
+            ImGuiContext* ctx = ImGui::GetCurrentContext();
+            if (!ctx) return false;
+            const auto& m = GetWheelWidgetHoverFrameMap();
+            const auto it = m.find(ctx);
+            return (it != m.end()) && (it->second == ImGui::GetFrameCount());
+        }
+    } // namespace Detail
+} // namespace ImGui
+#endif // IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED
+
 #ifndef IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
 #define IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
 #include <unordered_map>
@@ -1882,6 +1909,7 @@ namespace ImGui {
 
             // In-menu wheel cycling: allow spinning while hovering popup items OR the opener button!
             if (popup_hovered || btn_hovered) {
+                ImGui::Detail::MarkWheelWidgetHovered();
                 ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeNS);
                 float clicks = Detail::GetPopupMouseWheel(id, true);
                 if (clicks != 0.0f) {

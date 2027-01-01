@@ -940,14 +940,14 @@ namespace ImGui {
             return true;
         }
         if (id == "pause") {
-            // Two crisp vertical rounded bars centered symmetrically inside [pos .. pos + size]
-            const float bar_w  = size * 0.22f;
-            const float gap    = size * 0.18f;
-            const float bar_h  = size * 0.68f;
+            // Two slim, refined vertical rounded bars centered symmetrically inside [pos .. pos + size]
+            const float bar_w  = size * 0.16f;
+            const float gap    = size * 0.20f;
+            const float bar_h  = size * 0.62f;
             const float tot_w  = bar_w * 2.0f + gap;
             const float x0     = center.x - tot_w * 0.5f;
             const float y0     = center.y - bar_h * 0.5f;
-            const float r      = Detail::IconMin(size * 0.06f, bar_w * 0.35f);
+            const float r      = Detail::IconMin(size * 0.045f, bar_w * 0.35f);
             draw_list->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bar_w, y0 + bar_h), col, r);
             draw_list->AddRectFilled(ImVec2(x0 + bar_w + gap, y0), ImVec2(x0 + tot_w, y0 + bar_h), col, r);
             return true;
@@ -1012,7 +1012,7 @@ namespace ImGui {
         else if (id == "ouroboros-alt") { out_min_frac = 0.141f; out_max_frac = 0.938f; }
         else if (id == "imgee")         { out_min_frac = 0.058f; out_max_frac = 0.942f; }
         else if (id == "magnet")        { out_min_frac = 0.130f; out_max_frac = 0.870f; }
-        else if (id == "pause")         { out_min_frac = 0.190f; out_max_frac = 0.810f; }
+        else if (id == "pause")         { out_min_frac = 0.240f; out_max_frac = 0.760f; }
         else if (id == "play")          { out_min_frac = 0.270f; out_max_frac = 0.850f; }
     }
 
@@ -1240,7 +1240,10 @@ namespace ImGui {
             const float ink_h   = g->Y1 - g->Y0;
             const float ink_max = (ink_w > ink_h) ? ink_w : ink_h;
             if (ink_max > 0.0f) {
-                const float target_ink = size * 0.88f;
+                // fa-pause (0xF04C) has very high solid-slab ink density; apply ~0.82x optical trim
+                // so its inline weight balances cleanly next to fa-times, fa-cog, and fa-play.
+                const float optical_fill = (cp == 0xF04Cu) ? 0.72f : 0.88f;
+                const float target_ink   = size * optical_fill;
                 float glyph_px = ref_size * (target_ink / ink_max);
                 const float min_px = size * 0.50f;
                 const float max_px = size * 1.65f;

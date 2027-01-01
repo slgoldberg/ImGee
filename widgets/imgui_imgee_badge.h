@@ -761,7 +761,6 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "You may encounter this same look and feel across different tools and add-ons: native C++ plugins using "
         "**ImGee**, Lua scripts using **LuiGee** (in FlyWithLua), and Python plugins using **ImGee in XPPython3** "
         "(the `imgee` module). The controls and gestures work the same way across all three.\n\n"
-        "---\n\n"
         "## Window Top Bar & <icon gear /> Menu\n\n"
         "{{BRAND}} windows come in three clean top-bar layouts so simple tools stay compact while richer windows "
         "keep controls right at hand:\n\n"
@@ -793,18 +792,19 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "Pick whichever palette fits your lighting from the top bar or <icon gear /> menu:\n\n"
         "| Theme | Look & Best Use |\n"
         "| :--- | :--- |\n"
-        "| **Charcoal** | Low-glare dark slate default for dim rooms and cockpits |\n"
-        "| **Rusty** | Warm bronze-accented dark palette |\n"
-        "| **ImGui Dark** | Classic high-contrast dark ImGui palette |\n"
-        "| **ImGui Classic** | Traditional cool blue-slate styling |\n"
-        "| **Paper Light** | Crisp high-contrast light surface for bright daytime lighting |\n\n"
+        "| <badge bg=#292B33 fg=#F5F5F5>Charcoal</badge> | Low-glare dark slate default for dim rooms and cockpits |\n"
+        "| <badge bg=#422E24 fg=#FAF5ED>Rusty</badge> | Warm bronze-accented dark palette |\n"
+        "| <badge bg=#1A1A20 fg=#FFFFFF>ImGui Dark</badge> | Classic high-contrast dark ImGui palette |\n"
+        "| <badge bg=#2B3354 fg=#E6ECFF>ImGui Classic</badge> | Traditional cool blue-slate styling |\n"
+        "| <badge bg=#F5F7FA fg=#1F2630>Paper Light</badge> | Crisp high-contrast light surface for bright daytime lighting |\n\n"
         "### Translucent Glass Mode (Opacity & Tint)\n\n"
         "- **Glass switch:** Toggles between translucent **Glass** (so you can still see what is behind the window) "
         "and a solid **Opaque** background.\n"
         "- **Opacity slider (Glass ON):** Fine-tunes translucency in `2%` steps -- or hold "
-        "<kbd>{{MOD_ALT}} + Wheel</kbd> anywhere over the window (not directly over a slider or knob) while Glass "
-        "is enabled to step opacity by `5%`.\n"
-        "- **Tint slider (Glass OFF):** Blends more or less of your chosen theme color into the solid backdrop.\n"
+        "<kbd>{{MOD_ALT}} + Wheel</kbd> anywhere over the window (not over a mouse-wheel control) to step opacity by `5%`.\n"
+        "- **Tint slider (Glass OFF or Popped-Out):** Blends more or less of your chosen theme color into the solid "
+        "backdrop -- and <kbd>{{MOD_ALT}} + Wheel</kbd> steps backdrop tint / saturation by `5%` too when Glass is OFF "
+        "or in a popped-out OS window.\n"
         "- **Always readable overlays:** Dropdown menus, tooltips, Quick Info Cards, and confirmation prompts "
         "automatically stay 100% solid even when opened over a translucent Glass window.\n\n";
 
@@ -820,19 +820,20 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "- **Monitor-Edge Docking:** Windows that opt into edge docking show a dock/unpin button (or snap gently "
         "when dragged to an outer monitor edge), tucking away into a slim edge tab or hover-to-peek drawer so they "
         "stay one click away without blocking your view.\n\n"
-        "---\n\n"
         "## Mouse-Wheel & Click Ergonomics\n\n"
         "{{BRAND}} controls are intentionally mouse- and mouse-wheel-first so browsing or adjusting a window never "
         "hijacks keyboard shortcuts in the host application unless you click into a text field, and you rarely have "
-        "to fight tiny drag handles or cramped scrollbars.\n\n"
+        "to fight tiny drag handles or cramped scrollbars. Mouse-wheel input follows a predictable three-tier "
+        "priority: scrolling panels first (when vertically scrollable), the hovered mouse-wheel control second, and "
+        "window-level zoom or opacity/tint third when your pointer is not over a control.\n\n"
         "### Mouse-Wheel Control Stepping\n\n"
         "Rest your pointer over any slider, number drag box, toggle switch, checkbox, rotary knob, or dropdown menu "
         "and roll the mouse-wheel to adjust it directly:\n\n"
-        "- **Fine steps (`0.25x`) over a slider or knob:** Hold <kbd>Shift + Wheel</kbd> while hovering the slider or knob.\n"
+        "- **Fine steps (`0.25x`) over a slider or knob:** Hold <kbd>{{MOD_ALT}} + Wheel</kbd>{{FINE_STEP_ALIAS}} while hovering the slider or knob.\n"
         "- **Coarse steps (`4x`) over a slider or knob:** Hold <kbd>{{MOD_PRIMARY}} + Wheel</kbd> while hovering the slider or knob.\n"
-        "- **Window-level gestures (not over a slider or knob):** Elsewhere over the window, "
+        "- **Window-level fallback (anywhere not over a mouse-wheel control):** Elsewhere over the window, "
         "<kbd>{{MOD_PRIMARY}} + Wheel</kbd> steps window Zoom (`5%`) and <kbd>{{MOD_ALT}} + Wheel</kbd> steps "
-        "Glass Opacity (`5%`, when Glass is ON).\n"
+        "**Glass Opacity** (when Glass is ON) or **Backdrop Tint / Saturation** (`5%`, when Glass is OFF or popped out).\n"
         "- **Safe inside scrolling pages:** Whenever a window or panel can scroll vertically, bare mouse-wheel ticks "
         "scroll the page instead of bumping sliders as they pass under your pointer. Closed dropdowns also pass "
         "mouse-wheel ticks straight through to the panel behind them.\n"
@@ -849,8 +850,7 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "open right away. Larger **Quick Info Cards** *(InfoBoxes)* stay open so you can read tables or click links, "
         "then click <icon cross /> (or click outside) when finished.\n"
         "- **Moving windows:** Drag along the top title bar to move a window. When supported by the host, you can "
-        "also right-drag anywhere inside the window body.\n\n"
-        "---\n\n";
+        "also right-drag anywhere inside the window body.\n\n";
 
     raw_guide +=
         "## Pop-Up Alerts & Live Status Strips\n\n"
@@ -882,7 +882,6 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "in the scrollable **History** log (with category filters and **Copy All**).\n"
         "- **Quick-Config:** Click <icon gear /> beside <icon pause /> (or right-click the strip in 2D) to adjust size, "
         "reset position, open **History**, or clear; timers and marquee motion pause while open.\n\n"
-        "---\n\n"
         "## Built-In Document Viewer\n\n"
         "Guides and manuals -- including this one -- open in {{BRAND}}'s searchable **Document Viewer**:\n\n"
         "- **Live Find:** Click the **<icon search /> Find** button in the viewer's top bar to highlight matches "
@@ -892,8 +891,7 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "or click `#section` links inside the text.\n"
         "- **Steady reading spot:** Zooming or resizing keeps you on the same heading and paragraph instead of "
         "losing your place.\n"
-        "- **Helpful tables & code cards:** Sortable tables, callout boxes, and one-click **Copy** buttons.\n\n"
-        "---\n\n";
+        "- **Helpful tables & code cards:** Sortable tables, callout boxes, and one-click **Copy** buttons.\n\n";
 
     raw_guide +=
         "## High-DPI, Pop-Out & VR\n\n"
@@ -909,18 +907,17 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "visible longer for comfortable reading, Pop-Up Alerts show a <icon pause /> Hold button beside <icon cross />, "
         "click-pinned tooltips stay open across pointer release (with a safety timeout), and dropdown pickers "
         "apply a steady mouse-wheel ratchet so thumbsticks never overshoot.\n\n"
-        "---\n\n"
         "## Quick-Reference Gesture Glossary\n\n"
         "| Goal | Gesture |\n"
         "| :--- | :--- |\n"
         "| Adjust slider, knob, toggle, or menu | Hover + <kbd>Wheel</kbd> |\n"
-        "| Fine / Coarse slider or knob stepping | **Fine (`0.25x`):** Hover + <kbd>Shift + Wheel</kbd><br>**Coarse (`4x`):** Hover + <kbd>{{MOD_PRIMARY}} + Wheel</kbd> |\n"
-        "| Zoom window, Pop-Up Alert, or Status Strip | <kbd>{{MOD_PRIMARY}} + Wheel</kbd> *(over window, not a slider/knob)* |\n"
-        "| Adjust Glass opacity *(while Glass is ON)* | <kbd>{{MOD_ALT}} + Wheel</kbd> *(over window, not a slider/knob)* |\n"
+        "| Fine / Coarse slider or knob stepping | **Fine (`0.25x`):** Hover + <kbd>{{MOD_ALT}} + Wheel</kbd>{{FINE_STEP_ALIAS}}<br>**Coarse (`4x`):** Hover + <kbd>{{MOD_PRIMARY}} + Wheel</kbd> |\n"
+        "| Zoom window, Pop-Up Alert, or Status Strip | <kbd>{{MOD_PRIMARY}} + Wheel</kbd> *(over window, not over a control)* |\n"
+        "| Adjust Glass Opacity or Backdrop Tint | <kbd>{{MOD_ALT}} + Wheel</kbd> *(over window, not over a control -- Opacity when Glass ON, Tint when OFF or popped out)* |\n"
         "| Toggle checkbox / switch or pin passive tip | **Click the text label** directly |\n"
-        "| Move a floating window | Drag top **title bar** *(or **right-drag** body when supported)* |\n"
+        "| Move a floating window | Drag top **title bar** (or **right-drag** body when supported) |\n"
         "| Freeze / resume a Live Status Strip | Click <icon pause /> / <icon play /> between <icon cross /> and <icon gear /> *(shows <badge>+N</badge> while paused)* |\n"
-        "| Open Alert / Status Strip Quick-Config | Click <icon gear /> *(or **right-click** in 2D)* |\n"
+        "| Open Alert / Status Strip Quick-Config | Click <icon gear /> (or **right-click** in 2D) |\n"
         "| Reposition alert without firing click action | Drag anywhere on the alert more than `6px` |\n"
         "| Follow / park a window in VR | Click top-right <icon magnet /> (**Follow on Teleport**) |\n"
         "| Hold a VR Pop-Up Alert open indefinitely | Click <icon pause /> beside <icon cross /> *(VR laser-wand mode)* |\n"
@@ -930,14 +927,15 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
     if (!b.custom_section_md.empty()) {
         const std::string trimmed_custom = ImGeeBadgeDetail::TrimBlankLines(b.custom_section_md);
         if (!trimmed_custom.empty()) {
-            raw_guide += "---\n\n";
+            if (trimmed_custom.rfind("##", 0) != 0 && trimmed_custom.rfind("# ", 0) != 0) {
+                raw_guide += "---\n\n";
+            }
             raw_guide += trimmed_custom;
             raw_guide += "\n\n";
         }
     }
 
     raw_guide +=
-        "---\n\n"
         "## For Developers\n\n"
         "**ImGee** is a modular, BSD 3-Clause open-source UI toolkit on top of "
         "[Dear ImGui](https://github.com/ocornut/imgui) with zero platform lock-in. The same shared design powers "
@@ -945,8 +943,8 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "paired optionally with **ImgWindow** (2D/Pop-Out/VR windowing, typography packs, and edge docking) and "
         "**DynaXPLM** (version-safe X-Plane SDK loading).\n\n"
         "```cpp\n"
-        "ImGui::MouseWheelSliderFloat(\"Gain\", &gain, 0.0f, 1.0f, \"%.2f\");\n"
-        "ImGui::TimedTooltip::TextMD(\"Scroll the mouse-wheel to adjust **Gain** (hold `Shift` for fine steps).\");\n"
+        "ImGui::MouseWheelSlider(\"Gain\", &gain, 0.0f, 1.0f, \"%.2f\");\n"
+        "ImGui::TimedTooltip::TextMD(\"Scroll the mouse-wheel to adjust **Gain** (click label to pin).\");\n"
         "ImGui::ToggleButton(\"Live Preview\", &preview_on);\n"
         "ImGui::ImGeeBadge();\n"
         "```\n\n"
@@ -959,6 +957,7 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
     raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{BRAND}}", eff_brand);
     raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{MOD_PRIMARY}}", is_macos ? std::string("Cmd") : std::string("Ctrl"));
     raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{MOD_ALT}}", is_macos ? std::string("Option") : std::string("Alt"));
+    raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{FINE_STEP_ALIAS}}", is_macos ? std::string() : std::string(" (or <kbd>Shift + Wheel</kbd>)"));
     b.cached_is_macos = is_macos;
     b.cached_markdown.swap(raw_guide);
     return b.cached_markdown.c_str();

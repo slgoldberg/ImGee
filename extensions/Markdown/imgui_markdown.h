@@ -779,7 +779,7 @@ namespace ImGui
         const char*             linkIcon = "";                      // icon displayd in link tooltip
         const char*             emphasisChars = "*_`~$+";           // string of characters recognized as emphasis markers (*, _, `, ~, $, +)
         bool                    underlineWithUnderscores = false;   // If true, __text__ renders as underline instead of bold
-        MarkdownHeadingFormat   headingFormats[ NUMHEADINGS ] = { { NULL, true }, { NULL, true }, { NULL, true }, { NULL, true } };
+        MarkdownHeadingFormat   headingFormats[ NUMHEADINGS ] = { { NULL, true }, { NULL, true }, { NULL, false }, { NULL, false } };
         void*                   userData = NULL;
         MarkdownFormalCallback* formatCallback = defaultMarkdownFormatCallback;
         float                   bulletSpacing = 0.0f;               // 0.0f = default (4.0f); > 0.0f = custom gap between bullet and text
@@ -7065,7 +7065,7 @@ namespace ImGui
             out_has_scale    = false;
             out_scale        = 0.0f;
             out_space_before = -1.0f;
-            out_separator    = true;
+            out_separator    = ( level <= 2 );
             if( out_space_after ) *out_space_after = 3.0f;
             if( !cfg ) return nullptr;
 
@@ -7468,6 +7468,24 @@ namespace ImGui
                             int peek = line_end;
                             if( peek < (int)markdownLength_ && markdown_[peek] == '\r' ) ++peek;
                             if( peek < (int)markdownLength_ && markdown_[peek] == '\n' ) ++peek;
+
+                            // Absorb a single standard Markdown blank line immediately following an ATX
+                            // heading so headings sit tightly coupled to the paragraph/table they introduce
+                            // (bottom breathing room is governed cleanly by spaceAfter + ItemSpacing.y).
+                            int blank_scan = peek;
+                            while( blank_scan < (int)markdownLength_ &&
+                                   ( markdown_[blank_scan] == ' ' || markdown_[blank_scan] == '\t' ) )
+                            {
+                                ++blank_scan;
+                            }
+                            if( blank_scan < (int)markdownLength_ &&
+                                ( markdown_[blank_scan] == '\n' || markdown_[blank_scan] == '\r' ) )
+                            {
+                                if( markdown_[blank_scan] == '\r' ) ++blank_scan;
+                                if( blank_scan < (int)markdownLength_ && markdown_[blank_scan] == '\n' ) ++blank_scan;
+                                peek = blank_scan;
+                                lastWasBlankLine = true;
+                            }
 
                             textRegion.ResetIndent();
                             line = Line();

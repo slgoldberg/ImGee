@@ -686,6 +686,33 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_WHEEL_GESTURE_LOCK_DEFINED
 
+#ifndef IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED
+#define IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED 1
+#include <unordered_map>
+namespace ImGui {
+    namespace Detail {
+        inline std::unordered_map<ImGuiContext*, int>& GetWheelWidgetHoverFrameMap() {
+            static std::unordered_map<ImGuiContext*, int> s_Map;
+            return s_Map;
+        }
+
+        inline void MarkWheelWidgetHovered() {
+            if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+                GetWheelWidgetHoverFrameMap()[ctx] = ImGui::GetFrameCount();
+            }
+        }
+
+        inline bool IsWheelWidgetHoveredThisFrame() {
+            ImGuiContext* ctx = ImGui::GetCurrentContext();
+            if (!ctx) return false;
+            const auto& m = GetWheelWidgetHoverFrameMap();
+            const auto it = m.find(ctx);
+            return (it != m.end()) && (it->second == ImGui::GetFrameCount());
+        }
+    } // namespace Detail
+} // namespace ImGui
+#endif // IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED
+
 #ifndef IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
 #define IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED
 #include <unordered_map>
@@ -960,6 +987,7 @@ namespace ImGui {
                 return false;
             }
 
+            ImGui::Detail::MarkWheelWidgetHovered();
             float clicks = ImGui::Detail::ConsumeLockedMouseWheel(GetItemID());
 
             bool isHandled = false;
@@ -1034,6 +1062,7 @@ namespace ImGui {
                 return false;
             }
 
+            ImGui::Detail::MarkWheelWidgetHovered();
             float clicks = ImGui::Detail::ConsumeLockedMouseWheel(GetItemID());
 
             bool isHandled = false;
@@ -1486,7 +1515,11 @@ namespace ImGui {
                     } else if (preview_hovered && hover_cursor != ImGuiMouseCursor_None) {
                         ImGui::Detail::SetActiveMouseCursor(hover_cursor);
                     }
-                    float raw_clicks = IsCurrentWindowScrollableY() ? 0.0f : ImGui::Detail::ConsumeLockedMouseWheel(combo_id);
+                    const bool combo_scrollable = IsCurrentWindowScrollableY();
+                    if (!combo_scrollable) {
+                        ImGui::Detail::MarkWheelWidgetHovered();
+                    }
+                    float raw_clicks = combo_scrollable ? 0.0f : ImGui::Detail::ConsumeLockedMouseWheel(combo_id);
                     float clicks = ImGui::Detail::ApplyDiscreteWheelRatchet(combo_id, raw_clicks);
                     if (raw_clicks != 0.0f && out_is_scrolling) *out_is_scrolling = true;
                     if (clicks != 0.0f) {
@@ -1548,6 +1581,7 @@ namespace ImGui {
                     ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 } else if (preview_hovered) {
                     if (!IsCurrentWindowScrollableY()) {
+                        ImGui::Detail::MarkWheelWidgetHovered();
                         if (hover_cursor != ImGuiMouseCursor_None) {
                             ImGui::Detail::SetActiveMouseCursor(hover_cursor);
                         }
@@ -1704,6 +1738,7 @@ namespace ImGui {
         if (WheelSliderDetail::IsCurrentWindowScrollableY())
             return false;
 
+        ImGui::Detail::MarkWheelWidgetHovered();
         if (hover_cursor != ImGuiMouseCursor_None) {
             // When attached to a container group (GetItemID() == 0, e.g. after EndGroup() inside BeginPopup),
             // preserve any explicit cursor (such as ImGuiMouseCursor_Hand on an inner TextLink or MenuItemLink)
@@ -1788,6 +1823,8 @@ namespace ImGui {
                     }
                 }
             }
+
+            ImGui::Detail::MarkWheelWidgetHovered();
 
             if (hover_cursor != ImGuiMouseCursor_None) {
                 if (GetItemID() != 0 || GetMouseCursor() == ImGuiMouseCursor_Arrow) {

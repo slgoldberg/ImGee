@@ -274,6 +274,33 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_WHEEL_GESTURE_LOCK_DEFINED
 
+#ifndef IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED
+#define IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED 1
+#include <unordered_map>
+namespace ImGui {
+    namespace Detail {
+        inline std::unordered_map<ImGuiContext*, int>& GetWheelWidgetHoverFrameMap() {
+            static std::unordered_map<ImGuiContext*, int> s_Map;
+            return s_Map;
+        }
+
+        inline void MarkWheelWidgetHovered() {
+            if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+                GetWheelWidgetHoverFrameMap()[ctx] = ImGui::GetFrameCount();
+            }
+        }
+
+        inline bool IsWheelWidgetHoveredThisFrame() {
+            ImGuiContext* ctx = ImGui::GetCurrentContext();
+            if (!ctx) return false;
+            const auto& m = GetWheelWidgetHoverFrameMap();
+            const auto it = m.find(ctx);
+            return (it != m.end()) && (it->second == ImGui::GetFrameCount());
+        }
+    } // namespace Detail
+} // namespace ImGui
+#endif // IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED
+
 namespace ImGui {
 
 namespace Detail {
@@ -285,6 +312,7 @@ namespace Detail {
 #else
         if (ImGui::GetScrollMaxY() > 0.0f) return 0.0f;
 #endif
+        ImGui::Detail::MarkWheelWidgetHovered();
         return ImGui::Detail::ConsumeLockedMouseWheel(widget_id, -1.0f, consume);
     }
 

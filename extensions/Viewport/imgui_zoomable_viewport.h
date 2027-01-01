@@ -91,6 +91,33 @@ namespace ImGui {
 } // namespace ImGui
 #endif // IMGEE_DYNAMIC_CURSORS_DEFINED
 
+#ifndef IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED
+#define IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED 1
+#include <unordered_map>
+namespace ImGui {
+    namespace Detail {
+        inline std::unordered_map<ImGuiContext*, int>& GetWheelWidgetHoverFrameMap() {
+            static std::unordered_map<ImGuiContext*, int> s_Map;
+            return s_Map;
+        }
+
+        inline void MarkWheelWidgetHovered() {
+            if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+                GetWheelWidgetHoverFrameMap()[ctx] = ImGui::GetFrameCount();
+            }
+        }
+
+        inline bool IsWheelWidgetHoveredThisFrame() {
+            ImGuiContext* ctx = ImGui::GetCurrentContext();
+            if (!ctx) return false;
+            const auto& m = GetWheelWidgetHoverFrameMap();
+            const auto it = m.find(ctx);
+            return (it != m.end()) && (it->second == ImGui::GetFrameCount());
+        }
+    } // namespace Detail
+} // namespace ImGui
+#endif // IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED
+
 #ifndef IMGEE_INTERNAL_COMPAT_DEFINED
 #define IMGEE_INTERNAL_COMPAT_DEFINED
 namespace ImGui {
@@ -508,6 +535,7 @@ inline bool ZoomViewportControls(ZoomableViewportState& state, const char* id_su
     }
     if (ImGui::IsItemHovered()) {
         ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::Detail::MarkWheelWidgetHovered();
         const float wheel = ImGui::GetIO().MouseWheel;
         if (wheel != 0.0f) {
             changed |= state.StepZoom(wheel * state.wheel_step);

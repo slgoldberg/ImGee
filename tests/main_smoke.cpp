@@ -4647,14 +4647,44 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
             }
         };
 
-        // macOS mode: Cmd & Option ONLY (zero Ctrl / Alt)
+        // Helper: verify zero nested single-asterisk italics containing "**" (e.g. *(or **right-drag** ...)*)
+        auto checkNoNestedItalicBold = [](const char* text) {
+            IMGEE_TEST_CHECK(text != nullptr);
+            const std::string s(text);
+            size_t pos = 0;
+            while (pos < s.size()) {
+                size_t nl = s.find('\n', pos);
+                if (nl == std::string::npos) nl = s.size();
+                const std::string line = s.substr(pos, nl - pos);
+                // Look for single '*' opening italics followed later on the same line by "**" before closing '*'
+                bool in_single_italic = false;
+                for (size_t i = 0; i < line.size(); ) {
+                    if (line[i] == '`') {
+                        const size_t close_bt = line.find('`', i + 1);
+                        if (close_bt != std::string::npos) { i = close_bt + 1; continue; }
+                    }
+                    if (line[i] == '*') {
+                        if (i + 1 < line.size() && line[i + 1] == '*') {
+                            IMGEE_TEST_CHECK(!in_single_italic); // Must NEVER nest ** inside *...*
+                            i += 2;
+                            continue;
+                        }
+                        in_single_italic = !in_single_italic;
+                    }
+                    ++i;
+                }
+                pos = (nl < s.size()) ? (nl + 1) : s.size();
+            }
+        };
+
+        // macOS mode: Cmd & Option ONLY (zero Ctrl / Alt / Shift + Wheel)
         io.ConfigMacOSXBehaviors = true;
         const char* macGuide1 = ImGui::GetImGeeUserGuideMarkdown();
         const char* macGuide2 = ImGui::GetImGeeUserGuideMarkdown();
         IMGEE_TEST_CHECK(macGuide1 != nullptr && macGuide1 == macGuide2);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "<kbd>Cmd + Wheel</kbd>") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "<kbd>Option + Wheel</kbd>") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(macGuide1, "<kbd>Shift + Wheel</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Shift + Wheel") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "<kbd>Wheel</kbd>") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "Ctrl") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "Alt") == nullptr);
@@ -4662,9 +4692,11 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "Ctrl+F") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "{{MOD_PRIMARY}}") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "{{MOD_ALT}}") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "{{FINE_STEP_ALIAS}}") == nullptr);
         checkWheelConventions(macGuide1);
+        checkNoNestedItalicBold(macGuide1);
 
-        // Windows/Linux mode: Ctrl & Alt ONLY (zero Cmd / Option) + cache regenerates cleanly on toggle
+        // Windows/Linux mode: Ctrl & Alt ONLY (zero Cmd / Option), with Shift + Wheel fine-step alias
         io.ConfigMacOSXBehaviors = false;
         const char* winGuide1 = ImGui::GetImGeeUserGuideMarkdown();
         const char* winGuide2 = ImGui::GetImGeeUserGuideMarkdown();
@@ -4679,9 +4711,11 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(winGuide1, "Cmd+F") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(winGuide1, "{{MOD_PRIMARY}}") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(winGuide1, "{{MOD_ALT}}") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "{{FINE_STEP_ALIAS}}") == nullptr);
         checkWheelConventions(winGuide1);
+        checkNoNestedItalicBold(winGuide1);
 
-        // Restore native OS modifier flag & validate shared structure, real icons/badges/kbd & zero ASCII art
+        // Restore native OS modifier flag & validate shared structure, theme chits, real icons/badges/kbd & zero ASCII art
         io.ConfigMacOSXBehaviors = savedMacOsBeh;
         const char* guide = ImGui::GetImGeeUserGuideMarkdown();
         IMGEE_TEST_CHECK(guide != nullptr);
@@ -4696,6 +4730,13 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(guide, "## Quick-Reference Gesture Glossary") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## For Developers") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "mouse- and mouse-wheel-first") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "three-tier priority") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "Backdrop Tint / Saturation") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#292B33 fg=#F5F5F5>Charcoal</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#422E24 fg=#FAF5ED>Rusty</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#1A1A20 fg=#FFFFFF>ImGui Dark</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#2B3354 fg=#E6ECFF>ImGui Classic</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#F5F7FA fg=#1F2630>Paper Light</badge>") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "**<icon search /> Find**") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "**Contents** jump menu") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "**Fit / Undo button:**") != nullptr);
@@ -4715,6 +4756,7 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(guide, "<kbd>-</kbd>") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "<kbd>+</kbd>") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "<br>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "---\n\n##") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "[||]") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "[>]") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "[X]") == nullptr);
@@ -4731,6 +4773,7 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(guide, "\xE2\x80\x93") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "\xE2\x80\x94") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "PyGee") == nullptr);
+        checkNoNestedItalicBold(guide);
         const char* aboutMd = ImGui::GetAboutImGeeMarkdown();
         IMGEE_TEST_CHECK(aboutMd != nullptr);
         IMGEE_TEST_CHECK(std::strstr(aboutMd, "**Zoom & Fit**") != nullptr);
@@ -9336,6 +9379,182 @@ static void RunSection7zzzuTickerPauseFreezeTests(ImGuiIO& io) {
     io.DisplaySize = savedDisp;
     setMouse7zzzu(offPt, false, false);
     ImGui::SetDynamicCursorsEnabled(savedDyn);
+    ImGui::GetStyle() = savedStyle;
+}
+
+static void RunSection7zzzvWheelWidgetHoverTests(ImGuiIO& io) {
+#if !defined(IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED)
+#error "IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED must be defined"
+#endif
+    const ImVec2     savedDisp  = io.DisplaySize;
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool       savedAutoDefeat = ImGui::GetMouseWheelAutoDefeat();
+
+    ImGui::SetMouseWheelAutoDefeat(true);
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+
+    auto setMouse7zzzv = [&](ImVec2 pos, bool lmb = false) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+        io.AddMousePosEvent(pos.x, pos.y);
+        io.AddMouseButtonEvent(0, lmb);
+#else
+        io.MousePos     = pos;
+        io.MouseDown[0] = lmb;
+#endif
+    };
+    const ImVec2 offPt(-FLT_MAX, -FLT_MAX);
+
+    // 1. Direct tracker resets cleanly across frames & isolates across ImGuiContext* instances
+    {
+        setMouse7zzzv(offPt, false);
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        IMGEE_TEST_CHECK(!ImGui::Detail::IsWheelWidgetHoveredThisFrame());
+        ImGui::Detail::MarkWheelWidgetHovered();
+        IMGEE_TEST_CHECK(ImGui::Detail::IsWheelWidgetHoveredThisFrame());
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+
+        // Next frame without marking -> automatically false!
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        IMGEE_TEST_CHECK(!ImGui::Detail::IsWheelWidgetHoveredThisFrame());
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // 2. Live widgets: slider (at max clamp), drag (at min clamp), checkbox (box vs label),
+    //    combo (preview vs arrow), knob (active vs NoInput), toggle (wheel on vs off),
+    //    ZoomViewportControls % button, SelectPulldown (closed vs open), empty space, and
+    //    scrollable child auto-defeat
+    {
+        float sliderVal = 1.0f;   // Clamped at max!
+        int   dragVal   = 0;      // Clamped at min!
+        bool  cbVal     = true;
+        int   comboIdx  = 0;
+        static const char* const kItems[3] = { "Alpha", "Beta", "Gamma" };
+        float knobVal   = 1.0f;   // Clamped at max!
+        float knobNoIn  = 0.5f;
+        bool  togOn     = true;
+        bool  togNoWhl  = false;
+        int   pullIdx   = 0;
+        float scSlider  = 0.5f;
+        ImGui::ZoomableViewportState zState;
+
+        ImVec2 rSliderMin, rSliderMax, rDragMin, rDragMax;
+        ImVec2 rCbMin, rCbMax, rComboMin, rComboMax;
+        ImVec2 rKnobMin, rKnobMax, rKnobNoInMin, rKnobNoInMax;
+        ImVec2 rTogMin, rTogMax, rTogNoWMin, rTogNoWMax;
+        ImVec2 rZMin, rZMax, rPullMin, rPullMax;
+        ImVec2 rScSliderMin, rScSliderMax;
+        ImVec2 winEmptyPt(600.0f, 380.0f);
+
+        auto drawAll = [&](ImVec2 mpos, bool lmb = false) -> bool {
+            setMouse7zzzv(mpos, lmb);
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(700.0f, 520.0f), ImGuiCond_Always);
+            bool hoveredThisFrame = false;
+            if (ImGui::Begin("##7zzzv_wheel_hover_win", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::MouseWheelSlider("Clamped Slider", &sliderVal, 0.0f, 1.0f);
+                rSliderMin = ImGui::GetItemRectMin(); rSliderMax = ImGui::GetItemRectMax();
+
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::MouseWheelDrag("Clamped Drag", &dragVal, 1.0f, 0, 100);
+                rDragMin = ImGui::GetItemRectMin(); rDragMax = ImGui::GetItemRectMax();
+
+                ImGui::MouseWheelCheckbox("Wheel Checkbox Label", &cbVal);
+                rCbMin = ImGui::GetItemRectMin(); rCbMax = ImGui::GetItemRectMax();
+
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::MouseWheelCombo("Wheel Combo", &comboIdx, kItems, 3);
+                rComboMin = ImGui::GetItemRectMin(); rComboMax = ImGui::GetItemRectMax();
+
+                ImGui::Knob("Active Knob", &knobVal, 0.0f, 1.0f, "%.2f", 18.0f);
+                rKnobMin = ImGui::GetItemRectMin(); rKnobMax = ImGui::GetItemRectMax();
+                ImGui::SameLine(0.0f, 24.0f);
+                ImGui::Knob("NoInput Knob", &knobNoIn, 0.0f, 1.0f, "%.2f", 18.0f, 0.0f, ImGuiKnobFlags_NoInput);
+                rKnobNoInMin = ImGui::GetItemRectMin(); rKnobNoInMax = ImGui::GetItemRectMax();
+
+                ImGui::ToggleButton("Wheel Toggle", &togOn, ImVec2(0.0f, 0.0f), true, ImGuiMouseCursor_ResizeEW);
+                rTogMin = ImGui::GetItemRectMin(); rTogMax = ImGui::GetItemRectMax();
+                ImGui::SameLine(0.0f, 20.0f);
+                ImGui::ToggleButton("NoWheel Toggle", &togNoWhl, ImVec2(0.0f, 0.0f), false, ImGuiMouseCursor_Hand);
+                rTogNoWMin = ImGui::GetItemRectMin(); rTogNoWMax = ImGui::GetItemRectMax();
+
+                // ZoomViewportControls: [-] [100%] [+]
+                const ImVec2 zStart = ImGui::GetCursorScreenPos();
+                ImGui::ZoomViewportControls(zState);
+                const float btnH = ImGui::GetFrameHeight();
+                const float pctW = (std::max)(52.0f, ImGui::CalcTextSize("250%").x + ImGui::GetStyle().FramePadding.x * 2.0f);
+                rZMin = ImVec2(zStart.x + btnH + 3.0f, zStart.y);
+                rZMax = ImVec2(rZMin.x + pctW, zStart.y + btnH);
+
+                ImGui::SelectPulldown("Pulldown", &pullIdx, kItems, 3, nullptr, 140.0f);
+                rPullMin = ImGui::GetItemRectMin(); rPullMax = ImGui::GetItemRectMax();
+
+                // Vertically scrollable child: wheel auto-defeat MUST NOT mark wheel widget hovered!
+                if (ImGui::BeginChild("##7zzzv_scroll_child", ImVec2(260.0f, 60.0f), true)) {
+                    ImGui::SetNextItemWidth(160.0f);
+                    ImGui::MouseWheelSlider("Scrollable Slider", &scSlider, 0.0f, 1.0f);
+                    rScSliderMin = ImGui::GetItemRectMin(); rScSliderMax = ImGui::GetItemRectMax();
+                    ImGui::Dummy(ImVec2(10.0f, 240.0f));
+                }
+                ImGui::EndChild();
+
+                hoveredThisFrame = ImGui::Detail::IsWheelWidgetHoveredThisFrame();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return hoveredThisFrame;
+        };
+
+        auto mid = [](ImVec2 a, ImVec2 b) -> ImVec2 { return ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f); };
+
+        // Prime layout (2 frames so scrollable child knows ScrollMax.y > 0)
+        IMGEE_TEST_CHECK(!drawAll(offPt));
+        IMGEE_TEST_CHECK(!drawAll(winEmptyPt));
+
+        // 2a. Clamped MouseWheelSliderFloat -> true (even at max!)
+        IMGEE_TEST_CHECK(drawAll(ImVec2(rSliderMin.x + 60.0f, (rSliderMin.y + rSliderMax.y) * 0.5f)));
+        // 2b. Clamped MouseWheelDragInt -> true (even at min!)
+        IMGEE_TEST_CHECK(drawAll(ImVec2(rDragMin.x + 60.0f, (rDragMin.y + rDragMax.y) * 0.5f)));
+        // 2c. MouseWheelCheckbox: over box -> true; over text label -> false
+        IMGEE_TEST_CHECK(drawAll(ImVec2(rCbMin.x + 6.0f, (rCbMin.y + rCbMax.y) * 0.5f)));
+        IMGEE_TEST_CHECK(!drawAll(ImVec2(rCbMax.x - 10.0f, (rCbMin.y + rCbMax.y) * 0.5f)));
+        // 2d. MouseWheelCombo: over preview -> true; over arrow -> false
+        IMGEE_TEST_CHECK(drawAll(ImVec2(rComboMin.x + 40.0f, (rComboMin.y + rComboMax.y) * 0.5f)));
+        IMGEE_TEST_CHECK(!drawAll(ImVec2(rComboMin.x + 154.0f, (rComboMin.y + rComboMax.y) * 0.5f)));
+        // 2e. Knob: active dial -> true; knob label -> false; NoInput dial -> false
+        IMGEE_TEST_CHECK(drawAll(ImVec2(rKnobMin.x + 18.0f, (rKnobMin.y + rKnobMax.y) * 0.5f)));
+        IMGEE_TEST_CHECK(!drawAll(ImVec2(rKnobMax.x - 10.0f, (rKnobMin.y + rKnobMax.y) * 0.5f)));
+        IMGEE_TEST_CHECK(!drawAll(ImVec2(rKnobNoInMin.x + 18.0f, (rKnobNoInMin.y + rKnobNoInMax.y) * 0.5f)));
+        // 2f. ToggleButton: wheel enabled -> true; wheel disabled -> false
+        IMGEE_TEST_CHECK(drawAll(mid(rTogMin, rTogMax)));
+        IMGEE_TEST_CHECK(!drawAll(mid(rTogNoWMin, rTogNoWMax)));
+        // 2g. ZoomViewportControls % readout button -> true
+        IMGEE_TEST_CHECK(drawAll(mid(rZMin, rZMax)));
+        // 2h. SelectPulldown: closed passes wheel through -> false; open + hovered -> true
+        IMGEE_TEST_CHECK(!drawAll(mid(rPullMin, rPullMax), false));
+        (void)drawAll(mid(rPullMin, rPullMax), true);
+        (void)drawAll(mid(rPullMin, rPullMax), false); // popup opens
+        IMGEE_TEST_CHECK(drawAll(mid(rPullMin, rPullMax), false));
+        // Close popup by clicking empty space
+        (void)drawAll(winEmptyPt, true);
+        (void)drawAll(winEmptyPt, false);
+        // 2i. Empty window space -> false
+        IMGEE_TEST_CHECK(!drawAll(winEmptyPt, false));
+        // 2j. Slider inside vertically scrollable child (auto-defeat active) -> false!
+        IMGEE_TEST_CHECK(!drawAll(ImVec2(rScSliderMin.x + 60.0f, (rScSliderMin.y + rScSliderMax.y) * 0.5f)));
+    }
+
+    io.DisplaySize = savedDisp;
+    setMouse7zzzv(offPt, false);
+    ImGui::SetMouseWheelAutoDefeat(savedAutoDefeat);
     ImGui::GetStyle() = savedStyle;
 }
 
@@ -15269,6 +15488,11 @@ int main(int argc, char** argv) {
                     IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("play"));
                     IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("pause") == 0xF04Cu);
                     IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("play") == 0xF04Bu);
+                    {
+                        float pMin = 0.0f, pMax = 0.0f;
+                        ImGui::GetVectorIconHorizontalBounds("pause", pMin, pMax);
+                        IMGEE_TEST_CHECK((pMax - pMin) <= 0.56f && std::fabs((pMin + pMax) - 1.0f) < 0.005f);
+                    }
 
                     // Alias normalization & default fallback check
                     float aliasMin = 0.0f, aliasMax = 0.0f, canonMin = 0.0f, canonMax = 0.0f;
@@ -24072,6 +24296,15 @@ int main(int argc, char** argv) {
                             ImGui::MarkdownHeadingFormat legacyAggInit = { nullptr, true };
                             IMGEE_TEST_CHECK(std::fabs(legacyAggInit.spaceAfter - 3.0f) < 0.001f);
 
+                            // Default MarkdownConfig heading separators: H1/H2 true, H3/H4 false
+                            {
+                                ImGui::MarkdownConfig defMdCfg7zzp;
+                                IMGEE_TEST_CHECK(defMdCfg7zzp.headingFormats[0].separator == true);
+                                IMGEE_TEST_CHECK(defMdCfg7zzp.headingFormats[1].separator == true);
+                                IMGEE_TEST_CHECK(defMdCfg7zzp.headingFormats[2].separator == false);
+                                IMGEE_TEST_CHECK(defMdCfg7zzp.headingFormats[3].separator == false);
+                            }
+
                             io.DeltaTime    = 1.0f / 60.0f;
                             io.MousePos     = ImVec2(10.0f, 10.0f);
                             io.MouseDown[0] = false;
@@ -24119,6 +24352,12 @@ int main(int argc, char** argv) {
 
                             IMGEE_TEST_CHECK(h2SzDef.y >= h2Sz0.y + 2.5f);
                             IMGEE_TEST_CHECK(h2Sz9.y >= h2SzDef.y + 5.5f);
+
+                            // Single standard Markdown blank line immediately after ATX heading is absorbed
+                            // so "### Heading\n\nBody" matches tight "### Heading\nBody" vertical height
+                            const ImVec2 h3Tight = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h3_tight_7zzp"), 1, "### Dark & Light Themes\nPick a palette.", 0.0f, 1.0f, &hCfgDefault);
+                            const ImVec2 h3Blank = ImGui::MD::CalcMarkdownSize(ImGui::GetID("##h3_blank_7zzp"), 1, "### Dark & Light Themes\n\nPick a palette.", 0.0f, 1.0f, &hCfgDefault);
+                            IMGEE_TEST_CHECK(std::fabs(h3Blank.y - h3Tight.y) <= 1.0f);
 
                             // Live render with ItemSpacing.y == 0 (TimedTooltip environment)
                             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.0f));
@@ -25648,6 +25887,9 @@ int main(int argc, char** argv) {
     // Section 7zzzu: Inline [||]/[>] pause-freeze control, high-water mark, coalescing barrier,
     // selective TTL aging, +N badge, config_open separation & auto-reset safety on TickerFeed
     RunSection7zzzuTickerPauseFreezeTests(io);
+
+    // Section 7zzzv: Tier-2 wheel-widget hover tracking (IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED)
+    RunSection7zzzvWheelWidgetHoverTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
