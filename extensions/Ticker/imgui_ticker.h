@@ -52,6 +52,7 @@
 #define IMGEE_TICKER_DISMISS_BUTTON_DEFINED     1
 #define IMGEE_TICKER_CONFIG_BUTTON_DEFINED      1
 #define IMGEE_TICKER_MIN_WIDTH_DEFINED          1
+#define IMGEE_TICKER_PAUSE_BUTTON_DEFINED       1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -187,7 +188,8 @@ struct TickerConfig {
     bool             show_repeat_badge      = true;
     bool             show_drag_handle       = false;
     bool             show_dismiss_button    = true;
-    bool             show_config_button     = false; // Optional [Gear] quick-config trigger beside [X] (runtime host flag, not persisted)
+    bool             show_pause_button      = true;  // Inline [||]/[>] freeze toggle beside [X] (runtime pause state never persisted)
+    bool             show_config_button     = false; // Optional [Gear] quick-config trigger beside [X]/[||] (runtime host flag, not persisted)
     bool             config_open            = false; // Input hint: highlights [Gear] & freezes live TTL + fade-out
     float            vr_duration_multiplier = 1.75f;
     float            zoom_scale             = 1.0f;
@@ -329,6 +331,44 @@ namespace TickerDetail {
                 ImVec2(center.x + ca * r_out, center.y + sa * r_out),
                 col, sw);
         }
+    }
+
+    inline void DrawTickerPauseGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
+        if (!dl || sz <= 2.0f) return;
+#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
+        const ImVec2 tl(center.x - sz * 0.5f, center.y - sz * 0.5f);
+        if (ImGui::DrawIconUnified(dl, tl, sz, col, "pause", nullptr, true, nullptr)) {
+            return;
+        }
+#endif
+        const float bar_w = (std::max)(1.8f, std::round(sz * 0.22f));
+        const float bar_h = std::round(sz * 0.66f);
+        const float gap   = (std::max)(1.6f, std::round(sz * 0.18f));
+        const float tot_w = bar_w * 2.0f + gap;
+        const float x0    = std::floor(center.x - tot_w * 0.5f);
+        const float y0    = std::floor(center.y - bar_h * 0.5f);
+        const float r     = (std::min)(1.5f, bar_w * 0.35f);
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bar_w, y0 + bar_h), col, r);
+        dl->AddRectFilled(ImVec2(x0 + bar_w + gap, y0), ImVec2(x0 + tot_w, y0 + bar_h), col, r);
+    }
+
+    inline void DrawTickerPlayGlyph(ImDrawList* dl, const ImVec2& center, float sz, ImU32 col) {
+        if (!dl || sz <= 2.0f) return;
+#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
+        const ImVec2 tl(center.x - sz * 0.5f, center.y - sz * 0.5f);
+        if (ImGui::DrawIconUnified(dl, tl, sz, col, "play", nullptr, true, nullptr)) {
+            return;
+        }
+#endif
+        // Optically centered right-pointing play triangle
+        const float x0 = center.x - sz * 0.23f;
+        const float x1 = center.x + sz * 0.35f;
+        const float hy = sz * 0.34f;
+        dl->AddTriangleFilled(
+            ImVec2(x0, center.y - hy),
+            ImVec2(x0, center.y + hy),
+            ImVec2(x1, center.y),
+            col);
     }
 
     inline void AddRectCompat(ImDrawList* dl, const ImVec2& p_min, const ImVec2& p_max,
@@ -788,12 +828,16 @@ public:
             item.repeat_count = 1;
         }
 
-        // Tail-only consecutive coalescing
+        const uint64_t eff_frozen_max_id = EffectiveFrozenMaxId();
+
+        // Tail-only consecutive coalescing (never mutate a frozen visible entry in place)
         if (coalesce_window_sec > 0.0f && !item.coalesce_key.empty() && !m_history.empty()) {
             TickerEntry& tail = m_history.back();
+            const bool tail_frozen = (eff_frozen_max_id > 0 && tail.item.id <= eff_frozen_max_id);
             const double since_bump = (now >= tail.item.last_bump_sec) ? (now - tail.item.last_bump_sec) : 0.0;
             const bool tail_live = !tail.live_cleared && !tail.sweep_exited && !IsExpiredAt(tail, now);
-            if (tail_live &&
+            if (!tail_frozen &&
+                tail_live &&
                 tail.item.coalesce_key == item.coalesce_key &&
                 tail.item.category_mask == item.category_mask &&
                 since_bump <= static_cast<double>(coalesce_window_sec)) {
@@ -835,12 +879,69 @@ public:
         entry.sweep_x             = 0.0f;
         entry.sweep_width         = 0.0f;
 
-        const uint64_t assigned_id = entry.item.id;
+        const uint64_t assigned_id   = entry.item.id;
+        const uint32_t assigned_mask = entry.item.category_mask;
         m_history.push_back(std::move(entry));
         while (m_history.size() > m_max_history) {
             m_history.pop_front();
         }
+        // Auto-reset freeze barrier cleanly if ring-buffer eviction purged all frozen entries
+        if (m_user_paused && m_frozen_max_id > 0 &&
+            (m_history.empty() || m_history.front().item.id > m_frozen_max_id)) {
+            m_user_paused      = false;
+            m_frozen_max_id    = 0;
+            m_paused_new_count = 0;
+        }
+        if (m_config_freeze_active && m_config_frozen_max_id > 0 &&
+            (m_history.empty() || m_history.front().item.id > m_config_frozen_max_id)) {
+            m_config_freeze_active = false;
+            m_config_frozen_max_id = 0;
+        }
+        if (m_user_paused && assigned_id > m_frozen_max_id &&
+            (assigned_mask & m_last_visible_categories) != 0u) {
+            ++m_paused_new_count;
+        }
         return assigned_id;
+    }
+
+    /** Explicitly pauses or resumes live viewport updates via a high-water mark.
+     *  - Pausing captures the current high-water mark so visible entries freeze in place
+     *    while newcomers continue recording into History and increment PausedNewCount().
+     *  - Resuming clears the freeze barrier and background counter cleanly. */
+    void SetPaused(bool paused) {
+        if (paused) {
+            if (!m_user_paused) {
+                m_user_paused = true;
+                m_frozen_max_id = (m_config_freeze_active && m_config_frozen_max_id > 0)
+                    ? m_config_frozen_max_id
+                    : m_next_id;
+                m_paused_new_count = 0;
+                for (size_t i = 0; i < m_history.size(); ++i) {
+                    const TickerEntry& e = m_history[i];
+                    if (e.item.id > m_frozen_max_id &&
+                        (e.item.category_mask & m_last_visible_categories) != 0u) {
+                        ++m_paused_new_count;
+                    }
+                }
+            }
+        } else {
+            m_user_paused      = false;
+            m_frozen_max_id    = 0;
+            m_paused_new_count = 0;
+        }
+    }
+
+    bool IsPaused() const {
+        return m_user_paused;
+    }
+
+    void TogglePaused() {
+        SetPaused(!m_user_paused);
+    }
+
+    /** Returns count of visible-category items pushed with id > m_frozen_max_id while user-paused. */
+    size_t PausedNewCount() const {
+        return m_user_paused ? m_paused_new_count : 0;
     }
 
     /** Hides all currently live items from the overlay while preserving full history. */
@@ -853,6 +954,7 @@ public:
             m_last_render_time = now_sec;
             m_has_render_time  = true;
         }
+        ClearFreezeState();
         m_hovered_last_frame      = false;
         m_pause_active_last_frame = false;
         m_strip_press_active      = false;
@@ -864,6 +966,7 @@ public:
     /** Purges both live items and stored history. */
     void ClearHistory() {
         m_history.clear();
+        ClearFreezeState();
         m_hovered_last_frame      = false;
         m_pause_active_last_frame = false;
         m_strip_press_active      = false;
@@ -945,9 +1048,28 @@ public:
             }
         }
 
-        // 1. Advance active TTL timers on live items (pausing when config_open is true or hovered with pause_on_hover).
-        const bool timer_paused = cfg.config_open || (cfg.pause_on_hover && m_hovered_last_frame);
-        m_pause_active_last_frame = timer_paused;
+        // 0b. Track temporary Quick-Config freeze barrier separately from explicit user pause
+        //     (rising edge latches high-water mark; falling edge clears ONLY Quick-Config freeze,
+        //     preserving explicit m_user_paused cleanly).
+        if (cfg.config_open && !m_prev_config_open) {
+            m_config_freeze_active = true;
+            m_config_frozen_max_id = m_next_id;
+        } else if (!cfg.config_open && m_prev_config_open) {
+            m_config_freeze_active = false;
+            m_config_frozen_max_id = 0;
+        }
+        m_prev_config_open        = cfg.config_open;
+        m_last_visible_categories = cfg.visible_categories;
+
+        uint64_t eff_frozen_max_id = EffectiveFrozenMaxId();
+
+        // 1. Advance active TTL timers on live items:
+        //    - When frozen (eff_frozen_max_id > 0), entries <= barrier freeze indefinitely while
+        //      background newcomers (> barrier) age normally on wall-clock 'now' so resuming never
+        //      floods the viewport with stale items.
+        //    - When unfrozen, pause timers on hover (when pause_on_hover) or config_open.
+        const bool hover_or_cfg_paused = cfg.config_open || (cfg.pause_on_hover && m_hovered_last_frame);
+        m_pause_active_last_frame      = m_user_paused || hover_or_cfg_paused;
         for (size_t i = 0; i < m_history.size(); ++i) {
             TickerEntry& e = m_history[i];
             if (e.live_cleared || e.sweep_exited) {
@@ -963,7 +1085,10 @@ public:
                     e.sweep_started = false;
                 }
                 const bool hold_for_sweep = is_sweep_mode && e.sweep_started && !e.sweep_exited;
-                if (!timer_paused && !hold_for_sweep) {
+                const bool entry_paused   = (eff_frozen_max_id > 0)
+                    ? (e.item.id <= eff_frozen_max_id)
+                    : hover_or_cfg_paused;
+                if (!entry_paused && !hold_for_sweep) {
                     e.elapsed_active += dt;
                 }
             } else if (!is_sweep_mode && e.sweep_started) {
@@ -972,17 +1097,45 @@ public:
             e.last_tick_at = now;
         }
 
-        // 2. Collect live candidate indices matching visible_categories.
+        // 2. Collect live candidate indices matching visible_categories (respecting freeze barrier).
         std::vector<size_t> live_indices;
         live_indices.reserve(m_history.size());
-        for (size_t i = 0; i < m_history.size(); ++i) {
-            const TickerEntry& e = m_history[i];
-            if (e.live_cleared || e.sweep_exited) continue;
-            if ((e.item.category_mask & cfg.visible_categories) == 0u) continue;
-            const bool active_sweep_alive = is_sweep_mode && e.sweep_started && !e.sweep_exited;
-            if (!active_sweep_alive && IsExpiredAt(e, now)) continue;
-            live_indices.push_back(i);
+        auto collect_live = [&](uint64_t barrier) {
+            live_indices.clear();
+            for (size_t i = 0; i < m_history.size(); ++i) {
+                const TickerEntry& e = m_history[i];
+                if (e.live_cleared || e.sweep_exited) continue;
+                if ((e.item.category_mask & cfg.visible_categories) == 0u) continue;
+                if (barrier > 0 && e.item.id > barrier) continue;
+                const bool active_sweep_alive = is_sweep_mode && e.sweep_started && !e.sweep_exited;
+                if (!active_sweep_alive && IsExpiredAt(e, now)) continue;
+                live_indices.push_back(i);
+            }
+        };
+        collect_live(eff_frozen_max_id);
+        if (eff_frozen_max_id > 0 && live_indices.empty()) {
+            // Auto-reset safety: zero frozen entries remain -> clear freeze and fall through cleanly
+            ClearFreezeState();
+            eff_frozen_max_id = 0;
+            collect_live(0);
         }
+
+        // Recompute background arrival counter against current visible_categories while user-paused
+        if (m_user_paused) {
+            size_t new_cnt = 0;
+            for (size_t i = 0; i < m_history.size(); ++i) {
+                const TickerEntry& e = m_history[i];
+                if (e.item.id > m_frozen_max_id &&
+                    (e.item.category_mask & cfg.visible_categories) != 0u) {
+                    ++new_cnt;
+                }
+            }
+            m_paused_new_count = new_cnt;
+        } else {
+            m_paused_new_count = 0;
+        }
+
+        const bool timer_paused = (eff_frozen_max_id > 0) || hover_or_cfg_paused;
 
         const float raw_frame_dt = (m_has_render_time && now > m_last_render_time)
             ? static_cast<float>(now - m_last_render_time)
@@ -1015,10 +1168,13 @@ public:
         ImVec2 ctrl_origin(0.0f, 0.0f);
         float  ctrl_btn_sz_out = 0.0f;
         bool   ctrl_valid      = false;
-        bool   dismiss_hovered = false;
-        bool   dismiss_clicked = false;
-        bool   config_hovered  = false;
-        bool   config_clicked  = false;
+        bool   dismiss_hovered     = false;
+        bool   dismiss_clicked     = false;
+        bool   pause_hovered       = false;
+        bool   pause_clicked       = false;
+        bool   paused_pill_hovered = false;
+        bool   config_hovered      = false;
+        bool   config_clicked      = false;
         std::string hovered_detail;
 
         ImGui::PushID(static_cast<const void*>(this));
@@ -1032,9 +1188,26 @@ public:
             const float ctrl_btn_sz   = std::round((std::max)(16.0f * scale, (std::min)(line_h + 2.0f * scale, 20.0f * scale)));
             const float ctrl_inner_gp = std::round(3.0f * scale);
             const float ctrl_end_gap  = std::round(5.0f * scale);
-            const int   ctrl_count    = (cfg.show_dismiss_button ? 1 : 0) + (cfg.show_config_button ? 1 : 0);
+            char paused_new_buf[16]   = {};
+            const bool show_paused_new_pill = m_user_paused && (m_paused_new_count > 0);
+            float paused_new_pill_w   = 0.0f;
+            const float paused_pill_h = std::round((std::min)(ctrl_btn_sz, line_h * 0.96f));
+            if (show_paused_new_pill) {
+                if (m_paused_new_count > 99) {
+                    std::snprintf(paused_new_buf, sizeof(paused_new_buf), "+99+");
+                } else {
+                    std::snprintf(paused_new_buf, sizeof(paused_new_buf), "+%zu", m_paused_new_count);
+                }
+                paused_new_pill_w = TickerDetail::MeasureRepeatPillWidth(paused_new_buf, scale);
+            }
+            const int ctrl_btn_count =
+                (cfg.show_dismiss_button ? 1 : 0) +
+                (cfg.show_pause_button   ? 1 : 0) +
+                (cfg.show_config_button  ? 1 : 0);
+            const int ctrl_count = ctrl_btn_count + (show_paused_new_pill ? 1 : 0);
             const float ctrl_cluster_w = (ctrl_count > 0)
-                ? (static_cast<float>(ctrl_count) * ctrl_btn_sz +
+                ? (static_cast<float>(ctrl_btn_count) * ctrl_btn_sz +
+                   (show_paused_new_pill ? paused_new_pill_w : 0.0f) +
                    static_cast<float>(ctrl_count - 1) * ctrl_inner_gp)
                 : 0.0f;
             const float left_ctrl_res = (ctrl_count > 0) ? (ctrl_cluster_w + ctrl_end_gap) : 0.0f;
@@ -1625,13 +1798,14 @@ public:
             const float total_w = (std::max)(0.0f, strip_max.x - strip_min.x);
             const float total_h = (std::max)(0.0f, strip_max.y - strip_min.y);
             if (total_w > 0.0f && total_h > 0.0f) {
-                // Compact left-side control cluster: [X] early-dismiss + opt-in [Gear] quick-config
-                // (both strictly excluded from WasStripClicked() and drag handle)
+                // Compact left-side control cluster: [X] dismiss, [||]/[>] pause-freeze, [+N] badge, [Gear] quick-config
+                // (all strictly excluded from WasStripClicked() and drag handle)
                 if (ctrl_valid) {
                     float next_ctrl_x = ctrl_origin.x;
                     if (cfg.show_dismiss_button) {
                         ImGui::SetCursorScreenPos(ImVec2(next_ctrl_x, ctrl_origin.y));
-                        dismiss_clicked = ImGui::InvisibleButton("##ticker_dismiss", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out));
+                        dismiss_clicked = ImGui::InvisibleButton("##ticker_dismiss", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out)) &&
+                                          !ImGui::IsMouseClicked(1);
                         dismiss_hovered = ImGui::IsItemHovered();
                         const bool dismiss_held = ImGui::IsItemActive();
                         if (dismiss_hovered) {
@@ -1662,9 +1836,117 @@ public:
                         next_ctrl_x += ctrl_btn_sz_out + ctrl_inner_gp;
                     }
 
+                    if (cfg.show_pause_button) {
+                        ImGui::SetCursorScreenPos(ImVec2(next_ctrl_x, ctrl_origin.y));
+                        pause_clicked = ImGui::InvisibleButton("##ticker_pause", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out)) &&
+                                        !ImGui::IsMouseClicked(1);
+                        pause_hovered = ImGui::IsItemHovered();
+                        const bool pause_held = ImGui::IsItemActive();
+                        if (pause_hovered) {
+                            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+                        }
+                        if (pause_clicked) {
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+                            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
+                        }
+#if defined(IMGUI_TOOLTIP_EXT_READY) && !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP)
+                        {
+                            TickerDetail::ScopedTickerTooltipHostScale tt_scale_guard(font_scope);
+                            char pause_tip[192];
+                            if (!m_user_paused) {
+#if defined(IMGUI_TIMED_TOOLTIP_MD_BRIDGE_DEFINED) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                                ImGui::TimedTooltip::TextMD(
+                                    "%s",
+                                    "**Pause Ticker**\n\nFreeze this live feed so you can read it.\nNew events are still saved to History.");
+#else
+                                ImGui::TimedTooltip::Text(
+                                    "%s",
+                                    "Pause Ticker\n\nFreeze this live feed so you can read it.\nNew events are still saved to History.");
+#endif
+                            } else if (m_paused_new_count == 0) {
+#if defined(IMGUI_TIMED_TOOLTIP_MD_BRIDGE_DEFINED) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                                ImGui::TimedTooltip::TextMD(
+                                    "%s",
+                                    "**Ticker Paused**\n\nClick to resume live updates.");
+#else
+                                ImGui::TimedTooltip::Text(
+                                    "%s",
+                                    "Ticker Paused\n\nClick to resume live updates.");
+#endif
+                            } else {
+                                const char* ev_word = (m_paused_new_count == 1) ? "event" : "events";
+#if defined(IMGUI_TIMED_TOOLTIP_MD_BRIDGE_DEFINED) && !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
+                                std::snprintf(
+                                    pause_tip, sizeof(pause_tip),
+                                    "**Ticker Paused (+%zu new)**\n\n%zu new %s captured in History while paused.\nClick to resume live updates.",
+                                    m_paused_new_count, m_paused_new_count, ev_word);
+                                ImGui::TimedTooltip::TextMD("%s", pause_tip);
+#else
+                                std::snprintf(
+                                    pause_tip, sizeof(pause_tip),
+                                    "Ticker Paused (+%zu new)\n\n%zu new %s captured in History while paused.\nClick to resume live updates.",
+                                    m_paused_new_count, m_paused_new_count, ev_word);
+                                ImGui::TimedTooltip::Text("%s", pause_tip);
+#endif
+                            }
+                        }
+#endif
+                        if (dl) {
+                            const ImVec2 pb_min = ImGui::GetItemRectMin();
+                            const ImVec2 pb_max = ImGui::GetItemRectMax();
+                            const float  pb_r   = std::round(4.0f * scale);
+                            const ImVec4 acc_f  = TickerDetail::ResolveThemeAccent(light_theme);
+                            ImVec4 pcol         = st.Colors[ImGuiCol_Text];
+                            if (m_user_paused) {
+                                const float acc_lum = 0.2126f * acc_f.x + 0.7152f * acc_f.y + 0.0722f * acc_f.z;
+                                ImVec4 abg = acc_f;
+                                abg.w = pause_held ? 0.98f : (pause_hovered ? 0.94f : 0.86f);
+                                dl->AddRectFilled(pb_min, pb_max, ImGui::GetColorU32(abg), pb_r);
+                                ImVec4 abd = (acc_lum > 0.55f)
+                                    ? ImVec4(acc_f.x * 0.62f, acc_f.y * 0.62f, acc_f.z * 0.62f, 0.95f)
+                                    : ImVec4((std::min)(1.0f, acc_f.x + 0.24f),
+                                             (std::min)(1.0f, acc_f.y + 0.24f),
+                                             (std::min)(1.0f, acc_f.z + 0.24f), 0.95f);
+                                TickerDetail::AddRectCompat(dl, pb_min, pb_max, ImGui::GetColorU32(abd), pb_r, 1.0f);
+                                pcol = (acc_lum > 0.55f)
+                                    ? ImVec4(0.08f, 0.09f, 0.12f, 1.00f)
+                                    : ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+                            } else {
+                                if (pause_hovered || pause_held) {
+                                    ImVec4 hcol = light_theme ? ImVec4(0.0f, 0.0f, 0.0f, pause_held ? 0.18f : 0.10f)
+                                                              : ImVec4(1.0f, 1.0f, 1.0f, pause_held ? 0.22f : 0.13f);
+                                    dl->AddRectFilled(pb_min, pb_max, ImGui::GetColorU32(hcol), pb_r);
+                                }
+                                pcol.w *= pause_hovered ? 0.98f : 0.72f;
+                            }
+                            const ImVec2 pb_ctr((pb_min.x + pb_max.x) * 0.5f, (pb_min.y + pb_max.y) * 0.5f);
+                            if (m_user_paused) {
+                                TickerDetail::DrawTickerPlayGlyph(dl, pb_ctr, ctrl_btn_sz_out * 0.80f, ImGui::GetColorU32(pcol));
+                            } else {
+                                TickerDetail::DrawTickerPauseGlyph(dl, pb_ctr, ctrl_btn_sz_out * 0.80f, ImGui::GetColorU32(pcol));
+                            }
+                        }
+                        next_ctrl_x += ctrl_btn_sz_out + ctrl_inner_gp;
+                    }
+
+                    if (show_paused_new_pill) {
+                        const float pp_y = std::floor(ctrl_origin.y + (ctrl_btn_sz_out - paused_pill_h) * 0.5f);
+                        const ImVec2 pp_min(std::floor(next_ctrl_x), pp_y);
+                        const ImVec2 pp_max(pp_min.x + paused_new_pill_w, pp_min.y + paused_pill_h);
+                        paused_pill_hovered = ImGui::IsMouseHoveringRect(pp_min, pp_max, true);
+                        if (dl) {
+                            const ImVec4 acc_f = TickerDetail::ResolveThemeAccent(light_theme);
+                            TickerDetail::DrawRepeatPillInline(
+                                dl, pp_min, paused_pill_h, paused_new_buf, acc_f, light_theme, scale, 0.95f);
+                        }
+                        next_ctrl_x += paused_new_pill_w + ctrl_inner_gp;
+                    }
+
                     if (cfg.show_config_button) {
                         ImGui::SetCursorScreenPos(ImVec2(next_ctrl_x, ctrl_origin.y));
-                        config_clicked = ImGui::InvisibleButton("##ticker_config", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out));
+                        config_clicked = ImGui::InvisibleButton("##ticker_config", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out)) &&
+                                         !ImGui::IsMouseClicked(1);
                         config_hovered = ImGui::IsItemHovered();
                         const bool config_held = ImGui::IsItemActive();
                         if (config_hovered) {
@@ -1743,9 +2025,9 @@ public:
 
                 const bool strip_hovered = ImGui::IsMouseHoveringRect(strip_min, strip_max, true);
                 m_hovered_last_frame      = strip_hovered;
-                m_pause_active_last_frame = cfg.config_open || (cfg.pause_on_hover && strip_hovered);
+                m_pause_active_last_frame = m_user_paused || cfg.config_open || (cfg.pause_on_hover && strip_hovered);
 
-                const bool body_hovered = strip_hovered && !grip_hovered && !dismiss_hovered && !config_hovered && !ImGui::IsAnyItemHovered();
+                const bool body_hovered = strip_hovered && !grip_hovered && !dismiss_hovered && !pause_hovered && !paused_pill_hovered && !config_hovered && !ImGui::IsAnyItemHovered();
                 if (body_hovered) {
                     ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                 }
@@ -1755,7 +2037,7 @@ public:
                 // cancels immediately if pointer travel exceeds 6px from press_pos while held.
                 static constexpr float kTickerClickDragDeadzonePx = 6.0f;
                 const ImVec2 mouse_pos = ImGui::GetMousePos();
-                if (dismiss_clicked || dismiss_hovered || config_clicked || config_hovered || grip_hovered) {
+                if (dismiss_clicked || dismiss_hovered || pause_clicked || pause_hovered || paused_pill_hovered || config_clicked || config_hovered || grip_hovered) {
                     m_strip_press_active = false;
                 } else {
                     if (body_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -1798,13 +2080,17 @@ public:
         }
         ImGui::PopID();
 
-        // Execute deferred early-dismiss AFTER popping all ImGui scopes (preserves full history!)
+        // Execute deferred early-dismiss or pause-freeze toggle AFTER popping all ImGui scopes
         if (dismiss_clicked) {
             ClearLive(now);
             if (out_hit_rects) {
                 out_hit_rects->clear();
             }
             return ImVec2(0.0f, 0.0f);
+        }
+        if (pause_clicked) {
+            TogglePaused();
+            m_pause_active_last_frame = m_user_paused || cfg.config_open || (cfg.pause_on_hover && m_hovered_last_frame);
         }
 
         return ImVec2((std::max)(0.0f, strip_max.x - strip_min.x),
@@ -2039,9 +2325,35 @@ private:
         float      sweep_width    = 0.0f;
     };
 
+    uint64_t EffectiveFrozenMaxId() const {
+        if (m_user_paused) {
+            return m_frozen_max_id;
+        }
+        if (m_config_freeze_active) {
+            return m_config_frozen_max_id;
+        }
+        return 0;
+    }
+
+    void ClearFreezeState() {
+        m_user_paused          = false;
+        m_frozen_max_id        = 0;
+        m_paused_new_count     = 0;
+        m_config_freeze_active = false;
+        m_config_frozen_max_id = 0;
+    }
+
     double EffectiveElapsedAt(const TickerEntry& e, double now) const {
         if (e.item.ttl_sec <= 0.0f) {
             return 0.0;
+        }
+        const uint64_t barrier = EffectiveFrozenMaxId();
+        if (barrier > 0) {
+            if (e.item.id <= barrier) {
+                return e.elapsed_active;
+            }
+            const double dt = (now > e.last_tick_at) ? (now - e.last_tick_at) : 0.0;
+            return e.elapsed_active + dt;
         }
         const double dt = (now > e.last_tick_at && !m_pause_active_last_frame)
             ? (now - e.last_tick_at)
@@ -2091,6 +2403,13 @@ private:
     ImVec2                  m_strip_press_pos         = ImVec2(0.0f, 0.0f);
     bool                    m_strip_clicked           = false;
     bool                    m_config_clicked          = false;
+    bool                    m_user_paused             = false;
+    uint64_t                m_frozen_max_id           = 0;
+    size_t                  m_paused_new_count        = 0;
+    bool                    m_config_freeze_active    = false;
+    uint64_t                m_config_frozen_max_id    = 0;
+    bool                    m_prev_config_open        = false;
+    uint32_t                m_last_visible_categories = 0xFFFFFFFFu;
     double                  m_last_copy_time          = -100.0;
     ImVec4                  m_last_drag_handle_rect   = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
 };
@@ -2151,6 +2470,7 @@ inline size_t SerializeTickerConfig(const TickerConfig& cfg, char* out_buf, size
     const float clamped_vrm  = TickerDetail::ClampF(cfg.vr_duration_multiplier, 1.0f, 10.0f);
     const bool  emit_vrm     = (std::fabs(clamped_vrm - 1.75f) > 0.005f);
     const bool  emit_sdb     = !cfg.show_dismiss_button;
+    const bool  emit_spb     = !cfg.show_pause_button;
 
     const int n = std::snprintf(
         out_buf, out_cap,
@@ -2179,6 +2499,14 @@ inline size_t SerializeTickerConfig(const TickerConfig& cfg, char* out_buf, size
     }
     if (emit_sdb && written + 1 < out_cap) {
         const int extra = std::snprintf(out_buf + written, out_cap - written, ";sdb=%d", cfg.show_dismiss_button ? 1 : 0);
+        if (extra > 0) {
+            written = (written + static_cast<size_t>(extra) < out_cap)
+                ? (written + static_cast<size_t>(extra))
+                : (out_cap - 1);
+        }
+    }
+    if (emit_spb && written + 1 < out_cap) {
+        const int extra = std::snprintf(out_buf + written, out_cap - written, ";spb=%d", cfg.show_pause_button ? 1 : 0);
         if (extra > 0) {
             written = (written + static_cast<size_t>(extra) < out_cap)
                 ? (written + static_cast<size_t>(extra))
@@ -2289,6 +2617,12 @@ inline bool DeserializeTickerConfig(const char* str, TickerConfig& cfg) {
             int iv = 1;
             if (TickerSerializeDetail::ParseIntStrict(vbuf, iv)) {
                 cfg.show_dismiss_button = (iv != 0);
+                parsed_any = true;
+            }
+        } else if (key_len == 3 && std::strncmp(tok_start, "spb", 3) == 0) {
+            int iv = 1;
+            if (TickerSerializeDetail::ParseIntStrict(vbuf, iv)) {
+                cfg.show_pause_button = (iv != 0);
                 parsed_any = true;
             }
         }

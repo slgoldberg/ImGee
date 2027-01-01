@@ -3264,8 +3264,9 @@ static void RunSection7zzzeFaOpticalTickerDismissAndPopupSettleTests(ImGuiIO& io
             IMGEE_TEST_CHECK(feed.HistoryCount() == 3);
             IMGEE_TEST_CHECK(stripSz.x > 60.0f && vtxDelta > 0);
 
-            // Opt-out: show_dismiss_button = false -> clicking left interior fires WasStripClicked() and stays live
+            // Opt-out: show_dismiss_button = false & show_pause_button = false -> clicking left interior fires WasStripClicked() and stays live
             cfg.show_dismiss_button = false;
+            cfg.show_pause_button   = false;
             cfg.show_drag_handle    = false;
             stepChip(502.2, ImVec2(-FLT_MAX, -FLT_MAX), false);
             const ImVec2 leftBodyPt(stripStart.x + 14.0f, stripStart.y + stripSz.y * 0.5f);
@@ -4463,7 +4464,8 @@ static void RunSection7zzziToastTickerConfigButtonTests(ImGuiIO& io) {
                 IMGEE_TEST_CHECK(szOn.x >= szOff.x - 0.5f && szOn.y >= szOff.y - 0.5f);
             }
 
-            const float gearX = std::floor(stripStart.x) + kModes[mi].padX + ctrlSz + 3.0f + ctrlSz * 0.5f;
+            // [X] (slot 0), [||] (slot 1, default show_pause_button=true), [Gear] (slot 2)
+            const float gearX = std::floor(stripStart.x) + kModes[mi].padX + (ctrlSz + 3.0f) * 2.0f + ctrlSz * 0.5f;
             const float gearY = kModes[mi].centerY
                 ? (std::floor(stripStart.y) + std::floor((szOn.y - ctrlSz) * 0.5f) + ctrlSz * 0.5f)
                 : (std::floor(stripStart.y) + 7.0f + ctrlSz * 0.5f);
@@ -6868,7 +6870,8 @@ static void RunSection7zzzoTickerCenterAndBadgeHeroTests(ImGuiIO& io, const Atla
                 const float ctrlOriginY = std::floor(stripMin.y + padY + gripExtra);
                 m.ctrlMidY = ctrlOriginY + ctrlBtnSz * 0.5f;
 
-                const float ctrlClusterW = ctrlBtnSz * 2.0f + 3.0f;
+                // [X], [||] (default show_pause_button=true), and [Gear] = 3 control buttons
+                const float ctrlClusterW = ctrlBtnSz * 3.0f + 6.0f;
                 const float leftCtrlRes  = ctrlClusterW + 5.0f;
                 const float stripeX      = stripMin.x + padX + leftCtrlRes;
 
@@ -8580,6 +8583,414 @@ static void RunSection7zzztPersistentInfoBoxHitTestTests(ImGuiIO& io) {
 
     io.DisplaySize = savedDisp;
     setMouse7zzzt(offPt, false);
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
+    ImGui::GetStyle() = savedStyle;
+}
+
+static void RunSection7zzzuTickerPauseFreezeTests(ImGuiIO& io) {
+#if !defined(IMGEE_TICKER_PAUSE_BUTTON_DEFINED)
+#error "IMGEE_TICKER_PAUSE_BUTTON_DEFINED must be defined"
+#endif
+    const ImVec2     savedDisp  = io.DisplaySize;
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool       savedDyn   = ImGui::GetDynamicCursorsEnabled();
+
+    ImGui::StyleColorsDark();
+    ImGui::SetDynamicCursorsEnabled(true);
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+
+    auto setMouse7zzzu = [&](ImVec2 pos, bool lmb, bool rmb) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+        io.AddMousePosEvent(pos.x, pos.y);
+        io.AddMouseButtonEvent(0, lmb);
+        io.AddMouseButtonEvent(1, rmb);
+#else
+        io.MousePos     = pos;
+        io.MouseDown[0] = lmb;
+        io.MouseDown[1] = rmb;
+#endif
+    };
+
+    const ImVec2 offPt(-FLT_MAX, -FLT_MAX);
+
+    // -------------------------------------------------------------------------
+    // 1. Default config, optional spb codec & non-persistence of runtime pause
+    // -------------------------------------------------------------------------
+    {
+        ImGui::TickerConfig defCfg;
+        IMGEE_TEST_CHECK(defCfg.show_pause_button == true);
+        char serBuf[256] = {};
+        const size_t defLen = ImGui::SerializeTickerConfig(defCfg, serBuf, sizeof(serBuf));
+        IMGEE_TEST_CHECK(defLen > 0 && std::strstr(serBuf, "spb=") == nullptr);
+
+        ImGui::TickerConfig noPauseCfg = defCfg;
+        noPauseCfg.show_pause_button = false;
+        const size_t npLen = ImGui::SerializeTickerConfig(noPauseCfg, serBuf, sizeof(serBuf));
+        IMGEE_TEST_CHECK(npLen > 0 && std::strstr(serBuf, ";spb=0") != nullptr);
+
+        ImGui::TickerConfig rtCfg;
+        IMGEE_TEST_CHECK(ImGui::DeserializeTickerConfig(serBuf, rtCfg));
+        IMGEE_TEST_CHECK(rtCfg.show_pause_button == false);
+        IMGEE_TEST_CHECK(ImGui::DeserializeTickerConfig("lay=h;spb=1", rtCfg));
+        IMGEE_TEST_CHECK(rtCfg.show_pause_button == true);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Inline [||]/[>] button click, +N pill & high-water mark across all 4 modes
+    // -------------------------------------------------------------------------
+    {
+        struct ModeCase7zzzu {
+            ImGui::TickerLayout     layout;
+            ImGui::TickerMotionMode motion;
+            float                   padX;
+            bool                    centerY;
+        };
+        static const ModeCase7zzzu kModes[4] = {
+            { ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::ChipShift,   7.0f,  true  },
+            { ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::SmoothSweep, 8.0f,  true  },
+            { ImGui::TickerLayout::HorizontalQueue, ImGui::TickerMotionMode::CaptionRoll, 10.0f, false },
+            { ImGui::TickerLayout::VerticalStack,   ImGui::TickerMotionMode::ChipShift,   10.0f, false }
+        };
+
+        for (int mi = 0; mi < 4; ++mi) {
+            ImGui::TickerFeed feed;
+            const double t0 = 600.0 + static_cast<double>(mi) * 100.0;
+
+            ImGui::TickerItem it1;
+            it1.label         = "Flaps 15";
+            it1.ttl_sec       = 3.0f;
+            it1.category_mask = 0x01u;
+            feed.Push(it1, t0);
+
+            ImGui::TickerConfig cfg;
+            cfg.layout              = kModes[mi].layout;
+            cfg.motion_mode         = kModes[mi].motion;
+            cfg.visible_categories  = 0x01u;
+            cfg.max_width           = 460.0f;
+            cfg.max_height          = 180.0f;
+            cfg.pause_on_hover      = false;
+            cfg.show_drag_handle    = false;
+            cfg.show_dismiss_button = true;
+            cfg.show_pause_button   = true;
+            cfg.show_config_button  = true;
+
+            ImVec2 stripStart(0.0f, 0.0f);
+            float lineHObs = 14.0f;
+            ImGuiMouseCursor curObs = ImGuiMouseCursor_Arrow;
+
+            auto step = [&](double nowSec, ImVec2 pt, bool lmb, bool rmb) -> ImVec2 {
+                setMouse7zzzu(pt, lmb, rmb);
+                io.DeltaTime = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(30.0f, 30.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 320.0f), ImGuiCond_Always);
+                ImVec2 sz(0.0f, 0.0f);
+                if (ImGui::Begin("##7zzzu_modes", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                    stripStart = ImGui::GetCursorScreenPos();
+                    lineHObs   = ImGui::GetTextLineHeight();
+                    sz         = feed.RenderOverlay(cfg, nowSec);
+                    curObs     = ImGui::GetMouseCursor();
+                }
+                ImGui::End();
+                ImGui::Render();
+                CompleteHeadlessRenderTextures();
+                return sz;
+            };
+
+            const ImVec2 szRun = step(t0 + 0.05, offPt, false, false);
+            IMGEE_TEST_CHECK(szRun.x > 60.0f && szRun.y > 16.0f);
+            IMGEE_TEST_CHECK(!feed.IsPaused() && feed.PausedNewCount() == 0);
+
+            const float ctrlSz = std::round((std::max)(16.0f, (std::min)(lineHObs + 2.0f, 20.0f)));
+            // [X] = slot 0, [||] = slot 1
+            const float pauseX = std::floor(stripStart.x) + kModes[mi].padX + ctrlSz + 3.0f + ctrlSz * 0.5f;
+            const float pauseY = kModes[mi].centerY
+                ? (std::floor(stripStart.y) + std::floor((szRun.y - ctrlSz) * 0.5f) + ctrlSz * 0.5f)
+                : (std::floor(stripStart.y) + 7.0f + ctrlSz * 0.5f);
+            const ImVec2 pauseCtr(pauseX, pauseY);
+
+            // Hover [||] -> Hand cursor, does not pause or click strip
+            (void)step(t0 + 0.10, pauseCtr, false, false);
+            IMGEE_TEST_CHECK(curObs == ImGuiMouseCursor_Hand);
+            IMGEE_TEST_CHECK(!feed.IsPaused() && !feed.WasStripClicked());
+
+            // Right-click [||] must NOT pause or click strip
+            (void)step(t0 + 0.15, pauseCtr, false, true);
+            (void)step(t0 + 0.20, pauseCtr, false, false);
+            IMGEE_TEST_CHECK(!feed.IsPaused() && !feed.WasStripClicked());
+
+            // Left-click [||] toggles pause ON without firing WasStripClicked()
+            (void)step(t0 + 0.25, pauseCtr, true,  false);
+            (void)step(t0 + 0.30, pauseCtr, false, false);
+            IMGEE_TEST_CHECK(feed.IsPaused());
+            IMGEE_TEST_CHECK(!feed.WasStripClicked());
+            IMGEE_TEST_CHECK(feed.PausedNewCount() == 0);
+
+            // Push 2 visible-category newcomers + 1 hidden-category newcomer while paused
+            ImGui::TickerItem n1, n2, nHidden;
+            n1.label = "Gear Down"; n1.ttl_sec = 4.0f; n1.category_mask = 0x01u;
+            n2.label = "Speedbrake Armed"; n2.ttl_sec = 4.0f; n2.category_mask = 0x01u;
+            nHidden.label = "Hidden Debug"; nHidden.ttl_sec = 4.0f; nHidden.category_mask = 0x02u;
+            feed.Push(n1, t0 + 0.40);
+            feed.Push(n2, t0 + 0.50);
+            feed.Push(nHidden, t0 + 0.55);
+            IMGEE_TEST_CHECK(feed.PausedNewCount() == 2);
+
+            // Render while paused far past original 3.0s TTL: strip stays alive with +2 pill
+            const ImVec2 szPausedWithBadge = step(t0 + 25.0, offPt, false, false);
+            IMGEE_TEST_CHECK(szPausedWithBadge.x > 0.0f && szPausedWithBadge.y > 0.0f);
+            IMGEE_TEST_CHECK(feed.IsPaused());
+            IMGEE_TEST_CHECK(feed.PausedNewCount() == 2);
+            if (mi == 0) {
+                // ChipShift grows only by the compact "+2" pill (newcomers are excluded from live strip!)
+                IMGEE_TEST_CHECK(szPausedWithBadge.x > szRun.x + 8.0f && szPausedWithBadge.x < szRun.x + 60.0f);
+            }
+
+            // Left-click [>] resumes live updates & clears PausedNewCount
+            (void)step(t0 + 25.10, pauseCtr, true,  false);
+            (void)step(t0 + 25.15, pauseCtr, false, false);
+            IMGEE_TEST_CHECK(!feed.IsPaused());
+            IMGEE_TEST_CHECK(feed.PausedNewCount() == 0);
+            IMGEE_TEST_CHECK(!feed.WasStripClicked());
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Coalescing barrier + Selective TTL aging (frozen stays alive; newcomers
+    //    age naturally and do NOT flood viewport on Resume; History keeps all!)
+    // -------------------------------------------------------------------------
+    {
+        ImGui::TickerFeed feed;
+        ImGui::TickerConfig cfg;
+        cfg.layout              = ImGui::TickerLayout::HorizontalQueue;
+        cfg.motion_mode         = ImGui::TickerMotionMode::ChipShift;
+        cfg.pause_on_hover      = false;
+        cfg.show_dismiss_button = true;
+        cfg.show_pause_button   = true;
+
+        auto renderAt = [&](double nowSec) -> ImVec2 {
+            setMouse7zzzu(offPt, false, false);
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(30.0f, 30.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 200.0f), ImGuiCond_Always);
+            ImVec2 sz(0.0f, 0.0f);
+            if (ImGui::Begin("##7zzzu_ttl", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                sz = feed.RenderOverlay(cfg, nowSec);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return sz;
+        };
+
+        ImGui::TickerItem itA;
+        itA.label        = "Flaps";
+        itA.coalesce_key = "flaps";
+        itA.ttl_sec      = 3.0f;
+        const uint64_t idA = feed.Push(itA, 100.0, 1.5f);
+        IMGEE_TEST_CHECK(idA == 1);
+        IMGEE_TEST_CHECK(renderAt(101.0).x > 0.0f);
+
+        // User pauses at t=101.0 (freezes high-water mark = 1)
+        feed.SetPaused(true);
+        IMGEE_TEST_CHECK(feed.IsPaused() && feed.PausedNewCount() == 0);
+
+        // Push matching coalesce_key within coalesce_window_sec: MUST NOT mutate frozen entry #1!
+        ImGui::TickerItem itB;
+        itB.label        = "Flaps";
+        itB.coalesce_key = "flaps";
+        itB.ttl_sec      = 3.0f;
+        const uint64_t idB1 = feed.Push(itB, 101.5, 1.5f);
+        IMGEE_TEST_CHECK(idB1 == 2); // Separate entry!
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 2);
+        IMGEE_TEST_CHECK(feed.PausedNewCount() == 1);
+
+        // Subsequent matching push while paused (> barrier) coalesces into entry #2 normally!
+        const uint64_t idB2 = feed.Push(itB, 101.8, 1.5f);
+        IMGEE_TEST_CHECK(idB2 == 2);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 2);
+        IMGEE_TEST_CHECK(feed.PausedNewCount() == 1);
+
+        // Advance 30s while paused: off-frame HasLiveItems stays true; entry #1 frozen; entry #2 aged & expired!
+        IMGEE_TEST_CHECK(feed.HasLiveItems(0xFFFFFFFFu, 130.0));
+        IMGEE_TEST_CHECK(renderAt(130.0).x > 0.0f);
+        IMGEE_TEST_CHECK(feed.IsPaused() && feed.PausedNewCount() == 1);
+
+        // Push a fresh newcomer C at t=129.5 (still within 4.0s TTL at t=130.2)
+        ImGui::TickerItem itC;
+        itC.label   = "Fresh Alert";
+        itC.ttl_sec = 4.0f;
+        const uint64_t idC = feed.Push(itC, 129.5, 1.5f);
+        IMGEE_TEST_CHECK(idC == 3);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 3);
+        IMGEE_TEST_CHECK(feed.PausedNewCount() == 2);
+
+        // Resume at t=130.2: frozen entry A (1s active elapsed) + fresh entry C (0.7s) are live,
+        // while stale entry B (28.4s elapsed >= 3.0s) is expired and stays archived in History!
+        feed.SetPaused(false);
+        IMGEE_TEST_CHECK(!feed.IsPaused() && feed.PausedNewCount() == 0);
+        IMGEE_TEST_CHECK(renderAt(130.2).x > 0.0f);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 3);
+        IMGEE_TEST_CHECK(feed.LiveCount(0xFFFFFFFFu, 130.2) == 2);
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Temporary cfg.config_open freeze preserves explicit m_user_paused on close
+    // -------------------------------------------------------------------------
+    {
+        ImGui::TickerFeed feed;
+        ImGui::TickerConfig cfg;
+        cfg.layout              = ImGui::TickerLayout::HorizontalQueue;
+        cfg.motion_mode         = ImGui::TickerMotionMode::ChipShift;
+        cfg.pause_on_hover      = false;
+        cfg.show_dismiss_button = true;
+        cfg.show_pause_button   = true;
+        cfg.show_config_button  = true;
+        cfg.config_open         = false;
+
+        auto renderCfg = [&](double nowSec) -> ImVec2 {
+            setMouse7zzzu(offPt, false, false);
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(30.0f, 30.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 200.0f), ImGuiCond_Always);
+            ImVec2 sz(0.0f, 0.0f);
+            if (ImGui::Begin("##7zzzu_cfg_freeze", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                sz = feed.RenderOverlay(cfg, nowSec);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return sz;
+        };
+
+        ImGui::TickerItem it1;
+        it1.label = "Base"; it1.ttl_sec = 4.0f;
+        feed.Push(it1, 200.0);
+        const ImVec2 szBase = renderCfg(200.1);
+        IMGEE_TEST_CHECK(szBase.x > 0.0f);
+
+        // Open Quick-Config while running -> temporary freeze prevents newcomer from resizing strip!
+        cfg.config_open = true;
+        const ImVec2 szCfgOpen = renderCfg(200.2);
+        IMGEE_TEST_CHECK(std::fabs(szCfgOpen.x - szBase.x) <= 1.0f);
+
+        ImGui::TickerItem itBurst;
+        itBurst.label = "Very Long Incoming Burst Label That Would Expand Strip";
+        itBurst.ttl_sec = 4.0f;
+        feed.Push(itBurst, 200.3);
+        const ImVec2 szCfgWithBurst = renderCfg(200.4);
+        IMGEE_TEST_CHECK(std::fabs(szCfgWithBurst.x - szBase.x) <= 1.0f);
+        IMGEE_TEST_CHECK(!feed.IsPaused());
+
+        // Close Quick-Config -> burst immediately shows up!
+        cfg.config_open = false;
+        const ImVec2 szAfterClose = renderCfg(200.5);
+        IMGEE_TEST_CHECK(szAfterClose.x > szBase.x + 60.0f);
+
+        // Now explicitly pause, open Quick-Config, then close Quick-Config -> user pause MUST persist!
+        feed.SetPaused(true);
+        ImGui::TickerItem itWhilePaused;
+        itWhilePaused.label = "Background While Paused";
+        itWhilePaused.ttl_sec = 4.0f;
+        feed.Push(itWhilePaused, 200.6);
+        IMGEE_TEST_CHECK(feed.IsPaused() && feed.PausedNewCount() == 1);
+
+        cfg.config_open = true;
+        (void)renderCfg(200.7);
+        cfg.config_open = false;
+        (void)renderCfg(200.8);
+        IMGEE_TEST_CHECK(feed.IsPaused());
+        IMGEE_TEST_CHECK(feed.PausedNewCount() == 1);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Auto-reset safety on ClearLive, ClearHistory, [X] Dismiss & ring eviction
+    // -------------------------------------------------------------------------
+    {
+        // 5a. ClearLive & ClearHistory
+        ImGui::TickerFeed feed;
+        ImGui::TickerItem it;
+        it.label = "Item"; it.ttl_sec = 4.0f;
+        feed.Push(it, 300.0);
+        feed.SetPaused(true);
+        feed.Push(it, 300.1);
+        IMGEE_TEST_CHECK(feed.IsPaused() && feed.PausedNewCount() == 1);
+        feed.ClearLive(300.2);
+        IMGEE_TEST_CHECK(!feed.IsPaused() && feed.PausedNewCount() == 0);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 2);
+
+        feed.Push(it, 300.3);
+        feed.SetPaused(true);
+        feed.Push(it, 300.4);
+        IMGEE_TEST_CHECK(feed.IsPaused() && feed.PausedNewCount() == 1);
+        feed.ClearHistory();
+        IMGEE_TEST_CHECK(!feed.IsPaused() && feed.PausedNewCount() == 0 && feed.HistoryCount() == 0);
+
+        // 5b. [X] Dismiss while paused auto-clears pause & preserves history
+        feed.Push(it, 301.0);
+        feed.SetPaused(true);
+        feed.Push(it, 301.1);
+        IMGEE_TEST_CHECK(feed.IsPaused() && feed.PausedNewCount() == 1);
+
+        ImGui::TickerConfig cfg;
+        cfg.layout              = ImGui::TickerLayout::HorizontalQueue;
+        cfg.motion_mode         = ImGui::TickerMotionMode::ChipShift;
+        cfg.show_drag_handle    = false;
+        cfg.show_dismiss_button = true;
+        cfg.show_pause_button   = true;
+        cfg.show_config_button  = false;
+
+        ImVec2 stripStart(0.0f, 0.0f);
+        float lineHObs = 14.0f;
+        auto stepX = [&](double nowSec, ImVec2 pt, bool lmb) -> ImVec2 {
+            setMouse7zzzu(pt, lmb, false);
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(30.0f, 30.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(500.0f, 160.0f), ImGuiCond_Always);
+            ImVec2 sz(0.0f, 0.0f);
+            if (ImGui::Begin("##7zzzu_dismiss", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                stripStart = ImGui::GetCursorScreenPos();
+                lineHObs   = ImGui::GetTextLineHeight();
+                sz         = feed.RenderOverlay(cfg, nowSec);
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return sz;
+        };
+
+        const ImVec2 szD = stepX(301.2, offPt, false);
+        IMGEE_TEST_CHECK(szD.x > 0.0f);
+        const float ctrlSz = std::round((std::max)(16.0f, (std::min)(lineHObs + 2.0f, 20.0f)));
+        const ImVec2 xCtr(std::floor(stripStart.x) + 7.0f + ctrlSz * 0.5f,
+                          std::floor(stripStart.y) + std::floor((szD.y - ctrlSz) * 0.5f) + ctrlSz * 0.5f);
+        (void)stepX(301.25, xCtr, false);
+        (void)stepX(301.30, xCtr, true);
+        const ImVec2 szGone = stepX(301.35, xCtr, false);
+        IMGEE_TEST_CHECK(szGone.x == 0.0f && szGone.y == 0.0f);
+        IMGEE_TEST_CHECK(!feed.IsPaused() && feed.PausedNewCount() == 0);
+        IMGEE_TEST_CHECK(feed.HistoryCount() == 2);
+
+        // 5c. m_max_history ring-buffer eviction of all frozen entries auto-resets pause cleanly
+        ImGui::TickerFeed tinyFeed(3);
+        ImGui::TickerItem e;
+        e.label = "Ring"; e.ttl_sec = 10.0f;
+        tinyFeed.Push(e, 400.0); // id = 1
+        tinyFeed.SetPaused(true);
+        IMGEE_TEST_CHECK(tinyFeed.IsPaused());
+        tinyFeed.Push(e, 400.1); // id = 2 (history: 1, 2)
+        tinyFeed.Push(e, 400.2); // id = 3 (history: 1, 2, 3)
+        IMGEE_TEST_CHECK(tinyFeed.IsPaused() && tinyFeed.PausedNewCount() == 2);
+        tinyFeed.Push(e, 400.3); // id = 4 (evicts id = 1 -> zero frozen entries left!)
+        IMGEE_TEST_CHECK(!tinyFeed.IsPaused() && tinyFeed.PausedNewCount() == 0);
+        IMGEE_TEST_CHECK(tinyFeed.HasLiveItems(0xFFFFFFFFu, 400.4));
+    }
+
+    io.DisplaySize = savedDisp;
+    setMouse7zzzu(offPt, false, false);
     ImGui::SetDynamicCursorsEnabled(savedDyn);
     ImGui::GetStyle() = savedStyle;
 }
@@ -24844,6 +25255,10 @@ int main(int argc, char** argv) {
     // Section 7zzzt: Persistent interactive InfoBox (dismiss_on_outside_click = false) display-order
     // re-promotion after clicking Layer-0 parent (without focus theft) & popup z-order deferral
     RunSection7zzztPersistentInfoBoxHitTestTests(io);
+
+    // Section 7zzzu: Inline [||]/[>] pause-freeze control, high-water mark, coalescing barrier,
+    // selective TTL aging, +N badge, config_open separation & auto-reset safety on TickerFeed
+    RunSection7zzzuTickerPauseFreezeTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
