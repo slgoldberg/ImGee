@@ -2215,10 +2215,19 @@ inline bool DocumentViewer(
 
         if (cfg.showSearchButton) {
             ImGui::SameLine(0.0f, r2_gap_md);
+            const bool dv_is_macos = (ImGui::GetCurrentContext() != nullptr)
+                ? ImGui::GetIO().ConfigMacOSXBehaviors
+#if defined(__APPLE__)
+                : true;
+#else
+                : false;
+#endif
             const char* find_tip = state.search_open
                 ? "**Close Find Bar**\n\nHides search bar and clears highlights (preserves query text)."
                 : (cfg.enableSearchShortcut
-                    ? "**Find in Document** (`Ctrl+F` / `Cmd+F`)\n\nSearch headings, prose, code blocks, tables, and styled tags."
+                    ? (dv_is_macos
+                        ? "**Find in Document** (`Cmd+F`)\n\nSearch headings, prose, code blocks, tables, and styled tags."
+                        : "**Find in Document** (`Ctrl+F`)\n\nSearch headings, prose, code blocks, tables, and styled tags.")
                     : "**Find in Document**\n\nSearch headings, prose, code blocks, tables, and styled tags.");
             if (DocViewerDetail::ToolbarGlyphButton("##dv_search_toggle", DocViewerDetail::ToolbarGlyph_Search, state,
                                                     find_tip, ImVec2(r2_icon_w, 0.0f), false, state.search_open)) {

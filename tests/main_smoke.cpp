@@ -4608,24 +4608,89 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(ImGui::GetImGeeUserGuideLauncher(&checkUd) == nullptr);
         IMGEE_TEST_CHECK(checkUd == nullptr);
 
-        // Validate embedded User Guide content, headings, TOC parse, & copy hygiene
+        // Validate embedded User Guide content, headings, TOC parse, OS-native modifiers & copy hygiene
+        const bool savedMacOsBeh = io.ConfigMacOSXBehaviors;
+        auto checkNoBareWheel = [](const char* text) {
+            const std::string s(text ? text : "");
+            std::string lo = s;
+            for (size_t i = 0; i < lo.size(); ++i) {
+                const unsigned char uc = static_cast<unsigned char>(lo[i]);
+                if (uc >= 'A' && uc <= 'Z') lo[i] = static_cast<char>(uc + ('a' - 'A'));
+            }
+            size_t pos = 0;
+            while ((pos = lo.find("wheel", pos)) != std::string::npos) {
+                const bool hasMousePrefix =
+                    (pos >= 6 && (lo.compare(pos - 6, 6, "mouse-") == 0 || lo.compare(pos - 6, 6, "mouse ") == 0)) ||
+                    (pos >= 5 && lo.compare(pos - 5, 5, "mouse") == 0);
+                IMGEE_TEST_CHECK(hasMousePrefix);
+                pos += 5;
+            }
+        };
+
+        // macOS mode: Cmd & Option ONLY (zero Ctrl / Alt)
+        io.ConfigMacOSXBehaviors = true;
+        const char* macGuide1 = ImGui::GetImGeeUserGuideMarkdown();
+        const char* macGuide2 = ImGui::GetImGeeUserGuideMarkdown();
+        IMGEE_TEST_CHECK(macGuide1 != nullptr && macGuide1 == macGuide2);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Cmd + Mouse-Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Option + Mouse-Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Shift + Mouse-Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Ctrl") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Alt") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Cmd+F") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Ctrl+F") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "{{MOD_PRIMARY}}") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "{{MOD_ALT}}") == nullptr);
+        checkNoBareWheel(macGuide1);
+
+        // Windows/Linux mode: Ctrl & Alt ONLY (zero Cmd / Option) + cache regenerates cleanly on toggle
+        io.ConfigMacOSXBehaviors = false;
+        const char* winGuide1 = ImGui::GetImGeeUserGuideMarkdown();
+        const char* winGuide2 = ImGui::GetImGeeUserGuideMarkdown();
+        IMGEE_TEST_CHECK(winGuide1 != nullptr && winGuide1 == winGuide2);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Ctrl + Mouse-Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Alt + Mouse-Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Shift + Mouse-Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Cmd") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Option") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Ctrl+F") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Cmd+F") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "{{MOD_PRIMARY}}") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "{{MOD_ALT}}") == nullptr);
+        checkNoBareWheel(winGuide1);
+
+        // Restore native OS modifier flag & validate shared structure and updated v1.8.0 copy
+        io.ConfigMacOSXBehaviors = savedMacOsBeh;
         const char* guide = ImGui::GetImGeeUserGuideMarkdown();
         IMGEE_TEST_CHECK(guide != nullptr);
         const size_t guideLen = std::strlen(guide);
         IMGEE_TEST_CHECK(guideLen > 8000 && guideLen < 24000);
         IMGEE_TEST_CHECK(std::strstr(guide, "## Welcome to ImGee") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## Window Top Bar & <icon gear /> Menu") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "## Mouse-Wheel, Keyboard & Click Ergonomics") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "## Mouse-Wheel & Click Ergonomics") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## Pop-Up Alerts & Live Status Strips") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## Built-In Document Viewer") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## High-DPI, Pop-Out & VR") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## Quick-Reference Gesture Glossary") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "## For Developers") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "mouse- and mouse-wheel-first") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "**<icon search /> Find**") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "**Contents** jump menu") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "`[Fit]` / `[Undo]`") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "in the top-right corner") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "Pause / Resume") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "`+N`") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "top grab pill") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "Collapsible Contents") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "collapsible **Contents**") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "switch styles") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "Press **`Esc`**") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "Online (opens in browser):") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "images/") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "\xE2\x80\x93") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "\xE2\x80\x94") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "PyGee") == nullptr);
+        checkNoBareWheel(ImGui::GetAboutImGeeMarkdown());
 
         std::vector<ImGui::DocumentTocEntry> toc;
         std::string firstH1;

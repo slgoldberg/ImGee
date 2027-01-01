@@ -160,12 +160,24 @@ namespace ImGeeBadgeDetail {
         std::string product_name;
         std::string custom_section_md;
         std::string guide_title;
-        bool        dirty = true;
+        bool        dirty           = true;
+        bool        cached_is_macos = false;
         std::string cached_title;
         std::string cached_button_label;
         std::string cached_tooltip;
         std::string cached_markdown;
     };
+
+    inline bool IsMacOsModifierStyle() {
+        if (ImGui::GetCurrentContext() != nullptr) {
+            return ImGui::GetIO().ConfigMacOSXBehaviors;
+        }
+#if defined(__APPLE__)
+        return true;
+#else
+        return false;
+#endif
+    }
 
     inline UserGuideBrandingStorage& GetUserGuideBrandingStorage() {
         static UserGuideBrandingStorage s_Branding;
@@ -547,7 +559,7 @@ namespace ImGeeBadgeDetail {
     "and click **`[Fit]`** anytime to snap a window back to its natural size.\n" \
     "- **Themes & Glass** -- Switch between dark and light palettes or toggle translucent " \
     "**Glass** mode with adjustable opacity and tint.\n" \
-    "- **Mouse-Wheel & Click Ergonomics** -- Scroll the wheel over sliders, toggles, knobs, " \
+    "- **Mouse-Wheel & Click Ergonomics** -- Scroll the mouse-wheel over sliders, toggles, knobs, " \
     "and menus instead of tedious click-and-drag; click labels to toggle controls or pin tooltips.\n" \
     "- **High-DPI, Pop-Out & VR** -- Windows, tooltips, and alerts adapt cleanly across " \
     "high-DPI displays, popped-out OS windows, and VR."
@@ -709,7 +721,8 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
 #else
     ImGeeBadgeDetail::EnsureUserGuideBrandingCache();
     ImGeeBadgeDetail::UserGuideBrandingStorage& b = ImGeeBadgeDetail::GetUserGuideBrandingStorage();
-    if (!b.cached_markdown.empty()) {
+    const bool is_macos = ImGeeBadgeDetail::IsMacOsModifierStyle();
+    if (!b.cached_markdown.empty() && b.cached_is_macos == is_macos) {
         return b.cached_markdown.c_str();
     }
 
@@ -727,27 +740,27 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
     if (!b.product_name.empty()) {
         welcome_lead += "Inside **" + b.product_name + "**, **" + eff_brand + "** ";
     } else {
-        welcome_lead += "Instead of every tool or plugin inventing its own sliders, zoom keys, tooltips, and themes, **" + eff_brand + "** ";
+        welcome_lead += "Instead of every tool or plugin inventing its own sliders, zoom controls, tooltips, and themes, **" + eff_brand + "** ";
     }
     welcome_lead += "gives windows a familiar set of controls that look clean and respond the same way everywhere you see them.\n\n";
 
     // Chunked into <= 3.5 KB string literals to stay well below MSVC's 16,380-byte C2026 limit.
     std::string raw_guide;
-    raw_guide.reserve(15500);
+    raw_guide.reserve(16000);
     raw_guide += "# {{GUIDE_TITLE}}\n\n";
     raw_guide += "## Welcome to {{BRAND}}\n\n";
     raw_guide += welcome_lead;
     raw_guide +=
-        "Once you pick up a habit in one {{BRAND}} window -- rolling your mouse wheel over a slider, clicking a "
+        "Once you pick up a habit in one {{BRAND}} window -- rolling your mouse-wheel over a slider, clicking a "
         "label to flip a switch, or adjusting zoom and Glass translucency -- those exact same habits work in every "
         "other window built on the platform.\n\n"
         "> [!TIP]\n"
-        "> Use the **Find** bar at the top of this viewer (`Ctrl+F` / `Cmd+F`) or open the collapsible **Contents** "
-        "panel to jump straight to any section below.\n\n"
+        "> Click the **<icon search /> Find** button in the top bar of this viewer to search the text, or use the "
+        "**Contents** jump menu in the top bar to jump straight to any section below.\n\n"
         "### One Familiar UI Across C++, Lua & Python\n\n"
         "You may encounter this same look and feel across different tools and add-ons: native C++ plugins using "
         "**ImGee**, Lua scripts using **LuiGee** (in FlyWithLua), and Python plugins using **ImGee in XPPython3** "
-        "(the `imgee` module). The controls, gestures, and shortcuts work the same way across all three.\n\n"
+        "(the `imgee` module). The controls and gestures work the same way across all three.\n\n"
         "---\n\n"
         "## Window Top Bar & <icon gear /> Menu\n\n"
         "{{BRAND}} windows come in three clean top-bar layouts so simple tools stay compact while richer windows "
@@ -757,7 +770,7 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "- **Compact <icon gear /> Bar** *(Widget):* A slim single-row title bar where clicking the <icon gear /> "
         "button opens those same settings in a neat pop-over panel.\n"
         "- **Slim Tool Strip** *(Strip):* A minimal one-line bar whose <icon gear /> button flips the strip "
-        "in-place into an inline settings bar, then flips right back when you click **Done** or press **`Esc`**.\n\n"
+        "in-place into an inline settings bar, then flips right back when you click **Done**.\n\n"
         "### What You Control Per Window vs. What the App Controls\n\n"
         "- **Your per-window preferences:** Every window lets you set its own **Zoom** & **`[Fit]`**, **Theme**, "
         "**Glass** mode & opacity/tint, **Dynamic Cursors**, and (in VR) **<icon magnet /> Follow on Teleport**. "
@@ -768,12 +781,14 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
 
     raw_guide +=
         "### Zoom & `[Fit]`\n\n"
-        "- **Scale smoothly:** Click `-` / `+`, drag or roll the mouse wheel over the zoom slider, or hold "
-        "**`Ctrl + Wheel`** (**`Cmd + Wheel`** on macOS) anywhere inside the window to step zoom by `5%`.\n"
+        "- **Scale smoothly:** Click `-` / `+`, drag or roll the mouse-wheel over the zoom slider, or hold "
+        "**`{{MOD_PRIMARY}} + Mouse-Wheel`** anywhere over the window (not directly over a slider or knob) to step "
+        "zoom by `5%`.\n"
         "- **Snap back to `100%`:** Click the reset icon beside the zoom readout (or double-click a resettable zoom "
         "control) to return to `100%` right away; click reset again to jump back to your custom zoom.\n"
-        "- **`[Fit]` button:** After resizing a window by hand, click **`[Fit]`** to snap it back to its clean "
-        "natural proportions. Click **`[Fit]`** again immediately to undo back to your previous size.\n\n"
+        "- **`[Fit]` / `[Undo]` button:** After resizing a window by hand, click **`[Fit]`** to snap it back to "
+        "its clean natural proportions -- the button highlights as **`[Undo]`**, so you can click **`[Undo]`** "
+        "right away to restore your previous size.\n\n"
         "### Dark & Light Themes\n\n"
         "Pick whichever palette fits your lighting from the top bar or <icon gear /> menu:\n\n"
         "| Theme | Look & Best Use |\n"
@@ -786,8 +801,9 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "### Translucent Glass Mode (Opacity & Tint)\n\n"
         "- **Glass switch:** Toggles between translucent **Glass** (so you can still see what is behind the window) "
         "and a solid **Opaque** background.\n"
-        "- **Opacity slider (Glass ON):** Fine-tunes translucency in `2%` steps -- or hold **`Alt + Wheel`** "
-        "(**`Option + Wheel`** on macOS) anywhere over the window while Glass is enabled.\n"
+        "- **Opacity slider (Glass ON):** Fine-tunes translucency in `2%` steps -- or hold "
+        "**`{{MOD_ALT}} + Mouse-Wheel`** anywhere over the window (not directly over a slider or knob) while Glass "
+        "is enabled to step opacity by `5%`.\n"
         "- **Tint slider (Glass OFF):** Blends more or less of your chosen theme color into the solid backdrop.\n"
         "- **Always readable overlays:** Dropdown menus, tooltips, Quick Info Cards, and confirmation prompts "
         "automatically stay 100% solid even when opened over a translucent Glass window.\n\n";
@@ -796,7 +812,7 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "### Dynamic Cursors, Pop-Out & Edge Docking\n\n"
         "- **Dynamic Cursors:** Hovering interactive controls changes your pointer to show what you can do -- a "
         "**Hand** on clickable buttons, links, and toggles; a horizontal arrow on sliders; a vertical arrow on "
-        "scroll-wheel menus; and a four-way move arrow on drag bars. Prefer your OS pointer (or notice cursor lag "
+        "mouse-wheel menus; and a four-way move arrow on drag bars. Prefer your OS pointer (or notice cursor lag "
         "under heavy GPU load)? Turn Dynamic Cursors off anytime in the top bar or <icon gear /> menu.\n"
         "- **Pop-Out / Pop-In:** On hosts that support multi-monitor desktop mode, click the top-right pop-out "
         "button to move a window into its own OS window on any monitor, and click Pop-In to bring it back.\n"
@@ -804,17 +820,22 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "when dragged to an outer monitor edge), tucking away into a slim edge tab or hover-to-peek drawer so they "
         "stay one click away without blocking your view.\n\n"
         "---\n\n"
-        "## Mouse-Wheel, Keyboard & Click Ergonomics\n\n"
-        "{{BRAND}} controls are built so you rarely have to fight tiny drag handles or cramped scrollbars.\n\n"
+        "## Mouse-Wheel & Click Ergonomics\n\n"
+        "{{BRAND}} controls are intentionally mouse- and mouse-wheel-first so browsing or adjusting a window never "
+        "hijacks keyboard shortcuts in the host application unless you click into a text field, and you rarely have "
+        "to fight tiny drag handles or cramped scrollbars.\n\n"
         "### Mouse-Wheel Control Stepping\n\n"
         "Rest your pointer over any slider, number drag box, toggle switch, checkbox, rotary knob, or dropdown menu "
-        "and roll the mouse wheel to adjust it directly:\n\n"
-        "- **Fine steps (`0.25x`):** Hold **`Shift`** or **`Alt`** (**`Option`**) while scrolling.\n"
-        "- **Coarse steps (`4x`):** Hold **`Ctrl`** (**`Cmd`**) while scrolling.\n"
-        "- **Safe inside scrolling pages:** Whenever a window or panel can scroll vertically, bare wheel ticks "
+        "and roll the mouse-wheel to adjust it directly:\n\n"
+        "- **Fine steps (`0.25x`) over a slider or knob:** Hold **`Shift + Mouse-Wheel`** while hovering the control.\n"
+        "- **Coarse steps (`4x`) over a slider or knob:** Hold **`{{MOD_PRIMARY}} + Mouse-Wheel`** while hovering the control.\n"
+        "- **Window-level gestures (not over a slider or knob):** Elsewhere over the window, "
+        "**`{{MOD_PRIMARY}} + Mouse-Wheel`** steps window Zoom (`5%`) and **`{{MOD_ALT}} + Mouse-Wheel`** steps "
+        "Glass Opacity (`5%`, when Glass is ON).\n"
+        "- **Safe inside scrolling pages:** Whenever a window or panel can scroll vertically, bare mouse-wheel ticks "
         "scroll the page instead of bumping sliders as they pass under your pointer. Closed dropdowns also pass "
-        "scroll ticks straight through to the panel behind them.\n"
-        "- **Natural list direction:** Rolling the wheel downward always steps forward down a list or menu.\n"
+        "mouse-wheel ticks straight through to the panel behind them.\n"
+        "- **Natural list direction:** Rolling the mouse-wheel downward always steps forward down a list or menu.\n"
         "- **One-click Reset & Undo:** Controls with an attached reset icon return to their default in one click -- "
         "and clicking reset a second time restores the value you just had.\n\n"
         "### Labels, Tooltips & Quick Info Cards\n\n"
@@ -824,8 +845,8 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "never causes distracting flicker. As soon as you click, drag, scroll, or type in a control, its tooltip "
         "stays out of your way.\n"
         "- **Pin passive tips & Quick Info Cards:** Click a read-only readout or info label to toggle its tooltip "
-        "open right away. Larger **Quick Info Cards** *(InfoBoxes)* stay open so you can read tables, click links, "
-        "or press **`[X]`** / **`Esc`** when finished.\n"
+        "open right away. Larger **Quick Info Cards** *(InfoBoxes)* stay open so you can read tables or click links, "
+        "then click **`[X]`** (or click outside) when finished.\n"
         "- **Moving windows:** Drag along the top title bar to move a window. When supported by the host, you can "
         "also right-drag anywhere inside the window body.\n\n"
         "---\n\n";
@@ -836,13 +857,13 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "### Pop-Up Alerts *(Toasts)*\n\n"
         "- **Hover to pause:** Moving your pointer over a Pop-Up Alert pauses its countdown timer and fade-out "
         "(and holds the whole stack when several alerts are stacked) so nothing disappears mid-read.\n"
-        "- **Dismiss vs. Action vs. Move:** Click **`[X]`** on the left to dismiss an alert quietly. Click the "
-        "alert body to run its action (when clickable). Dragging more than `6px` repositions the alert without "
-        "accidentally firing its click action.\n"
-        "- **Quick-Config bar:** Click <icon gear /> beside **`[X]`** -- or right-click anywhere on an alert in "
-        "2D -- to adjust alert size, options, or placement. Active timers pause automatically while Quick-Config "
-        "is open.\n"
-        "- **Quick zoom:** Hold **`Ctrl + Wheel`** (**`Cmd + Wheel`**) while hovering to scale alert size.\n\n"
+        "- **Dismiss vs. Action vs. Move:** Click **`[X]`** in the top-right corner to dismiss an alert quietly. "
+        "Click the alert body to run its action (when clickable). Dragging anywhere on the alert (more than `6px`) "
+        "repositions it cleanly without accidentally firing its click action.\n"
+        "- **Quick-Config bar:** Click <icon gear /> beside **`[X]`** in the top-right corner -- or right-click "
+        "anywhere on an alert in 2D -- to adjust alert size, options, or placement. Active timers pause automatically "
+        "while Quick-Config is open.\n"
+        "- **Quick zoom:** Hold **`{{MOD_PRIMARY}} + Mouse-Wheel`** while hovering to scale alert size.\n\n"
         "### Live Status Strips *(Tickers & Captions)*\n\n"
         "A Live Status Strip shows short real-time callouts, command feedback, or spoken captions in four styles:\n\n"
         "| Style | How It Looks |\n"
@@ -853,16 +874,21 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "| **Vertical Stack** | Compact stacked rows anchored cleanly to top or bottom |\n\n"
         "- **Repeated events fold cleanly:** Rapid repeats collapse into a compact counter (`x 3`) or hold timer "
         "(`1.4s`) instead of flooding the strip.\n"
+        "- **Pause / Resume & `+N` counter:** Click **`[||]`** between **`[X]`** and <icon gear /> to freeze the "
+        "live strip while you read -- it switches to a highlighted **`[>]`** button and shows a compact **`+N`** "
+        "counter pill as new events keep logging safely to **History**. Click **`[>]`** to resume live updates.\n"
         "- **Clear & History log:** Clicking **`[X]`** clears the live strip right away while keeping every item "
         "in the scrollable **History** log (with category filters and **Copy All**).\n"
-        "- **Quick-Config:** Click <icon gear /> beside **`[X]`** (or right-click the strip in 2D) to switch "
-        "styles or adjust zoom; timers and marquee motion pause while open.\n\n"
+        "- **Quick-Config:** Click <icon gear /> beside **`[||]`** (or right-click the strip in 2D) to adjust size, "
+        "reset position, open **History**, or clear; timers and marquee motion pause while open.\n\n"
         "---\n\n"
         "## Built-In Document Viewer\n\n"
         "Guides and manuals -- including this one -- open in {{BRAND}}'s searchable **Document Viewer**:\n\n"
-        "- **Live Find (`Ctrl+F` / `Cmd+F`):** Highlight matches across the whole document, step with **Prev** / "
-        "**Next** (`Shift+Enter` / `Enter`), and toggle case sensitivity (**`Aa`**).\n"
-        "- **Collapsible Contents:** Jump straight to any heading, or click `#section` links inside the text.\n"
+        "- **Live Find:** Click the **<icon search /> Find** button in the viewer's top bar to highlight matches "
+        "across the whole document, step with **Prev** / **Next**, and toggle case sensitivity (**`Aa`**). Once you "
+        "click into the Find text box to type, `Enter` / `Shift+Enter` step through matches and `Esc` exits Find.\n"
+        "- **Contents jump menu:** Use the **Contents** jump menu in the top bar to jump straight to any heading, "
+        "or click `#section` links inside the text.\n"
         "- **Steady reading spot:** Zooming or resizing keeps you on the same heading and paragraph instead of "
         "losing your place.\n"
         "- **Helpful tables & code cards:** Sortable tables, callout boxes, and one-click **Copy** buttons.\n\n"
@@ -881,23 +907,24 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "- **VR laser-wand ergonomics:** In hoverless VR wand mode, Pop-Up Alerts and Live Status Strips stay "
         "visible longer for comfortable reading, Pop-Up Alerts show a **`[||]`** Hold button beside **`[X]`**, "
         "click-pinned tooltips stay open across pointer release (with a safety timeout), and dropdown pickers "
-        "apply a steady wheel ratchet so thumbsticks never overshoot.\n\n"
+        "apply a steady mouse-wheel ratchet so thumbsticks never overshoot.\n\n"
         "---\n\n"
         "## Quick-Reference Gesture Glossary\n\n"
-        "| Goal | Gesture / Shortcut |\n"
+        "| Goal | Gesture |\n"
         "| :--- | :--- |\n"
-        "| Adjust slider, knob, toggle, or menu | Hover control + **Mouse Wheel** |\n"
-        "| Fine / Coarse wheel adjustment | **`Shift`** or **`Alt`** (`0.25x`) / **`Ctrl`** or **`Cmd`** (`4x`) + Wheel |\n"
-        "| Zoom window, Pop-Up Alert, or Status Strip | **`Ctrl + Wheel`** (**`Cmd + Wheel`** on macOS) |\n"
-        "| Adjust Glass opacity (while Glass is ON) | **`Alt + Wheel`** (**`Option + Wheel`** on macOS) |\n"
+        "| Adjust slider, knob, toggle, or menu | Hover control + **Mouse-Wheel** |\n"
+        "| Fine / Coarse slider or knob stepping | Hover slider/knob + **`Shift + Mouse-Wheel`** (`0.25x`) / **`{{MOD_PRIMARY}} + Mouse-Wheel`** (`4x`) |\n"
+        "| Zoom window, Pop-Up Alert, or Status Strip | **`{{MOD_PRIMARY}} + Mouse-Wheel`** (over window, not a slider/knob) |\n"
+        "| Adjust Glass opacity (while Glass is ON) | **`{{MOD_ALT}} + Mouse-Wheel`** (over window, not a slider/knob) |\n"
         "| Toggle checkbox / switch or pin passive tip | **Click the text label** directly |\n"
         "| Move a floating window | Drag top **title drag bar** (or **right-drag** body when supported) |\n"
-        "| Open Pop-Up Alert / Status Strip Quick-Config | Click <icon gear /> beside **`[X]`**, or **right-click** in 2D |\n"
-        "| Reposition alert without firing click action | Drag more than **`6px`** (or use the top grab pill) |\n"
+        "| Freeze / resume a Live Status Strip | Click **`[||]`** / **`[>]`** between **`[X]`** and <icon gear /> (shows **`+N`** while paused) |\n"
+        "| Open Pop-Up Alert / Status Strip Quick-Config | Click <icon gear /> (top-right on alerts, beside **`[||]`** on strips), or **right-click** in 2D |\n"
+        "| Reposition alert without firing click action | Drag anywhere on the alert more than **`6px`** |\n"
         "| Follow / park a window in VR | Click top-right <icon magnet /> (**Follow on Teleport**) |\n"
         "| Hold a VR Pop-Up Alert open indefinitely | Click **`[||]`** beside **`[X]`** (VR laser-wand mode) |\n"
-        "| Search inside this User Guide | **`Ctrl+F`** / **`Cmd+F`** (`Enter` / `Shift+Enter` to step) |\n"
-        "| Dismiss open popup, card, or modal | Press **`Esc`** |\n\n";
+        "| Search inside this User Guide | Click **<icon search /> Find** in the top bar (`Enter` / `Shift+Enter` while typing, `Esc` to exit) |\n"
+        "| Dismiss open popup, strip settings, or card | Click **`[X]`**, **Done**, or outside the popup/card |\n\n";
 
     if (!b.custom_section_md.empty()) {
         const std::string trimmed_custom = ImGeeBadgeDetail::TrimBlankLines(b.custom_section_md);
@@ -918,7 +945,7 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
         "**DynaXPLM** (version-safe X-Plane SDK loading).\n\n"
         "```cpp\n"
         "ImGui::MouseWheelSliderFloat(\"Gain\", &gain, 0.0f, 1.0f, \"%.2f\");\n"
-        "ImGui::TimedTooltip::TextMD(\"Scroll the wheel to adjust **Gain** (hold `Shift` for fine steps).\");\n"
+        "ImGui::TimedTooltip::TextMD(\"Scroll the mouse-wheel to adjust **Gain** (hold `Shift` for fine steps).\");\n"
         "ImGui::ToggleButton(\"Live Preview\", &preview_on);\n"
         "ImGui::ImGeeBadge();\n"
         "```\n\n"
@@ -929,6 +956,9 @@ inline IMGUI_API const char* GetImGeeUserGuideMarkdown() {
 
     raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{GUIDE_TITLE}}", b.cached_title);
     raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{BRAND}}", eff_brand);
+    raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{MOD_PRIMARY}}", is_macos ? std::string("Cmd") : std::string("Ctrl"));
+    raw_guide = ImGeeBadgeDetail::ReplaceAllCopy(raw_guide, "{{MOD_ALT}}", is_macos ? std::string("Option") : std::string("Alt"));
+    b.cached_is_macos = is_macos;
     b.cached_markdown.swap(raw_guide);
     return b.cached_markdown.c_str();
 #endif
