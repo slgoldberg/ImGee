@@ -894,11 +894,6 @@ public:
             m_frozen_max_id    = 0;
             m_paused_new_count = 0;
         }
-        if (m_config_freeze_active && m_config_frozen_max_id > 0 &&
-            (m_history.empty() || m_history.front().item.id > m_config_frozen_max_id)) {
-            m_config_freeze_active = false;
-            m_config_frozen_max_id = 0;
-        }
         if (m_user_paused && assigned_id > m_frozen_max_id &&
             (assigned_mask & m_last_visible_categories) != 0u) {
             ++m_paused_new_count;
@@ -913,18 +908,9 @@ public:
     void SetPaused(bool paused) {
         if (paused) {
             if (!m_user_paused) {
-                m_user_paused = true;
-                m_frozen_max_id = (m_config_freeze_active && m_config_frozen_max_id > 0)
-                    ? m_config_frozen_max_id
-                    : m_next_id;
+                m_user_paused      = true;
+                m_frozen_max_id    = m_next_id;
                 m_paused_new_count = 0;
-                for (size_t i = 0; i < m_history.size(); ++i) {
-                    const TickerEntry& e = m_history[i];
-                    if (e.item.id > m_frozen_max_id &&
-                        (e.item.category_mask & m_last_visible_categories) != 0u) {
-                        ++m_paused_new_count;
-                    }
-                }
             }
         } else {
             m_user_paused      = false;
@@ -957,6 +943,7 @@ public:
             m_has_render_time  = true;
         }
         ClearFreezeState();
+        m_last_rendered_max_id    = 0;
         m_hovered_last_frame      = false;
         m_pause_active_last_frame = false;
         m_strip_press_active      = false;
@@ -969,6 +956,7 @@ public:
     void ClearHistory() {
         m_history.clear();
         ClearFreezeState();
+        m_last_rendered_max_id    = 0;
         m_hovered_last_frame      = false;
         m_pause_active_last_frame = false;
         m_strip_press_active      = false;
@@ -1031,6 +1019,7 @@ public:
         m_config_clicked        = false;
 
         const double now = TickerDetail::ResolveTickerTime(now_sec);
+        const uint64_t prev_rendered_max_id = m_last_rendered_max_id;
         const bool is_caption_mode = (cfg.motion_mode == TickerMotionMode::CaptionRoll);
         const bool is_vertical_mode = (!is_caption_mode && cfg.layout == TickerLayout::VerticalStack);
         const bool is_sweep_mode    = (!is_caption_mode && !is_vertical_mode &&
@@ -1050,17 +1039,6 @@ public:
             }
         }
 
-        // 0b. Track temporary Quick-Config freeze barrier separately from explicit user pause
-        //     (rising edge latches high-water mark; falling edge clears ONLY Quick-Config freeze,
-        //     preserving explicit m_user_paused cleanly).
-        if (cfg.config_open && !m_prev_config_open) {
-            m_config_freeze_active = true;
-            m_config_frozen_max_id = m_next_id;
-        } else if (!cfg.config_open && m_prev_config_open) {
-            m_config_freeze_active = false;
-            m_config_frozen_max_id = 0;
-        }
-        m_prev_config_open        = cfg.config_open;
         m_last_visible_categories = cfg.visible_categories;
 
         uint64_t eff_frozen_max_id = EffectiveFrozenMaxId();
@@ -1149,6 +1127,7 @@ public:
             m_hovered_last_frame      = false;
             m_pause_active_last_frame = false;
             m_strip_press_active      = false;
+            m_last_rendered_max_id    = 0;
             return ImVec2(0.0f, 0.0f);
         }
 
@@ -1177,6 +1156,7 @@ public:
         bool   paused_pill_hovered = false;
         bool   config_hovered      = false;
         bool   config_clicked      = false;
+        uint64_t rendered_max_id   = 0;
         std::string hovered_detail;
 
         ImGui::PushID(static_cast<const void*>(this));
@@ -1208,6 +1188,11 @@ public:
                 (cfg.show_pause_button   ? 1 : 0) +
                 (cfg.show_config_button  ? 1 : 0);
             const int ctrl_count = ctrl_btn_count + (show_paused_new_pill ? 1 : 0);
+            const float base_ctrl_cluster_w = (ctrl_btn_count > 0)
+                ? (static_cast<float>(ctrl_btn_count) * ctrl_btn_sz +
+                   static_cast<float>(ctrl_btn_count - 1) * ctrl_inner_gp)
+                : 0.0f;
+            const float base_ctrl_res = (ctrl_btn_count > 0) ? (base_ctrl_cluster_w + ctrl_end_gap) : 0.0f;
             float ctrl_cluster_w = 0.0f;
             {
                 bool has_prev_ctrl = false;
@@ -1230,8 +1215,9 @@ public:
                     ctrl_cluster_w += ctrl_btn_sz;
                 }
             }
-            const float left_ctrl_res = (ctrl_count > 0) ? (ctrl_cluster_w + ctrl_end_gap) : 0.0f;
-            const ImVec4 bg_f         = TickerDetail::ResolveBackdropColor(light_theme, cfg.force_opaque_backdrop);
+            const float left_ctrl_res       = (ctrl_count > 0) ? (ctrl_cluster_w + ctrl_end_gap) : 0.0f;
+            const float paused_pill_extra_w = (std::max)(0.0f, left_ctrl_res - base_ctrl_res);
+            const ImVec4 bg_f               = TickerDetail::ResolveBackdropColor(light_theme, cfg.force_opaque_backdrop);
             const ImVec4 border_col = ImVec4(
                 st.Colors[ImGuiCol_Border].x,
                 st.Colors[ImGuiCol_Border].y,
@@ -1242,7 +1228,7 @@ public:
             // Mode A: SmoothSweep (HorizontalQueue continuous right-to-left marquee)
             // ----------------------------------------------------------------
             if (is_sweep_mode) {
-                const float strip_w     = (std::max)(eff_min_w, (std::max)(120.0f * scale, cfg.max_width * scale));
+                const float strip_w     = (std::max)(eff_min_w, (std::max)(120.0f * scale, cfg.max_width * scale)) + paused_pill_extra_w;
                 const float pad_x       = std::round(8.0f * scale);
                 const float pad_y       = std::round(5.0f * scale);
                 const float grip_w      = cfg.show_drag_handle ? std::round(14.0f * scale) : 0.0f;
@@ -1427,7 +1413,7 @@ public:
                 const float pill_h      = std::round(line_h * 0.92f);
                 const float chip_h      = std::ceil((std::max)((std::max)(line_h + chip_pad_y * 2.0f, pill_h + chip_pad_y * 2.0f), (ctrl_count > 0) ? ctrl_btn_sz : 0.0f));
                 const float strip_h     = std::ceil(outer_pad_y * 2.0f + chip_h);
-                const float avail_w     = (std::max)(36.0f, max_w - outer_pad_x * 2.0f - grip_w - left_ctrl_res);
+                const float avail_w     = (std::max)(36.0f, max_w - outer_pad_x * 2.0f - grip_w - base_ctrl_res);
 
                 // Cap candidate slice to newest max_vis live items
                 const size_t cand_start = (live_indices.size() > static_cast<size_t>(max_vis))
@@ -1473,7 +1459,7 @@ public:
                     }
                 }
 
-                const float strip_w = (std::max)(eff_min_w, (std::min)(max_w, std::ceil(grip_w + outer_pad_x * 2.0f + left_ctrl_res + used_w)));
+                const float strip_w = (std::max)(eff_min_w, (std::min)(max_w + paused_pill_extra_w, std::ceil(grip_w + outer_pad_x * 2.0f + left_ctrl_res + used_w)));
                 strip_max = ImVec2(strip_min.x + strip_w, strip_min.y + strip_h);
                 if (cfg.show_drag_handle) {
                     grip_min     = strip_min;
@@ -1614,7 +1600,7 @@ public:
                 }
                 const float box_w = TickerDetail::ClampF(
                     std::ceil(pad_x * 2.0f + left_ctrl_res + stripe_w + stripe_gap + natural_inner_w + 4.0f * scale),
-                    min_w, max_w);
+                    min_w, max_w + paused_pill_extra_w);
                 const float stripe_x      = strip_min.x + pad_x + left_ctrl_res;
                 const float content_x     = stripe_x + stripe_w + stripe_gap;
                 const float content_max_x = strip_min.x + box_w - pad_x;
@@ -1861,10 +1847,10 @@ public:
                     if (cfg.show_pause_button) {
                         if (has_prev_ctrl) next_ctrl_x += ctrl_inner_gp;
                         ImGui::SetCursorScreenPos(ImVec2(next_ctrl_x, ctrl_origin.y));
-                        pause_clicked = ImGui::InvisibleButton("##ticker_pause", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out)) &&
-                                        !ImGui::IsMouseClicked(1);
+                        (void)ImGui::InvisibleButton("##ticker_pause", ImVec2(ctrl_btn_sz_out, ctrl_btn_sz_out));
                         pause_hovered = ImGui::IsItemHovered();
                         const bool pause_held = ImGui::IsItemActive();
+                        pause_clicked = ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
                         if (pause_hovered) {
                             ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
                         }
@@ -2103,6 +2089,13 @@ public:
 #else
                 (void)hovered_detail;
 #endif
+                for (size_t li = 0; li < live_indices.size(); ++li) {
+                    const TickerEntry& e = m_history[live_indices[li]];
+                    if (e.sweep_exited) continue;
+                    if (e.item.id > rendered_max_id) {
+                        rendered_max_id = e.item.id;
+                    }
+                }
             }
         }
         ImGui::PopID();
@@ -2116,9 +2109,46 @@ public:
             return ImVec2(0.0f, 0.0f);
         }
         if (pause_clicked) {
-            TogglePaused();
+            if (!m_user_paused) {
+                bool can_latch_prev = false;
+                if (prev_rendered_max_id > 0) {
+                    for (size_t i = 0; i < m_history.size(); ++i) {
+                        const TickerEntry& e = m_history[i];
+                        if (e.item.id > prev_rendered_max_id) continue;
+                        if (e.live_cleared || e.sweep_exited) continue;
+                        if ((e.item.category_mask & cfg.visible_categories) == 0u) continue;
+                        const bool active_sweep_alive = is_sweep_mode && e.sweep_started && !e.sweep_exited;
+                        if (!active_sweep_alive && IsExpiredAt(e, now)) continue;
+                        can_latch_prev = true;
+                        break;
+                    }
+                }
+                if (can_latch_prev) {
+                    m_user_paused      = true;
+                    m_frozen_max_id    = prev_rendered_max_id;
+                    m_paused_new_count = 0;
+                    for (size_t i = 0; i < m_history.size(); ++i) {
+                        TickerEntry& e = m_history[i];
+                        if (e.item.id > m_frozen_max_id) {
+                            if (is_sweep_mode && e.sweep_started && !e.sweep_exited) {
+                                e.sweep_started = false;
+                                e.sweep_x       = 0.0f;
+                            }
+                            if ((e.item.category_mask & cfg.visible_categories) != 0u) {
+                                ++m_paused_new_count;
+                            }
+                        }
+                    }
+                    rendered_max_id = prev_rendered_max_id;
+                } else {
+                    SetPaused(true);
+                }
+            } else {
+                SetPaused(false);
+            }
             m_pause_active_last_frame = m_user_paused || cfg.config_open || (cfg.pause_on_hover && m_hovered_last_frame);
         }
+        m_last_rendered_max_id = rendered_max_id;
 
         return ImVec2((std::max)(0.0f, strip_max.x - strip_min.x),
                       (std::max)(0.0f, strip_max.y - strip_min.y));
@@ -2353,21 +2383,13 @@ private:
     };
 
     uint64_t EffectiveFrozenMaxId() const {
-        if (m_user_paused) {
-            return m_frozen_max_id;
-        }
-        if (m_config_freeze_active) {
-            return m_config_frozen_max_id;
-        }
-        return 0;
+        return m_user_paused ? m_frozen_max_id : 0;
     }
 
     void ClearFreezeState() {
-        m_user_paused          = false;
-        m_frozen_max_id        = 0;
-        m_paused_new_count     = 0;
-        m_config_freeze_active = false;
-        m_config_frozen_max_id = 0;
+        m_user_paused      = false;
+        m_frozen_max_id    = 0;
+        m_paused_new_count = 0;
     }
 
     double EffectiveElapsedAt(const TickerEntry& e, double now) const {
@@ -2433,9 +2455,7 @@ private:
     bool                    m_user_paused             = false;
     uint64_t                m_frozen_max_id           = 0;
     size_t                  m_paused_new_count        = 0;
-    bool                    m_config_freeze_active    = false;
-    uint64_t                m_config_frozen_max_id    = 0;
-    bool                    m_prev_config_open        = false;
+    uint64_t                m_last_rendered_max_id    = 0;
     uint32_t                m_last_visible_categories = 0xFFFFFFFFu;
     double                  m_last_copy_time          = -100.0;
     ImVec4                  m_last_drag_handle_rect   = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
