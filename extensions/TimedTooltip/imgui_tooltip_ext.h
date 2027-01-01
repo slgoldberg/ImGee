@@ -1065,9 +1065,12 @@ inline bool BeginInfoCard(const char* window_name,
     (void)opened;
 #if defined(IMGUI_INTERNAL_H) || defined(IMGUI_CONTRIB_INTERNAL_INCLUDED)
     // Z-order layering:
-    // - Interactive cards (InfoBox) promote to display & focus front when first appearing onscreen
-    //   or directly clicked (so FindHoveredWindowEx() beats overlapping parent BeginChild panels
-    //   and modals without continuously pulling the InfoBox over tooltips spawned inside it).
+    // - Interactive cards (InfoBox) use ImGuiWindowFlags_Tooltip (Display Layer 1), but
+    //   FindHoveredWindowEx() hit-tests g->Windows in reverse order regardless of display layer.
+    //   Promote display order when first appearing onscreen, when directly clicked, OR when a
+    //   persistent InfoBox (dismiss_on_outside_click = false) was buried under a Layer-0 window
+    //   (provided no active popup/modal sits above it). Only promote focus order on initial open
+    //   or direct card click so typing in a parent window (e.g. SearchFilterBar) never loses focus.
     // - Non-interactive TimedTooltip popups promote to display front every frame so tooltips
     //   always render on the absolute topmost layer above InfoBoxes and modals.
     if (!state.is_offscreen_frame) {
@@ -1077,9 +1080,35 @@ inline bool BeginInfoCard(const char* window_name,
                     const bool clicked_card =
                         ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup) &&
                         (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2));
-                    if (!state.brought_to_front_onscreen || clicked_card) {
+                    bool buried_under_layer0 = false;
+                    bool blocked_by_popup    = false;
+                    if (ImGuiContext* g = ImGui::GetCurrentContext()) {
+                        int my_idx = -1;
+                        for (int wi = 0; wi < g->Windows.Size; ++wi) {
+                            if (g->Windows[wi] == cur_win) {
+                                my_idx = wi;
+                                break;
+                            }
+                        }
+                        if (my_idx >= 0) {
+                            for (int wi = my_idx + 1; wi < g->Windows.Size; ++wi) {
+                                ImGuiWindow* w = g->Windows[wi];
+                                if (!w || !(w->Active || w->WasActive) || w != w->RootWindow) {
+                                    continue;
+                                }
+                                if ((w->Flags & ImGuiWindowFlags_Popup) != 0) {
+                                    blocked_by_popup = true;
+                                } else if ((w->Flags & ImGuiWindowFlags_Tooltip) == 0) {
+                                    buried_under_layer0 = true;
+                                }
+                            }
+                        }
+                    }
+                    if (!state.brought_to_front_onscreen || (buried_under_layer0 && !blocked_by_popup) || clicked_card) {
                         ImGui::BringWindowToDisplayFront(cur_win);
-                        ImGui::BringWindowToFocusFront(cur_win);
+                        if (!state.brought_to_front_onscreen || clicked_card) {
+                            ImGui::BringWindowToFocusFront(cur_win);
+                        }
                         state.brought_to_front_onscreen = true;
                     }
                 } else {

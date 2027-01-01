@@ -8412,6 +8412,178 @@ static void RunSection7zzzsFileDialogSortAndAutocompleteTests(ImGuiIO& io) {
     ImGui::GetStyle() = savedStyle;
 }
 
+static void RunSection7zzztPersistentInfoBoxHitTestTests(ImGuiIO& io) {
+    const ImVec2     savedDisp  = io.DisplaySize;
+    const ImGuiStyle savedStyle = ImGui::GetStyle();
+    const bool       savedDyn   = ImGui::GetDynamicCursorsEnabled();
+
+    ImGui::StyleColorsDark();
+    ImGui::SetDynamicCursorsEnabled(true);
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+
+    auto setMouse7zzzt = [&](ImVec2 pos, bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+        io.AddMousePosEvent(pos.x, pos.y);
+        io.AddMouseButtonEvent(0, down);
+#else
+        io.MousePos     = pos;
+        io.MouseDown[0] = down;
+#endif
+    };
+
+    auto findDisplayIdx = [](ImGuiWindow* target) -> int {
+        ImGuiContext* g = ImGui::GetCurrentContext();
+        if (!g || !target) return -1;
+        for (int i = 0; i < g->Windows.Size; ++i) {
+            if (g->Windows[i] == target) return i;
+        }
+        return -1;
+    };
+
+    bool         ibOpen       = true;
+    bool         wantPopup    = false;
+    bool         closePopup   = false;
+    char         searchBuf[64] = {0};
+    ImGuiWindow* parentWin    = nullptr;
+    ImGuiWindow* ibWin        = nullptr;
+    ImGuiWindow* popupWin     = nullptr;
+    ImVec2       inputCtr(0.0f, 0.0f);
+    ImVec2       ibPos(0.0f, 0.0f);
+    ImVec2       ibSize(0.0f, 0.0f);
+    ImVec2       ibPad(0.0f, 0.0f);
+
+    ImGui::InfoBoxConfig ibCfg;
+    ibCfg.preset                   = ImGui::InfoCardPreset::IdeInspector;
+    ibCfg.interactive              = true;
+    ibCfg.show_close_button        = true;
+    ibCfg.dismiss_on_outside_click = false;
+    ibCfg.dismiss_on_escape        = false;
+
+    const ImVec2 anchorMin(200.0f, 160.0f);
+    const ImVec2 anchorMax(260.0f, 184.0f);
+    const ImVec2 offPt(-FLT_MAX, -FLT_MAX);
+
+    auto stepFrame = [&](ImVec2 pt, bool down) {
+        setMouse7zzzt(pt, down);
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+
+        ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##parent_7zzzt", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
+            parentWin = ImGui::GetCurrentWindow();
+            ImGui::SetNextItemWidth(220.0f);
+            ImGui::InputText("##search_7zzzt", searchBuf, sizeof(searchBuf));
+            const ImVec2 rmin = ImGui::GetItemRectMin();
+            const ImVec2 rmax = ImGui::GetItemRectMax();
+            inputCtr = ImVec2((rmin.x + rmax.x) * 0.5f, (rmin.y + rmax.y) * 0.5f);
+
+            if (wantPopup && !ImGui::IsPopupOpen("##popup_7zzzt")) {
+                ImGui::OpenPopup("##popup_7zzzt");
+            }
+            ImGui::SetNextWindowPos(ImVec2(120.0f, 120.0f), ImGuiCond_Always);
+            if (ImGui::BeginPopup("##popup_7zzzt")) {
+                popupWin = ImGui::GetCurrentWindow();
+                ImGui::TextUnformatted("Active popup above InfoBox");
+                if (closePopup) {
+                    ImGui::CloseCurrentPopup();
+                    closePopup = false;
+                }
+                ImGui::EndPopup();
+            }
+        }
+        ImGui::End();
+
+        if (ImGui::BeginInfoBox("##ib_persist_7zzzt", &ibOpen, anchorMin, anchorMax, ibCfg)) {
+            ibWin  = ImGui::GetCurrentWindow();
+            ibPos  = ImGui::GetWindowPos();
+            ibSize = ImGui::GetWindowSize();
+            ibPad  = ImGui::GetStyle().WindowPadding;
+            ImGui::TextUnformatted("Persistent InfoBox body text for hit-test regression.");
+            ImGui::EndInfoBox();
+        }
+
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    };
+
+    // 1. Open persistent InfoBox, settle onscreen, click parent Layer-0 InputText & type:
+    //    InfoBox must re-promote ahead of parent WITHOUT stealing keyboard focus, and [X] must close it.
+    for (int f = 0; f < 4; ++f) {
+        stepFrame(offPt, false);
+    }
+    IMGEE_TEST_CHECK(ibOpen);
+    IMGEE_TEST_CHECK(parentWin != nullptr && ibWin != nullptr);
+    IMGEE_TEST_CHECK(ibSize.x >= 35.0f && ibSize.y >= 20.0f);
+    IMGEE_TEST_CHECK(findDisplayIdx(ibWin) > findDisplayIdx(parentWin));
+
+    // Click InputText in parent Layer-0 window (brings parentWin to front of g->Windows & gives it keyboard focus)
+    stepFrame(inputCtr, false);
+    stepFrame(inputCtr, true);
+    stepFrame(inputCtr, false);
+
+    // Type into parent's InputText across subsequent frames
+    io.AddInputCharactersUTF8("abc");
+    stepFrame(offPt, false);
+    stepFrame(offPt, false);
+
+    IMGEE_TEST_CHECK(ibOpen);
+    IMGEE_TEST_CHECK(findDisplayIdx(ibWin) > findDisplayIdx(parentWin));
+    IMGEE_TEST_CHECK(ImGui::GetCurrentContext()->NavWindow == parentWin);
+    IMGEE_TEST_CHECK(ImGui::GetCurrentContext()->ActiveId != 0);
+    IMGEE_TEST_CHECK(std::strcmp(searchBuf, "abc") == 0);
+
+    // Click [X] in top-right corner of persistent InfoBox -> closes cleanly!
+    const ImVec2 closeBtnPt(ibPos.x + ibSize.x - ibPad.x - 8.0f, ibPos.y + ibPad.y + 8.0f);
+    stepFrame(closeBtnPt, false);
+    stepFrame(closeBtnPt, true);
+    stepFrame(closeBtnPt, false);
+    IMGEE_TEST_CHECK(!ibOpen);
+
+    // 2. Active popup above persistent InfoBox must block InfoBox promotion until popup closes,
+    //    then InfoBox re-promotes cleanly above parent Layer-0 window and [X] works again.
+    ibOpen = true;
+    for (int f = 0; f < 4; ++f) {
+        stepFrame(offPt, false);
+    }
+    IMGEE_TEST_CHECK(ibOpen);
+    IMGEE_TEST_CHECK(findDisplayIdx(ibWin) > findDisplayIdx(parentWin));
+
+    // Click parent window & open popup above both parent and persistent InfoBox
+    stepFrame(inputCtr, false);
+    stepFrame(inputCtr, true);
+    wantPopup = true;
+    stepFrame(inputCtr, false);
+    for (int f = 0; f < 3; ++f) {
+        stepFrame(offPt, false);
+    }
+    IMGEE_TEST_CHECK(ibOpen);
+    IMGEE_TEST_CHECK(popupWin != nullptr && popupWin->WasActive);
+    IMGEE_TEST_CHECK(findDisplayIdx(ibWin) < findDisplayIdx(popupWin));
+
+    // Close popup: once popup deactivates, InfoBox must re-promote ahead of parentWin
+    wantPopup  = false;
+    closePopup = true;
+    for (int f = 0; f < 4; ++f) {
+        stepFrame(offPt, false);
+    }
+    IMGEE_TEST_CHECK(ibOpen);
+    IMGEE_TEST_CHECK(!popupWin->WasActive);
+    IMGEE_TEST_CHECK(findDisplayIdx(ibWin) > findDisplayIdx(parentWin));
+
+    // Verify [X] is hit-testable again after popup dismissal
+    const ImVec2 closeBtnPt2(ibPos.x + ibSize.x - ibPad.x - 8.0f, ibPos.y + ibPad.y + 8.0f);
+    stepFrame(closeBtnPt2, false);
+    stepFrame(closeBtnPt2, true);
+    stepFrame(closeBtnPt2, false);
+    IMGEE_TEST_CHECK(!ibOpen);
+
+    io.DisplaySize = savedDisp;
+    setMouse7zzzt(offPt, false);
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
+    ImGui::GetStyle() = savedStyle;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -24668,6 +24840,10 @@ int main(int argc, char** argv) {
 
     // Section 7zzzs: FileDialog case-insensitive alphabetical sort & OpenFileDialog File: autocomplete
     RunSection7zzzsFileDialogSortAndAutocompleteTests(io);
+
+    // Section 7zzzt: Persistent interactive InfoBox (dismiss_on_outside_click = false) display-order
+    // re-promotion after clicking Layer-0 parent (without focus theft) & popup z-order deferral
+    RunSection7zzztPersistentInfoBoxHitTestTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
