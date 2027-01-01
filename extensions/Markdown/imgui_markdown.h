@@ -4003,6 +4003,30 @@ namespace ImGui
             return total_w;
         }
 
+        inline bool MatchCellBrTag( const char* cur, const char* end, const char*& out_after )
+        {
+            if( !cur || cur >= end || *cur != '<' ) return false;
+            const char* gt = nullptr;
+            for( const char* s = cur + 1; s < end; ++s )
+            {
+                if( *s == '>' ) { gt = s; break; }
+                if( *s == '\n' || *s == '<' ) return false;
+            }
+            if( !gt || gt <= cur + 1 ) return false;
+            const char* ns = cur + 1;
+            const char* ne = ns;
+            while( ne < gt && *ne != ' ' && *ne != '\t' && *ne != '/' && *ne != '=' && *ne != ':' ) ++ne;
+            if( ( ne - ns ) != 2 || !StrCaseEqualN( ns, "br", 2 ) ) return false;
+            const char* after = gt + 1;
+            if( ( end - after ) >= 5 && after[0] == '<' && after[1] == '/' &&
+                StrCaseEqualN( after + 2, "br", 2 ) && after[4] == '>' )
+            {
+                after += 5;
+            }
+            out_after = after;
+            return true;
+        }
+
         inline float CalcCellVisualWidth( const TableCell& cell, bool is_header, const MarkdownConfig& mdConfig_ )
         {
             if( cell.empty() ) return 0.0f;
@@ -4013,27 +4037,91 @@ namespace ImGui
             while( end > p && ( end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n' ) ) --end;
             if( p >= end ) return 0.0f;
 
-            if( MarkdownDetail::GetMeasureInlineWidthFn() )
+            const auto measure_fn = MarkdownDetail::GetMeasureInlineWidthFn();
+            bool pushed_hdr = false;
+            MarkdownConfig hdr_cfg = mdConfig_;
+            const MarkdownConfig* eff_cfg = &mdConfig_;
+            if( measure_fn && is_header )
             {
-                if( is_header )
+                ImFont* hdr_font = mdConfig_.boldFont
+                    ? mdConfig_.boldFont
+                    : mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font;
+                if( hdr_font )
                 {
-                    ImFont* hdr_font = mdConfig_.boldFont
-                        ? mdConfig_.boldFont
-                        : mdConfig_.headingFormats[ MarkdownConfig::NUMHEADINGS - 1 ].font;
-                    if( hdr_font )
-                    {
-                        MarkdownConfig hdr_cfg = mdConfig_;
-                        hdr_cfg.regularFont = hdr_font;
-                        MarkdownDetail::PushMarkdownFont( hdr_font );
-                        const float w = MarkdownDetail::GetMeasureInlineWidthFn()( p, static_cast<size_t>( end - p ), &hdr_cfg );
-                        ImGui::PopFont();
-                        return w;
-                    }
+                    hdr_cfg.regularFont = hdr_font;
+                    eff_cfg = &hdr_cfg;
+                    MarkdownDetail::PushMarkdownFont( hdr_font );
+                    pushed_hdr = true;
                 }
-                return MarkdownDetail::GetMeasureInlineWidthFn()( p, static_cast<size_t>( end - p ), &mdConfig_ );
             }
 
-            return CalcInlineSpanVisualWidth( p, end, is_header, mdConfig_, 0 );
+            auto measureSingleLine = [&]( const char* ls, const char* le ) -> float
+            {
+                while( ls < le && ( *ls == ' ' || *ls == '\t' || *ls == '\r' || *ls == '\n' ) ) ++ls;
+                while( le > ls && ( le[-1] == ' ' || le[-1] == '\t' || le[-1] == '\r' || le[-1] == '\n' ) ) --le;
+                if( ls >= le ) return 0.0f;
+                if( measure_fn )
+                {
+                    return measure_fn( ls, static_cast<size_t>( le - ls ), eff_cfg );
+                }
+                return CalcInlineSpanVisualWidth( ls, le, is_header, mdConfig_, 0 );
+            };
+
+            float max_w = 0.0f;
+            const char* line_start = p;
+            const char* cur = p;
+            bool in_code = false;
+            while( cur < end )
+            {
+                if( *cur == '`' )
+                {
+                    if( in_code )
+                    {
+                        in_code = false;
+                        ++cur;
+                        continue;
+                    }
+                    else
+                    {
+                        const char* close_bt = (const char*)memchr( cur + 1, '`', static_cast<size_t>( end - ( cur + 1 ) ) );
+                        if( close_bt )
+                        {
+                            in_code = true;
+                            ++cur;
+                            continue;
+                        }
+                    }
+                }
+                if( !in_code )
+                {
+                    if( *cur == '\n' )
+                    {
+                        const float lw = measureSingleLine( line_start, cur );
+                        if( lw > max_w ) max_w = lw;
+                        ++cur;
+                        line_start = cur;
+                        continue;
+                    }
+                    const char* after_br = nullptr;
+                    if( MatchCellBrTag( cur, end, after_br ) )
+                    {
+                        const float lw = measureSingleLine( line_start, cur );
+                        if( lw > max_w ) max_w = lw;
+                        cur = after_br;
+                        line_start = cur;
+                        continue;
+                    }
+                }
+                ++cur;
+            }
+            const float tail_w = measureSingleLine( line_start, end );
+            if( tail_w > max_w ) max_w = tail_w;
+
+            if( pushed_hdr )
+            {
+                ImGui::PopFont();
+            }
+            return max_w;
         }
 
         inline std::string GetCellPlainText( const TableCell& cell )

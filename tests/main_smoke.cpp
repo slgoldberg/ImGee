@@ -4610,18 +4610,38 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
 
         // Validate embedded User Guide content, headings, TOC parse, OS-native modifiers & copy hygiene
         const bool savedMacOsBeh = io.ConfigMacOSXBehaviors;
-        auto checkNoBareWheel = [](const char* text) {
-            const std::string s(text ? text : "");
-            std::string lo = s;
+        // Helper: ensure every occurrence of "wheel" in prose (outside <kbd>...</kbd>) is prefixed
+        // with "mouse-"/"mouse ", while <kbd>...</kbd> keycaps use concise "Wheel" (never "Mouse-Wheel").
+        auto checkWheelConventions = [](const char* text) {
+            IMGEE_TEST_CHECK(text != nullptr);
+            std::string lo(text ? text : "");
             for (size_t i = 0; i < lo.size(); ++i) {
                 const unsigned char uc = static_cast<unsigned char>(lo[i]);
                 if (uc >= 'A' && uc <= 'Z') lo[i] = static_cast<char>(uc + ('a' - 'A'));
             }
+            // Strip <kbd>...</kbd> spans for prose check and verify zero "mouse-wheel" inside <kbd>
+            std::string prose;
+            prose.reserve(lo.size());
+            size_t scan = 0;
+            while (scan < lo.size()) {
+                const size_t ko = lo.find("<kbd>", scan);
+                if (ko == std::string::npos) {
+                    prose.append(lo, scan, lo.size() - scan);
+                    break;
+                }
+                prose.append(lo, scan, ko - scan);
+                const size_t kc = lo.find("</kbd>", ko + 5);
+                IMGEE_TEST_CHECK(kc != std::string::npos);
+                const std::string inside = lo.substr(ko + 5, kc - (ko + 5));
+                IMGEE_TEST_CHECK(inside.find("mouse-wheel") == std::string::npos);
+                IMGEE_TEST_CHECK(inside.find("mouse wheel") == std::string::npos);
+                scan = kc + 6;
+            }
             size_t pos = 0;
-            while ((pos = lo.find("wheel", pos)) != std::string::npos) {
+            while ((pos = prose.find("wheel", pos)) != std::string::npos) {
                 const bool hasMousePrefix =
-                    (pos >= 6 && (lo.compare(pos - 6, 6, "mouse-") == 0 || lo.compare(pos - 6, 6, "mouse ") == 0)) ||
-                    (pos >= 5 && lo.compare(pos - 5, 5, "mouse") == 0);
+                    (pos >= 6 && (prose.compare(pos - 6, 6, "mouse-") == 0 || prose.compare(pos - 6, 6, "mouse ") == 0)) ||
+                    (pos >= 5 && prose.compare(pos - 5, 5, "mouse") == 0);
                 IMGEE_TEST_CHECK(hasMousePrefix);
                 pos += 5;
             }
@@ -4632,34 +4652,36 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         const char* macGuide1 = ImGui::GetImGeeUserGuideMarkdown();
         const char* macGuide2 = ImGui::GetImGeeUserGuideMarkdown();
         IMGEE_TEST_CHECK(macGuide1 != nullptr && macGuide1 == macGuide2);
-        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Cmd + Mouse-Wheel") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Option + Mouse-Wheel") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(macGuide1, "Shift + Mouse-Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "<kbd>Cmd + Wheel</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "<kbd>Option + Wheel</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "<kbd>Shift + Wheel</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macGuide1, "<kbd>Wheel</kbd>") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "Ctrl") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "Alt") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "Cmd+F") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "Ctrl+F") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "{{MOD_PRIMARY}}") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(macGuide1, "{{MOD_ALT}}") == nullptr);
-        checkNoBareWheel(macGuide1);
+        checkWheelConventions(macGuide1);
 
         // Windows/Linux mode: Ctrl & Alt ONLY (zero Cmd / Option) + cache regenerates cleanly on toggle
         io.ConfigMacOSXBehaviors = false;
         const char* winGuide1 = ImGui::GetImGeeUserGuideMarkdown();
         const char* winGuide2 = ImGui::GetImGeeUserGuideMarkdown();
         IMGEE_TEST_CHECK(winGuide1 != nullptr && winGuide1 == winGuide2);
-        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Ctrl + Mouse-Wheel") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Alt + Mouse-Wheel") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(winGuide1, "Shift + Mouse-Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "<kbd>Ctrl + Wheel</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "<kbd>Alt + Wheel</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "<kbd>Shift + Wheel</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winGuide1, "<kbd>Wheel</kbd>") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(winGuide1, "Cmd") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(winGuide1, "Option") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(winGuide1, "Ctrl+F") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(winGuide1, "Cmd+F") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(winGuide1, "{{MOD_PRIMARY}}") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(winGuide1, "{{MOD_ALT}}") == nullptr);
-        checkNoBareWheel(winGuide1);
+        checkWheelConventions(winGuide1);
 
-        // Restore native OS modifier flag & validate shared structure and updated v1.8.0 copy
+        // Restore native OS modifier flag & validate shared structure, real icons/badges/kbd & zero ASCII art
         io.ConfigMacOSXBehaviors = savedMacOsBeh;
         const char* guide = ImGui::GetImGeeUserGuideMarkdown();
         IMGEE_TEST_CHECK(guide != nullptr);
@@ -4676,10 +4698,29 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(guide, "mouse- and mouse-wheel-first") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "**<icon search /> Find**") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "**Contents** jump menu") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "`[Fit]` / `[Undo]`") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "**Fit / Undo button:**") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "in the top-right corner") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "Pause / Resume") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "`+N`") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<icon pause />") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<icon play />") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<icon cross />") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<icon undo />") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<icon external-link />") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge>+N</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge>x 3</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge>1.4s</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<kbd>Enter</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<kbd>Shift + Enter</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<kbd>Esc</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<kbd>-</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<kbd>+</kbd>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<br>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "[||]") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "[>]") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "[X]") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "`[Fit]`") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "`[Undo]`") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "Hover control +") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "top grab pill") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "Collapsible Contents") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "collapsible **Contents**") == nullptr);
@@ -4690,7 +4731,11 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(guide, "\xE2\x80\x93") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "\xE2\x80\x94") == nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "PyGee") == nullptr);
-        checkNoBareWheel(ImGui::GetAboutImGeeMarkdown());
+        const char* aboutMd = ImGui::GetAboutImGeeMarkdown();
+        IMGEE_TEST_CHECK(aboutMd != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(aboutMd, "**Zoom & Fit**") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(aboutMd, "`[Fit]`") == nullptr);
+        checkWheelConventions(aboutMd);
 
         std::vector<ImGui::DocumentTocEntry> toc;
         std::string firstH1;
@@ -15205,9 +15250,9 @@ int main(int argc, char** argv) {
                     CompleteHeadlessRenderTextures();
                 }
 
-                // 7zd. Geometry-Driven Vector Icon Bounds Self-Verification (All 31 Canonical Icons):
+                // 7zd. Geometry-Driven Vector Icon Bounds Self-Verification (All 33 Canonical Icons):
                 {
-                    static const char* const kAll31Icons[31] = {
+                    static const char* const kAll33Icons[33] = {
                         "undo", "redo", "external-link",
                         "caret-up", "caret-down", "caret-left", "caret-right",
                         "arrow-up", "arrow-down", "arrow-left", "arrow-right",
@@ -15215,8 +15260,15 @@ int main(int argc, char** argv) {
                         "gear", "info", "lightbulb", "important",
                         "warning", "caution", "star",
                         "search", "plane", "compass", "circle", "square",
-                        "ouroboros", "ouroboros-alt", "imgee", "magnet"
+                        "ouroboros", "ouroboros-alt", "imgee", "magnet",
+                        "pause", "play"
                     };
+                    IMGEE_TEST_CHECK(ImGui::IsVectorIcon("pause"));
+                    IMGEE_TEST_CHECK(ImGui::IsVectorIcon("play"));
+                    IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("pause"));
+                    IMGEE_TEST_CHECK(ImGui::IsResolvableIcon("play"));
+                    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("pause") == 0xF04Cu);
+                    IMGEE_TEST_CHECK(ImGui::Detail::LookupSemanticFontAwesomeCodepoint("play") == 0xF04Bu);
 
                     // Alias normalization & default fallback check
                     float aliasMin = 0.0f, aliasMax = 0.0f, canonMin = 0.0f, canonMax = 0.0f;
@@ -15232,7 +15284,7 @@ int main(int argc, char** argv) {
 
                     // Draw every canonical icon at 24px into a real window draw list with AA flags
                     // cleared and assert GetVectorIconHorizontalBounds + CalcInlineIconAdvance match
-                    // the real rendered VtxBuffer inked [min_x, max_x] for all 28 icons.
+                    // the real rendered VtxBuffer inked [min_x, max_x] for all 33 icons.
                     ImGui::NewFrame();
                     ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
                     ImGui::SetNextWindowSize(ImVec2(320.0f, 200.0f), ImGuiCond_Always);
@@ -15245,8 +15297,8 @@ int main(int argc, char** argv) {
 
                     const float probeSize = 24.0f;
                     const ImVec2 probeOrigin(64.0f, 64.0f);
-                    for (int iconIdx = 0; iconIdx < 31; ++iconIdx) {
-                        const char* iconName = kAll31Icons[iconIdx];
+                    for (int iconIdx = 0; iconIdx < 33; ++iconIdx) {
+                        const char* iconName = kAll33Icons[iconIdx];
                         const int vtxStart = ibDl->VtxBuffer.Size;
                         const bool drawn = ImGui::DrawVectorIcon(ibDl, probeOrigin, probeSize, IM_COL32(255, 255, 255, 255), iconName);
                         IMGEE_TEST_CHECK(drawn);
@@ -23090,6 +23142,9 @@ int main(int argc, char** argv) {
                         float wHelloReg = 0.0f, wHelloBig = 0.0f, wHelloHuge = 0.0f, wHelloSmall = 0.0f, wHelloTiny = 0.0f;
                         float wBoldNested = 0.0f, wBoldPlain = 0.0f, wHeaderCell = 0.0f, wBodyCell = 0.0f;
                         float wCppText = 0.0f, wCppRaw = 0.0f;
+                        float wBrLine1 = 0.0f, wBrLine2 = 0.0f, wBrCell = 0.0f, wBrSelfCloseCell = 0.0f, wBrMeasLine = 0.0f;
+                        float wBrCodeCell = 0.0f, wBrCodePlain = 0.0f;
+                        float brTableH = 0.0f, brLineH = 16.0f;
                         float tblCol0Given = 0.0f;
                         int   tblIdx7zzh = -1;
 
@@ -23097,6 +23152,10 @@ int main(int argc, char** argv) {
                             std::string("| Command | Action |\n") +
                             "| :--- | :--- |\n" +
                             "| " + sBigMonoBadge + " | <b><color=#ffd27d>Wind direction toggle</color></b> |\n";
+                        const std::string brTableMd =
+                            "| Goal | Gesture |\n"
+                            "| :--- | :--- |\n"
+                            "| Fine / Coarse | **Fine (`0.25x`):** Hover + <kbd>Shift + Wheel</kbd><br>**Coarse (`4x`):** Hover + <kbd>Cmd + Wheel</kbd> |\n";
 
                         for (int f = 0; f < 2; ++f) {
                             io.DeltaTime = 1.0f / 60.0f;
@@ -23144,6 +23203,21 @@ int main(int argc, char** argv) {
                                 ImGui::MarkdownDetail::GetNativeFontPixelSize(atlasFonts.regular16),
                                 FLT_MAX, 0.0f, sCpp7zzh, sCpp7zzh + 7).x;
 
+                            // <br> / <br/> multi-line GFM table cell width = max(line1_w, line2_w), not sum!
+                            const char* sBr1 = "**Fine (`0.25x`):** Hover + <kbd>Shift + Wheel</kbd>";
+                            const char* sBr2 = "**Coarse (`4x`):** Hover + <kbd>Cmd + Wheel</kbd>";
+                            const std::string sBrCombined   = std::string(sBr1) + "<br>" + sBr2;
+                            const std::string sBrSelfClose  = std::string(sBr1) + "<br />" + sBr2;
+                            wBrLine1         = measCell(sBr1, false, mdCfg7zzh);
+                            wBrLine2         = measCell(sBr2, false, mdCfg7zzh);
+                            wBrCell          = measCell(sBrCombined.c_str(), false, mdCfg7zzh);
+                            wBrSelfCloseCell = measCell(sBrSelfClose.c_str(), false, mdCfg7zzh);
+                            wBrMeasLine      = ImGui::MeasureMarkdownLineWidth(sBrCombined.c_str(), sBrCombined.size(), &mdCfg7zzh);
+                            // Inline backtick `<br>` must NOT split
+                            const char* sBrCode = "Use `<br>` between lines";
+                            wBrCodeCell  = measCell(sBrCode, false, mdCfg7zzh);
+                            wBrCodePlain = measCell("Use ", false, mdCfg7zzh) + measCell(" between lines", false, mdCfg7zzh);
+
                             // Render 2-column GFM table containing <big><badge ... mono>...</badge></big> in Col 0
                             const int tBefore = ImGui::GetCurrentContext()->Tables.GetBufSize();
                             ImGui::MD::TextWrapped(badgeTableMd, &mdCfg7zzh);
@@ -23155,6 +23229,12 @@ int main(int argc, char** argv) {
                                     tblCol0Given = tbl->Columns[0].WidthGiven;
                                 }
                             }
+
+                            // Render multi-line <br> GFM table cell cleanly across two lines
+                            brLineH = ImGui::GetTextLineHeight();
+                            const float brY0 = ImGui::GetCursorScreenPos().y;
+                            ImGui::MD::TextWrapped(brTableMd, &mdCfg7zzh);
+                            brTableH = ImGui::GetCursorScreenPos().y - brY0;
 
                             ImGui::End();
                             ImGui::Render();
@@ -23188,6 +23268,16 @@ int main(int argc, char** argv) {
                         IMGEE_TEST_CHECK(std::fabs(wBoldNested - wBoldPlain) < 0.05f);
                         IMGEE_TEST_CHECK(wHeaderCell > wBodyCell * 1.25f);
                         IMGEE_TEST_CHECK(std::fabs(wCppText - wCppRaw) < 0.5f);
+
+                        // <br> / <br /> GFM table cell measures max(line1_w, line2_w), never line1_w + line2_w
+                        const float expectedBrMax = (std::max)(wBrLine1, wBrLine2);
+                        IMGEE_TEST_CHECK(wBrLine1 > 80.0f && wBrLine2 > 80.0f);
+                        IMGEE_TEST_CHECK(std::fabs(wBrCell - expectedBrMax) < 0.5f);
+                        IMGEE_TEST_CHECK(std::fabs(wBrSelfCloseCell - expectedBrMax) < 0.5f);
+                        IMGEE_TEST_CHECK(std::fabs(wBrMeasLine - expectedBrMax) < 0.5f);
+                        IMGEE_TEST_CHECK(wBrCell < (wBrLine1 + wBrLine2) * 0.65f);
+                        IMGEE_TEST_CHECK(wBrCodeCell > wBrCodePlain);
+                        IMGEE_TEST_CHECK(brTableH > brLineH * 2.5f); // Header row + 2-line <br> data row
 
                         ImGui::ClearFontRoles();
                         ImGui::GetStyle() = savedSty7zzh;

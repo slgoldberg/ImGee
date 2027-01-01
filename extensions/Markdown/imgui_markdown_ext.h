@@ -1022,6 +1022,7 @@ namespace ImGui {
         };
 
         float total_w = 0.0f;
+        float max_line_w = 0.0f;
         std::string seg;
 
         const float clamp_ovr = MarkdownDetail::GetActiveCaptionFontSizeOverride();
@@ -1091,6 +1092,14 @@ namespace ImGui {
 
             if (in_code_span) {
                 seg.push_back(c);
+                ++i;
+                continue;
+            }
+
+            if (c == '\n') {
+                flush_seg(cur_font);
+                if (total_w > max_line_w) max_line_w = total_w;
+                total_w = 0.0f;
                 ++i;
                 continue;
             }
@@ -1264,13 +1273,30 @@ namespace ImGui {
                     size_t name_start = i + 1;
                     size_t name_end = tag_close;
                     for (size_t k = name_start; k < tag_close; ++k) {
-                        if (text[k] == '=' || text[k] == ' ' || text[k] == '\t' || text[k] == ':') {
+                        if (text[k] == '=' || text[k] == ' ' || text[k] == '\t' || text[k] == ':' || text[k] == '/') {
                             name_end = k;
                             break;
                         }
                     }
                     std::string tag_name = std::string(text + name_start, name_end - name_start);
                     for (char& ch : tag_name) ch = (char)tolower((unsigned char)ch);
+
+                    // Void line-break tag (<br>, <br/>, <br />, <br></br>): split and measure max single-line width
+                    if (tag_name == "br") {
+                        flush_seg(cur_font);
+                        if (total_w > max_line_w) max_line_w = total_w;
+                        total_w = 0.0f;
+                        size_t next_i = tag_close + 1;
+                        if (next_i + 5 <= len && text[next_i] == '<' && text[next_i + 1] == '/' &&
+                            (text[next_i + 2] == 'b' || text[next_i + 2] == 'B') &&
+                            (text[next_i + 3] == 'r' || text[next_i + 3] == 'R') &&
+                            text[next_i + 4] == '>') {
+                            next_i += 5;
+                        }
+                        while (next_i < len && (text[next_i] == ' ' || text[next_i] == '\t')) ++next_i;
+                        i = next_i;
+                        continue;
+                    }
 
                     std::string close_tag = "</" + tag_name + ">";
                     size_t close_pos = std::string::npos;
@@ -1526,7 +1552,7 @@ namespace ImGui {
             ++i;
         }
         flush_seg(cur_font);
-        return total_w;
+        return (total_w > max_line_w) ? total_w : max_line_w;
     }
 
     // Pre-measures the total rendered horizontal advance width of an inline Markdown line,

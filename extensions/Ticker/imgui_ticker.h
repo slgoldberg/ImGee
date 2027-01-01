@@ -356,7 +356,10 @@ namespace TickerDetail {
         if (!dl || sz <= 2.0f) return;
 #if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
         // Shift FA play triangle slightly right so its visual center of mass sits dead-center
-        const float opt_x = std::round(sz * 0.08f);
+        // (procedural vector "play" is already optically balanced inside its box)
+        const bool using_fa = ImGui::GetPreferFontAwesomeIcons() &&
+                              ImGui::Detail::ActiveFontHasPuaGlyph(0xF04Bu);
+        const float opt_x = using_fa ? std::round(sz * 0.08f) : 0.0f;
         const ImVec2 tl(center.x - sz * 0.5f + opt_x, center.y - sz * 0.5f);
         if (ImGui::DrawIconUnified(dl, tl, sz, col, "play", nullptr, true, nullptr)) {
             return;

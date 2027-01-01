@@ -426,7 +426,8 @@ namespace ImGui {
                 n == "gear" || n == "info" || n == "lightbulb" || n == "important" ||
                 n == "warning" || n == "caution" || n == "star" ||
                 n == "search" || n == "plane" || n == "compass" || n == "circle" || n == "square" ||
-                n == "ouroboros" || n == "ouroboros-alt" || n == "imgee" || n == "magnet");
+                n == "ouroboros" || n == "ouroboros-alt" || n == "imgee" || n == "magnet" ||
+                n == "pause" || n == "play");
     }
 
     // -------------------------------------------------------------------------
@@ -938,6 +939,31 @@ namespace ImGui {
 #endif
             return true;
         }
+        if (id == "pause") {
+            // Two crisp vertical rounded bars centered symmetrically inside [pos .. pos + size]
+            const float bar_w  = size * 0.22f;
+            const float gap    = size * 0.18f;
+            const float bar_h  = size * 0.68f;
+            const float tot_w  = bar_w * 2.0f + gap;
+            const float x0     = center.x - tot_w * 0.5f;
+            const float y0     = center.y - bar_h * 0.5f;
+            const float r      = Detail::IconMin(size * 0.06f, bar_w * 0.35f);
+            draw_list->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bar_w, y0 + bar_h), col, r);
+            draw_list->AddRectFilled(ImVec2(x0 + bar_w + gap, y0), ImVec2(x0 + tot_w, y0 + bar_h), col, r);
+            return true;
+        }
+        if (id == "play") {
+            // Optically centered right-pointing triangle matching DrawTickerPlayGlyph's optical balance
+            const float x0 = center.x - size * 0.23f;
+            const float x1 = center.x + size * 0.35f;
+            const float hy = size * 0.34f;
+            draw_list->AddTriangleFilled(
+                ImVec2(x0, center.y - hy),
+                ImVec2(x0, center.y + hy),
+                ImVec2(x1, center.y),
+                col);
+            return true;
+        }
 
         return false;
     }
@@ -986,6 +1012,8 @@ namespace ImGui {
         else if (id == "ouroboros-alt") { out_min_frac = 0.141f; out_max_frac = 0.938f; }
         else if (id == "imgee")         { out_min_frac = 0.058f; out_max_frac = 0.942f; }
         else if (id == "magnet")        { out_min_frac = 0.130f; out_max_frac = 0.870f; }
+        else if (id == "pause")         { out_min_frac = 0.190f; out_max_frac = 0.810f; }
+        else if (id == "play")          { out_min_frac = 0.270f; out_max_frac = 0.850f; }
     }
 
     // -------------------------------------------------------------------------

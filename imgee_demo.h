@@ -2403,8 +2403,8 @@ inline void RenderTabTooltipsBadgesSpinners(ImGeeDemoState& st) {
 
 inline void RenderTabVectorIcons(ImGeeDemoState& st) {
     static const DemoHeaderTag kIconTags[] = {
-        { DemoTag_Pill, "31 Built-In Icons -- Click Any Tile to Copy", 1,
-          "**Procedural Vector Icons (`imgui_icons.h`)**\n31 crisp antialiased icons rendered straight to `ImDrawList` -- click any tile to copy its `:shortcode:` for Markdown, `StyledText`, or `ImGui::Icon(...)`." }
+        { DemoTag_Pill, "33 Built-In Icons -- Click Any Tile to Copy", 1,
+          "**Procedural Vector Icons (`imgui_icons.h`)**\n33 crisp antialiased icons rendered straight to `ImDrawList` -- click any tile to copy its `:shortcode:` for Markdown, `StyledText`, or `ImGui::Icon(...)`." }
     };
     DemoSectionHeader(st, "Procedural Vector Icon Browser", kIconTags, 1);
 #if defined(CONTRIB_ICONS_AVAILABLE) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_ICONS)
@@ -2416,7 +2416,8 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
         "gear", "info", "lightbulb", "important",
         "warning", "caution", "star",
         "search", "plane", "compass", "circle", "square",
-        "ouroboros", "ouroboros-alt", "imgee", "magnet"
+        "ouroboros", "ouroboros-alt", "imgee", "magnet",
+        "pause", "play"
     };
     const size_t kIconCount = sizeof(kAllIcons) / sizeof(kAllIcons[0]);
 
@@ -2437,7 +2438,7 @@ inline void RenderTabVectorIcons(ImGeeDemoState& st) {
 #else
     ImGui::SetNextItemWidth(165.0f);
     ImGui::InputTextWithHint("##icon_filter", "Filter icons...", st.icon_filter, sizeof(st.icon_filter));
-    DemoTooltip(st, "**Filter Vector Icons**\nType any substring (e.g. `arrow`, `caret`, `compass`, `magnet`, `plane`, `ouro`) to filter all 31 procedural icons live.");
+    DemoTooltip(st, "**Filter Vector Icons**\nType any substring (e.g. `arrow`, `caret`, `compass`, `magnet`, `pause`, `play`, `ouro`) to filter all 33 procedural icons live.");
     ImGui::SameLine(0.0f, 2.0f);
     if (ImGui::IconButton("##icon_filter_clear", "cross", ImVec2(0.0f, 0.0f),
                           "**Clear Filter**\nResets the icon search filter.")) {
