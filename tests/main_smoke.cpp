@@ -7447,6 +7447,237 @@ static void RunSection7zzzpSegmentedToggleButtonsTests(ImGuiIO& io) {
         stepSeg(2, voiceLabelPt, false, 0.0f, 1.0f);
     }
 
+    // 3. Badge squared-off rounding cap under large Style.FrameRounding (vs stadium Pill & custom_rounding)
+    {
+        ImGui::StyleColorsCharcoal();
+        ImGui::GetStyle().FrameRounding = 8.0f;
+
+        io.DeltaTime    = 1.0f / 60.0f;
+        io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
+        io.MouseDown[0] = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 200.0f), ImGuiCond_Always);
+        if (ImGui::Begin("##7zzzp_badge_round_win", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImDrawListFlags savedDlFlags = dl->Flags;
+            dl->Flags &= ~(ImDrawListFlags_AntiAliasedLines | ImDrawListFlags_AntiAliasedFill);
+
+            auto measureTopCornerRounding = [&](int vtxStart, int vtxEnd, const ImVec2& rMin, ImU32 bgU32) -> float {
+                float minTopX = FLT_MAX;
+                for (int vi = vtxStart; vi < vtxEnd; ++vi) {
+                    const ImDrawVert& v = dl->VtxBuffer[vi];
+                    if (v.col != bgU32) continue;
+                    if (v.pos.y <= rMin.y + 0.35f && v.pos.x < minTopX) {
+                        minTopX = v.pos.x;
+                    }
+                }
+                return (minTopX < FLT_MAX) ? (minTopX - rMin.x) : -1.0f;
+            };
+
+            const ImVec4 probeBg(0.20f, 0.45f, 0.85f, 1.0f);
+            const ImU32  probeBgU32 = ImGui::GetColorU32(probeBg);
+
+            // 3a. Default Badge under FrameRounding = 8.0f stays squared (<= max(3*scale, total_h * 0.25))
+            const int bv0 = dl->VtxBuffer.Size;
+            ImGui::Badge("STATUS", probeBg);
+            const ImVec2 bMin = ImGui::GetItemRectMin();
+            const ImVec2 bMax = ImGui::GetItemRectMax();
+            const float  bH   = bMax.y - bMin.y;
+            const float  bR   = measureTopCornerRounding(bv0, dl->VtxBuffer.Size, bMin, probeBgU32);
+            const float  bCap = (std::max)(3.0f * (ImGui::GetFontSize() / 14.0f), bH * 0.25f);
+            IMGEE_TEST_CHECK(bR >= 2.0f && bR <= bCap + 0.6f);
+            IMGEE_TEST_CHECK(bR < bH * 0.42f); // Clearly NOT a full stadium pill!
+
+            // 3b. Stadium Pill under FrameRounding = 8.0f stays full half-height (total_h * 0.5;
+            //     note Dear ImGui PathRect clamps rounding to height * 0.5f - 1.0f internally)
+            const int pv0 = dl->VtxBuffer.Size;
+            ImGui::Pill("ACTIVE", probeBg);
+            const ImVec2 pMin = ImGui::GetItemRectMin();
+            const ImVec2 pMax = ImGui::GetItemRectMax();
+            const float  pH   = pMax.y - pMin.y;
+            const float  pR   = measureTopCornerRounding(pv0, dl->VtxBuffer.Size, pMin, probeBgU32);
+            IMGEE_TEST_CHECK(pR >= pH * 0.5f - 1.25f && pR > bR + 1.5f);
+
+            // 3c. Explicit custom_rounding on Badge still overrides default cap cleanly
+            const int cv0 = dl->VtxBuffer.Size;
+            ImGui::Badge("CUSTOM", probeBg, nullptr, 6.0f);
+            const ImVec2 cMin = ImGui::GetItemRectMin();
+            const ImVec2 cMax = ImGui::GetItemRectMax();
+            const float  cH   = cMax.y - cMin.y;
+            const float  cR   = measureTopCornerRounding(cv0, dl->VtxBuffer.Size, cMin, probeBgU32);
+            IMGEE_TEST_CHECK(cR >= (std::min)(6.0f, cH * 0.5f - 1.0f) - 0.5f && cR > bR + 1.0f);
+
+            dl->Flags = savedDlFlags;
+        }
+        ImGui::End();
+        ImGui::Render();
+        CompleteHeadlessRenderTextures();
+    }
+
+    // 4. ToggleButtons: ImFontRole::Bold active label zero-shift sizing, LastItemData.ID
+    //    preservation after EndGroup() (plus *WithReset composites) & Tier-2 wheel-hover parity
+    {
+        // Use an isolated ImGuiContext with a genuinely wider Bold face (GlyphMinAdvanceX = 12px)
+        // so we prove ToggleButtons resolves ImFontRole::Bold, sizes from max(reg, bold) with 0.0px
+        // shift across 0 <-> 1 toggles, and never alters the shared smoke-test font atlas slots.
+        ImGuiContext* savedCtx = ImGui::GetCurrentContext();
+        ImGuiContext* boldCtx  = ImGui::CreateContext();
+        ImGui::SetCurrentContext(boldCtx);
+        ImGuiIO& ioB = ImGui::GetIO();
+        ioB.IniFilename = nullptr;
+        ioB.DisplaySize = ImVec2(1280.0f, 800.0f);
+
+        ImFontConfig regCfgB;
+        regCfgB.SizePixels = 16.0f;
+        ImFont* regFace16 = ioB.Fonts->AddFontDefault(&regCfgB);
+
+        ImFontConfig wideBoldCfgB;
+        wideBoldCfgB.SizePixels       = 16.0f;
+        wideBoldCfgB.GlyphMinAdvanceX = 12.0f;
+        ImFont* wideBoldFace16 = ioB.Fonts->AddFontDefault(&wideBoldCfgB);
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+        ioB.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+#else
+        unsigned char* pxB = nullptr;
+        int fwB = 0, fhB = 0;
+        ioB.Fonts->GetTexDataAsRGBA32(&pxB, &fwB, &fhB);
+        ioB.Fonts->SetTexID((ImTextureID)(uintptr_t)1);
+#endif
+
+        ImGui::ClearFontRoles();
+        ImGui::SetFontRole(ImGui::ImFontRole::Regular, regFace16);
+        ImGui::SetFontRole(ImGui::ImFontRole::Bold,    regFace16);
+
+        int  segState     = 0;
+        bool segBoolState = false;
+        int  segNoWhl     = 0;
+        float swrVal      = 0.5f;
+        int   dwrVal      = 10;
+        int   cwrIdx      = 0;
+        static const char* const kCwrItems[2] = { "One", "Two" };
+
+        auto measureToggleWithFonts = [&](ImFont* boldFace, int stateVal, ImVec2 mpos,
+                                          bool& outWheelHov, ImGuiID& outBoolGotId, ImGuiID& outBoolExpId,
+                                          ImGuiID& outIntGotId, ImGuiID& outIntExpId,
+                                          ImGuiID& outSwrGotId, ImGuiID& outSwrExpId,
+                                          ImGuiID& outDwrGotId, ImGuiID& outDwrExpId,
+                                          ImGuiID& outCwrGotId, ImGuiID& outCwrExpId,
+                                          ImVec2& outIntMin, ImVec2& outIntMax,
+                                          ImVec2& outNoWMin, ImVec2& outNoWMax) -> float {
+            ImGui::SetFontRole(ImGui::ImFontRole::Bold, boldFace);
+            segState = stateVal;
+            ioB.DeltaTime    = 1.0f / 60.0f;
+            ioB.MousePos     = mpos;
+            ioB.MouseDown[0] = false;
+            ioB.MouseWheel   = 0.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(620.0f, 320.0f), ImGuiCond_Always);
+            float measuredW = 0.0f;
+            outWheelHov = false;
+            if (ImGui::Begin("##7zzzp_bold_id_win", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImGui::ImGeeCompat::PushFont(regFace16);
+
+                outBoolExpId = ImGui::GetID("##tb_bool_id");
+                ImGui::ToggleButtons("##tb_bool_id", &segBoolState, "Off", "On");
+                outBoolGotId = ImGui::GetItemID();
+
+                outIntExpId = ImGui::GetID("Mode##tb_int_id");
+                ImGui::ToggleButtons("Mode##tb_int_id", &segState, "Standard", "Extended",
+                                     ImVec2(0.0f, 0.0f), true, ImGuiMouseCursor_ResizeEW);
+                outIntGotId = ImGui::GetItemID();
+                outIntMin   = ImGui::GetItemRectMin();
+                outIntMax   = ImGui::GetItemRectMax();
+                measuredW   = outIntMax.x - outIntMin.x;
+
+                ImGui::ToggleButtons("NoWheel##tb_nowhl", &segNoWhl, "A", "B",
+                                     ImVec2(0.0f, 0.0f), false, ImGuiMouseCursor_Hand);
+                outNoWMin = ImGui::GetItemRectMin();
+                outNoWMax = ImGui::GetItemRectMax();
+
+                outWheelHov = ImGui::Detail::IsWheelWidgetHoveredThisFrame();
+
+                // EndGroup() compound *WithReset widgets also preserve LastItemData.ID
+                outSwrExpId = ImGui::GetID("Gain##swr_id");
+                ImGui::SetNextItemWidth(140.0f);
+                ImGui::SliderWithReset("Gain##swr_id", &swrVal, 0.5f, 0.0f, 1.0f);
+                outSwrGotId = ImGui::GetItemID();
+
+                outDwrExpId = ImGui::GetID("Count##dwr_id");
+                ImGui::SetNextItemWidth(140.0f);
+                ImGui::DragWithReset("Count##dwr_id", &dwrVal, 10, 1.0f, 0, 100);
+                outDwrGotId = ImGui::GetItemID();
+
+                outCwrExpId = ImGui::GetID("Choice##cwr_id");
+                ImGui::SetNextItemWidth(140.0f);
+                ImGui::ComboWithReset("Choice##cwr_id", &cwrIdx, 0, kCwrItems, 2);
+                outCwrGotId = ImGui::GetItemID();
+
+                ImGui::PopFont();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return measuredW;
+        };
+
+        bool whHov = false;
+        ImGuiID bGot = 0, bExp = 0, iGot = 0, iExp = 0;
+        ImGuiID swGot = 0, swExp = 0, dwGot = 0, dwExp = 0, cwGot = 0, cwExp = 0;
+        ImVec2 iMin(0.0f, 0.0f), iMax(0.0f, 0.0f), nwMin(0.0f, 0.0f), nwMax(0.0f, 0.0f);
+        const ImVec2 offScreen(-FLT_MAX, -FLT_MAX);
+
+        // Baseline width without distinct wide bold font
+        const float wNoBold = measureToggleWithFonts(
+            regFace16, 0, offScreen, whHov, bGot, bExp, iGot, iExp,
+            swGot, swExp, dwGot, dwExp, cwGot, cwExp, iMin, iMax, nwMin, nwMax);
+        IMGEE_TEST_CHECK(bGot != 0 && bGot == bExp);
+        IMGEE_TEST_CHECK(iGot != 0 && iGot == iExp);
+        IMGEE_TEST_CHECK(swGot != 0 && swGot == swExp);
+        IMGEE_TEST_CHECK(dwGot != 0 && dwGot == dwExp);
+        IMGEE_TEST_CHECK(cwGot != 0 && cwGot == cwExp);
+        IMGEE_TEST_CHECK(!whHov);
+
+        // With wide bold font registered: width expands to hold bold labels & stays 0.0px invariant across 0 <-> 1!
+        const float wBold0 = measureToggleWithFonts(
+            wideBoldFace16, 0, offScreen, whHov, bGot, bExp, iGot, iExp,
+            swGot, swExp, dwGot, dwExp, cwGot, cwExp, iMin, iMax, nwMin, nwMax);
+        const float wBold1 = measureToggleWithFonts(
+            wideBoldFace16, 1, offScreen, whHov, bGot, bExp, iGot, iExp,
+            swGot, swExp, dwGot, dwExp, cwGot, cwExp, iMin, iMax, nwMin, nwMax);
+        IMGEE_TEST_CHECK(wBold0 > wNoBold + 10.0f);
+        IMGEE_TEST_CHECK(std::fabs(wBold1 - wBold0) < 0.01f); // Exact 0.0px shift!
+
+        // Hover clamped ToggleButtons (state == 1) -> IsWheelWidgetHoveredThisFrame() == true!
+        const ImVec2 segPt(iMin.x + 20.0f, (iMin.y + iMax.y) * 0.5f);
+        (void)measureToggleWithFonts(
+            wideBoldFace16, 1, segPt, whHov, bGot, bExp, iGot, iExp,
+            swGot, swExp, dwGot, dwExp, cwGot, cwExp, iMin, iMax, nwMin, nwMax);
+        IMGEE_TEST_CHECK(whHov);
+
+        // Hover right-hand label of ToggleButtons -> IsWheelWidgetHoveredThisFrame() == false!
+        const ImVec2 lblPt(iMax.x - 8.0f, (iMin.y + iMax.y) * 0.5f);
+        (void)measureToggleWithFonts(
+            wideBoldFace16, 1, lblPt, whHov, bGot, bExp, iGot, iExp,
+            swGot, swExp, dwGot, dwExp, cwGot, cwExp, iMin, iMax, nwMin, nwMax);
+        IMGEE_TEST_CHECK(!whHov);
+
+        // Hover wheel-disabled ToggleButtons -> IsWheelWidgetHoveredThisFrame() == false!
+        const ImVec2 nwPt(nwMin.x + 12.0f, (nwMin.y + nwMax.y) * 0.5f);
+        (void)measureToggleWithFonts(
+            wideBoldFace16, 1, nwPt, whHov, bGot, bExp, iGot, iExp,
+            swGot, swExp, dwGot, dwExp, cwGot, cwExp, iMin, iMax, nwMin, nwMax);
+        IMGEE_TEST_CHECK(!whHov);
+
+        ImGui::ClearFontRoles();
+        ImGui::SetCurrentContext(savedCtx);
+        ImGui::DestroyContext(boldCtx);
+    }
+
     io.DisplaySize  = savedDisp;
     io.MousePos     = ImVec2(-FLT_MAX, -FLT_MAX);
     io.MouseDown[0] = false;
@@ -25867,7 +26098,8 @@ int main(int argc, char** argv) {
     RunSection7zzzoTickerCenterAndBadgeHeroTests(io, atlasFonts);
 
     // Section 7zzzp: Crisp unified segmented styling for ImGui::ToggleButtons (theme-aware accent,
-    // relative-luminance contrast ink, readable trough, unified pill geometry & click/wheel/cursor parity)
+    // relative-luminance contrast ink, readable trough, unified pill geometry, bold active segment,
+    // Badge rounding cap under large FrameRounding, EndGroup ID preservation & wheel-hover parity)
     RunSection7zzzpSegmentedToggleButtonsTests(io);
 
     // Section 7zzzq: Distinct 3-state [Fit] / [Undo] chrome button, stable ###wc_fit ID & zero Row-2 width shift

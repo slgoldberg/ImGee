@@ -83,11 +83,38 @@
     #endif
 #endif
 
+#if !defined(IMGUI_FONT_ROLES_H) && \
+    !defined(IMGEE_DISABLE_EXTENSIONS) && \
+    !defined(CONTRIB_DISABLE_EXTENSIONS) && \
+    !defined(IMGUI_CONTRIB_DISABLE_EXTENSIONS) && \
+    !defined(IMGUI_DISABLE_CONTRIB_EXTENSIONS) && \
+    !defined(IMGUI_DISABLE_EXTENSIONS) && \
+    !defined(IMGWINDOW_DISABLE_CONTRIB_EXTENSIONS) && \
+    !defined(IMGEE_DISABLE_TYPOGRAPHY) && \
+    !defined(CONTRIB_DISABLE_TYPOGRAPHY) && \
+    !defined(IMGUI_CONTRIB_DISABLE_TYPOGRAPHY) && \
+    !defined(IMGUI_DISABLE_TYPOGRAPHY) && \
+    defined(__has_include)
+    #if __has_include("../extensions/Typography/imgui_font_roles.h")
+        #include "../extensions/Typography/imgui_font_roles.h"
+    #elif __has_include("imgui_font_roles.h")
+        #include "imgui_font_roles.h"
+    #endif
+#endif
+
 #if !defined(IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER)
   #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM < 18400
     #define IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER() do { if (GImGui->CurrentWindow) GImGui->CurrentWindow->DC.LastItemStatusFlags &= ~ImGuiItemStatusFlags_HoveredRect; } while (0)
   #else
     #define IMGUI_CONTRIB_CLEAR_LAST_ITEM_HOVER() do { GImGui->LastItemData.StatusFlags &= ~ImGuiItemStatusFlags_HoveredRect; } while (0)
+  #endif
+#endif
+
+#if !defined(IMGUI_CONTRIB_SET_LAST_ITEM_ID)
+  #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM < 18400
+    #define IMGUI_CONTRIB_SET_LAST_ITEM_ID(item_id) do { if (GImGui && GImGui->CurrentWindow) GImGui->CurrentWindow->DC.LastItemId = (item_id); } while (0)
+  #else
+    #define IMGUI_CONTRIB_SET_LAST_ITEM_ID(item_id) do { if (GImGui) GImGui->LastItemData.ID = (item_id); } while (0)
   #endif
 #endif
 
@@ -891,18 +918,39 @@ namespace ImGui {
         const ImGuiStyle& style = GetStyle();
         const char* off_vis_end = ToggleButtonDetail::FindVisibleTextEnd(label_off);
         const char* on_vis_end  = ToggleButtonDetail::FindVisibleTextEnd(label_on);
-        const ImVec2 off_txt_sz = CalcTextSize(label_off, off_vis_end, false);
-        const ImVec2 on_txt_sz  = CalcTextSize(label_on,  on_vis_end,  false);
+        ImFont* const reg_font  = GetFont();
+        ImFont* bold_font       = reg_font;
+#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        if (ImFont* f_bold = ImGui::GetFont(ImGui::ImFontRole::Bold)) {
+            bold_font = f_bold;
+        }
+#endif
+        const float font_sz = GetFontSize();
+        auto measureSegText = [&](ImFont* f, const char* b, const char* e) -> ImVec2 {
+            if (!b || b >= e) return ImVec2(0.0f, font_sz);
+            if (f) {
+                return f->CalcTextSizeA(font_sz, FLT_MAX, 0.0f, b, e);
+            }
+            return CalcTextSize(b, e, false);
+        };
+        const ImVec2 off_reg_sz  = measureSegText(reg_font, label_off, off_vis_end);
+        const ImVec2 off_bold_sz = (bold_font != reg_font) ? measureSegText(bold_font, label_off, off_vis_end) : off_reg_sz;
+        const ImVec2 on_reg_sz   = measureSegText(reg_font, label_on, on_vis_end);
+        const ImVec2 on_bold_sz  = (bold_font != reg_font) ? measureSegText(bold_font, label_on, on_vis_end) : on_reg_sz;
+        const float off_max_tw   = (std::max)(off_reg_sz.x, off_bold_sz.x);
+        const float on_max_tw    = (std::max)(on_reg_sz.x,  on_bold_sz.x);
+        const float max_th       = (std::max)((std::max)(off_reg_sz.y, off_bold_sz.y),
+                                              (std::max)(on_reg_sz.y,  on_bold_sz.y));
         const float frame_h     = GetFrameHeight();
         const float off_w       = (button_size.x > 0.0f)
             ? button_size.x
-            : (std::max)(1.0f, std::ceil(off_txt_sz.x + style.FramePadding.x * 2.0f));
+            : (std::max)(1.0f, std::ceil(off_max_tw + style.FramePadding.x * 2.0f));
         const float on_w        = (button_size.x > 0.0f)
             ? button_size.x
-            : (std::max)(1.0f, std::ceil(on_txt_sz.x + style.FramePadding.x * 2.0f));
+            : (std::max)(1.0f, std::ceil(on_max_tw + style.FramePadding.x * 2.0f));
         const float seg_h       = (button_size.y > 0.0f)
             ? button_size.y
-            : (std::max)(1.0f, std::ceil((std::max)(frame_h, (std::max)(off_txt_sz.y, on_txt_sz.y) + style.FramePadding.y * 2.0f)));
+            : (std::max)(1.0f, std::ceil((std::max)(frame_h, max_th + style.FramePadding.y * 2.0f)));
 
         const char* off_btn_id = (label_off[0] != '\0') ? label_off : "##seg_off";
         const char* on_btn_id  = (label_on[0]  != '\0') ? label_on  : "##seg_on";
@@ -1062,10 +1110,11 @@ namespace ImGui {
             dl->AddLine(ImVec2(div_x, off_min.y + 0.5f), ImVec2(div_x, on_max.y - 0.5f), border_u32, 1.0f);
             ToggleButtonDetail::AddRectCompat(dl, off_min, on_max, border_u32, rounding, 1.0f);
 
-            // Centered visible label text per segment (clipped cleanly if button_size is tight)
+            // Centered visible label text per segment (active segment uses Bold role when registered;
+            // rendered directly via AddText(font, font_sz, ...) for 0px shift & zero v1.92 double-scaling).
             auto drawSegmentLabel = [&](const ImVec2& r_min, const ImVec2& r_max,
                                         const char* txt_begin, const char* txt_end,
-                                        const ImVec2& txt_sz, const ImVec4& txt_col) {
+                                        ImFont* seg_font, const ImVec2& txt_sz, const ImVec4& txt_col) {
                 if (!txt_begin || txt_begin >= txt_end) return;
                 const float rw = r_max.x - r_min.x;
                 const float rh = r_max.y - r_min.y;
@@ -1076,14 +1125,20 @@ namespace ImGui {
                 const ImVec2 tpos(
                     std::floor(r_min.x + (rw - txt_sz.x) * 0.5f),
                     std::floor(r_min.y + (rh - txt_sz.y) * 0.5f));
-                dl->AddText(tpos, GetColorU32(txt_col), txt_begin, txt_end);
+                if (seg_font) {
+                    dl->AddText(seg_font, font_sz, tpos, GetColorU32(txt_col), txt_begin, txt_end);
+                } else {
+                    dl->AddText(tpos, GetColorU32(txt_col), txt_begin, txt_end);
+                }
                 if (need_clip) {
                     dl->PopClipRect();
                 }
             };
 
-            drawSegmentLabel(off_min, off_max, label_off, off_vis_end, off_txt_sz, off_text_col);
-            drawSegmentLabel(on_min,  on_max,  label_on,  on_vis_end,  on_txt_sz,  on_text_col);
+            drawSegmentLabel(off_min, off_max, label_off, off_vis_end,
+                             !is_on ? bold_font : reg_font, !is_on ? off_bold_sz : off_reg_sz, off_text_col);
+            drawSegmentLabel(on_min,  on_max,  label_on,  on_vis_end,
+                              is_on ? bold_font : reg_font,  is_on ? on_bold_sz  : on_reg_sz,  on_text_col);
         }
 
         int effective_hovered = -1;
@@ -1111,6 +1166,9 @@ namespace ImGui {
 
         PopID();
         EndGroup();
+        // EndGroup() clears LastItemData.ID to 0; restore toggle_id so trailing
+        // TimedTooltip::Text/TextMD() and MarkItemInteracted() bind to a real ID.
+        IMGUI_CONTRIB_SET_LAST_ITEM_ID(toggle_id);
 
 #if defined(IMGUI_TOOLTIP_EXT_H)
         if (changed || is_scrolling) {

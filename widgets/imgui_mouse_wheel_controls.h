@@ -80,6 +80,14 @@
   #endif
 #endif
 
+#if !defined(IMGUI_CONTRIB_SET_LAST_ITEM_ID)
+  #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM < 18400
+    #define IMGUI_CONTRIB_SET_LAST_ITEM_ID(item_id) do { if (GImGui && GImGui->CurrentWindow) GImGui->CurrentWindow->DC.LastItemId = (item_id); } while (0)
+  #else
+    #define IMGUI_CONTRIB_SET_LAST_ITEM_ID(item_id) do { if (GImGui) GImGui->LastItemData.ID = (item_id); } while (0)
+  #endif
+#endif
+
 #if !defined(IMGUI_VERSION_NUM) || (IMGUI_VERSION_NUM < 18200)
 #ifndef ImDrawFlags_RoundCornersAll
   #ifdef ImDrawCornerFlags_All
@@ -2416,6 +2424,7 @@ namespace ImGui {
     {
         if (!v) return false;
 
+        const ImGuiID group_id = GetID(label ? label : "##with_reset");
         BeginGroup();
         PushID(label);
 
@@ -2503,6 +2512,7 @@ namespace ImGui {
 
         PopID();
         EndGroup();
+        IMGUI_CONTRIB_SET_LAST_ITEM_ID(group_id);
 
         // 4. Input Blocking & Hover Isolation:
         if (slider_active || is_scrolling || changed) {
@@ -2534,6 +2544,7 @@ namespace ImGui {
     {
         if (!v) return false;
 
+        const ImGuiID group_id = GetID(label ? label : "##with_reset");
         BeginGroup();
         PushID(label);
 
@@ -2620,6 +2631,7 @@ namespace ImGui {
 
         PopID();
         EndGroup();
+        IMGUI_CONTRIB_SET_LAST_ITEM_ID(group_id);
 
         // 4. Input Blocking & Hover Isolation:
         if (slider_active || is_scrolling || changed) {
@@ -2651,6 +2663,7 @@ namespace ImGui {
     {
         if (!v) return false;
 
+        const ImGuiID group_id = GetID(label ? label : "##with_reset");
         BeginGroup();
         PushID(label);
 
@@ -2740,6 +2753,7 @@ namespace ImGui {
 
         PopID();
         EndGroup();
+        IMGUI_CONTRIB_SET_LAST_ITEM_ID(group_id);
 
         // 4. Input Blocking & Hover Isolation:
         if (slider_active || is_scrolling || changed) {
@@ -2773,6 +2787,7 @@ namespace ImGui {
     {
         if (!v) return false;
 
+        const ImGuiID group_id = GetID(label ? label : "##with_reset");
         BeginGroup();
         PushID(label);
 
@@ -2861,6 +2876,7 @@ namespace ImGui {
 
         PopID();
         EndGroup();
+        IMGUI_CONTRIB_SET_LAST_ITEM_ID(group_id);
 
         // 4. Input Blocking & Hover Isolation:
         if (drag_active || is_scrolling || changed) {
@@ -2893,6 +2909,7 @@ namespace ImGui {
     {
         if (!v) return false;
 
+        const ImGuiID group_id = GetID(label ? label : "##with_reset");
         BeginGroup();
         PushID(label);
 
@@ -2980,6 +2997,7 @@ namespace ImGui {
 
         PopID();
         EndGroup();
+        IMGUI_CONTRIB_SET_LAST_ITEM_ID(group_id);
 
         // 4. Input Blocking & Hover Isolation:
         if (drag_active || is_scrolling || changed) {
@@ -3159,6 +3177,7 @@ namespace ImGui {
     {
         if (!current_item || !items || items_count <= 0) return false;
 
+        const ImGuiID group_id = GetID(label ? label : "##with_reset");
         BeginGroup();
         PushID(label);
 
@@ -3244,6 +3263,7 @@ namespace ImGui {
 
         PopID();
         EndGroup();
+        IMGUI_CONTRIB_SET_LAST_ITEM_ID(group_id);
 
         // 4. Input Blocking & Hover Isolation:
         // Note: Do NOT clear active tooltip merely because popup_open is true,

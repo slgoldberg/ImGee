@@ -818,7 +818,10 @@ namespace ImGui {
         if (!ItemAdd(bb, id)) return;
         Detail::RegisterItemTooltipToggle(true);
 
-        const float default_rounding = is_pill ? (total_h * 0.5f) : ImMax(3.0f * scale, GetStyle().FrameRounding);
+        const float badge_max_r = ImMax(3.0f * scale, total_h * 0.25f);
+        const float default_rounding = is_pill
+            ? (total_h * 0.5f)
+            : ImMin(ImMax(3.0f * scale, GetStyle().FrameRounding), badge_max_r);
         const float rounding = (custom_rounding >= 900.0f) ? (total_h * 0.5f) : ((custom_rounding >= 0.0f) ? custom_rounding : default_rounding);
 
         ImDrawList* dl = GetWindowDrawList();
