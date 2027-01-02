@@ -45,11 +45,13 @@
 
 #ifndef IMGUI_WINDOW_CHROME_H
 #define IMGUI_WINDOW_CHROME_H
-#define IMGEE_WINDOW_CHROME_DOCK_DEFINED         1
-#define IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED    1
-#define IMGEE_WINDOW_CHROME_DRAG_TOOLTIP_DEFINED 1
-#define IMGEE_WINDOW_CHROME_VR_FOLLOW_DEFINED    1
-#define IMGEE_WINDOW_CHROME_ROW2_MODE_DEFINED    1
+#define IMGEE_WINDOW_CHROME_DOCK_DEFINED               1
+#define IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED          1
+#define IMGEE_WINDOW_CHROME_DRAG_TOOLTIP_DEFINED       1
+#define IMGEE_WINDOW_CHROME_VR_FOLLOW_DEFINED          1
+#define IMGEE_WINDOW_CHROME_ROW2_MODE_DEFINED          1
+#define IMGEE_WINDOW_CHROME_NESTED_POPUP_STATE_DEFINED 1
+#define IMGEE_WINDOW_CHROME_HUD_READOUT_DEFINED        1
 
 #if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
 #pragma push_macro("min")
@@ -325,6 +327,10 @@ struct WindowChromeState {
     bool   _popup_is_open_imgui     = false;
     bool   _popup_was_open          = false;
     bool   _gear_pressed_while_open = false;
+    bool   _nested_popup_open       = false;
+    char   _hud_text[32]            = {};
+    double _hud_expire_time         = 0.0;
+    float  _hud_fade_sec            = 0.35f;
     ImVec2 _gear_btn_min            = ImVec2(0.0f, 0.0f);
     ImVec2 _gear_btn_max            = ImVec2(0.0f, 0.0f);
     float  _last_min_width          = 0.0f;
@@ -355,6 +361,26 @@ struct WindowChromeState {
         return host.supports_transparency && glass_on;
     }
 };
+
+/** Displays a brief ephemeral status pill inside Row 1 (e.g. "Zoom 115%", "Opacity 85%", "Tint 70%")
+ *  that holds at full opacity for `hold_sec` and fades smoothly over the final `fade_sec`.
+ *  Zero extra windows, zero layout shift; works in 2D, Pop-Out, and VR. */
+inline void ShowWindowChromeHud(WindowChromeState& state,
+                                const char* text,
+                                float hold_sec = 1.35f,
+                                float fade_sec = 0.35f) {
+    if (!text || text[0] == '\0') {
+        state._hud_text[0]     = '\0';
+        state._hud_expire_time = 0.0;
+        return;
+    }
+    std::snprintf(state._hud_text, sizeof(state._hud_text), "%s", text);
+    const float safe_hold = (hold_sec > 0.0f) ? hold_sec : 0.0f;
+    const float safe_fade = (fade_sec > 0.05f) ? fade_sec : 0.05f;
+    const double now      = (ImGui::GetCurrentContext() != nullptr) ? ImGui::GetTime() : 0.0;
+    state._hud_fade_sec    = safe_fade;
+    state._hud_expire_time = now + static_cast<double>(safe_hold + safe_fade);
+}
 
 struct WindowChromeActions {
     bool   close_requested   = false;
@@ -1291,6 +1317,126 @@ namespace WindowChromeDetail {
             : ImVec4(1.00f, 1.00f, 1.00f, 1.0f);
     }
 
+    // Elevated 100% opaque backdrop for Flavor C overlay drawer: lifted subtly above WindowBg
+    // on dark themes (clear slate separation on Charcoal) and crisp bright surface on light themes.
+    inline ImVec4 ResolveOverlayDrawerBackdrop(const ImGuiStyle& st) {
+        const bool is_light = IsLightThemeSurface(&st);
+        const ImVec4& win_bg = st.Colors[ImGuiCol_WindowBg];
+        const ImVec4& pop_bg = st.Colors[ImGuiCol_PopupBg];
+        if (is_light) {
+            return ImVec4(
+                ClampFloat((std::max)(pop_bg.x, 0.985f), 0.0f, 1.0f),
+                ClampFloat((std::max)(pop_bg.y, 0.990f), 0.0f, 1.0f),
+                ClampFloat((std::max)(pop_bg.z, 1.000f), 0.0f, 1.0f),
+                1.0f);
+        }
+        const float base_r = (std::max)(pop_bg.x, win_bg.x);
+        const float base_g = (std::max)(pop_bg.y, win_bg.y);
+        const float base_b = (std::max)(pop_bg.z, win_bg.z);
+        return ImVec4(
+            ClampFloat(base_r + 0.065f, 0.0f, 1.0f),
+            ClampFloat(base_g + 0.068f, 0.0f, 1.0f),
+            ClampFloat(base_b + 0.075f, 0.0f, 1.0f),
+            1.0f);
+    }
+
+    // 100% opaque (alpha = 1.0f) theme-accent border calibrated for clear floating separation
+    // on both dark themes (Charcoal, Rusty, Dark, Classic) and light themes (Paper Light).
+    inline ImVec4 ResolveOverlayDrawerBorder(const ImGuiStyle& st) {
+        const bool is_light = IsLightThemeSurface(&st);
+        const ImVec4 accent = ResolveChromeAccentFill(st);
+        if (is_light) {
+            return ImVec4(
+                ClampFloat(accent.x * 0.92f, 0.0f, 1.0f),
+                ClampFloat(accent.y * 0.92f, 0.0f, 1.0f),
+                ClampFloat(accent.z * 0.92f, 0.0f, 1.0f),
+                1.0f);
+        }
+        const float lum = CalcChromeRelativeLuminance(accent);
+        const float boost = (lum < 0.25f) ? 0.14f : 0.06f;
+        return ImVec4(
+            ClampFloat(accent.x + boost, 0.0f, 1.0f),
+            ClampFloat(accent.y + boost, 0.0f, 1.0f),
+            ClampFloat(accent.z + boost, 0.0f, 1.0f),
+            1.0f);
+    }
+
+    // Ephemeral Row-1 HUD readout pill (e.g. "Zoom 115%", "Opacity 85%", "Tint 70%").
+    // Pure ImDrawList rendering tucked on the right side of the Row-1 track (or centered over Row 1
+    // if narrow), strictly clipped to Row 1 with zero layout shift.
+    inline void DrawRow1HudPill(WindowChromeState& state,
+                                const ImVec2& win_pos,
+                                float row_top_y,
+                                float fh,
+                                float track_min_x,
+                                float track_max_x) {
+        if (state._hud_text[0] == '\0') return;
+        const double now = (ImGui::GetCurrentContext() != nullptr) ? ImGui::GetTime() : 0.0;
+        if (now >= state._hud_expire_time) {
+            state._hud_text[0] = '\0';
+            return;
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (!dl) return;
+
+        const double rem_d = state._hud_expire_time - now;
+        float alpha_t = 1.0f;
+        if (state._hud_fade_sec > 0.001f && rem_d < static_cast<double>(state._hud_fade_sec)) {
+            alpha_t = ClampFloat(static_cast<float>(rem_d) / state._hud_fade_sec, 0.0f, 1.0f);
+            alpha_t = alpha_t * alpha_t * (3.0f - 2.0f * alpha_t); // smoothstep fade
+        }
+        if (alpha_t <= 0.005f) return;
+
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const ImVec2 win_sz  = ImGui::GetWindowSize();
+        const float pad_x    = st.WindowPadding.x;
+        const float row_clip_x0 = win_pos.x + pad_x;
+        const float row_clip_x1 = (std::max)(row_clip_x0 + 1.0f, win_pos.x + win_sz.x - pad_x);
+        const float row_y0      = win_pos.y + row_top_y;
+        const float row_y1      = row_y0 + fh;
+
+        const ImVec2 tsz    = ImGui::CalcTextSize(state._hud_text);
+        const float pill_px = 7.0f;
+        const float pill_w  = std::ceil(tsz.x + pill_px * 2.0f);
+        const float pill_h  = (std::min)(fh, std::ceil(tsz.y + 4.0f));
+        const float pill_y0 = std::floor(row_y0 + (fh - pill_h) * 0.5f);
+        const float pill_y1 = pill_y0 + pill_h;
+
+        const float track_w = track_max_x - track_min_x;
+        float pill_x0 = 0.0f;
+        if (track_w >= pill_w + 6.0f) {
+            // Tuck cleanly on the right side of the Row-1 drag track
+            pill_x0 = std::floor(win_pos.x + track_max_x - 2.0f - pill_w);
+        } else {
+            // Narrow track: center pill cleanly over Row 1
+            const float cx = (track_w >= 16.0f)
+                ? (win_pos.x + (track_min_x + track_max_x) * 0.5f)
+                : ((row_clip_x0 + row_clip_x1) * 0.5f);
+            pill_x0 = std::floor(ClampFloat(cx - pill_w * 0.5f, row_clip_x0, (std::max)(row_clip_x0, row_clip_x1 - pill_w)));
+        }
+        const float pill_x1 = pill_x0 + pill_w;
+
+        const ImVec4 accent = ResolveChromeAccentFill(st);
+        const ImVec4 ink    = ResolveChromeContrastInk(accent);
+        const float  eff_a  = alpha_t * st.Alpha;
+
+        ImVec4 bg_col = accent;
+        bg_col.w = 0.94f * eff_a;
+        ImVec4 bd_col = ResolveOverlayDrawerBorder(st);
+        bd_col.w = 1.00f * eff_a;
+        ImVec4 tx_col = ink;
+        tx_col.w = 1.00f * eff_a;
+
+        const float rounding = pill_h * 0.5f;
+        dl->PushClipRect(ImVec2(row_clip_x0, row_y0), ImVec2(row_clip_x1, row_y1), true);
+        dl->AddRectFilled(ImVec2(pill_x0, pill_y0), ImVec2(pill_x1, pill_y1), ImGui::ColorConvertFloat4ToU32(bg_col), rounding);
+        StrokeRect(dl, ImVec2(pill_x0, pill_y0), ImVec2(pill_x1, pill_y1), ImGui::ColorConvertFloat4ToU32(bd_col), rounding, 1.0f);
+        const ImVec2 tpos(std::floor(pill_x0 + (pill_w - tsz.x) * 0.5f),
+                          std::floor(pill_y0 + (pill_h - tsz.y) * 0.5f));
+        dl->AddText(tpos, ImGui::ColorConvertFloat4ToU32(tx_col), state._hud_text);
+        dl->PopClipRect();
+    }
+
     // Active-aware [Gear] Window Settings toggle button:
     // Paints a crisp luminance-matched theme-accent pill when state.configurator_open is true,
     // latches _gear_pressed_while_open on MouseDown so clicking [Gear] while open toggles cleanly
@@ -1565,7 +1711,8 @@ namespace WindowChromeDetail {
     inline float CalcRow2RightGroupWidth(const WindowChromeConfig& cfg,
                                          const WindowChromeHost* host,
                                          int live_effective_glass = -1,
-                                         bool include_dock_button = false) {
+                                         bool include_dock_button = false,
+                                         bool include_popin_button = true) {
         const ImGuiStyle& st  = ImGui::GetStyle();
         const float fh        = ImGui::GetFrameHeight();
         const float sp        = st.ItemSpacing.x;
@@ -1584,10 +1731,10 @@ namespace WindowChromeDetail {
         // 2. Appearance suite: [Glass] toggle + Opacity/Tint slider + reset
         addSub(CalcRow2AppearanceWidth(cfg, live_effective_glass), group_gap);
 
-        // 3. Utility cluster: Dynamic cursor toggle [↗], optional [Dock], popped-out [Pop-In]
+        // 3. Utility cluster: Dynamic cursor toggle [↗], optional [Dock], optional popped-out [Pop-In]
         const bool show_cursor = cfg.enable_cursor_toggle;
         const bool show_dock   = include_dock_button && (host != nullptr) && ShouldShowDockControls(*host);
-        const bool show_popin  = (host != nullptr) && host->is_popped_out && cfg.enable_popout_button && !host->is_in_vr;
+        const bool show_popin  = include_popin_button && (host != nullptr) && host->is_popped_out && cfg.enable_popout_button && !host->is_in_vr;
         const int  n_util      = (show_cursor ? 1 : 0) + (show_dock ? 1 : 0) + (show_popin ? 1 : 0);
         if (n_util > 0) {
             const float util_w = static_cast<float>(n_util) * fh +
@@ -2331,6 +2478,9 @@ inline void DrawWindowChromeRow1(const WindowChromeConfig& cfg,
         ImGui::Dummy(ImVec2(0.0f, fh));
     }
 
+    // 5. Ephemeral Row-1 HUD Readout Pill (Zoom / Opacity / Tint feedback when drawer is closed)
+    WindowChromeDetail::DrawRow1HudPill(state, win_pos, row_top_y, fh, drag_min_x, drag_max_x);
+
     const float row_bot_y = ImGui::GetCursorScreenPos().y - win_pos.y;
     if (!host.is_in_vr && drag_max_x > drag_min_x) {
         actions.drag_rect_min = ImVec2(drag_min_x, row_top_y);
@@ -2612,13 +2762,19 @@ inline void DrawWindowChromeConfiguratorPopup(const WindowChromeConfig& cfg,
             if (!host.is_in_vr && !host.is_popped_out && ImGui::GetScrollMaxY() > 0.5f) {
                 actions.want_transient_canvas = true;
             }
+            // Track whether a nested sub-popup (e.g. Theme combo) is open inside the configurator
+            state._nested_popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
         }
         state._popup_is_open_imgui = state.configurator_open;
+        if (!state.configurator_open) {
+            state._nested_popup_open = false;
+        }
         ImGui::EndPopup();
     } else {
         // Popup closed via outside click, Escape, or ImGui dismissal
         state.configurator_open    = false;
         state._popup_is_open_imgui = false;
+        state._nested_popup_open   = false;
     }
 
     if (pushed_tier2_vars > 0) {
@@ -2672,7 +2828,8 @@ namespace WindowChromeDetail {
         const float drawer_inner_w = (std::max)(0.0f, drawer_w - drawer_pad_x * 2.0f);
 
         const float left_w       = CalcRow2LeftGroupWidth(cfg, &host);
-        const float right_max_w  = CalcRow2RightGroupWidth(cfg, &host, -1, true);
+        // Standalone popped-out Row 1 already renders [Pop-In] flush on the far right, so omit duplicate in drawer
+        const float right_max_w  = CalcRow2RightGroupWidth(cfg, &host, -1, true, false);
         float one_line_w = left_w;
         if (right_max_w > 0.0f) {
             if (one_line_w > 0.0f) one_line_w += group_gap;
@@ -2681,8 +2838,7 @@ namespace WindowChromeDetail {
 
         const bool show_cursor = cfg.enable_cursor_toggle;
         const bool show_dock   = ShouldShowDockControls(host);
-        const bool show_popin  = host.is_popped_out && cfg.enable_popout_button && !host.is_in_vr;
-        const int  n_util      = (show_cursor ? 1 : 0) + (show_dock ? 1 : 0) + (show_popin ? 1 : 0);
+        const int  n_util      = (show_cursor ? 1 : 0) + (show_dock ? 1 : 0);
         const float util_w     = (n_util > 0)
             ? (static_cast<float>(n_util) * fh + static_cast<float>(n_util - 1) * sp)
             : 0.0f;
@@ -2809,16 +2965,10 @@ namespace WindowChromeDetail {
         ImGui::SetNextWindowPos(ImVec2(drawer_x, drawer_y), ImGuiCond_Always);
         ImGui::SetNextWindowSizeConstraints(ImVec2(m.drawer_w, 0.0f), ImVec2(m.drawer_w, rem_h));
 
-        // 100% opaque PopupBg + crisp 1.5px theme-tinted border so drawer reads clearly as an overlay
-        ImVec4 opaque_popup_bg = st.Colors[ImGuiCol_PopupBg];
-        opaque_popup_bg.w = 1.0f;
-        const ImVec4 accent_col  = ResolveChromeAccentFill(st);
-        const ImVec4 base_border = st.Colors[ImGuiCol_Border];
-        const ImVec4 drawer_border_col(
-            ClampFloat(base_border.x * 0.55f + accent_col.x * 0.45f, 0.0f, 1.0f),
-            ClampFloat(base_border.y * 0.55f + accent_col.y * 0.45f, 0.0f, 1.0f),
-            ClampFloat(base_border.z * 0.55f + accent_col.z * 0.45f, 0.0f, 1.0f),
-            0.90f);
+        // Elevated 100% opaque backdrop + 100% opaque 1.5px theme-accent border for clear floating contrast
+        const bool   is_light_theme    = IsLightThemeSurface(&st);
+        const ImVec4 opaque_popup_bg   = ResolveOverlayDrawerBackdrop(st);
+        const ImVec4 drawer_border_col = ResolveOverlayDrawerBorder(st);
 
         ImGui::PushStyleColor(ImGuiCol_PopupBg, opaque_popup_bg);
         ImGui::PushStyleColor(ImGuiCol_Border,  drawer_border_col);
@@ -2836,19 +2986,37 @@ namespace WindowChromeDetail {
         if (popup_visible) {
             if (!state.configurator_open || force_close) {
                 ImGui::CloseCurrentPopup();
-                state.configurator_open = false;
+                state.configurator_open  = false;
+                state._nested_popup_open = false;
             } else {
                 state.configurator_open = true;
                 ScopedChromeFontScaleOverride force_1x(1.0f);
                 ScopedChrome1xFont popup_font_scope;
 
                 const ImVec2 pop_pos   = ImGui::GetWindowPos();
+                const ImVec2 pop_size  = ImGui::GetWindowSize();
+                // Subtle 3px soft bottom drop shadow in the drawer's display layer (above body, below nested popups)
+                if (pop_size.x > 4.0f && pop_size.y > 4.0f) {
+                    if (ImDrawList* pdl = ImGui::GetWindowDrawList()) {
+                        const float sh_x0 = pop_pos.x + 1.0f;
+                        const float sh_x1 = pop_pos.x + pop_size.x - 1.0f;
+                        const float sh_y0 = pop_pos.y + pop_size.y;
+                        const ImU32 sh_c0 = IM_COL32(0, 0, 0, is_light_theme ? 48 : 96);
+                        const ImU32 sh_c1 = IM_COL32(0, 0, 0, is_light_theme ? 26 : 54);
+                        const ImU32 sh_c2 = IM_COL32(0, 0, 0, is_light_theme ? 10 : 22);
+                        pdl->PushClipRectFullScreen();
+                        pdl->AddRectFilled(ImVec2(sh_x0, sh_y0),        ImVec2(sh_x1, sh_y0 + 1.0f), sh_c0);
+                        pdl->AddRectFilled(ImVec2(sh_x0, sh_y0 + 1.0f), ImVec2(sh_x1, sh_y0 + 2.0f), sh_c1);
+                        pdl->AddRectFilled(ImVec2(sh_x0, sh_y0 + 2.0f), ImVec2(sh_x1, sh_y0 + 3.0f), sh_c2);
+                        pdl->PopClipRect();
+                    }
+                }
+
                 const float  fh        = ImGui::GetFrameHeight();
                 const float  content_r = (ImGui::GetCursorScreenPos().x - pop_pos.x) + ImGui::GetContentRegionAvail().x;
                 const bool show_cursor = cfg.enable_cursor_toggle;
                 const bool show_dock   = ShouldShowDockControls(host);
-                const bool show_popin  = host.is_popped_out && cfg.enable_popout_button && !host.is_in_vr;
-                const int  n_util      = (show_cursor ? 1 : 0) + (show_dock ? 1 : 0) + (show_popin ? 1 : 0);
+                const int  n_util      = (show_cursor ? 1 : 0) + (show_dock ? 1 : 0);
                 const float util_w     = (n_util > 0)
                     ? (static_cast<float>(n_util) * fh + static_cast<float>(n_util - 1) * sp)
                     : 0.0f;
@@ -2872,22 +3040,13 @@ namespace WindowChromeDetail {
                             actions.dock_toggled = true;
                             actions.want_dock    = !is_edge_attached;
                         }
-                        placed = true;
-                    }
-                    if (show_popin) {
-                        if (placed) ImGui::SameLine(0.0f, sp);
-                        if (ChromeGlyphButton("##wc_drawer_popin", WindowChromeGlyph_PopIn, state,
-                                              "Pop window back into simulator", ImVec2(fh, fh))) {
-                            actions.popout_toggled = true;
-                            actions.want_popout    = false;
-                        }
                     }
                 };
 
                 const int eff_glass_flag = state.IsEffectiveGlass(host) ? 1 : 0;
 
                 if (m.layout_tier == 0) {
-                    // Wide (1-Line): Zoom + Fit/Undo left | Theme + Glass + Opacity/Tint + Cursor/Dock/Pop-In right-aligned
+                    // Wide (1-Line): Zoom + Fit/Undo left | Theme + Glass + Opacity/Tint + Cursor/Dock right-aligned
                     bool has_left = false;
                     if (cfg.enable_zoom) {
                         DrawWindowChromeZoomSuite(cfg, host, state, actions, false);
@@ -2895,7 +3054,7 @@ namespace WindowChromeDetail {
                     }
                     const bool has_right = cfg.enable_theme || cfg.enable_glass || cfg.enable_opacity || (n_util > 0);
                     if (has_right) {
-                        const float right_live_w = CalcRow2RightGroupWidth(cfg, &host, eff_glass_flag, true);
+                        const float right_live_w = CalcRow2RightGroupWidth(cfg, &host, eff_glass_flag, true, false);
                         if (has_left) {
                             ImGui::SameLine(0.0f, group_gap);
                         }
@@ -2974,13 +3133,19 @@ namespace WindowChromeDetail {
                 if (!host.is_in_vr && !host.is_popped_out && ImGui::GetScrollMaxY() > 0.5f) {
                     actions.want_transient_canvas = true;
                 }
+                // Track whether a nested sub-popup (e.g. Theme combo) is open inside the drawer
+                state._nested_popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
             }
             state._popup_is_open_imgui = state.configurator_open;
+            if (!state.configurator_open) {
+                state._nested_popup_open = false;
+            }
             ImGui::EndPopup();
         } else {
             // Popup closed via outside click, Escape, or ImGui dismissal
             state.configurator_open    = false;
             state._popup_is_open_imgui = false;
+            state._nested_popup_open   = false;
         }
 
         ImGui::PopStyleVar(2);
@@ -3655,7 +3820,8 @@ inline WindowChromeActions DrawWindowChromeBar(const WindowChromeConfig& cfg,
     }
 
     // Snapshot whether popup was actively open at start of frame (before Row-1 [Gear] click runs)
-    state._popup_was_open = state._popup_is_open_imgui;
+    state._popup_was_open    = state._popup_is_open_imgui;
+    state._nested_popup_open = false;
 
     const bool has_row1 = cfg.enable_row1 && host.is_self_decorated && !host.is_popped_out;
     const float pre_left_w = (!has_row1)
@@ -3699,11 +3865,37 @@ inline WindowChromeActions DrawWindowChromeBar(const WindowChromeConfig& cfg,
     if (has_row1) {
         DrawWindowChromeRow1(cfg, host, state, actions, need_gear_button);
     } else if (need_gear_button) {
-        // Popped-out / OS-decorated Widget or OverlayDrawer/collapsed Panel gets a top-left [Gear] trigger
-        const float fh = ImGui::GetFrameHeight();
+        // Popped-out / OS-decorated Widget or OverlayDrawer/collapsed Panel:
+        // Mirror 2D in-sim Row 1 cleanly -- [X] + [Gear] on the far left, [Pop-In] flush on the far right,
+        // plus ephemeral Row-1 HUD readout pill in the open center/right span.
+        const ImGuiStyle& st        = ImGui::GetStyle();
+        const float fh              = ImGui::GetFrameHeight();
+        const float isp             = st.ItemInnerSpacing.x;
+        const float sp              = st.ItemSpacing.x;
+        const float row_top_y       = ImGui::GetCursorScreenPos().y - win_pos.y;
+        const float content_left_x  = ImGui::GetCursorScreenPos().x - win_pos.x;
+        const float content_right_x = content_left_x + ImGui::GetContentRegionAvail().x;
+
+        if (cfg.enable_close_button) {
+            if (WindowChromeDetail::ChromeGlyphButton(
+                    "##wc_standalone_close", WindowChromeGlyph_Close, state, "Close window", ImVec2(fh, fh)))
+            {
+                actions.close_requested = true;
+            }
+            ImGui::SameLine(0.0f, isp);
+        }
         (void)WindowChromeDetail::ChromeGearButton("##wc_standalone_gear", host, state, ImVec2(fh, fh));
-        if (host.is_popped_out && cfg.enable_popout_button && !host.is_in_vr) {
-            ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        const float hud_min_x = (state._gear_btn_max.x - win_pos.x) + sp;
+
+        const bool show_standalone_popin = host.is_popped_out && cfg.enable_popout_button && !host.is_in_vr;
+        float right_reserved_w = (host.top_right_inset > 0.0f) ? (host.top_right_inset + sp) : 0.0f;
+        if (show_standalone_popin) {
+            const float popin_x = content_right_x - right_reserved_w - fh;
+            ImGui::SameLine(0.0f, 0.0f);
+            const float cur_local_x = ImGui::GetCursorScreenPos().x - win_pos.x;
+            if (popin_x > cur_local_x) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (popin_x - cur_local_x));
+            }
             if (WindowChromeDetail::ChromeGlyphButton(
                     "##wc_standalone_popin", WindowChromeGlyph_PopIn, state,
                     "Pop window back into simulator", ImVec2(fh, fh)))
@@ -3711,7 +3903,11 @@ inline WindowChromeActions DrawWindowChromeBar(const WindowChromeConfig& cfg,
                 actions.popout_toggled = true;
                 actions.want_popout    = false;
             }
+            right_reserved_w += fh + sp;
         }
+
+        const float hud_max_x = (std::max)(hud_min_x, content_right_x - right_reserved_w);
+        WindowChromeDetail::DrawRow1HudPill(state, win_pos, row_top_y, fh, hud_min_x, hud_max_x);
     }
 
     // 2. Level-1 Full Row 2 (InlineAlways): Left group (Zoom + [Fit]) pinned left; Right group

@@ -2126,6 +2126,15 @@ inline bool DocumentViewer(
         const ImGuiStyle& r2_st   = ImGui::GetStyle();
         const float theme_combo_w = std::ceil(max_theme_label_w + r2_st.FramePadding.x * 2.0f + ImGui::GetFrameHeight() + 6.0f * r2_scale);
 
+        const float r2_icon_w          = std::floor(24.0f * r2_scale + 0.5f);
+        const float r2_gap_sm          = std::floor(3.0f * r2_scale + 0.5f);
+        const float r2_gap_md          = std::floor(4.0f * r2_scale + 0.5f);
+        const bool  r2_fallback_actions = !cfg.showHeaderRow1;
+        const bool  has_r2_pdf          = r2_fallback_actions && (cfg.externalPdfPath && cfg.externalPdfPath[0] != '\0');
+        const bool  has_r2_reload_right = r2_fallback_actions && cfg.showReloadButton;
+        const bool  has_r2_reload_left  = !r2_fallback_actions && cfg.showReloadButton;
+        const float r2_pdf_w            = has_r2_pdf ? (std::max)(34.0f * r2_scale, ImGui::CalcTextSize("PDF").x + r2_st.FramePadding.x * 2.0f) : 0.0f;
+
         float right_r2_w = 0.0f;
         if (cfg.showOpacityControls) {
             const float toggle_w = DocViewerDetail::CalcExpectedToggleWidth(toggle_label);
@@ -2140,8 +2149,16 @@ inline bool DocumentViewer(
             const float theme_lbl_w = ImGui::CalcTextSize("Theme:").x;
             right_r2_w += theme_lbl_w + 4.0f * r2_scale + theme_combo_w;
         }
+        if (has_r2_reload_right) {
+            if (right_r2_w > 0.0f) right_r2_w += section_gap;
+            right_r2_w += r2_icon_w;
+        }
+        if (has_r2_pdf) {
+            if (right_r2_w > 0.0f) right_r2_w += (has_r2_reload_right ? r2_gap_md : section_gap);
+            right_r2_w += r2_pdf_w;
+        }
 
-        // 1. Left: Section Jump TOC SelectPulldown (+ 1-click Scroll Reset + optional Reload button)
+        // 1. Left: Section Jump TOC SelectPulldown (+ 1-click Scroll Reset + Find + optional left Reload button)
         ImGui::AlignTextToFramePadding();
         const bool show_sec_lbl = (win_w > 620.0f * r2_scale);
         if (show_sec_lbl) {
@@ -2149,12 +2166,9 @@ inline bool DocumentViewer(
             ImGui::SameLine(0.0f, 4.0f * r2_scale);
         }
 
-        const float r2_icon_w          = std::floor(24.0f * r2_scale + 0.5f);
-        const float r2_gap_sm          = std::floor(3.0f * r2_scale + 0.5f);
-        const float r2_gap_md          = std::floor(4.0f * r2_scale + 0.5f);
         const float scroll_rst_reserve = cfg.showScrollResetButton ? (ImGui::GetFrameHeight() + r2_gap_sm) : 0.0f;
         const float search_reserve     = cfg.showSearchButton ? (r2_icon_w + r2_gap_md) : 0.0f;
-        const float reload_reserve     = cfg.showReloadButton ? (r2_icon_w + r2_gap_md) : 0.0f;
+        const float reload_reserve     = has_r2_reload_left ? (r2_icon_w + r2_gap_md) : 0.0f;
         const float max_toc_avail = ImGui::GetWindowWidth() - ImGui::GetCursorPosX() - right_r2_w - right_margin - scroll_rst_reserve - search_reserve - reload_reserve - 12.0f * r2_scale;
         const float toc_min_w = 95.0f * r2_scale;
         const float toc_w = ImClamp(cfg.tocWidth * r2_scale, toc_min_w, (std::max)(toc_min_w, max_toc_avail));
@@ -2239,7 +2253,7 @@ inline bool DocumentViewer(
             }
         }
 
-        if (cfg.showReloadButton) {
+        if (has_r2_reload_left) {
             ImGui::SameLine(0.0f, r2_gap_md);
             if (DocViewerDetail::ToolbarGlyphButton("##dv_reload", DocViewerDetail::ToolbarGlyph_Reload, state,
                                                     "**Reload Document**\n\nRe-reads Markdown source and refreshes images.",
@@ -2359,6 +2373,49 @@ inline bool DocumentViewer(
                 }
                 DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), ImGui::IsItemHovered(),
                     "**Color Theme Preset**\n\nClick dropdown or roll mouse wheel to cycle palettes while preserving opacity.");
+            }
+
+            // Right-aligned [Reload] & [PDF] fallback when Row 1 is delegated to WindowChrome (!cfg.showHeaderRow1)
+            bool r2_right_placed = cfg.showOpacityControls || cfg.showThemePicker;
+            if (has_r2_reload_right) {
+                if (r2_right_placed) {
+                    ImGui::SameLine(0.0f, section_gap);
+                }
+                if (DocViewerDetail::ToolbarGlyphButton("##dv_reload", DocViewerDetail::ToolbarGlyph_Reload, state,
+                                                        "**Reload Document**\n\nRe-reads Markdown source and refreshes images.",
+                                                        ImVec2(r2_icon_w, 0.0f))) {
+                    state.InvalidateTocCache();
+                    if (cfg.onReloadRequested) cfg.onReloadRequested(cfg.userData);
+                }
+                r2_right_placed = true;
+            }
+            if (has_r2_pdf) {
+                if (r2_right_placed) {
+                    ImGui::SameLine(0.0f, has_r2_reload_right ? r2_gap_md : section_gap);
+                }
+                if (ImGui::Button("PDF##dv_pdf", ImVec2(r2_pdf_w, 0.0f))) {
+#if defined(IMGUI_MARKDOWN_H)
+                    if (cfg.externalLinkCallback) {
+                        MarkdownLinkCallbackData ld = {};
+                        ld.text = "PDF";
+                        ld.textLength = 3;
+                        ld.link = cfg.externalPdfPath;
+                        ld.linkLength = static_cast<int>(std::strlen(cfg.externalPdfPath));
+                        ld.userData = cfg.userData;
+                        ld.isImage = false;
+                        cfg.externalLinkCallback(ld);
+                    } else
+#endif
+                    {
+#if defined(IMGUI_CLICKABLE_LINKS_READY) && !defined(IMGEE_DISABLE_WIDGETS) && !defined(CONTRIB_DISABLE_WIDGETS) && !defined(IMGEE_DISABLE_CLICKABLE_LINKS) && !defined(CONTRIB_DISABLE_CLICKABLE_LINKS)
+                        ImGui::OpenURL(cfg.externalPdfPath);
+#endif
+                    }
+                }
+                const bool pdf_hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+                if (pdf_hov) DocViewerDetail::SetToolbarCursor(state, ImGuiMouseCursor_Hand);
+                DocViewerDetail::ShowDelayedTip(DocViewerDetail::GetItemIDCompat(), pdf_hov,
+                    "**Open External PDF**\n\nLaunches the companion PDF manual in your system viewer.");
             }
         }
     }

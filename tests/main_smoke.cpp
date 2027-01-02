@@ -4732,11 +4732,19 @@ static void RunSection7zzzjUserGuideAndExternalIssuesTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(guide, "mouse- and mouse-wheel-first") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "three-tier priority") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "Backdrop Tint / Saturation") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#292B33 fg=#F5F5F5>Charcoal</badge>") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#422E24 fg=#FAF5ED>Rusty</badge>") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#1A1A20 fg=#FFFFFF>ImGui Dark</badge>") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#2B3354 fg=#E6ECFF>ImGui Classic</badge>") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#F5F7FA fg=#1F2630>Paper Light</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "[For Developers](#for-developers)") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "Panel Graphics") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "Overlay Drawer") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "HUD readout") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<big><badge bg=#292B33 fg=#F5F5F5> Charcoal </badge></big>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<big><badge bg=#422E24 fg=#FAF5ED> Rusty </badge></big>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<big><badge bg=#1A1A20 fg=#FFFFFF> ImGui Dark </badge></big>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<big><badge bg=#2B3354 fg=#E6ECFF> ImGui Classic </badge></big>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<big><badge bg=#F5F7FA fg=#1F2630> Paper Light </badge></big>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#0369A1 fg=#FFFFFF>Chip Shift</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#B45309 fg=#FFFFFF>Smooth Sweep</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#15803D fg=#FFFFFF>Caption Roll</badge>") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(guide, "<badge bg=#7E22CE fg=#FFFFFF>Vertical Stack</badge>") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "**<icon search /> Find**") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "**Contents** jump menu") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(guide, "**Fit / Undo button:**") != nullptr);
@@ -5644,7 +5652,8 @@ static void RunSection7zzzlVrFollowAndUserGuideBrandingTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(std::strstr(defGuide1, "Pop-Up Alerts") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(defGuide1, "Live Status Strips") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(defGuide1, "Quick Info Cards") != nullptr);
-        IMGEE_TEST_CHECK(std::strstr(defGuide1, "Full Top Bar") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "Standard Panel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(defGuide1, "Overlay Drawer") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(defGuide1, "Slim Tool Strip") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(defGuide1, "## Quick-Reference Gesture Glossary") != nullptr);
         IMGEE_TEST_CHECK(std::strstr(defGuide1, "ImGee in XPPython3") != nullptr);
@@ -9804,6 +9813,12 @@ static void RunSection7zzzwWindowChromeOverlayDrawerTests(ImGuiIO& io) {
 #if !defined(IMGEE_WINDOW_CHROME_ROW2_MODE_DEFINED)
 #error "IMGEE_WINDOW_CHROME_ROW2_MODE_DEFINED must be defined"
 #endif
+#if !defined(IMGEE_WINDOW_CHROME_NESTED_POPUP_STATE_DEFINED)
+#error "IMGEE_WINDOW_CHROME_NESTED_POPUP_STATE_DEFINED must be defined"
+#endif
+#if !defined(IMGEE_WINDOW_CHROME_HUD_READOUT_DEFINED)
+#error "IMGEE_WINDOW_CHROME_HUD_READOUT_DEFINED must be defined"
+#endif
 
     const ImGuiStyle savedStyle    = ImGui::GetStyle();
     const ImVec2     savedDisp     = io.DisplaySize;
@@ -10086,7 +10101,7 @@ static void RunSection7zzzwWindowChromeOverlayDrawerTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(stWide.configurator_open && wFit.popupVisible);
 
         // 3d. Click Glass toggle inside Wide drawer -> switches to opaque "Tint" & drawer stays open!
-        const float rightLiveW  = ImGui::WindowChromeDetail::CalcRow2RightGroupWidth(cfg, &host, 1, true);
+        const float rightLiveW  = ImGui::WindowChromeDetail::CalcRow2RightGroupWidth(cfg, &host, 1, true, false);
         const float themeGrpW   = ImGui::WindowChromeDetail::CalcRow2ThemeWidth(cfg);
         const float groupGap    = ImGui::WindowChromeDetail::CalcRow2GroupGap(wOpen.sp);
         const float rightStartX = (wOpen.popPos.x + wOpen.popSize.x - wOpen.padX) - rightLiveW;
@@ -10097,14 +10112,17 @@ static void RunSection7zzzwWindowChromeOverlayDrawerTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(wGlass.act.glass_changed && !stWide.glass_on);
         IMGEE_TEST_CHECK(stWide.configurator_open && wGlass.popupVisible);
 
-        // 3e. Open nested Theme: dropdown & select "Rusty" -> theme_changed fires & drawer stays open!
-        const float rightOpaqueW  = ImGui::WindowChromeDetail::CalcRow2RightGroupWidth(cfg, &host, 0, true);
+        // 3e. Open nested Theme: dropdown & select "Rusty" -> _nested_popup_open tracks combo,
+        //     theme_changed fires & drawer stays open!
+        IMGEE_TEST_CHECK(!stWide._nested_popup_open);
+        const float rightOpaqueW  = ImGui::WindowChromeDetail::CalcRow2RightGroupWidth(cfg, &host, 0, true, false);
         const float rightStartOpX = (wOpen.popPos.x + wOpen.popSize.x - wOpen.padX) - rightOpaqueW;
         const ImVec2 themeComboPt(rightStartOpX + ImGui::CalcTextSize("Theme:").x + wOpen.isp + 36.0f, rowMidY);
         (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, themeComboPt, false);
         (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, themeComboPt, true);
         const DrawerProbe wThemeOpen = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, themeComboPt, false);
         IMGEE_TEST_CHECK(stWide.configurator_open && wThemeOpen.popupVisible);
+        IMGEE_TEST_CHECK(stWide._nested_popup_open);
         // Pick item 1 ("Rusty") in the combo popup directly beneath the combo box
         const ImVec2 rustyItemPt(themeComboPt.x,
                                  wOpen.popPos.y + wOpen.metrics.drawer_pad_y + wOpen.fh +
@@ -10114,6 +10132,7 @@ static void RunSection7zzzwWindowChromeOverlayDrawerTests(ImGuiIO& io) {
         const DrawerProbe wThemePick = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, rustyItemPt, false);
         IMGEE_TEST_CHECK(stWide.theme_index == ImGui::WindowChromeTheme_Rusty);
         IMGEE_TEST_CHECK(stWide.configurator_open && wThemePick.popupVisible);
+        IMGEE_TEST_CHECK(!stWide._nested_popup_open);
 
         // 3f. Click outside the drawer (parent window body) -> closes cleanly!
         const ImVec2 bodyPt(30.0f + 220.0f, wOpen.popPos.y + wOpen.popSize.y + 60.0f);
@@ -10155,6 +10174,264 @@ static void RunSection7zzzwWindowChromeOverlayDrawerTests(ImGuiIO& io) {
         IMGEE_TEST_CHECK(stComp.configurator_open && cOpen.popupVisible);
         IMGEE_TEST_CHECK(std::fabs(cOpen.act.measured_chrome_h - cClosed.act.measured_chrome_h) < 0.01f);
         IMGEE_TEST_CHECK(cOpen.popSize.y > mOpen.popSize.y + 15.0f);
+    }
+
+    // 4. Elevated drawer backdrop/border contrast across Dark & Light themes
+    {
+        ImGui::StyleColorsCharcoal();
+        const ImGuiStyle& stCh = ImGui::GetStyle();
+        const ImVec4 bgCh = ImGui::WindowChromeDetail::ResolveOverlayDrawerBackdrop(stCh);
+        const ImVec4 bdCh = ImGui::WindowChromeDetail::ResolveOverlayDrawerBorder(stCh);
+        IMGEE_TEST_CHECK(std::fabs(bgCh.w - 1.0f) < 0.001f);
+        IMGEE_TEST_CHECK(std::fabs(bdCh.w - 1.0f) < 0.001f);
+        IMGEE_TEST_CHECK(bgCh.x > stCh.Colors[ImGuiCol_WindowBg].x + 0.04f);
+
+        ImGui::StyleColorsRusty();
+        const ImVec4 bdRu = ImGui::WindowChromeDetail::ResolveOverlayDrawerBorder(ImGui::GetStyle());
+        IMGEE_TEST_CHECK(std::fabs(bdRu.w - 1.0f) < 0.001f);
+
+        ImGui::StyleColorsPaperLight();
+        const ImGuiStyle& stPl = ImGui::GetStyle();
+        const ImVec4 bgPl = ImGui::WindowChromeDetail::ResolveOverlayDrawerBackdrop(stPl);
+        const ImVec4 bdPl = ImGui::WindowChromeDetail::ResolveOverlayDrawerBorder(stPl);
+        IMGEE_TEST_CHECK(std::fabs(bgPl.w - 1.0f) < 0.001f && bgPl.x >= 0.98f);
+        IMGEE_TEST_CHECK(std::fabs(bdPl.w - 1.0f) < 0.001f);
+        ImGui::StyleColorsCharcoal();
+    }
+
+    // 5. Popped-out standalone Row 1: [X] + [Gear] on left, [Pop-In] flush far-right, zero duplicate [Pop-In] in drawer
+    {
+        ImGui::WindowChromeConfig popCfg;
+        popCfg.title          = "Popped Panel";
+        popCfg.tier           = ImGui::WindowChromeTier::Panel;
+        popCfg.row2_mode      = ImGui::WindowChromeRow2Mode::OverlayDrawer;
+        popCfg.show_separator = false;
+        popCfg.id_prefix      = "##wc_pop_7zzzw";
+
+        ImGui::WindowChromeHost popHost;
+        popHost.is_self_decorated     = false;
+        popHost.is_popped_out         = true;
+        popHost.supports_transparency = false;
+        popHost.is_in_vr              = false;
+        popHost.is_in_front           = true;
+
+        ImGui::WindowChromeHost inSimHost = popHost;
+        inSimHost.is_self_decorated = true;
+        inSimHost.is_popped_out     = false;
+
+        ImGui::WindowChromeState popSt;
+        ImVec2 closePt(0.0f, 0.0f);
+        ImVec2 popInMin(0.0f, 0.0f), popInMax(0.0f, 0.0f);
+        float contentRightX = 0.0f;
+        float padX = 0.0f, fh = 0.0f;
+        float oneLinePop = 0.0f, oneLineInSim = 0.0f;
+
+        auto runPopFrame = [&](const ImVec2& mpos, bool lmb, bool captureRects, int& outDrawerVtx) -> ImGui::WindowChromeActions {
+            io.DeltaTime = 1.0f / 60.0f;
+            setMouse7zzzw(mpos, lmb);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(760.0f, 280.0f), ImGuiCond_Always);
+            ImGui::WindowChromeActions act;
+            outDrawerVtx = 0;
+            if (ImGui::Begin("##7zzzw_popout_win", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                padX          = ImGui::GetStyle().WindowPadding.x;
+                fh            = ImGui::GetFrameHeight();
+                contentRightX = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - padX;
+                if (captureRects) {
+                    oneLinePop   = ImGui::WindowChromeDetail::CalcOverlayDrawerMetrics(popCfg, popHost, 760.0f).one_line_w;
+                    oneLineInSim = ImGui::WindowChromeDetail::CalcOverlayDrawerMetrics(popCfg, inSimHost, 760.0f).one_line_w;
+                    closePt = ImVec2(40.0f + padX + fh * 0.5f, 40.0f + ImGui::GetStyle().WindowPadding.y + fh * 0.5f);
+                }
+                act = ImGui::DrawWindowChromeBar(popCfg, popHost, popSt);
+                if (captureRects) {
+                    popInMin = ImGui::GetItemRectMin();
+                    popInMax = ImGui::GetItemRectMax();
+                }
+                ImGui::PushID(popCfg.id_prefix);
+                if (ImGui::BeginPopup("##wc_configurator_popup")) {
+                    outDrawerVtx = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            return act;
+        };
+
+        int dVtx = 0;
+        const ImVec2 offPt(-FLT_MAX, -FLT_MAX);
+        (void)runPopFrame(offPt, false, true, dVtx);
+
+        // [Gear] sits right of [X], and [Pop-In] sits flush on the far right edge (NOT beside [Gear]!)
+        IMGEE_TEST_CHECK(popSt._gear_btn_min.x >= 40.0f + padX + fh - 0.5f);
+        IMGEE_TEST_CHECK(std::fabs(popInMax.x - contentRightX) <= 2.0f);
+        IMGEE_TEST_CHECK(popInMin.x > popSt._gear_btn_max.x + 500.0f);
+        // Zero duplicate [Pop-In] inside overlay drawer: popped-out one_line_w matches in-sim one_line_w
+        IMGEE_TEST_CHECK(std::fabs(oneLinePop - oneLineInSim) < 0.01f);
+
+        // Click far-left [X] -> close_requested == true
+        (void)runPopFrame(closePt, false, false, dVtx);
+        (void)runPopFrame(closePt, true,  false, dVtx);
+        const ImGui::WindowChromeActions actClose = runPopFrame(closePt, false, false, dVtx);
+        IMGEE_TEST_CHECK(actClose.close_requested);
+
+        // Click far-right [Pop-In] -> popout_toggled == true && want_popout == false
+        const ImVec2 popInCtr((popInMin.x + popInMax.x) * 0.5f, (popInMin.y + popInMax.y) * 0.5f);
+        (void)runPopFrame(popInCtr, false, false, dVtx);
+        (void)runPopFrame(popInCtr, true,  false, dVtx);
+        const ImGui::WindowChromeActions actPopIn = runPopFrame(popInCtr, false, false, dVtx);
+        IMGEE_TEST_CHECK(actPopIn.popout_toggled && !actPopIn.want_popout);
+
+        // Open popped-out drawer -> renders cleanly with no duplicate [Pop-In]
+        popSt.configurator_open = true;
+        (void)runPopFrame(offPt, false, false, dVtx);
+        (void)runPopFrame(offPt, false, false, dVtx);
+        IMGEE_TEST_CHECK(popSt.configurator_open && dVtx > 20);
+    }
+
+    // 6. Ephemeral Row-1 HUD Readout Pill (2D in-sim & popped-out): hold, fade, expiry & 0.0px layout shift
+    {
+        ImGui::WindowChromeConfig hudCfg;
+        hudCfg.title     = "HUD Test";
+        hudCfg.tier      = ImGui::WindowChromeTier::Panel;
+        hudCfg.row2_mode = ImGui::WindowChromeRow2Mode::OverlayDrawer;
+        hudCfg.id_prefix = "##wc_hud_7zzzw";
+
+        ImGui::WindowChromeHost hudHost2D;
+        hudHost2D.is_self_decorated = true;
+        hudHost2D.is_popped_out     = false;
+
+        ImGui::WindowChromeHost hudHostPop = hudHost2D;
+        hudHostPop.is_self_decorated = false;
+        hudHostPop.is_popped_out     = true;
+
+        auto runHudFrame = [&](const char* winName, const ImGui::WindowChromeHost& h,
+                               ImGui::WindowChromeState& st, float dt,
+                               int& outVtx, float& outH) {
+            io.DeltaTime = dt;
+            setMouse7zzzw(ImVec2(-FLT_MAX, -FLT_MAX), false);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(520.0f, 200.0f), ImGuiCond_Always);
+            if (ImGui::Begin(winName, nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const int v0 = dl->VtxBuffer.Size;
+                const ImGui::WindowChromeActions act = ImGui::DrawWindowChromeBar(hudCfg, h, st);
+                outVtx = dl->VtxBuffer.Size - v0;
+                outH   = act.measured_chrome_h;
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        // 6a. 2D in-sim Row 1
+        ImGui::WindowChromeState st2d;
+        int vBase2d = 0, vHold2d = 0, vFade2d = 0, vExp2d = 0;
+        float hBase2d = 0.0f, hHold2d = 0.0f, hExp2d = 0.0f;
+        runHudFrame("##7zzzw_hud_2d", hudHost2D, st2d, 1.0f / 60.0f, vBase2d, hBase2d);
+
+        ImGui::ShowWindowChromeHud(st2d, "Zoom 115%", 1.00f, 0.30f);
+        runHudFrame("##7zzzw_hud_2d", hudHost2D, st2d, 0.05f, vHold2d, hHold2d);
+        IMGEE_TEST_CHECK(vHold2d > vBase2d + 20);
+        IMGEE_TEST_CHECK(std::fabs(hHold2d - hBase2d) < 0.01f); // Zero layout shift!
+        IMGEE_TEST_CHECK(std::strcmp(st2d._hud_text, "Zoom 115%") == 0);
+
+        // Inside final fade window (total elapsed ~1.15s of 1.30s)
+        runHudFrame("##7zzzw_hud_2d", hudHost2D, st2d, 1.10f, vFade2d, hHold2d);
+        IMGEE_TEST_CHECK(vFade2d > vBase2d + 20);
+        IMGEE_TEST_CHECK(st2d._hud_text[0] != '\0');
+
+        // Past expiry (total elapsed ~1.45s > 1.30s) -> clears text & returns to baseline vertex count
+        runHudFrame("##7zzzw_hud_2d", hudHost2D, st2d, 0.30f, vExp2d, hExp2d);
+        IMGEE_TEST_CHECK(st2d._hud_text[0] == '\0');
+        IMGEE_TEST_CHECK(vExp2d == vBase2d);
+        IMGEE_TEST_CHECK(std::fabs(hExp2d - hBase2d) < 0.01f);
+
+        // 6b. Popped-out standalone Row 1 also renders the HUD pill with zero height shift
+        ImGui::WindowChromeState stPop;
+        int vBasePop = 0, vHoldPop = 0;
+        float hBasePop = 0.0f, hHoldPop = 0.0f;
+        runHudFrame("##7zzzw_hud_pop", hudHostPop, stPop, 1.0f / 60.0f, vBasePop, hBasePop);
+        ImGui::ShowWindowChromeHud(stPop, "Tint 70%", 1.00f, 0.30f);
+        runHudFrame("##7zzzw_hud_pop", hudHostPop, stPop, 0.05f, vHoldPop, hHoldPop);
+        IMGEE_TEST_CHECK(vHoldPop > vBasePop + 20);
+        IMGEE_TEST_CHECK(std::fabs(hHoldPop - hBasePop) < 0.01f);
+    }
+
+    // 7. DocumentViewer Row-2 [Reload] & [PDF] right-aligned fallback when !showHeaderRow1 && showHeaderRow2
+    {
+        struct DvCbCap {
+            int         reloadCount = 0;
+            std::string pdfLink;
+        } cbCap;
+
+        ImGui::DocumentViewerConfig dvCfg;
+        dvCfg.showHeaderRow1       = false;
+        dvCfg.showHeaderRow2       = true;
+        dvCfg.showOpacityControls  = false;
+        dvCfg.showThemePicker      = false;
+        dvCfg.showReloadButton     = true;
+        dvCfg.externalPdfPath      = "companion_manual.pdf";
+        dvCfg.userData             = &cbCap;
+        dvCfg.onReloadRequested    = [](void* ud) { static_cast<DvCbCap*>(ud)->reloadCount++; };
+        dvCfg.externalLinkCallback = [](ImGui::MarkdownLinkCallbackData data) {
+            if (data.userData && data.link && data.linkLength > 0) {
+                static_cast<DvCbCap*>(data.userData)->pdfLink.assign(data.link, static_cast<size_t>(data.linkLength));
+            }
+        };
+
+        ImGui::DocumentViewerState dvState;
+        const std::string dvMd = "# Sample Manual\n\n## Intro\n\nBody prose.\n\n## Setup\n\nMore prose.\n";
+        ImVec2 pdfCtr(0.0f, 0.0f), reloadCtr(0.0f, 0.0f);
+        float  dvPadX = 0.0f;
+
+        auto runDvFrame = [&](const ImVec2& mpos, bool lmb, bool computePts) {
+            io.DeltaTime = 1.0f / 60.0f;
+            setMouse7zzzw(mpos, lmb);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(30.0f, 30.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(720.0f, 320.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##7zzzw_dv_r2_fallback", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                const ImGuiStyle& st = ImGui::GetStyle();
+                dvPadX = st.WindowPadding.x;
+                const float r2IconW = 24.0f;
+                const float r2GapMd = 4.0f;
+                const float r2PdfW  = (std::max)(34.0f, ImGui::CalcTextSize("PDF").x + st.FramePadding.x * 2.0f);
+                const float rowY    = ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f;
+                if (computePts) {
+                    const float rightEdge = 30.0f + 720.0f - dvPadX;
+                    pdfCtr    = ImVec2(rightEdge - r2PdfW * 0.5f, rowY);
+                    reloadCtr = ImVec2(rightEdge - r2PdfW - r2GapMd - r2IconW * 0.5f, rowY);
+                }
+                StackSnapshot snap = StackSnapshot::Capture();
+                ImGui::DocumentViewer("##dv_7zzzw", dvMd, dvState, &dvCfg);
+                snap.VerifyBalanced("7zzzw_dv_r2_fallback");
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        runDvFrame(ImVec2(-FLT_MAX, -FLT_MAX), false, true);
+
+        // Click right-aligned Row-2 [PDF] -> fires externalLinkCallback("companion_manual.pdf")
+        runDvFrame(pdfCtr, false, false);
+        runDvFrame(pdfCtr, true,  false);
+        runDvFrame(pdfCtr, false, false);
+        IMGEE_TEST_CHECK(cbCap.pdfLink == "companion_manual.pdf");
+
+        // Click right-aligned Row-2 [Reload] -> fires onReloadRequested
+        runDvFrame(reloadCtr, false, false);
+        runDvFrame(reloadCtr, true,  false);
+        runDvFrame(reloadCtr, false, false);
+        IMGEE_TEST_CHECK(cbCap.reloadCount == 1);
     }
 
     io.DisplaySize           = savedDisp;
