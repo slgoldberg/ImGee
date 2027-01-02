@@ -7707,6 +7707,7 @@ static void RunSection7zzzqWindowChromeFitThreeStateTests(ImGuiIO& io) {
     ImGui::WindowChromeConfig cfg;
     cfg.title      = "Fit Test";
     cfg.tier       = ImGui::WindowChromeTier::Panel;
+    cfg.row2_mode  = ImGui::WindowChromeRow2Mode::InlineAlways;
     cfg.enable_fit = true;
 
     ImGui::WindowChromeHost hDefault;
@@ -9786,6 +9787,380 @@ static void RunSection7zzzvWheelWidgetHoverTests(ImGuiIO& io) {
     io.DisplaySize = savedDisp;
     setMouse7zzzv(offPt, false);
     ImGui::SetMouseWheelAutoDefeat(savedAutoDefeat);
+    ImGui::GetStyle() = savedStyle;
+}
+
+// ============================================================================
+// Section 7zzzw: Flavor C Collapsible Row-2 Overlay Drawer (WindowChrome)
+//   1. Default Panel uses OverlayDrawer: 1-row chrome height == Widget tier,
+//      CalcChromeMinWidth() == row1_w, active [Gear] accent pill, OS-native tooltip
+//   2. 3-tier width cascade: Wide (1-line) -> Medium (2-line) -> Compact (stacked)
+//      with 0.0px measured_chrome_h change & zero scrollbar
+//   3. In-drawer interactions (Zoom [+], [Fit], Glass toggle, nested Theme combo)
+//      keep drawer open; outside click & 2-frame [Gear] click close cleanly
+//   4. Bonus width tightening: opaque "Tint" label & std::round(sp * 1.25f) gap
+// ============================================================================
+static void RunSection7zzzwWindowChromeOverlayDrawerTests(ImGuiIO& io) {
+#if !defined(IMGEE_WINDOW_CHROME_ROW2_MODE_DEFINED)
+#error "IMGEE_WINDOW_CHROME_ROW2_MODE_DEFINED must be defined"
+#endif
+
+    const ImGuiStyle savedStyle    = ImGui::GetStyle();
+    const ImVec2     savedDisp     = io.DisplaySize;
+    const bool       savedMacBehav = io.ConfigMacOSXBehaviors;
+    const bool       savedDyn      = ImGui::GetDynamicCursorsEnabled();
+
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    ImGui::SetDynamicCursorsEnabled(true);
+    ImGui::StyleColorsCharcoal();
+
+    auto setMouse7zzzw = [&](const ImVec2& pos, bool down) {
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 18700)
+        io.AddMousePosEvent(pos.x, pos.y);
+        io.AddMouseButtonEvent(0, down);
+#else
+        io.MousePos     = pos;
+        io.MouseDown[0] = down;
+#endif
+    };
+
+    // 1. Defaults, OS-native [Gear] tooltip copy & "Tint" width tightening
+    {
+        ImGui::WindowChromeConfig defCfg;
+        IMGEE_TEST_CHECK(defCfg.tier == ImGui::WindowChromeTier::Panel);
+        IMGEE_TEST_CHECK(defCfg.row2_mode == ImGui::WindowChromeRow2Mode::OverlayDrawer);
+
+        ImGui::WindowChromeHost hDesk;
+        hDesk.is_in_vr = false;
+        ImGui::WindowChromeHost hVr = hDesk;
+        hVr.is_in_vr = true;
+
+        // macOS -> Cmd + Wheel / Option + Wheel (never Ctrl / Alt)
+        io.ConfigMacOSXBehaviors = true;
+        const char* macMd = ImGui::WindowChromeDetail::ResolveGearTooltipText(hDesk, false, true);
+        IMGEE_TEST_CHECK(std::strstr(macMd, "Cmd + Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macMd, "Option + Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macMd, "Ctrl") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macMd, "Alt") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(macMd, "Right-drag") == nullptr);
+
+        // Windows / Linux -> Ctrl + Wheel / Alt + Wheel (never Cmd / Option)
+        io.ConfigMacOSXBehaviors = false;
+        const char* winMd = ImGui::WindowChromeDetail::ResolveGearTooltipText(hDesk, false, true);
+        IMGEE_TEST_CHECK(std::strstr(winMd, "Ctrl + Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winMd, "Alt + Wheel") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winMd, "Cmd") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winMd, "Option") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(winMd, "Right-drag") == nullptr);
+
+        // Addendum: desktop in-sim + supports_right_drag_move appends the 3rd right-drag shortcut bullet
+        ImGui::WindowChromeHost hDeskRightDrag = hDesk;
+        hDeskRightDrag.supports_right_drag_move = true;
+        io.ConfigMacOSXBehaviors = true;
+        const char* macRdMd = ImGui::WindowChromeDetail::ResolveGearTooltipText(hDeskRightDrag, false, true);
+        IMGEE_TEST_CHECK(std::strstr(macRdMd, "- **Right-drag** anywhere -- Move window") != nullptr);
+        io.ConfigMacOSXBehaviors = false;
+        const char* winRdMd = ImGui::WindowChromeDetail::ResolveGearTooltipText(hDeskRightDrag, false, true);
+        IMGEE_TEST_CHECK(std::strstr(winRdMd, "- **Right-drag** anywhere -- Move window") != nullptr);
+
+        // Popped-out OS window omits right-drag shortcut even if supports_right_drag_move is set
+        ImGui::WindowChromeHost hPopRightDrag = hDeskRightDrag;
+        hPopRightDrag.is_popped_out = true;
+        const char* popRdMd = ImGui::WindowChromeDetail::ResolveGearTooltipText(hPopRightDrag, false, true);
+        IMGEE_TEST_CHECK(std::strstr(popRdMd, "Right-drag") == nullptr);
+
+        // VR omits all desktop shortcuts even if supports_right_drag_move is set
+        hVr.supports_right_drag_move = true;
+        const char* vrMd = ImGui::WindowChromeDetail::ResolveGearTooltipText(hVr, false, true);
+        IMGEE_TEST_CHECK(std::strstr(vrMd, "Window Settings") != nullptr);
+        IMGEE_TEST_CHECK(std::strstr(vrMd, "Shortcuts") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(vrMd, "Ctrl") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(vrMd, "Cmd") == nullptr);
+        IMGEE_TEST_CHECK(std::strstr(vrMd, "Right-drag") == nullptr);
+
+        // Open state returns concise close prompt
+        IMGEE_TEST_CHECK(std::strcmp(ImGui::WindowChromeDetail::ResolveGearTooltipText(hDesk, true, true),
+                                     "Close window settings") == 0);
+        io.ConfigMacOSXBehaviors = savedMacBehav;
+    }
+
+    // 2. Default Panel OverlayDrawer vs Widget vs InlineAlways metrics & active [Gear] pill
+    {
+        ImGui::WindowChromeConfig drawerCfg;
+        drawerCfg.title = "Flight Controls";
+        drawerCfg.tier  = ImGui::WindowChromeTier::Panel; // default row2_mode == OverlayDrawer
+
+        ImGui::WindowChromeConfig widgetCfg = drawerCfg;
+        widgetCfg.tier = ImGui::WindowChromeTier::Widget;
+
+        ImGui::WindowChromeConfig inlineCfg = drawerCfg;
+        inlineCfg.row2_mode = ImGui::WindowChromeRow2Mode::InlineAlways;
+
+        ImGui::WindowChromeHost host;
+        host.is_self_decorated     = true;
+        host.is_in_front           = true;
+        host.supports_transparency = true;
+        host.is_resizable          = true;
+        host.scale_on_zoom         = true;
+
+        ImGui::WindowChromeState stDrawer, stWidget, stInline;
+        float minWDrawer = 0.0f, minWWidget = 0.0f, minWInline = 0.0f, outerInline = 0.0f;
+        float appWOpaque = 0.0f, appWGlass = 0.0f;
+        float chromeHDrawerClosed = 0.0f, chromeHWidget = 0.0f, chromeHInline = 0.0f;
+        int   vtxClosedGear = 0, vtxOpenGear = 0;
+
+        auto runMetricFrame = [&](const char* winName, const ImGui::WindowChromeConfig& c,
+                                  ImGui::WindowChromeState& st, float& outH, int& outVtx) {
+            io.DeltaTime = 1.0f / 60.0f;
+            setMouse7zzzw(ImVec2(-FLT_MAX, -FLT_MAX), false);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(820.0f, 300.0f), ImGuiCond_Always);
+            if (ImGui::Begin(winName, nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                if (minWDrawer <= 0.0f) {
+                    minWDrawer  = ImGui::CalcChromeMinWidth(drawerCfg, &host);
+                    minWWidget  = ImGui::CalcChromeMinWidth(widgetCfg, &host);
+                    minWInline  = ImGui::CalcChromeMinWidth(inlineCfg, &host);
+                    outerInline = ImGui::CalcChromeOuterMinWidth(inlineCfg, &host);
+                    appWOpaque  = ImGui::WindowChromeDetail::CalcRow2AppearanceWidth(inlineCfg, 0);
+                    appWGlass   = ImGui::WindowChromeDetail::CalcRow2AppearanceWidth(inlineCfg, 1);
+                }
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const int v0 = dl->VtxBuffer.Size;
+                StackSnapshot snap = StackSnapshot::Capture();
+                const ImGui::WindowChromeActions act = ImGui::DrawWindowChromeBar(c, host, st);
+                snap.VerifyBalanced(winName);
+                outH   = act.measured_chrome_h;
+                outVtx = dl->VtxBuffer.Size - v0;
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+        };
+
+        runMetricFrame("##7zzzw_drawer_closed", drawerCfg, stDrawer, chromeHDrawerClosed, vtxClosedGear);
+        runMetricFrame("##7zzzw_widget",        widgetCfg, stWidget, chromeHWidget,       vtxOpenGear);
+        runMetricFrame("##7zzzw_inline",        inlineCfg, stInline, chromeHInline,       vtxOpenGear);
+
+        // Sleek 1-row Panel matches Widget height & min-width, saving ~25-35px vs InlineAlways
+        IMGEE_TEST_CHECK(std::fabs(chromeHDrawerClosed - chromeHWidget) <= 0.5f);
+        IMGEE_TEST_CHECK(chromeHInline > chromeHDrawerClosed + 16.0f);
+        IMGEE_TEST_CHECK(std::fabs(minWDrawer - minWWidget) <= 0.5f);
+        IMGEE_TEST_CHECK(minWInline > minWDrawer + 200.0f);
+        IMGEE_TEST_CHECK(stDrawer._gear_btn_max.x > stDrawer._gear_btn_min.x + 8.0f);
+
+        // Bonus tightening: "Tint" is strictly narrower than "Opacity" and "Saturation",
+        // and tightened group_gap saves meaningful width over the legacy 2*sp + "Saturation" bar.
+        const float spCur = ImGui::GetStyle().ItemSpacing.x;
+        const float savedGapPx = 3.0f * (spCur * 2.0f - ImGui::WindowChromeDetail::CalcRow2GroupGap(spCur));
+        const float savedLblPx = ImGui::CalcTextSize("Saturation").x - ImGui::CalcTextSize("Opacity").x;
+        IMGEE_TEST_CHECK(appWOpaque + 8.0f < appWGlass);
+        IMGEE_TEST_CHECK(savedGapPx >= 12.0f);
+        IMGEE_TEST_CHECK(savedLblPx >= 12.0f);
+        IMGEE_TEST_CHECK(outerInline > 300.0f && outerInline < 760.0f);
+
+        // Active [Gear] pill renders accent border/fill (strictly more Row-1 vertices when open)
+        stDrawer.configurator_open = true;
+        float chromeHDrawerOpen = 0.0f;
+        runMetricFrame("##7zzzw_drawer_open_vtx", drawerCfg, stDrawer, chromeHDrawerOpen, vtxOpenGear);
+        IMGEE_TEST_CHECK(vtxOpenGear > vtxClosedGear);
+        IMGEE_TEST_CHECK(std::fabs(chromeHDrawerOpen - chromeHDrawerClosed) < 0.01f);
+    }
+
+    // 3. 3-Tier Width Cascade (Wide 1-line -> Medium 2-line -> Compact stacked) + full interaction lifecycle
+    {
+        ImGui::WindowChromeConfig cfg;
+        cfg.title      = "Drawer Panel";
+        cfg.tier       = ImGui::WindowChromeTier::Panel;
+        cfg.row2_mode  = ImGui::WindowChromeRow2Mode::OverlayDrawer;
+        cfg.id_prefix  = "##wc_7zzzw";
+
+        ImGui::WindowChromeHost host;
+        host.is_self_decorated     = true;
+        host.is_in_front           = true;
+        host.supports_transparency = true;
+        host.is_resizable          = true;
+        host.scale_on_zoom         = true;
+        host.can_fit               = true;
+        host.has_fit_undo          = false;
+
+        struct DrawerProbe {
+            ImGui::WindowChromeActions act;
+            ImGui::WindowChromeDetail::OverlayDrawerMetrics metrics;
+            bool   popupVisible = false;
+            ImVec2 popPos       = ImVec2(0.0f, 0.0f);
+            ImVec2 popSize      = ImVec2(0.0f, 0.0f);
+            float  popScrollY   = 0.0f;
+            float  fh           = 0.0f;
+            float  padX         = 0.0f;
+            float  sp           = 0.0f;
+            float  isp          = 0.0f;
+            float  padFrmX      = 0.0f;
+            bool   wantTextIn   = false;
+        };
+
+        auto runDrawerFrame = [&](const char* winName, float winW, float winH,
+                                  ImGui::WindowChromeState& st,
+                                  const ImVec2& mpos, bool lmb) -> DrawerProbe {
+            DrawerProbe p;
+            io.DeltaTime = 1.0f / 60.0f;
+            setMouse7zzzw(mpos, lmb);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(30.0f, 30.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(winW, winH), ImGuiCond_Always);
+            if (ImGui::Begin(winName, nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                const ImGuiStyle& curSt = ImGui::GetStyle();
+                p.fh      = ImGui::GetFrameHeight();
+                p.padX    = curSt.WindowPadding.x;
+                p.sp      = curSt.ItemSpacing.x;
+                p.isp     = curSt.ItemInnerSpacing.x;
+                p.padFrmX = curSt.FramePadding.x;
+                p.metrics = ImGui::WindowChromeDetail::CalcOverlayDrawerMetrics(cfg, host, winW);
+                StackSnapshot snap = StackSnapshot::Capture();
+                p.act = ImGui::DrawWindowChromeBar(cfg, host, st);
+                snap.VerifyBalanced(winName);
+
+                ImGui::PushID(cfg.id_prefix);
+                if (ImGui::BeginPopup("##wc_configurator_popup")) {
+                    p.popupVisible = true;
+                    p.popPos       = ImGui::GetWindowPos();
+                    p.popSize      = ImGui::GetWindowSize();
+                    p.popScrollY   = ImGui::GetScrollMaxY();
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
+            }
+            ImGui::End();
+            ImGui::Render();
+            CompleteHeadlessRenderTextures();
+            p.wantTextIn = io.WantTextInput;
+            return p;
+        };
+
+        // 3a. Wide (820px): 1-line full-width drawer opened via 2-frame [Gear] click
+        ImGui::WindowChromeState stWide;
+        const ImVec2 offPt(-FLT_MAX, -FLT_MAX);
+        const DrawerProbe wClosed = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, offPt, false);
+        IMGEE_TEST_CHECK(wClosed.metrics.layout_tier == 0);
+        IMGEE_TEST_CHECK(!stWide.configurator_open && !wClosed.popupVisible);
+
+        const ImVec2 gearCtr((stWide._gear_btn_min.x + stWide._gear_btn_max.x) * 0.5f,
+                             (stWide._gear_btn_min.y + stWide._gear_btn_max.y) * 0.5f);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, gearCtr, false);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, gearCtr, true);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, gearCtr, false); // Frame 0 (hidden AlwaysAutoResize measure)
+        const DrawerProbe wOpen = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, gearCtr, false); // Frame 1 (settled visible)
+        IMGEE_TEST_CHECK(stWide.configurator_open && stWide._popup_is_open_imgui && wOpen.popupVisible);
+        IMGEE_TEST_CHECK(!wOpen.wantTextIn);
+        IMGEE_TEST_CHECK(std::fabs(wOpen.act.measured_chrome_h - wClosed.act.measured_chrome_h) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(wOpen.popPos.x - (30.0f + wOpen.padX)) <= 1.0f);
+        IMGEE_TEST_CHECK(std::fabs(wOpen.popPos.y - (stWide._gear_btn_max.y + 2.0f)) <= 1.0f);
+        IMGEE_TEST_CHECK(std::fabs(wOpen.popSize.x - (820.0f - wOpen.padX * 2.0f)) <= 1.0f);
+        IMGEE_TEST_CHECK(wOpen.popSize.y > 20.0f && wOpen.popSize.y < 52.0f);
+        IMGEE_TEST_CHECK(wOpen.popScrollY <= 0.5f);
+
+        // 3b. Click Zoom [+] inside Wide drawer -> zoom increases & drawer stays open!
+        const float zoomLblW   = ImGui::CalcTextSize("Zoom:").x;
+        const float zoomSlidW  = (std::max)(wOpen.fh * 2.5f,
+                                            ImGui::CalcTextSize("200%").x + wOpen.padFrmX * 4.0f + wOpen.fh * 0.75f);
+        const float rowMidY    = wOpen.popPos.y + wOpen.metrics.drawer_pad_y + wOpen.fh * 0.5f;
+        const float zoomIncX   = wOpen.popPos.x + wOpen.padX + zoomLblW + wOpen.isp +
+                                 wOpen.fh + wOpen.isp + zoomSlidW + wOpen.isp + wOpen.fh * 0.5f;
+        const ImVec2 zoomIncPt(zoomIncX, rowMidY);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, zoomIncPt, false);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, zoomIncPt, true);
+        const DrawerProbe wZoom = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, zoomIncPt, false);
+        IMGEE_TEST_CHECK(stWide.GetZoom() > 1.02f);
+        IMGEE_TEST_CHECK(stWide.configurator_open && wZoom.popupVisible);
+
+        // 3c. Click [Fit] inside Wide drawer -> fit_requested fires & drawer stays open!
+        const float fitW = ImGui::WindowChromeDetail::CalcFitButtonWidth(wOpen.padFrmX);
+        const float fitX = (zoomIncX + wOpen.fh * 0.5f) + wOpen.isp + wOpen.fh + wOpen.isp + fitW * 0.5f;
+        const ImVec2 fitPt(fitX, rowMidY);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, fitPt, false);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, fitPt, true);
+        const DrawerProbe wFit = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, fitPt, false);
+        IMGEE_TEST_CHECK(wFit.act.fit_requested);
+        IMGEE_TEST_CHECK(stWide.configurator_open && wFit.popupVisible);
+
+        // 3d. Click Glass toggle inside Wide drawer -> switches to opaque "Tint" & drawer stays open!
+        const float rightLiveW  = ImGui::WindowChromeDetail::CalcRow2RightGroupWidth(cfg, &host, 1, true);
+        const float themeGrpW   = ImGui::WindowChromeDetail::CalcRow2ThemeWidth(cfg);
+        const float groupGap    = ImGui::WindowChromeDetail::CalcRow2GroupGap(wOpen.sp);
+        const float rightStartX = (wOpen.popPos.x + wOpen.popSize.x - wOpen.padX) - rightLiveW;
+        const ImVec2 glassPt(rightStartX + themeGrpW + groupGap + 14.0f, rowMidY);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, glassPt, false);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, glassPt, true);
+        const DrawerProbe wGlass = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, glassPt, false);
+        IMGEE_TEST_CHECK(wGlass.act.glass_changed && !stWide.glass_on);
+        IMGEE_TEST_CHECK(stWide.configurator_open && wGlass.popupVisible);
+
+        // 3e. Open nested Theme: dropdown & select "Rusty" -> theme_changed fires & drawer stays open!
+        const float rightOpaqueW  = ImGui::WindowChromeDetail::CalcRow2RightGroupWidth(cfg, &host, 0, true);
+        const float rightStartOpX = (wOpen.popPos.x + wOpen.popSize.x - wOpen.padX) - rightOpaqueW;
+        const ImVec2 themeComboPt(rightStartOpX + ImGui::CalcTextSize("Theme:").x + wOpen.isp + 36.0f, rowMidY);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, themeComboPt, false);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, themeComboPt, true);
+        const DrawerProbe wThemeOpen = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, themeComboPt, false);
+        IMGEE_TEST_CHECK(stWide.configurator_open && wThemeOpen.popupVisible);
+        // Pick item 1 ("Rusty") in the combo popup directly beneath the combo box
+        const ImVec2 rustyItemPt(themeComboPt.x,
+                                 wOpen.popPos.y + wOpen.metrics.drawer_pad_y + wOpen.fh +
+                                 ImGui::GetStyle().WindowPadding.y + ImGui::GetTextLineHeightWithSpacing() * 1.5f);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, rustyItemPt, false);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, rustyItemPt, true);
+        const DrawerProbe wThemePick = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, rustyItemPt, false);
+        IMGEE_TEST_CHECK(stWide.theme_index == ImGui::WindowChromeTheme_Rusty);
+        IMGEE_TEST_CHECK(stWide.configurator_open && wThemePick.popupVisible);
+
+        // 3f. Click outside the drawer (parent window body) -> closes cleanly!
+        const ImVec2 bodyPt(30.0f + 220.0f, wOpen.popPos.y + wOpen.popSize.y + 60.0f);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, bodyPt, false);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, bodyPt, true);
+        const DrawerProbe wOutClose = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, bodyPt, false);
+        IMGEE_TEST_CHECK(!stWide.configurator_open && !stWide._popup_is_open_imgui && !wOutClose.popupVisible);
+
+        // 3g. Re-open via [Gear], then click [Gear] again (2-frame MouseDown -> MouseUp) -> closes with ZERO reopen!
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, gearCtr, false);
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, gearCtr, true);
+        const DrawerProbe wReopen = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, gearCtr, false);
+        IMGEE_TEST_CHECK(stWide.configurator_open && wReopen.popupVisible);
+
+        (void)runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, gearCtr, true);
+        const DrawerProbe wGearClose = runDrawerFrame("##7zzzw_wide", 820.0f, 320.0f, stWide, gearCtr, false);
+        IMGEE_TEST_CHECK(!stWide.configurator_open && !stWide._popup_is_open_imgui && !wGearClose.popupVisible);
+
+        // 3h. Medium (460px): 2-line full-width drawer (taller than 1-line, shorter than Compact stacked)
+        ImGui::WindowChromeState stMed;
+        const DrawerProbe mClosed = runDrawerFrame("##7zzzw_med", 460.0f, 320.0f, stMed, offPt, false);
+        IMGEE_TEST_CHECK(mClosed.metrics.layout_tier == 1);
+        stMed.configurator_open = true;
+        (void)runDrawerFrame("##7zzzw_med", 460.0f, 320.0f, stMed, offPt, false);
+        const DrawerProbe mOpen = runDrawerFrame("##7zzzw_med", 460.0f, 320.0f, stMed, offPt, false);
+        IMGEE_TEST_CHECK(stMed.configurator_open && mOpen.popupVisible);
+        IMGEE_TEST_CHECK(std::fabs(mOpen.act.measured_chrome_h - mClosed.act.measured_chrome_h) < 0.01f);
+        IMGEE_TEST_CHECK(std::fabs(mOpen.popSize.x - (460.0f - mOpen.padX * 2.0f)) <= 1.0f);
+        IMGEE_TEST_CHECK(mOpen.popSize.y > wOpen.popSize.y + 12.0f && mOpen.popSize.y < 100.0f);
+        IMGEE_TEST_CHECK(mOpen.popScrollY <= 0.5f);
+
+        // 3i. Compact (310px): falls back seamlessly to stacked DrawWindowChromeConfiguratorPopup
+        ImGui::WindowChromeState stComp;
+        const DrawerProbe cClosed = runDrawerFrame("##7zzzw_comp", 310.0f, 360.0f, stComp, offPt, false);
+        IMGEE_TEST_CHECK(cClosed.metrics.layout_tier == 2);
+        stComp.configurator_open = true;
+        (void)runDrawerFrame("##7zzzw_comp", 310.0f, 360.0f, stComp, offPt, false);
+        const DrawerProbe cOpen = runDrawerFrame("##7zzzw_comp", 310.0f, 360.0f, stComp, offPt, false);
+        IMGEE_TEST_CHECK(stComp.configurator_open && cOpen.popupVisible);
+        IMGEE_TEST_CHECK(std::fabs(cOpen.act.measured_chrome_h - cClosed.act.measured_chrome_h) < 0.01f);
+        IMGEE_TEST_CHECK(cOpen.popSize.y > mOpen.popSize.y + 15.0f);
+    }
+
+    io.DisplaySize           = savedDisp;
+    io.ConfigMacOSXBehaviors = savedMacBehav;
+    setMouse7zzzw(ImVec2(-FLT_MAX, -FLT_MAX), false);
+    ImGui::SetDynamicCursorsEnabled(savedDyn);
     ImGui::GetStyle() = savedStyle;
 }
 
@@ -19793,6 +20168,7 @@ int main(int argc, char** argv) {
                             ImGui::WindowChromeConfig pCfg;
                             pCfg.title                 = "Panel Telemetry";
                             pCfg.tier                  = ImGui::WindowChromeTier::Panel;
+                            pCfg.row2_mode             = ImGui::WindowChromeRow2Mode::InlineAlways;
                             pCfg.width_policy          = ImGui::WindowChromeWidthPolicy::MinWidthLock;
                             pCfg.zoom_commit_delay_sec = 0.0f; // Exercises host.debounce_zoom_resize -> 0.325s fallback
 
@@ -20021,6 +20397,7 @@ int main(int argc, char** argv) {
                             ImGui::WindowChromeConfig aCfg;
                             aCfg.title                  = "Adaptive Panel";
                             aCfg.tier                   = ImGui::WindowChromeTier::Panel;
+                            aCfg.row2_mode              = ImGui::WindowChromeRow2Mode::InlineAlways;
                             aCfg.width_policy           = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;
                             aCfg.collapse_hysteresis_px = 16.0f;
 
@@ -20070,8 +20447,9 @@ int main(int argc, char** argv) {
                         // 4. Split glass_opacity / opaque_saturation ID isolation & !supports_transparency preservation
                         {
                             ImGui::WindowChromeConfig sCfg;
-                            sCfg.title = "Split Mode Panel";
-                            sCfg.tier  = ImGui::WindowChromeTier::Panel;
+                            sCfg.title     = "Split Mode Panel";
+                            sCfg.tier      = ImGui::WindowChromeTier::Panel;
+                            sCfg.row2_mode = ImGui::WindowChromeRow2Mode::InlineAlways;
 
                             ImGui::WindowChromeHost sHost;
                             sHost.supports_transparency = true;
@@ -20248,6 +20626,7 @@ int main(int argc, char** argv) {
                         {
                             ImGui::WindowChromeConfig r2Cfg;
                             r2Cfg.tier           = ImGui::WindowChromeTier::Panel;
+                            r2Cfg.row2_mode      = ImGui::WindowChromeRow2Mode::InlineAlways;
                             r2Cfg.title          = "Right-Justified Panel";
                             r2Cfg.show_separator = false; // So GetItemRectMax() right after DrawWindowChromeBar() is the rightmost Row-2 control
 
@@ -20323,7 +20702,7 @@ int main(int argc, char** argv) {
                             // 7c. Exact min_w panel (outerW = CalcChromeOuterMinWidth): zero overlap & fits inside right edge
                             float exactRightEdge = 0.0f;
                             float exactContentR  = 0.0f;
-                            r2St.glass_on = false; // Use widest ("Saturation") label
+                            r2St.glass_on = true; // Use widest ("Opacity") label (now wider than "Tint")
                             io.DeltaTime = 1.0f / 60.0f;
                             ImGui::NewFrame();
                             ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
@@ -25529,7 +25908,8 @@ int main(int argc, char** argv) {
                                     stripCfg7zzu.show_separator      = false;
 
                                     ImGui::WindowChromeConfig panelCfg7zzu = stripCfg7zzu;
-                                    panelCfg7zzu.tier = ImGui::WindowChromeTier::Panel;
+                                    panelCfg7zzu.tier      = ImGui::WindowChromeTier::Panel;
+                                    panelCfg7zzu.row2_mode = ImGui::WindowChromeRow2Mode::InlineAlways;
 
                                     ImGui::WindowChromeHost stripHost7zzu;
                                     stripHost7zzu.is_self_decorated = true;
@@ -26122,6 +26502,9 @@ int main(int argc, char** argv) {
 
     // Section 7zzzv: Tier-2 wheel-widget hover tracking (IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED)
     RunSection7zzzvWheelWidgetHoverTests(io);
+
+    // Section 7zzzw: Flavor C collapsible Row-2 overlay drawer (WindowChromeRow2Mode), active [Gear] pill & "Tint" tightening
+    RunSection7zzzwWindowChromeOverlayDrawerTests(io);
 
     // Verify ImGee::Shutdown() purges all 4 cached GPU textures via HostBackend::DeleteTexture
     IMGEE_TEST_CHECK(gpuState.createdCount == 4);
